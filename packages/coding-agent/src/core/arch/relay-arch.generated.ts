@@ -6,7 +6,7 @@ export const RELAY_ARCH: RelayArch = {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
 	"version": 7,
-	"hash": "ab60b4c9040001d1a4c893229aef57d59c0693cccf2ce65a06518238bf56ba70",
+	"hash": "d930316926274af683138d3a4e34d4bd4fa83f3531b5f114e0c14de42c28391b",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -245,8 +245,8 @@ export const RELAY_ARCH: RelayArch = {
 			"words": "The meta-harness verifier's request for one failing test that shows a bug, from the request alone, before any attempt is read (D-99).",
 			"file": "packages/coding-agent/src/core/meta/verify/reproduce.ts",
 			"symbol": "REPRODUCE_SYSTEM_PROMPT",
-			"chars": 1088,
-			"sha256": "d80df5c5c56a72953d99d020096106e3e1f09427fcebe58e019ffd22fb2ffde0"
+			"chars": 1106,
+			"sha256": "ef38e46fbdd86904686afb32151757407cb2fee8341ecc76001c0b051d9f9e1c"
 		},
 		{
 			"id": "meta.reproduceJudge",
@@ -261,8 +261,8 @@ export const RELAY_ARCH: RelayArch = {
 			"words": "The command that runs only the tests an arm that works test first wrote (D-99).",
 			"file": "packages/coding-agent/src/core/meta/verify/reproduce.ts",
 			"symbol": "TEST_COMMAND_SYSTEM_PROMPT",
-			"chars": 415,
-			"sha256": "f5ae4160afcd2111804bc47ac33525326633afdb6db941d91416a068786e50fd"
+			"chars": 433,
+			"sha256": "73937fb2354b0ba69eeae5ff706c75adb5fe70662add0e739c8c390eabd41f2e"
 		},
 		{
 			"id": "meta.requirements",

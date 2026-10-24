@@ -21,7 +21,7 @@ import { ending, outputOf, runClean, runOf } from "./machine.js";
 export const REPRODUCE_SYSTEM_PROMPT = [
 	"You write one test that shows a reported bug, before anyone tries to fix it. You are shown the bug report, the project's check commands and some of the repository's files as they are now. You are not shown any fix.",
 	"Write one new test file, in the project's own test framework and style, that fails on the code as it is now because of the bug, and will pass once the bug is fixed as the report asks. Test only what the report says, through names the code has now: never a name a fix might add. Assert the behaviour the report expects, so that the failure shows the bug and not an error in the test.",
-	"Give the one shell command, run from the repository root with the project's own installed tools, that runs only this test file. It is one line, joins commands only with `&&`, and downloads, installs and writes nothing outside the repository.",
+	"Give the one shell command that runs only this test file with the project's own installed tools, run from the folder the project's checks run in. It is one line, joins commands only with `&&`, and downloads, installs and writes nothing outside the repository.",
 	'Answer with one JSON object and nothing else: {"path": "<the new file, from the repository root>", "content": "<the whole file>", "command": "<the command>"}, or {"none": "<why, in one sentence>"} when the report describes nothing a test can check.',
 ].join("\n");
 
@@ -32,7 +32,7 @@ export const REPRODUCE_JUDGE_SYSTEM_PROMPT = [
 ].join("\n");
 
 export const TEST_COMMAND_SYSTEM_PROMPT = [
-	"You are shown a project's check commands, its manifest and test files someone added or changed. Give the one shell command, run from the repository root with the project's own installed tools, that runs only these test files.",
+	"You are shown a project's check commands, its manifest and test files someone added or changed. Give the one shell command that runs only these test files with the project's own installed tools, run from the folder the project's checks run in.",
 	"It is one line, joins commands only with `&&`, and downloads, installs and writes nothing outside the repository.",
 	'Answer with one JSON object and nothing else: {"command": "<the command>"}.',
 ].join("\n");
@@ -119,9 +119,27 @@ export async function checkReproduction(
 	label: string,
 ): Promise<VerifierCheck> {
 	const name = reproducingTestName(test);
-	const commit = await overlayCommit(ctx.task.repoDir, head, `relay verify: ${name}`, test.files, ctx.signal);
-	const run = await runClean(ctx, label, commit, [test.command]);
-	if (!run.ran) return { name, kind: "reproduce", passed: null, detail: `\`${test.command}\`: ${run.why}` };
+	let commit: string;
+	try {
+		commit = await overlayCommit(ctx.task.repoDir, head, `relay verify: ${name}`, test.files, ctx.signal);
+	} catch (error) {
+		ctx.signal?.throwIfAborted();
+		return {
+			name,
+			kind: "reproduce",
+			passed: null,
+			detail: `it could not be laid over this attempt: ${messageOf(error)}`,
+		};
+	}
+	const run = await runClean(ctx, label, commit, [test.command], true);
+	if (!run.ran) {
+		return {
+			name,
+			kind: "reproduce",
+			passed: run.preparationFailed ? false : null,
+			detail: `\`${test.command}\` did not run: ${run.why}`,
+		};
+	}
 	const result = runOf(run.result, test.command);
 	if (!result) return { name, kind: "reproduce", passed: null, detail: `\`${test.command}\` did not run` };
 	const passed = ending(result) === "passed";
@@ -151,14 +169,21 @@ async function tryOnBase(ctx: VerifyContext, candidate: Candidate, reproduction:
 		return;
 	}
 	const index = reproduction.tests.length + reproduction.notes.length + 1;
-	const commit = await overlayCommit(
-		ctx.task.repoDir,
-		ctx.task.baseCommit,
-		`relay verify: ${who} on the base commit`,
-		candidate.files,
-		ctx.signal,
-	);
-	const run = await runClean(ctx, `repro${index}-base`, commit, [candidate.command]);
+	let commit: string;
+	try {
+		commit = await overlayCommit(
+			ctx.task.repoDir,
+			ctx.task.baseCommit,
+			`relay verify: ${who} on the base commit`,
+			candidate.files,
+			ctx.signal,
+		);
+	} catch (error) {
+		ctx.signal?.throwIfAborted();
+		reproduction.notes.push(`${Who} could not be laid over the base commit, so it is not used: ${messageOf(error)}.`);
+		return;
+	}
+	const run = await runClean(ctx, `repro${index}-base`, commit, [candidate.command], true);
 	if (!run.ran) {
 		reproduction.notes.push(`${Who} could not be run on the base commit, so it is not used: ${run.why}.`);
 		return;
@@ -193,7 +218,10 @@ async function tryOnBase(ctx: VerifyContext, candidate: Candidate, reproduction:
 		return;
 	}
 	if (!judged.ok) {
-		reproduction.notes.push(`${Who} fails on the base commit; why it fails was not checked, as ${judged.why}.`);
+		reproduction.notes.push(
+			`${Who} fails on the base commit, but whether it fails for the bug could not be checked, so it is not used: ${judged.why}.`,
+		);
+		return;
 	}
 	reproduction.tests.push({
 		by: candidate.by,
@@ -258,9 +286,12 @@ async function armTest(ctx: VerifyContext, attempt: FinishedAttempt) {
 
 function checksLine(ctx: VerifyContext): string {
 	const checks = [...new Set([...ctx.profile.runnable.checks, ...ctx.commands.gates])];
+	const where = ctx.commands.workingDirectory
+		? `from \`${ctx.commands.workingDirectory}\` in the repository`
+		: "from the repository root";
 	return checks.length > 0
-		? `The project's checks, run from the repository root: ${checks.map((check) => `\`${check}\``).join(", ")}.`
-		: "The project names no check commands.";
+		? `The project's checks run ${where}: ${checks.map((check) => `\`${check}\``).join(", ")}. Paths of files are from the repository root.`
+		: `The project names no check commands. Commands run ${where}; paths of files are from the repository root.`;
 }
 
 /**
@@ -335,6 +366,18 @@ function sentence(value: string): string {
 	return /[.!?]$/u.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
+/** A file path git can lay into a commit: relative, plain segments, nothing under any `.git`. */
+export function isRepositoryPath(path: string): boolean {
+	if (!path || path.length > 300 || path.includes("\\") || path.includes("\0")) return false;
+	return path
+		.split("/")
+		.every((segment) => segment !== "" && segment !== "." && segment !== ".." && segment.toLowerCase() !== ".git");
+}
+
+function messageOf(error: unknown): string {
+	return error instanceof Error ? (error.message.split("\n")[0] ?? error.message) : String(error);
+}
+
 function filesWords(files: readonly FileOverlay[]): string {
 	return files.map((file) => `\`${file.path}\``).join(", ");
 }
@@ -349,13 +392,7 @@ export function checkWrittenTest(value: unknown): { ok: true; value: WrittenTest
 	const content = typeof value.content === "string" ? value.content : "";
 	const command = text(value, "command");
 	const problems: string[] = [];
-	if (
-		!path ||
-		path.startsWith("/") ||
-		path.split("/").includes("..") ||
-		path.startsWith(".git/") ||
-		path.length > 300
-	) {
+	if (!isRepositoryPath(path)) {
 		problems.push('"path" must be a new file inside the repository, from its root.');
 	}
 	if (!content.trim()) problems.push('"content" must be the whole test file.');

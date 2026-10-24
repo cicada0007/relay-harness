@@ -4,9 +4,11 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { diffFiles, diffPath } from "../src/core/meta/verify/git.js";
 import {
 	checkPick,
 	describeCall,
+	neutralSteps,
 	patchEvidence,
 	pickerInput,
 	showOrder,
@@ -15,6 +17,7 @@ import {
 	stepsFromTrajectory,
 	workLog,
 } from "../src/core/meta/verify/pick.js";
+import { isRepositoryPath } from "../src/core/meta/verify/reproduce.js";
 import { stripNoise } from "../src/core/meta/verify/verify.js";
 
 describe("the blind picker's evidence (D-99)", () => {
@@ -145,6 +148,49 @@ describe("the blind picker's evidence (D-99)", () => {
 		// The reviewer and the requirement checks read the same diff without them.
 		expect(stripNoise(patch)).toBe("diff --git a/src/a.js b/src/a.js\n+export const a = 1;\n");
 		expect(stripNoise("diff --git a/.claude/notes.md b/.claude/notes.md\n+Claude Code did it\n")).toBe("");
+	});
+
+	it("makes each harness's tool names one neutral word, and leaves out its to-do list", () => {
+		expect(
+			neutralSteps([
+				{ call: "Bash: npm test", output: "ok" },
+				{ call: "shell: npm test" },
+				{ call: "ipython: print(1)" },
+				{ call: "apply_patch *** Begin Patch" },
+				{ call: "Edit a.js:\n- x\n+ y" },
+				{ call: 'TodoWrite {"todos": []}' },
+				{ call: "update_plan step 1" },
+				{ call: "mcp__github__create_issue {}" },
+				{ call: "(no name)" },
+			]),
+		).toEqual([
+			{ call: "run: npm test", output: "ok" },
+			{ call: "run: npm test" },
+			{ call: "run python: print(1)" },
+			{ call: "edit *** Begin Patch" },
+			{ call: "edit a.js:\n- x\n+ y" },
+			{ call: "tool {}" },
+			{ call: "(no name)" },
+		]);
+	});
+
+	it("reads a diff's path whatever git's settings, and keeps a part it cannot read", () => {
+		expect(diffPath("diff --git a/src/a.js b/src/a.js\n")).toBe("src/a.js");
+		expect(diffPath("diff --git c/src/a.js w/src/a.js\n")).toBe("src/a.js");
+		expect(diffPath("diff --git src/a b.js src/a b.js\n")).toBe("src/a b.js");
+		expect(diffPath('diff --git "a/caf\\303\\251.md" "b/caf\\303\\251.md"\n')).toBe("café.md");
+		expect(diffPath("diff --git a/old.js b/new.js\nrename from old.js\n--- a/old.js\n+++ b/new.js\n")).toBe("new.js");
+		expect(diffPath("no header")).toBeUndefined();
+		expect(diffFiles("diff --git a/x b/x\ndeleted file mode 100644\ndiff --git a/y b/y\n")).toEqual([
+			{ path: "x", deleted: true },
+			{ path: "y", deleted: false },
+		]);
+		expect(stripNoise('diff --git "a/caf\\303\\251.md" "b/caf\\303\\251.md"\n+x\n')).toContain("caf");
+		expect(stripNoise("diff --git a/pkg/.claude/settings.json b/pkg/.claude/settings.json\n+{}\n")).toBe("");
+		expect(isRepositoryPath("test/repro.test.js")).toBe(true);
+		for (const bad of ["", "/abs.js", "a/../b.js", "tests//x.js", "tests/./x.js", "sub/.git/x", ".GIT/x", "dir/"]) {
+			expect(isRepositoryPath(bad), bad).toBe(false);
+		}
 	});
 
 	it("shows attempts in an order fixed by the task that does not favour the first", () => {

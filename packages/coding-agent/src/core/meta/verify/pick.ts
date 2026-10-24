@@ -16,6 +16,7 @@
 import { createHash } from "node:crypto";
 import type { Checked } from "@relay/supervisor";
 import type { ArmStep } from "../types.js";
+import { diffPath } from "./git.js";
 
 /** Characters of evidence per attempt, at most (about 12,000 tokens). */
 export const ATTEMPT_BUDGET_CHARS = 48_000;
@@ -193,9 +194,71 @@ export function stepsFromClaudeStream(stream: string): ArmStep[] {
 	return steps;
 }
 
-/** Files a patch changes that say nothing about whether the work is right: lockfiles and a harness's own notes. */
+/**
+ * Each harness names its tools its own way (Claude Code's `Bash` and `TodoWrite`, Codex's `shell` and `apply_patch`,
+ * Relay's `ipython`), which would tell the picker who made an attempt. The picker sees one neutral word for each kind of
+ * action; a plan or to-do list, which shows nothing of the work, is left out. The bench showed the names as they were.
+ */
+const NEUTRAL_TOOLS: Record<string, string | null> = {
+	bash: "run",
+	shell: "run",
+	exec_command: "run",
+	local_shell: "run",
+	run_shell_command: "run",
+	terminal: "run",
+	ipython: "run python",
+	python: "run python",
+	write: "write",
+	write_file: "write",
+	create_file: "write",
+	edit: "edit",
+	multiedit: "edit",
+	apply_patch: "edit",
+	str_replace_editor: "edit",
+	str_replace_based_edit_tool: "edit",
+	notebookedit: "edit",
+	read: "read",
+	read_file: "read",
+	view: "read",
+	glob: "search",
+	grep: "search",
+	ls: "search",
+	list_dir: "search",
+	find: "search",
+	search: "search",
+	webfetch: "web",
+	websearch: "web",
+	web_search: "web",
+	task: "delegate",
+	agent: "delegate",
+	rlm: "delegate",
+	todowrite: null,
+	todo_write: null,
+	update_plan: null,
+};
+
+/** The steps with each tool's name made neutral, and plan-keeping steps left out. */
+export function neutralSteps(steps: readonly ArmStep[]): ArmStep[] {
+	const out: ArmStep[] = [];
+	for (const step of steps) {
+		const name = /^([A-Za-z_][\w.-]*)(?=[: \n]|$)/u.exec(step.call)?.[1];
+		if (name === undefined) {
+			out.push(step);
+			continue;
+		}
+		const neutral = NEUTRAL_TOOLS[name.toLowerCase()];
+		if (neutral === null) continue;
+		out.push({ ...step, call: `${neutral ?? "tool"}${step.call.slice(name.length)}` });
+	}
+	return out;
+}
+
+/**
+ * Files a patch changes that say nothing about whether the work is right: lockfiles and a harness's own notes. The bench
+ * dropped a harness's folder at the root only; here it is dropped at any depth, since it names the harness.
+ */
 const NOISE_PATH =
-	/(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|poetry\.lock)$|^\.(relay|claude|codex)\//u;
+	/(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|poetry\.lock)$|(^|\/)\.(relay|claude|codex)\//u;
 
 /** Whether a path is one of the noise files a picker or reviewer is never shown. */
 export function isNoisePath(path: string): boolean {
@@ -205,7 +268,7 @@ export function isNoisePath(path: string): boolean {
 /** A git patch with the noise files removed, within `budget` characters (each file's diff kept whole while it fits). */
 export function patchEvidence(patch: string, budget = ATTEMPT_BUDGET_CHARS): string {
 	const files = patch.split(/(?=^diff --git )/mu).filter((file) => file.startsWith("diff --git "));
-	const kept = files.filter((file) => !NOISE_PATH.test(/^diff --git a\/(\S+)/u.exec(file)?.[1] ?? ""));
+	const kept = files.filter((file) => !NOISE_PATH.test(diffPath(file) ?? ""));
 	if (kept.length === 0) return "(the attempt changed no files)";
 	const out: string[] = [];
 	let used = 0;
@@ -215,7 +278,7 @@ export function patchEvidence(patch: string, budget = ATTEMPT_BUDGET_CHARS): str
 			out.push(file);
 			used += file.length;
 		} else {
-			skipped.push(/^diff --git a\/(\S+)/u.exec(file)?.[1] ?? "?");
+			skipped.push(diffPath(file) ?? "?");
 		}
 	}
 	if (skipped.length > 0) out.push(`[… diffs not shown for lack of room: ${skipped.join(", ")}]`);

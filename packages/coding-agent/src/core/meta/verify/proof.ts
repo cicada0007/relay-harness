@@ -143,10 +143,15 @@ function endingWords(attempt: FinishedAttempt): string {
 
 function checkDetails(pick: PickResult, attempts: readonly FinishedAttempt[]): string[] {
 	const entries = attempts.flatMap((attempt) =>
-		(pick.checks[attempt.arm.id] ?? []).map(
-			(check) =>
-				`- ${attempt.arm.id}, ${rowLabel(check)}: ${cutText(check.detail, MAX_DETAIL_SHOWN_CHARS).replace(/\n/gu, "\n  ")}`,
-		),
+		(pick.checks[attempt.arm.id] ?? []).map((check) => {
+			// A detail is a sentence, then what the command printed, which is fenced so nothing in it is read as Markdown.
+			const detail = cutText(check.detail, MAX_DETAIL_SHOWN_CHARS);
+			const breakAt = detail.indexOf("\n");
+			const said = breakAt < 0 ? detail : detail.slice(0, breakAt);
+			const printed = breakAt < 0 ? "" : detail.slice(breakAt + 1);
+			const line = `- ${attempt.arm.id}, ${rowLabel(check)}: ${said.replace(/<\/?details>/giu, "")}`;
+			return printed.trim() ? `${line}\n\n${indent(fence(printed))}\n` : line;
+		}),
 	);
 	if (entries.length === 0) return [];
 	return ["<details><summary>What each check saw</summary>", "", ...entries, "", "</details>", ""];
@@ -161,6 +166,13 @@ function fence(value: string): string {
 	const longest = Math.max(2, ...[...value.matchAll(/`+/gu)].map((match) => match[0].length));
 	const ticks = "`".repeat(longest + 1);
 	return `${ticks}\n${value.trimEnd()}\n${ticks}`;
+}
+
+function indent(value: string): string {
+	return value
+		.split("\n")
+		.map((line) => `  ${line}`)
+		.join("\n");
 }
 
 function cutText(value: string, max: number): string {

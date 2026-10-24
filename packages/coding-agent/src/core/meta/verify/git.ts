@@ -156,11 +156,65 @@ export interface DiffFile {
 export function diffFiles(diff: string): DiffFile[] {
 	const files: DiffFile[] = [];
 	for (const part of diff.split(/(?=^diff --git )/mu)) {
-		const header = /^diff --git a\/(\S+) b\/(\S+)/u.exec(part);
-		if (!header?.[2]) continue;
-		files.push({ path: header[2], deleted: /^deleted file mode /mu.test(part) });
+		const path = diffPath(part);
+		if (path === undefined) continue;
+		files.push({ path, deleted: /^deleted file mode /mu.test(part) });
 	}
 	return files;
+}
+
+/**
+ * The path one `diff --git` part changes, from its header, whatever the person's git settings: the `a/` and `b/`
+ * prefixes, another one-letter prefix (`diff.mnemonicPrefix`), none (`diff.noPrefix`), and a path git quotes because
+ * it holds other than plain characters. For a rename, the path it leaves. Undefined when the part has no header.
+ */
+export function diffPath(part: string): string | undefined {
+	const header = /^diff --git (.+)$/mu.exec(part)?.[1]?.trimEnd();
+	if (!header) return undefined;
+	if (header.startsWith('"')) {
+		const quoted = readQuoted(header);
+		return quoted === undefined ? undefined : withoutPrefix(quoted);
+	}
+	const half = (header.length - 1) / 2;
+	if (Number.isInteger(half) && header[half] === " ") {
+		const left = withoutPrefix(header.slice(0, half));
+		if (left === withoutPrefix(header.slice(half + 1))) return left;
+	}
+	const after = /^\+\+\+ (.+)$/mu.exec(part)?.[1]?.trimEnd();
+	if (after && after !== "/dev/null")
+		return withoutPrefix(after.startsWith('"') ? (readQuoted(after) ?? after) : after);
+	return withoutPrefix(header.split(" ")[0] ?? header);
+}
+
+function withoutPrefix(path: string): string {
+	return /^[a-z]\//u.test(path) ? path.slice(2) : path;
+}
+
+const ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 };
+
+/** The first C-quoted string at the start of `text`, as git writes a path it quotes, or undefined. */
+function readQuoted(text: string): string | undefined {
+	const bytes: number[] = [];
+	for (let index = 1; index < text.length; index++) {
+		const char = text[index] ?? "";
+		if (char === '"') return Buffer.from(bytes).toString("utf8");
+		if (char !== "\\") {
+			bytes.push(...Buffer.from(char, "utf8"));
+			continue;
+		}
+		const next = text[index + 1] ?? "";
+		const octal = /^[0-7]{3}/u.exec(text.slice(index + 1))?.[0];
+		if (octal) {
+			bytes.push(Number.parseInt(octal, 8));
+			index += 3;
+		} else if (ESCAPES[next] !== undefined) {
+			bytes.push(ESCAPES[next] ?? 0);
+			index += 1;
+		} else {
+			return undefined;
+		}
+	}
+	return undefined;
 }
 
 /** The lines a diff adds and removes, headers left out. */

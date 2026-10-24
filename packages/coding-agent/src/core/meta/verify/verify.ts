@@ -32,15 +32,16 @@ import type { RelayArchVerify } from "../../arch/schema.js";
 import type { DeciderCall } from "../../queue/decider.js";
 import { describeTaskDiff } from "../../queue/request-check.js";
 import type { FinishedAttempt, MetaTask, PickResult, TaskProfile, VerifierCheck, Verify } from "../types.js";
-import { VerifyBudget } from "./budget.js";
+import { VerifyBudget, worstCallUsd } from "./budget.js";
 import { ask, cut, type VerifyContext } from "./context.js";
-import { changedLines, ensureCommitIn, snapshotCommit } from "./git.js";
+import { changedLines, diffPath, ensureCommitIn, snapshotCommit } from "./git.js";
 import { ending, outputOf, placeOf, runClean, runOf } from "./machine.js";
 import {
 	ATTEMPT_BUDGET_CHARS,
 	checkPick,
 	isNoisePath,
 	LETTERS,
+	neutralSteps,
 	PICK_SYSTEM_PROMPT,
 	patchEvidence,
 	pickerInput,
@@ -56,7 +57,9 @@ import { armLabel, checkPhrase } from "./words.js";
 /**
  * Sends a close attempt back to its arm once, with the checks it failed, and resolves to the attempt as the arm left it
  * then (D-98 supplies it). Its `costUsd` is the attempt's whole cost, the first run and the repair together, and it may
- * spend at most `budgetUsd` more.
+ * spend at most `budgetUsd` more. It should work in a copy of the attempt's worktree and leave the first one as it was:
+ * then, when the repair does no better, the attempt as it first finished still stands. A repair made in the same
+ * worktree is always the one that stands, since the first result is gone.
  */
 export type RepairAttempt = (
 	attempt: FinishedAttempt,
@@ -67,7 +70,11 @@ export type RepairAttempt = (
 export interface VerifyOptions {
 	/** The verifier's model: the run's model for relay.arch's `verify.tier` (strong), with the registry it is asked through. */
 	call: DeciderCall;
-	/** The check machine. Without one, a clean checkout of each commit beside the repository, as the queue's own. */
+	/**
+	 * The check machine: the queue's clean checkout or its E2B sandbox runner (D-50, D-89). Without one, a clean checkout
+	 * of each commit beside the repository. Never the person's own runner (D-69): it reports one run for every command,
+	 * and a GitHub Actions runner pushes the branch it checks.
+	 */
 	runner?: CheckRunner;
 	/** The queue's own commands: how a clean copy is prepared (initialize, maintenance, services) and its gates. */
 	commands?: QueueCommands;
@@ -87,6 +94,9 @@ export interface VerifyOptions {
 const EMPTY_COMMANDS: QueueCommands = { initialize: [], maintenance: [], gates: [] };
 const DEFAULT_CONCURRENCY = 2;
 const PICK_MAX_TOKENS = 2_000;
+/** What checking a repaired attempt again may ask: a requirement check and a review, each about this big at most. */
+const RECHECK_PROMPT_CHARS = 30_000;
+const RECHECK_MAX_TOKENS = 8_000;
 
 /** One attempt with every check run on it. */
 interface Verified {
@@ -181,27 +191,44 @@ async function verifyAttempts(
 
 		const notes = [...reproduction.notes];
 		let repaired: Verified | undefined;
+		let repairUsd = 0;
 		const close = repairCandidate(verified, rules);
 		if (close && options.repair) {
-			const refused = budget.refusal();
+			// Room is kept for checking the repaired attempt again: its requirement check and its review.
+			const recheck =
+				2 * worstCallUsd(ctx.call.model, rules.diffChars + RECHECK_PROMPT_CHARS, RECHECK_MAX_TOKENS, 2);
+			const refused = budget.refusal(recheck);
 			if (refused) {
-				notes.push(`${close.attempt.arm.id} was close, but got no repair try: ${refused}.`);
+				notes.push(
+					`${close.attempt.arm.id} was close, but got no repair try, as checking it again ${refused.replace(/^it /u, "")}.`,
+				);
 			} else {
 				const failures = standingOf(close.checks).failures;
+				const id = close.attempt.arm.id;
 				try {
 					const next = await options.repair(close.attempt, failures, {
-						budgetUsd: budget.remaining(),
+						budgetUsd: Math.max(0, budget.remaining() - recheck),
 						...(signal ? { signal } : {}),
 					});
 					signal?.throwIfAborted();
-					budget.spend(Math.max(0, next.costUsd - close.attempt.costUsd));
+					// What the repair spent is the arm's (it is in the repaired attempt's cost), and counts against the task.
+					repairUsd = Math.max(0, next.costUsd - close.attempt.costUsd);
+					budget.spend(repairUsd);
 					const again = await checkAttempt(ctx, next, reproduction, requirements);
 					await addReviews(ctx, [again]);
-					verified[verified.indexOf(close)] = again;
-					repaired = again;
+					const better = !pickable(close) || (pickable(again) && byEvidence(again, close) <= 0);
+					const stands = next.worktree === close.attempt.worktree || better;
+					if (stands) {
+						verified[verified.indexOf(close)] = again;
+						repaired = again;
+					}
 					notes.push(
-						`${close.attempt.arm.id} ${failurePhrases(failures)}, so it was given the failures and one more try${
-							standingOf(again.checks).failures.length === 0 ? ", after which it fails no check" : ""
+						`${id} ${failurePhrases(failures)}, so it was given the failures and one more try${
+							!stands
+								? ", which did no better, so the attempt as it first finished stands"
+								: standingOf(again.checks).failures.length === 0
+									? ", after which it fails no check"
+									: ""
 						}.`,
 					);
 				} catch (error) {
@@ -225,7 +252,8 @@ async function verifyAttempts(
 			),
 			repaired: picked !== undefined && picked === repaired,
 			reason: reasonFor(attempts, verified, choice, notes),
-			costUsd: budget.spent,
+			// A repair that stands is in its attempt's cost; one that did not stand is part of what verifying cost.
+			costUsd: budget.spent - (repaired ? repairUsd : 0),
 			...(picked && picked === repaired ? { repairedAttempt: picked.attempt } : {}),
 			...(reproduction.tests.length > 0 ? { reproducingTests: reproduction.tests } : {}),
 		};
@@ -241,8 +269,38 @@ function changesSomething(attempt: FinishedAttempt): boolean {
 	return stripNoise(attempt.diff).trim().length > 0;
 }
 
-/** Every check on one attempt: its reproducing tests, its project checks and its requirements. */
+/**
+ * Every check on one attempt: its reproducing tests, its project checks and its requirements. Anything that goes wrong
+ * past what each check records itself leaves the attempt with one check that did not run, saying what; only a stop
+ * goes on.
+ */
 async function checkAttempt(
+	ctx: VerifyContext,
+	attempt: FinishedAttempt,
+	reproduction: Reproduction,
+	requirements: Requirements,
+): Promise<Verified> {
+	try {
+		return await checkAttemptFully(ctx, attempt, reproduction, requirements);
+	} catch (error) {
+		ctx.signal?.throwIfAborted();
+		return {
+			attempt,
+			checks: [
+				{
+					name: "the project's checks",
+					kind: "project",
+					passed: null,
+					detail: `it could not be checked: ${error instanceof Error ? error.message : String(error)}`,
+				},
+			],
+			diff: stripNoise(attempt.diff),
+			lines: changedLines(stripNoise(attempt.diff)),
+		};
+	}
+}
+
+async function checkAttemptFully(
 	ctx: VerifyContext,
 	attempt: FinishedAttempt,
 	reproduction: Reproduction,
@@ -308,10 +366,18 @@ async function projectChecks(
 	if (!head)
 		return gates.map((gate) => ({ name: named(gate), kind: "project", passed: null, detail: `not run: ${why}` }));
 	const run = await runClean(ctx, `${id}-checks`, head, gates);
-	if (!run.ran) return gates.map((gate) => ({ name: named(gate), kind: "project", passed: null, detail: run.why }));
+	if (!run.ran) {
+		return gates.map((gate, index) => ({
+			name: named(gate),
+			kind: "project",
+			// A copy that cannot be prepared fails the first check, as the queue counts it; the rest do not run.
+			passed: run.preparationFailed && index === 0 ? false : null,
+			detail: run.preparationFailed && index > 0 ? `not run: ${run.why}` : run.why,
+		}));
+	}
 	const place = placeOf(run.result);
 	return gates.map((gate): VerifierCheck => {
-		const result = runOf(run.result, gate);
+		const result = runOf(run.result, gate, gates);
 		if (!result) {
 			return { name: named(gate), kind: "project", passed: null, detail: "not run: a check before it failed" };
 		}
@@ -362,8 +428,9 @@ export function stripNoise(diff: string): string {
 	return diff
 		.split(/(?=^diff --git )/mu)
 		.filter((part) => {
-			const path = /^diff --git a\/(\S+)/u.exec(part)?.[1];
-			return path === undefined ? part.trim().length > 0 && !part.startsWith("diff --git") : !isNoisePath(path);
+			// A part whose header cannot be read is kept: only a file known to be noise is left out.
+			const path = diffPath(part);
+			return path === undefined ? part.trim().length > 0 : !isNoisePath(path);
 		})
 		.join("");
 }
@@ -401,9 +468,12 @@ function bySize(left: Verified, right: Verified): number {
 	return left.lines - right.lines || left.attempt.costUsd - right.attempt.costUsd;
 }
 
-/** The attempt that gets the one repair try: none when one fails no check, else the best with few failures. */
+/**
+ * The attempt that gets the one repair try: none when one that may be handed over fails no check, else the best with
+ * few failures and at least one check passed.
+ */
 function repairCandidate(verified: readonly Verified[], rules: RelayArchVerify): Verified | undefined {
-	if (verified.some((entry) => standingOf(entry.checks).failures.length === 0)) return undefined;
+	if (verified.some((entry) => pickable(entry) && standingOf(entry.checks).failures.length === 0)) return undefined;
 	return verified
 		.filter((entry) => {
 			const standing = standingOf(entry.checks);
@@ -473,7 +543,7 @@ function evidenceOf(entry: Verified): string {
 	return [
 		`The checks run on a clean copy of the result: ${checks.join(", ") || "none ran"}.`,
 		`The change:\n\n${patchEvidence(entry.attempt.diff, half)}`,
-		`The actions it took:\n\n${workLog(entry.attempt.steps, half)}`,
+		`The actions it took:\n\n${workLog(neutralSteps(entry.attempt.steps), half)}`,
 	].join("\n\n");
 }
 
@@ -599,6 +669,9 @@ async function mapLimit<T, R>(items: readonly T[], limit: number, run: (item: T)
 			results[index] = await run(items[index] as T);
 		}
 	};
-	await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
+	// Every worker ends before the first failure is passed on, so nothing still runs when the caller cleans up.
+	const settled = await Promise.allSettled(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
+	const failed = settled.find((outcome): outcome is PromiseRejectedResult => outcome.status === "rejected");
+	if (failed) throw failed.reason;
 	return results;
 }

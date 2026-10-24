@@ -164,6 +164,8 @@ class FakeMachine implements CheckRunner {
 	constructor(
 		private readonly repo: string,
 		private readonly usd = 0,
+		/** Reports one run for all the commands, as a person's own runner does. */
+		private readonly oneRun = false,
 	) {}
 
 	read(head: string, path: string): string | undefined {
@@ -176,16 +178,45 @@ class FakeMachine implements CheckRunner {
 
 	async check(request: CheckRequest): Promise<CheckResult> {
 		this.requests.push(request);
+		const place = `a clean checkout of commit ${request.head.slice(0, 12)}`;
+		if (this.read(request.head, "src/expiry.js")?.includes("NOINSTALL")) {
+			const install: GateRun = {
+				command: "npm ci",
+				exitCode: 1,
+				timedOut: false,
+				durationMs: 5,
+				output: "lockfile out of date",
+			};
+			return {
+				where: LOCAL_CHECKS,
+				place,
+				failedStage: "initialize",
+				report: { passed: false, runs: [install] },
+				files: [],
+			};
+		}
 		const runs: GateRun[] = [];
 		for (const command of request.commands.gates) {
 			const run = this.run(request.head, command);
 			runs.push(run);
 			if (run.exitCode !== 0) break;
 		}
+		const passed = runs.every((run) => run.exitCode === 0);
+		const shown = this.oneRun
+			? [
+					{
+						command: "runner command",
+						exitCode: passed ? 0 : 1,
+						timedOut: false,
+						durationMs: 9,
+						output: runs.at(-1)?.output ?? "",
+					},
+				]
+			: runs;
 		return {
 			where: LOCAL_CHECKS,
-			place: `a clean checkout of commit ${request.head.slice(0, 12)}`,
-			report: { passed: runs.every((run) => run.exitCode === 0), runs },
+			place,
+			report: { passed, runs: shown },
 			files: [],
 			...(this.usd > 0 ? { sandbox: { id: "sbx", template: "tpl", minutes: 1, usd: this.usd } } : {}),
 		};
@@ -559,27 +590,38 @@ describe("verify and pick (D-99)", () => {
 	});
 
 	it("lets the blind picker break a tie, shown only what each attempt did and its result", async () => {
-		script({ pick: { pick: "B", confidence: 0.7, reason: "B ran the failing case and saw it pass" } });
+		// A task whose order shows a2 first, so the letter it answers must be mapped back to the attempt it stands for.
+		const id = Array.from({ length: 100 }, (_, n) => `t${n}`).find(
+			(key) => showOrder(`${key}|pick|a1,a2`, 2)[0] === 1,
+		) as string;
+		script({ pick: { pick: "A", confidence: 0.7, reason: "A ran the failing case and saw it pass" } });
 		const machine = new FakeMachine(repo);
 		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": FIXED });
-		const a2 = await attempt(arm("a2", "codex"), { "src/expiry.js": `${FIXED}// the fix\n` }, { commit: true });
+		const a2 = {
+			...(await attempt(arm("a2", "claude-code"), { "src/expiry.js": `${FIXED}// the fix\n` }, { commit: true })),
+			steps: [
+				{ call: "Bash: npm test", output: "3 passing" },
+				{ call: 'TodoWrite {"todos": []}', output: "ok" },
+				{ call: "apply_patch *** Begin Patch", output: "Done" },
+			],
+		};
 
-		const pick = await verifier(machine)(task(), { ...PROFILE, kind: "feature" }, [a1, a2]);
+		const pick = await verifier(machine)(task({ id }), { ...PROFILE, kind: "feature" }, [a1, a2]);
 
-		const order = showOrder("t0007|pick|a1,a2", 2);
-		expect(pick.picked).toBe(["a1", "a2"][order[1] ?? -1]);
+		expect(pick.picked).toBe("a2");
 		const asked = calls.find((call) => call.system === PICK_SYSTEM_PROMPT);
 		expect(asked?.user).toContain("# The task");
 		expect(asked?.user).toContain("# Attempt A");
 		expect(asked?.user).toContain(
 			"The checks run on a clean copy of the result: `npm test`: passed, `npm run lint`: passed.",
 		);
-		expect(asked?.user).toContain("[1] bash: npm test\n→ 3 passing");
-		expect(asked?.user).not.toMatch(/Relay|Codex|codex|relay|\ba[12]\b|Sonnet|sonnet/u);
+		// Each harness's tool names are made one neutral word, and its to-do list is left out.
+		expect(asked?.user).toContain("# Attempt A\n\nThe checks run on a clean copy of the result");
+		expect(asked?.user).toContain("[1] run: npm test\n→ 3 passing\n\n[2] edit *** Begin Patch\n→ Done");
+		expect(asked?.user).not.toMatch(/Relay|Claude|claude|relay|\ba[12]\b|Sonnet|sonnet|Bash|TodoWrite|apply_patch/u);
 		expect(pick.reason).toContain(
-			"stood level with it on the checks; shown only what each attempt did and its result",
+			"a1 stood level with it on the checks; shown only what each attempt did and its result, never which harness made it, the blind picker chose a2: A ran the failing case and saw it pass",
 		);
-		expect(pick.reason).toContain("B ran the failing case and saw it pass");
 		expect(systems()).not.toContain(REPRODUCE_SYSTEM_PROMPT);
 	});
 
@@ -616,13 +658,17 @@ describe("verify and pick (D-99)", () => {
 
 		expect(seen).toHaveLength(1);
 		expect(seen[0]?.failures).toEqual(["`npm test`", "review"]);
-		expect(seen[0]?.budget).toBeGreaterThan(9);
+		// It may spend what is left, less what checking it again could cost.
+		expect(seen[0]?.budget).toBeGreaterThan(8);
+		expect(seen[0]?.budget).toBeLessThan(9.6);
 		expect(pick.picked).toBe("a1");
 		expect(pick.repaired).toBe(true);
 		expect(pick.repairedAttempt?.diff).toContain("+\treturn now >= at + 60;\n");
 		expect(pick.repairedAttempt?.diff).not.toContain("BROKEN");
 		expect((pick.checks.a1 ?? []).every((check) => check.passed === true)).toBe(true);
-		expect(pick.costUsd).toBeCloseTo(0.5 + calls.length * CALL_USD, 6);
+		// The repair's cost is the arm's, in the repaired attempt; verifying cost only its own calls.
+		expect(pick.repairedAttempt?.costUsd).toBeCloseTo(0.9, 6);
+		expect(pick.costUsd).toBeCloseTo(calls.length * CALL_USD, 6);
 		expect(pick.reason).toContain(
 			"a1 fails `npm test` and would not be merged by the reviewer as it is, so it was given the failures and one more try, after which it fails no check.",
 		);
@@ -689,6 +735,101 @@ describe("verify and pick (D-99)", () => {
 		expect(pick.costUsd).toBeCloseTo(3 * 0.25 + calls.length * CALL_USD, 6);
 	});
 
+	it("counts a copy that cannot be prepared as a failed check, not one that did not run", async () => {
+		const machine = new FakeMachine(repo);
+		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": `${FIXED}// NOINSTALL\n` });
+		const a2 = await attempt(arm("a2", "codex"), { "src/expiry.js": BROKEN });
+
+		const pick = await verifier(machine)(task(), { ...PROFILE, kind: "feature" }, [a1, a2]);
+
+		expect(pick.checks.a1?.slice(0, 2)).toEqual([
+			{
+				name: "`npm test`",
+				kind: "project",
+				passed: false,
+				detail: `preparing a clean checkout of commit ${machine.requests[0]?.head.slice(0, 12)} failed during initialize, at \`npm ci\``,
+			},
+			{
+				name: "`npm run lint`",
+				kind: "project",
+				passed: null,
+				detail: `not run: preparing a clean checkout of commit ${machine.requests[0]?.head.slice(0, 12)} failed during initialize, at \`npm ci\``,
+			},
+		]);
+		expect(pick.picked).toBeNull();
+	});
+
+	it("reads a runner that reports one run for all the commands as one verdict for each", async () => {
+		const machine = new FakeMachine(repo, 0, true);
+		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": FIXED });
+
+		const pick = await verifier(machine)(task(), PROFILE, [a1]);
+
+		expect(pick.picked).toBe("a1");
+		expect(pick.reproducingTests).toHaveLength(1);
+		expect(
+			(pick.checks.a1 ?? []).filter((check) => check.kind !== "requirement").map((check) => check.passed),
+		).toEqual([true, true, true, true]);
+	});
+
+	it("starts the blueprint's services for a reproducing test as for the project's tests, and says where commands run", async () => {
+		const machine = new FakeMachine(repo);
+		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": FIXED });
+
+		await verifier(machine, {
+			commands: { initialize: [], maintenance: [], gates: ["npm test"], tests: ["npm test"], workingDirectory: "." },
+		})(task(), PROFILE, [a1]);
+
+		const repro = machine.requests.filter((request) => request.commands.gates.includes(REPRO_TEST.command));
+		expect(repro).toHaveLength(2);
+		for (const request of repro) expect(request.commands.tests).toEqual(["npm test", REPRO_TEST.command]);
+		const checks = machine.requests.find((request) => request.commands.gates.includes("npm test"));
+		expect(checks?.commands.tests).toEqual(["npm test"]);
+		expect(calls[0]?.user).toContain("The project's checks run from `.` in the repository: `npm test`.");
+	});
+
+	it("does not use a test whose failure could not be looked at", async () => {
+		script({ judge: "no idea" });
+		const machine = new FakeMachine(repo);
+		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": FIXED });
+
+		const pick = await verifier(machine)(task(), PROFILE, [a1]);
+
+		expect(pick.reproducingTests).toBeUndefined();
+		expect(systems().filter((system) => system === REPRODUCE_JUDGE_SYSTEM_PROMPT)).toHaveLength(2);
+		expect(pick.reason).toContain(
+			"The test written from the request fails on the base commit, but whether it fails for the bug could not be checked, so it is not used:",
+		);
+	});
+
+	it("keeps the attempt as it first finished when a repair in a copy does no better", async () => {
+		const machine = new FakeMachine(repo);
+		// Proven and meeting its requirements, but a reviewer would not merge it: close enough for one more try.
+		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": `${FIXED}// UGLY\n` });
+		script({ merge: (diff) => !diff.includes("UGLY") });
+		const copy = join(root, "wt-a1-repair");
+		const repair: RepairAttempt = async (before) => {
+			git(repo, "worktree", "add", "-q", "--detach", copy, base);
+			writeFileSync(join(copy, "src", "expiry.js"), BROKEN);
+			return {
+				...before,
+				worktree: copy,
+				diff: await describeTaskDiff(copy, base, Number.MAX_SAFE_INTEGER),
+				costUsd: before.costUsd + 0.2,
+			};
+		};
+
+		const pick = await verifier(machine, { repair })(task(), { ...PROFILE, kind: "feature" }, [a1]);
+
+		expect(pick.picked).toBe("a1");
+		expect(pick.repaired).toBe(false);
+		expect(pick.repairedAttempt).toBeUndefined();
+		expect(pick.checks.a1?.find((check) => check.kind === "review")?.passed).toBe(false);
+		expect(pick.reason).toContain("which did no better, so the attempt as it first finished stands.");
+		// A repair that did not stand is part of what verifying cost.
+		expect(pick.costUsd).toBeCloseTo(0.2 + calls.length * CALL_USD, 6);
+	});
+
 	it("runs no project check where they do not run in a clean machine, and picks on what could be checked", async () => {
 		const machine = new FakeMachine(repo);
 		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": FIXED });
@@ -734,6 +875,26 @@ describe("verify and pick (D-99)", () => {
 			costUsd: 0,
 		});
 		expect(calls).toHaveLength(0);
+		expect(machine.requests).toHaveLength(0);
+	});
+
+	it("stops when it is stopped during a model call", async () => {
+		const machine = new FakeMachine(repo);
+		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": FIXED });
+		const controller = new AbortController();
+		faux.setResponses(
+			Array.from(
+				{ length: 10 },
+				(): FauxResponseFactory => (context) => {
+					if (context.systemPrompt === REQUIREMENTS_SYSTEM_PROMPT) controller.abort();
+					return priced(JSON.stringify(answer({}, context.systemPrompt ?? "", userText(context))), CALL_USD);
+				},
+			),
+		);
+
+		await expect(verifier(machine)(task(), { ...PROFILE, kind: "feature" }, [a1], controller.signal)).rejects.toThrow(
+			/abort/iu,
+		);
 		expect(machine.requests).toHaveLength(0);
 	});
 
@@ -867,7 +1028,9 @@ describe("the proof on the pull request (D-99)", () => {
 			"| a2 (picked) | Claude Code | its own default | test first | stopped at its budget | $1.10 | 45 s |",
 		);
 		expect(proof).toContain("The attempts cost $1.52; checking them cost $0.18.");
-		expect(proof).toContain("- a1, The test written from the request: `node t.js` exited 1:\n  Error");
+		expect(proof).toContain(
+			"- a1, The test written from the request: `node t.js` exited 1:\n\n  ```\n  Error\n  ```\n",
+		);
 	});
 
 	it("says when nothing was checked", () => {

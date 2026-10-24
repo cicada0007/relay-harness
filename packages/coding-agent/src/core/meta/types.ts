@@ -125,7 +125,7 @@ export interface ReproducingTest {
 	by: string;
 	/** The test's files, as they were laid over each attempt. */
 	files: { path: string; content: string }[];
-	/** The command that runs only this test, from the repository root. */
+	/** The command that runs only this test, from where the project's checks run. */
 	command: string;
 	/** The end of what it printed when it failed on the base commit. */
 	baseOutput: string;
@@ -141,6 +141,10 @@ export interface PickResult {
 	repaired: boolean;
 	/** Why, in plain words: what the person reads on the pull request. */
 	reason: string;
+	/**
+	 * What verifying cost (D-99): its model calls, its check machines, and a repair try that did not stand. A repair that
+	 * stands is in `repairedAttempt.costUsd`.
+	 */
 	costUsd: number;
 	/**
 	 * Added by D-99. The attempt as the repair try left it, when `repaired`: its worktree and diff are what to hand over,
