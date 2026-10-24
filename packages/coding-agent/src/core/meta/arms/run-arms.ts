@@ -157,7 +157,7 @@ async function runArms(
  * copy of the repository, told `sendBack`, held to `budgetUsd` and stopped by `signal`. A Relay arm goes on through its
  * runner, its session told what failed; Claude Code and Codex get a follow-up prompt in the same copy. The result is
  * the attempt as the arm left it then: its whole change, its steps, and its cost and time with the first round's.
- * Never throws for the arm's own failure, only when `signal` stops it.
+ * Throws only when `signal` stops it, or when this run cannot work the arm's harness at all.
  */
 export async function repairArm(
 	options: Pick<RunArmsOptions, "drivers" | "now" | "log">,

@@ -47,7 +47,6 @@ import { RelayArmDriver } from "./arms/relay-arm.js";
 import { type ArmDriver, armTaskDir, createRunArms, describeArm, repairArm } from "./arms/run-arms.js";
 import { applyAttempt, armBaseCommit, attemptCommit, removeArmWorktree } from "./arms/worktrees.js";
 import { type MetaContext, metaParts, type RealMetaParts, writesBlockedNote } from "./parts.js";
-import { metaRunNote } from "./switch.js";
 import type {
 	ArmSpec,
 	FinishedAttempt,
@@ -60,9 +59,6 @@ import type {
 	VerifierCheck,
 } from "./types.js";
 import { proofForPullRequest, repairSendBackText } from "./verify/index.js";
-
-/** The line a run logs once when the meta-harness is on, with every part on. `metaRunNote` says which are off. */
-export const META_NOTE = metaRunNote({ RELAY_META: "1" });
 
 const DEFAULT_GATE_TIMEOUT_MS = 20 * 60_000;
 /** How often a running task looks for a person's cancel or pause, while its arms work. */
@@ -220,10 +216,9 @@ export class MetaTaskRunner implements TaskRunner {
 				this.queueChecks(request, commands, metaTask, attempt, checkSignal),
 			runArms,
 			...(log ? { log } : {}),
-			...(options.switches ? { env: options.switches } : {}),
 			signal: armSignal,
 			commands,
-			...(options.checkRunner ? { checkRunner: options.checkRunner } : {}),
+			checkRunner: this.checkMachine(),
 			worktreesDir: options.worktreesDir,
 			repair: async (attempt, failures, repairOptions) => {
 				if (!worked) throw new Error("the task's attempts have not been worked yet");
@@ -371,6 +366,19 @@ export class MetaTaskRunner implements TaskRunner {
 	private async bring(attempt: FinishedAttempt, task: MetaTask, cwd: string): Promise<void> {
 		const commit = await attemptCommit(attempt.worktree, task.baseCommit, `relay: ${attempt.arm.id}'s change`);
 		await applyAttempt(cwd, task.baseCommit, commit);
+	}
+
+	/**
+	 * The queue's check machine as the verifier uses it (D-103): the run's own, or a clean checkout beside the queue's
+	 * worktrees, given the person's environment for checks as the supervisor gives it to its own.
+	 */
+	private checkMachine(): CheckRunner {
+		const { options } = this;
+		const machine =
+			options.checkRunner ?? new LocalCheckRunner({ repo: options.repo, worktreesDir: options.worktreesDir });
+		const env = options.commandEnv;
+		if (!hasEntries(env)) return machine;
+		return { check: (request) => machine.check({ ...request, env: { ...env, ...request.env } }) };
 	}
 
 	/** Readies an arm's worktree here as the supervisor readies a task's: `initialize`, then `maintenance`. */

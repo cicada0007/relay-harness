@@ -61,13 +61,11 @@ export interface MetaContext {
 	/** The run-arms part the queue made for this attempt. */
 	runArms: RunArms;
 	log?: (line: string) => void;
-	/** Added by D-103. The environment the switches and the parts read. Default: this process's. */
-	env?: NodeJS.ProcessEnv;
 	/** Added by D-103. Stops the attempt: a person's cancel or pause for the task, or the run's own stop. */
 	signal?: AbortSignal;
 	/** Added by D-103. The queue's commands for this attempt (its gates included), as the verifier prepares a copy. */
 	commands?: QueueCommands;
-	/** Added by D-103. The queue's check machine, when the run has one other than a clean checkout here. */
+	/** Added by D-103. The queue's check machine: the run's own, or a clean checkout here, with its environment. */
 	checkRunner?: CheckRunner;
 	/** Added by D-103. Where clean checkouts of attempts go. */
 	worktreesDir?: string;

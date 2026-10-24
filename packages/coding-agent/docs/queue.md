@@ -503,7 +503,7 @@ Each attempt gets an equal share of the task's spend limit, so three attempts ne
 
 **Stopping.** A person's cancel or pause for the task stops every attempt. Each attempt stops at its own budget, and every attempt stops when the run is stopped or the task runs out of time.
 
-**Where things are.** The attempts work in `meta/arms/<task>/<attempt>` beside the queue's own worktrees, and those copies are removed when the task's attempt ends. The run's log has a `meta.route` event (the attempts and why) and a `meta.pick` event (which was kept and why) for each attempt of a task.
+**Where things are.** The attempts work in `meta/arms/<task>/<attempt>` beside the queue's own worktrees, and those copies are removed when the task's attempt ends. The run's log has a `meta.route` event (what kind of task it is, how hard, the attempts and why) and a `meta.pick` event (which was kept and why) for each attempt of a task. What every attempt did is in `meta/arm-outcomes.jsonl` beside the queue while the router is on.
 
 **Not yet.**
 - No run against a real model, Claude Code, Codex, E2B or GitHub: every test works a queue with fakes.

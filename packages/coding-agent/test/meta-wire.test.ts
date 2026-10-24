@@ -684,6 +684,8 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 				e2b: false,
 				env,
 				switches: env,
+				// The person's environment for checks (`relay env`), which the queue's own checks get.
+				commandEnv: { SERVICE_URL: "http://localhost:4000" },
 				real: createRealParts({
 					agentDir,
 					env,
@@ -766,6 +768,10 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 		expect(body).toContain("node test/repro.test.js");
 		expect(body).not.toContain("How this change was chosen");
 		expect(body.indexOf("## Proof")).toBeLessThan(body.indexOf("Opened by `relay queue`"));
+		// The verifier checked each attempt on the queue's check machine, with the person's environment for checks.
+		const verifierChecks = result.machine.requests.filter((request) => request.task.id !== "t0001");
+		expect(verifierChecks.length).toBeGreaterThanOrEqual(3);
+		expect(verifierChecks.every((request) => request.env?.SERVICE_URL === "http://localhost:4000")).toBe(true);
 		// Every model call was the verifier's: the rules were sure of the kind and difficulty, so none was Understand's.
 		expect(systems[0]).toBe(REPRODUCE_SYSTEM_PROMPT);
 		// One arm outcome line per arm, picked or not, beside the repository's queue.
