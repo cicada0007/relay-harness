@@ -22,6 +22,8 @@ import { PanelState } from "../../panel/state.js";
 import { AuthStorage } from "../auth-storage.js";
 import { machineName } from "../connections/actions.js";
 import { ConnectionsRuntime, type ConnectionsRuntimeDeps } from "../connections/runtime.js";
+import { githubTasksEnabled } from "../meta/github/switch.js";
+import { advanceGitHubTasks, defaultGitHubWork, type GitHubWork } from "../meta/github/worker.js";
 import { getModelCatalogCachePath } from "../model-catalog-cache.js";
 import { ModelRegistry } from "../model-registry.js";
 import type { startUnattendedRun } from "../queue/control.js";
@@ -273,6 +275,11 @@ export interface RemoteLoopOptions {
 	 * use the network as a session would.
 	 */
 	connections?: Pick<ConnectionsRuntimeDeps, "fetch" | "env" | "signIn">;
+	/**
+	 * D-102, for tests: how GitHub tasks are worked (GitHub, relayevals.com's token and the queue played by fakes), and
+	 * whether each sync waits for their steps. The real work is `defaultGitHubWork`, in the background.
+	 */
+	github?: { work?: GitHubWork; wait?: boolean };
 }
 
 export type RemoteLoopEnd = "aborted" | "disabled" | "signed-out" | "revoked";
@@ -470,6 +477,26 @@ async function syncOnce(input: {
 	// The acks this sync carries, as they will be sent. The snapshot is handed the kept ones as they were written,
 	// since cleaning a message twice would lose the words the first cleaning was told to keep (`FleetAck.keep`).
 	const acks = fleetAcks(state.acks);
+	/* D-102: the GitHub tasks this machine took move on by one step each, in the background, before the snapshot says
+	   where they stand. Nothing at all with the switch off. */
+	if (githubTasksEnabled(services.env ?? process.env)) {
+		await advanceGitHubTasks({
+			agentDir,
+			work:
+				input.options.github?.work ??
+				defaultGitHubWork({
+					agentDir,
+					home: input.home,
+					account,
+					fetch: input.fetchImpl,
+					...(input.options.startRun ? { startRun: input.options.startRun } : {}),
+				}),
+			now,
+			log: input.options.log ?? (() => {}),
+			nudge: () => nudgeRemoteSync("github", agentDir),
+			...(input.options.github?.wait ? { wait: true } : {}),
+		});
+	}
 	let snapshot: FleetSnapshot;
 	try {
 		await services.settingsManager.reload();
@@ -594,6 +621,12 @@ async function syncOnce(input: {
 				nudge: () => nudgeRemoteSync("connections", agentDir),
 				...(input.options.connections?.fetch ? { fetch: input.options.connections.fetch } : {}),
 				...(input.options.connections?.env ? { env: input.options.connections.env } : {}),
+			},
+			github: {
+				agentDir,
+				...(services.env ? { env: services.env } : {}),
+				now,
+				nudge: () => nudgeRemoteSync("github", agentDir),
 			},
 			...(input.options.startRun ? { startRun: input.options.startRun } : {}),
 		});

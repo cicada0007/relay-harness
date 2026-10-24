@@ -9,9 +9,12 @@
  * token, no port or query, and nothing that starts with `-`, which git would read as an option. The URL is passed
  * after `--` all the same, and git is never run through a shell.
  *
- * PUBLIC ONLY, FOR NOW. A private repository needs a Relay sign-in and the GitHub App's token (LOGIN_BUILD §4.2), which
- * are not built. So the clone asks for no credentials at all: no credential helper, no askpass program, no terminal
- * prompt. A private repository fails at once with a sentence saying so, rather than opening a sign-in window.
+ * PUBLIC ONLY, UNLESS A TOKEN IS GIVEN. A clone a person asks for asks for no credentials at all: no credential
+ * helper, no askpass program, no terminal prompt, so a private repository fails at once with a sentence saying so,
+ * rather than opening a sign-in window. A clone for a GitHub task (D-102) is given the GitHub App's installation token
+ * for that one repository, from relayevals.com, and only then is a credential offered: the one helper that reads the
+ * token from the environment of that one git (`ENV_CREDENTIAL_HELPER`, as pushes use it). The token is never in the
+ * address, an argument, the clone's config or a log, so nothing left on disk holds it.
  *
  * WHERE IT GOES. `<repos>/<owner>/<name>`, in lower case, since GitHub's names are not case-sensitive. The clone is made
  * in `<repos>/.partial/` and renamed into place only once it is complete, so the path never holds half a clone: a clone
@@ -26,6 +29,7 @@ import { appendFileSync, closeSync, openSync } from "node:fs";
 import { lstat, mkdir, readdir, realpath, rename, rm, rmdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { ENV_CREDENTIAL_HELPER } from "./github.js";
 import { parseGitHubRemote } from "./identity.js";
 
 const execFileAsync = promisify(execFile);
@@ -68,6 +72,18 @@ const CLONE_TIMEOUT_MS = 30 * 60 * 1000;
 const MAX_BUFFER = 16 * 1024 * 1024;
 /** Settings for every git this module runs: no credentials asked for or offered (public only, above). */
 const NO_CREDENTIALS = ["-c", "credential.helper=", "-c", "core.askPass="];
+
+/**
+ * A clone given a token (D-102): every other helper cleared, then the one that reads `RELAY_GITHUB_TOKEN` from this
+ * git's own environment; still no askpass program and no prompt.
+ */
+function credentials(token: string | undefined): { args: string[]; env: Record<string, string> } {
+	if (token === undefined || token.length === 0) return { args: NO_CREDENTIALS, env: {} };
+	return {
+		args: ["-c", "credential.helper=", "-c", `credential.helper=${ENV_CREDENTIAL_HELPER}`, "-c", "core.askPass="],
+		env: { RELAY_GITHUB_TOKEN: token },
+	};
+}
 /**
  * What in the environment would point git at another repository than the folder it runs in, or ask for a password.
  * A relay started from a git hook has GIT_DIR set, and a terminal inside an editor often has an askpass program.
@@ -258,15 +274,18 @@ export async function cloneRepository(input: {
 	reposDir: string;
 	log?: (line: string) => void;
 	signal?: AbortSignal;
+	/** D-102: the GitHub App's installation token for this repository, which lets a private one be cloned. */
+	token?: string;
 }): Promise<ClonedRepository> {
 	const { source, reposDir } = input;
 	const log = input.log ?? (() => undefined);
+	const auth = credentials(input.token);
 	const path = clonePathFor(reposDir, source);
 	const ownerDir = dirname(path);
 	await refuseLink(ownerDir, "the folder for");
 	await refuseLink(path, "the clone of");
 	if ((await folderState(path)) === "taken") {
-		return reuse(path, source, log);
+		return reuse(path, source, log, input.token);
 	}
 	const partials = join(reposDir, PARTIAL_CLONES_DIR);
 	await refuseLink(partials, "the folder for unfinished clones");
@@ -278,15 +297,16 @@ export async function cloneRepository(input: {
 	);
 	log(`cloning ${source.fullName} from ${source.url}: the latest commit first, the rest of its history after`);
 	try {
-		await runGit(reposDir, [...NO_CREDENTIALS, "clone", "--depth", "1", "--quiet", "--", source.url, partial], {
+		await runGit(reposDir, [...auth.args, "clone", "--depth", "1", "--quiet", "--", source.url, partial], {
 			signal: input.signal,
 			timeoutMs: CLONE_TIMEOUT_MS,
+			env: auth.env,
 		});
 		// A shallow clone fetches only the default branch. Once its history is in, it should be a clone like any other.
 		await runGit(partial, ["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
 	} catch (error) {
 		await discard(partial);
-		throw cloneFailure(source, error, input.signal);
+		throw cloneFailure(source, error, input.signal, input.token !== undefined);
 	}
 	let placed: boolean;
 	try {
@@ -301,25 +321,34 @@ export async function cloneRepository(input: {
 	if (!placed) {
 		// Somebody cloned it meanwhile, or put something at the path: what is there now is reused or refused.
 		await discard(partial);
-		return reuse(path, source, log);
+		return reuse(path, source, log, input.token);
 	}
 	log(`cloned ${source.fullName} into ${path}`);
-	return { source, path, reused: false, ...(await historyInBackground(path, log)) };
+	return { source, path, reused: false, ...(await historyInBackground(path, log, input.token)) };
 }
 
-async function reuse(path: string, source: CloneSource, log: (line: string) => void): Promise<ClonedRepository> {
+async function reuse(
+	path: string,
+	source: CloneSource,
+	log: (line: string) => void,
+	token: string | undefined,
+): Promise<ClonedRepository> {
 	await checkExistingClone(path, source);
 	log(`${source.fullName} is already cloned in ${path}: using it as it is`);
-	return { source, path, reused: true, ...(await historyInBackground(path, log)) };
+	return { source, path, reused: true, ...(await historyInBackground(path, log, token)) };
 }
 
 /** Starts the background fetch when the clone is still shallow, and says so; a complete clone needs none. */
-async function historyInBackground(path: string, log: (line: string) => void): Promise<{ history?: HistoryFetch }> {
+async function historyInBackground(
+	path: string,
+	log: (line: string) => void,
+	token: string | undefined,
+): Promise<{ history?: HistoryFetch }> {
 	const shallow = await runGit(path, ["rev-parse", "--is-shallow-repository"]).catch(() => "false");
 	if (shallow !== "true") {
 		return {};
 	}
-	const history = fetchHistoryInBackground(path);
+	const history = fetchHistoryInBackground(path, token === undefined ? {} : { token });
 	log(
 		`fetching the rest of its history in the background${history.pid === undefined ? "" : ` (pid ${history.pid})`}; nothing waits for it. Its log: ${history.logFile}`,
 	);
@@ -331,7 +360,8 @@ async function historyInBackground(path: string, log: (line: string) => void): P
  * Its output goes to `.git/relay-history-fetch.log`, with a line when it starts and, while this process is alive to
  * see it, one when it ends.
  */
-export function fetchHistoryInBackground(repo: string): HistoryFetch {
+export function fetchHistoryInBackground(repo: string, options: { token?: string } = {}): HistoryFetch {
+	const auth = credentials(options.token);
 	const logFile = join(repo, ".git", HISTORY_FETCH_LOG);
 	const note = (text: string) => {
 		try {
@@ -347,11 +377,12 @@ export function fetchHistoryInBackground(repo: string): HistoryFetch {
 		return { logFile, done: Promise.resolve(undefined) };
 	}
 	try {
-		const child = spawn("git", [...NO_CREDENTIALS, "fetch", "--unshallow", "--verbose", "origin"], {
+		const child = spawn("git", [...auth.args, "fetch", "--unshallow", "--verbose", "origin"], {
 			cwd: repo,
 			detached: true,
 			stdio: ["ignore", output, output],
-			env: gitEnv(),
+			// A token, when there is one, is in this one git's environment only (D-102), never in its arguments or log.
+			env: gitEnv(auth.env),
 			windowsHide: true,
 		});
 		note(`git fetch --unshallow origin: started${child.pid === undefined ? "" : ` (pid ${child.pid})`}`);
@@ -489,7 +520,12 @@ async function sweepStalePartials(partials: string): Promise<void> {
 }
 
 /** What went wrong, as a sentence: a repository GitHub would not give, or git's own last line. */
-export function cloneFailure(source: CloneSource, error: unknown, signal: AbortSignal | undefined): Error {
+export function cloneFailure(
+	source: CloneSource,
+	error: unknown,
+	signal: AbortSignal | undefined,
+	withToken = false,
+): Error {
 	if (signal?.aborted) {
 		return new Error(`Stopped cloning ${source.fullName}; nothing was left behind.`);
 	}
@@ -500,7 +536,9 @@ export function cloneFailure(source: CloneSource, error: unknown, signal: AbortS
 		)
 	) {
 		return new Error(
-			`GitHub did not give ${source.fullName}: it does not exist, or it is private. Only public repositories can be cloned for now; clone a private one yourself, then use it from inside its folder.`,
+			withToken
+				? `GitHub did not give ${source.fullName} with the Relay app's token: the app may no longer be installed on it, or may not see it.`
+				: `GitHub did not give ${source.fullName}: it does not exist, or it is private. Only public repositories can be cloned for now; clone a private one yourself, then use it from inside its folder.`,
 		);
 	}
 	const last = stderr

@@ -224,6 +224,32 @@ describe("cloneRepository", () => {
 		expect(git(cloned.path, "status", "--porcelain")).toBe("");
 	});
 
+	it("clones with a GitHub App token (D-102), which nothing it leaves on disk holds", async () => {
+		const bare = remote("acme", "private-app");
+		const token = "ghs_D102_token_never_on_disk";
+
+		const cloned = await cloneRepository({ source: readCloneSource("acme/private-app"), reposDir, token });
+		expect(await cloned.history?.done).toBe(0);
+
+		expect(git(cloned.path, "rev-parse", "HEAD")).toBe(git(bare, "rev-parse", "main"));
+		expect(git(cloned.path, "config", "remote.origin.url")).toBe("https://github.com/acme/private-app.git");
+		// The helper and the token were for that one git: neither is in the clone's config or its fetch log.
+		expect(readFileSync(join(cloned.path, ".git", "config"), "utf8")).not.toMatch(/credential|ghs_/u);
+		expect(readFileSync(join(cloned.path, ".git", HISTORY_FETCH_LOG), "utf8")).not.toContain(token);
+	});
+
+	it("says a token clone GitHub would not give is the app's to fix", () => {
+		const failure = cloneFailure(
+			readCloneSource("acme/app"),
+			{ stderr: "remote: Repository not found." },
+			undefined,
+			true,
+		);
+		expect(failure.message).toBe(
+			"GitHub did not give acme/app with the Relay app's token: the app may no longer be installed on it, or may not see it.",
+		);
+	});
+
 	it("reuses a finished clone of the same repository, whatever case it is asked for in, and changes nothing in it", async () => {
 		remote("acme", "app");
 		const first = await cloneRepository({ source: readCloneSource("acme/app"), reposDir });
