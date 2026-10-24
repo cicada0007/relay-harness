@@ -80,6 +80,11 @@ export interface MetaContext {
 	) => Promise<FinishedAttempt>;
 	/** Added by D-103. The real parts of this queue run, for the parts that are on (`wire.ts`). Without it, stand-ins. */
 	real?: RealMetaParts;
+	/**
+	 * Added by D-101's amendment (25 Oct 2026). The task is worked one attempt at a time (the Claude plan route): the
+	 * router starts its first arm alone, so it never explores on it.
+	 */
+	oneAtATime?: boolean;
 }
 
 /**

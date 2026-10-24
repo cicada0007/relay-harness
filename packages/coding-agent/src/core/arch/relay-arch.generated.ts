@@ -5,8 +5,8 @@ import type { RelayArch } from "./schema.js";
 export const RELAY_ARCH: RelayArch = {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 10,
-	"hash": "c91f74307903b6ce9f6487e807255acf1d7dd87e0a0241e6189c728b87b35f58",
+	"version": 11,
+	"hash": "80e260f3a6977a126c8d795cf85c1f7b5988a878087bc7c8a9db90e8673b43c0",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -626,6 +626,16 @@ export const RELAY_ARCH: RelayArch = {
 				"sha256": "ce7435f4d9aee378c7480c21f2e17760ce810f16ab37ce762746a034bdf6d230"
 			},
 			{
+				"id": "router-explore",
+				"decision": "D-101",
+				"words": "On router.exploreShare of tasks, chosen by the task's id alone, the router adds one arm to the set it chose or swaps one, for a set with fewer than selfModel.minSamples results here, and says so in the plan's reason; never on a task worked one attempt at a time, nor one whose budget, with the checks' share kept back, leaves less than router.minArmUsd an arm.",
+				"code": {
+					"file": "packages/coding-agent/src/core/meta/router/explore.ts",
+					"symbol": "explorationFor"
+				},
+				"sha256": "f8f7d31f3ba1670873c8cfcfb392e023450315aea5fe4f209387e2de0b7cac49"
+			},
+			{
 				"id": "meta-switch",
 				"decision": "D-103",
 				"words": "A part of the meta-harness is on when its own variable says so, else when RELAY_META does, else by its own default: RELAY_META=1 turns on every part its own variable does not turn off, and with RELAY_META off no queue task is worked by the meta-harness.",
@@ -805,6 +815,7 @@ export const RELAY_ARCH: RelayArch = {
 		],
 		"verifierShare": 0.2,
 		"minArmUsd": 0.5,
+		"exploreShare": 0.1,
 		"minGain": 0.05,
 		"sharedWeight": 0.25,
 		"values": {
