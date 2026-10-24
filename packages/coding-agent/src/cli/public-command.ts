@@ -18,10 +18,11 @@ import {
 	REMOVED_COMMAND_NAMES,
 } from "./command-registry.js";
 import { handleDaemonCommand } from "./daemon-command.js";
-import { runPs, runReap, runShutdownAll } from "./daemon-ps.js";
+import { runPs, runReap, runShutdownAll, stopOwnBackgroundServices } from "./daemon-ps.js";
+import { promptYesNoWithDefault } from "./daemon-stop-confirm.js";
 import { DAEMON_UPDATE_RESTART_COORDINATOR_FLAG } from "./daemon-update-restart.js";
 import { runEnvCommand } from "./env-command.js";
-import { runExportCommand } from "./export-command.js";
+import { exportUserData, runExportCommand } from "./export-command.js";
 import { runInitCommand } from "./init-command.js";
 import { runLearningCommand } from "./learning-command.js";
 import { runLoginCommand } from "./login-command.js";
@@ -38,6 +39,7 @@ import { runRouterCommand } from "./router-command.js";
 import { runSkillsCommand } from "./skills-command.js";
 import { runTestCommand } from "./test-command.js";
 import { runTrustCommand } from "./trust-command.js";
+import { defaultUninstallContext, runUninstallCommand } from "./uninstall-command.js";
 import { runWorkflowCommand } from "./workflow-command.js";
 
 export interface PublicCommandResult {
@@ -178,6 +180,23 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return finish(await runTrustCommand(args.slice(1)));
 		case "export":
 			return finish(await runExportCommand(args.slice(1)));
+		case "uninstall":
+			return finish(
+				await runUninstallCommand(
+					args.slice(1),
+					defaultUninstallContext({
+						stopBackgroundService: async () => {
+							const { stopped, failed } = await stopOwnBackgroundServices();
+							return { stopped: stopped.length, failed: failed.map((entry) => entry.reason) };
+						},
+						exportHistory: async (dir) => {
+							const { archivePath } = await exportUserData({ output: dir, projectDir: process.cwd() });
+							return archivePath;
+						},
+						ask: promptYesNoWithDefault,
+					}),
+				),
+			);
 		case "update": {
 			const rest = args.slice(1);
 			const hasLegacySelfTarget = rest.some((arg) => arg === "--self" || isSelfUpdateSource(arg));
@@ -273,7 +292,7 @@ function rejectRemovedCommand(args: string[]): PublicCommandResult {
 		replacement = `Use "${APP_NAME} update".`;
 	} else if (command === "install") {
 		replacement = `Use "${APP_NAME} package install".`;
-	} else if (command === "remove" || command === "uninstall") {
+	} else if (command === "remove") {
 		replacement = `Use "${APP_NAME} package remove".`;
 	} else if (command === "manage") {
 		replacement = `Use "${APP_NAME} agents".`;
