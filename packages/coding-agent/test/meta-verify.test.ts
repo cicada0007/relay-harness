@@ -741,19 +741,24 @@ describe("verify and pick (D-99)", () => {
 		const a2 = await attempt(arm("a2", "codex"), { "src/expiry.js": BROKEN });
 
 		const pick = await verifier(machine)(task(), { ...PROFILE, kind: "feature" }, [a1, a2]);
+		// The two copies are prepared at once, so find a1's by what is in it, not by the order the machine saw them.
+		const a1Head = machine.requests
+			.find((r) => machine.read(r.head, "src/expiry.js")?.includes("NOINSTALL"))
+			?.head.slice(0, 12);
 
+		expect(a1Head).toBeDefined();
 		expect(pick.checks.a1?.slice(0, 2)).toEqual([
 			{
 				name: "`npm test`",
 				kind: "project",
 				passed: false,
-				detail: `preparing a clean checkout of commit ${machine.requests[0]?.head.slice(0, 12)} failed during initialize, at \`npm ci\``,
+				detail: `preparing a clean checkout of commit ${a1Head} failed during initialize, at \`npm ci\``,
 			},
 			{
 				name: "`npm run lint`",
 				kind: "project",
 				passed: null,
-				detail: `not run: preparing a clean checkout of commit ${machine.requests[0]?.head.slice(0, 12)} failed during initialize, at \`npm ci\``,
+				detail: `not run: preparing a clean checkout of commit ${a1Head} failed during initialize, at \`npm ci\``,
 			},
 		]);
 		expect(pick.picked).toBeNull();
