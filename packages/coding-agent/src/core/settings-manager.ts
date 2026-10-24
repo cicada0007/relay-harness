@@ -245,6 +245,16 @@ export interface MetaSettings {
 	/** How many Relay attempts work each queue task at once while the router is a stand-in. Default: 1. */
 	attempts?: number;
 	/**
+	 * The most E2B machines the meta-harness runs at once on this machine, every task together (D-98, amended 25 Oct
+	 * 2026). Read from the global settings only. Default: relay.arch's `limits.e2bMachines`.
+	 */
+	machines?: number;
+	/**
+	 * The most model calls the arms in E2B make at once to each provider, every task together (D-98, amended 25 Oct
+	 * 2026). Read from the global settings only. Default: relay.arch's `limits.providerCalls`.
+	 */
+	providerCalls?: { anthropic?: number; openai?: number };
+	/**
 	 * Command-line harnesses of the person's own the meta-harness may start, each a declaration (D-98's amendment of 25
 	 * Oct 2026, round 3; `core/meta/arms/declared.ts` reads them). Read from the global settings only: a repository's
 	 * settings cannot declare a command for this machine to run.
@@ -981,6 +991,27 @@ export class SettingsManager {
 	}
 
 	/**
+	 * `meta.machines` (D-98, amended 25 Oct 2026): the most E2B machines the meta-harness runs at once on this machine, a
+	 * whole number from 1. From the global settings only, since the limit is the machine's, not a repository's.
+	 */
+	getMetaMachines(): number | undefined {
+		return wholeAtLeastOne(this.globalSettings.meta?.machines);
+	}
+
+	/**
+	 * `meta.providerCalls` (D-98, amended 25 Oct 2026): the most model calls at once to each provider from the arms in
+	 * E2B, each a whole number from 1. From the global settings only.
+	 */
+	getMetaProviderCalls(): { anthropic?: number; openai?: number } | undefined {
+		const calls = this.globalSettings.meta?.providerCalls;
+		if (!calls || typeof calls !== "object") return undefined;
+		const anthropic = wholeAtLeastOne(calls.anthropic);
+		const openai = wholeAtLeastOne(calls.openai);
+		if (anthropic === undefined && openai === undefined) return undefined;
+		return { ...(anthropic === undefined ? {} : { anthropic }), ...(openai === undefined ? {} : { openai }) };
+	}
+
+	/**
 	 * `meta.harnesses` (D-98's amendment of 25 Oct 2026, round 3): the person's declared harnesses, from the global
 	 * settings alone, never the project's, since each is a command this machine runs. Empty when unset.
 	 */
@@ -1689,4 +1720,9 @@ export class SettingsManager {
 		this.markModified("warnings");
 		this.save();
 	}
+}
+
+/** A whole number from 1, or undefined. */
+function wholeAtLeastOne(value: unknown): number | undefined {
+	return typeof value === "number" && Number.isInteger(value) && value >= 1 ? value : undefined;
 }

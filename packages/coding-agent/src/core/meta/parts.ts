@@ -12,7 +12,8 @@
  *   a person set that; in E2B when the queue's tasks work there (D-89), else on this machine.
  * - **Run arms**: the queue's own (`arms/run-arms.ts`), which the queue hands each task.
  * - **Verify**: the first attempt that finished, or stopped at its budget, with a change whose queue checks pass, in
- *   the arms' order. An attempt that changed nothing, or only left a BLOCKED.md, is passed over.
+ *   the arms' order. An attempt that changed nothing, or only left a BLOCKED.md, is passed over. Since round 3 (25 Oct
+ *   2026) each attempt is checked as soon as its arm ends (`start`), so the arms still working stop once one passes.
  * - **Record**: nothing.
  *
  * With every part a stand-in and `meta.attempts` unset, a task is worked by one Relay arm checked by the queue's own
@@ -185,9 +186,17 @@ export function standInRoute(context: MetaContext): Route {
 	};
 }
 
-/** The first attempt, in the arms' order, that finished with a change whose queue checks pass. */
+/**
+ * The first attempt, in the arms' order, that finished with a change whose queue checks pass. Round 3 (25 Oct 2026):
+ * `start` checks each attempt as soon as its arm ends, and the pick uses those checks rather than running them again.
+ */
 export function standInVerify(context: MetaContext): Verify {
-	return async (task, _profile, attempts, signal): Promise<PickResult> => {
+	const pick = async (
+		task: MetaTask,
+		attempts: FinishedAttempt[],
+		signal: AbortSignal | undefined,
+		early: ReadonlyMap<string, Promise<VerifierCheck[] | undefined>> = new Map(),
+	): Promise<PickResult> => {
 		const checks: Record<string, VerifierCheck[]> = {};
 		const passedOver: string[] = [];
 		for (const attempt of attempts) {
@@ -199,7 +208,7 @@ export function standInVerify(context: MetaContext): Verify {
 				continue;
 			}
 			signal?.throwIfAborted();
-			const ran = await context.queueChecks(task, attempt, signal);
+			const ran = (await early.get(id)) ?? (await context.queueChecks(task, attempt, signal));
 			checks[id] = ran;
 			const failedCheck = ran.find((check) => check.passed !== true);
 			if (ran.length > 0 && !failedCheck) {
@@ -228,6 +237,40 @@ export function standInVerify(context: MetaContext): Verify {
 			costUsd: 0,
 		};
 	};
+	const verify: Verify = (task, _profile, attempts, signal) => pick(task, attempts, signal);
+	verify.start = (task, _profile, options) => {
+		const early = new Map<string, Promise<VerifierCheck[] | undefined>>();
+		return {
+			check: async (attempt) => {
+				const id = attempt.arm.id;
+				const skip = whyNotChecked(attempt);
+				if (skip) return { armId: id, proven: false, reason: `${id} ${skip}` };
+				const ran = context.queueChecks(task, attempt, options.signal).catch((error: unknown) => {
+					// Checked again at the pick, with the pick's own signal.
+					if (!options.signal?.aborted) {
+						context.log?.(`${task.id} ${id} could not be checked as its arm ended: ${messageOf(error)}`);
+					}
+					return undefined;
+				});
+				early.set(id, ran);
+				const checks = await ran;
+				const failed = checks?.find((check) => check.passed !== true);
+				const proven = checks !== undefined && checks.length > 0 && !failed;
+				return {
+					armId: id,
+					proven,
+					reason: proven
+						? `its change passed the project's checks (${checks.map((check) => check.name).join(", ")})`
+						: failed
+							? `it did not pass \`${failed.name}\``
+							: "it could not be checked yet",
+				};
+			},
+			pick: (attempts, signal) => pick(task, attempts, signal, early),
+			spentUsd: 0,
+		};
+	};
+	return verify;
 }
 
 export const standInRecord: RecordOutcomes = async () => {};
@@ -238,6 +281,7 @@ export function whyNotChecked(attempt: FinishedAttempt): string | undefined {
 	if (attempt.ending === "timed-out") return "was stopped with the task";
 	if (attempt.ending === "cancelled" || attempt.ending === "paused")
 		return `was stopped: a person ${attempt.ending} the task`;
+	if (attempt.ending === "superseded") return "was stopped before it finished, as another attempt was proven first";
 	if (!attempt.diff.trim()) return "changed nothing";
 	if (onlyBlockedNote(attempt.diff)) return "only wrote a BLOCKED.md";
 	return undefined;
@@ -260,4 +304,8 @@ export function diffPaths(diff: string): string[] {
 		if (match[2]) paths.add(match[2]);
 	}
 	return [...paths];
+}
+
+function messageOf(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
 }

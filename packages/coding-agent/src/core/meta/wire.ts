@@ -19,6 +19,7 @@
  *   is known of that machine (`MetaContext.checkMachine`): whether it bills, and whether each command is its own run.
  */
 
+import type { Slots } from "../../utils/slot-pool.js";
 import type { ModelRegistry } from "../model-registry.js";
 import type { DeciderCall } from "../queue/decider.js";
 import type { PlanState } from "../relay-account/plan.js";
@@ -52,6 +53,8 @@ export interface RealPartsOptions {
 	verifierCall: () => DeciderCall;
 	/** Tests replace how the router looks for Claude Code and Codex on this machine. */
 	probe?: HarnessProbe;
+	/** Added in round 3 (D-98): the machine's E2B pool, which Understand's clean machines take slots from. */
+	machineSlots?: Slots;
 	/** Added 25 Oct 2026 (round 3). The harnesses the person declared, which the router may start. */
 	harnesses?: readonly DeclaredHarness[];
 	now?: () => number;
@@ -75,6 +78,7 @@ export function createRealParts(options: RealPartsOptions): RealMetaParts {
 					...(options.commandEnv ? { commandEnv: options.commandEnv } : {}),
 					env,
 					...(options.log ? { log: options.log } : {}),
+					...(options.machineSlots ? { machineSlots: options.machineSlots } : {}),
 				});
 				const made = understand;
 				parts.understand = (task) => made(task, context.signal);

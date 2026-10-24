@@ -579,7 +579,8 @@ function armsOf(event: LoggedEvent | undefined): ReportArms | undefined {
 			},
 		});
 	}
-	return rows.length > 0 ? { attempt: number(event.attempt) ?? 1, rows } : undefined;
+	const kept = text(event.kept);
+	return rows.length > 0 ? { attempt: number(event.attempt) ?? 1, rows, ...(kept ? { kept } : {}) } : undefined;
 }
 
 function attemptFromRecord(record: AttemptRecord): ReportAttempt {

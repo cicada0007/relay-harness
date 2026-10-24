@@ -25,6 +25,7 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { QueueStore, queueDirFor, type Task } from "@relay/supervisor";
+import type { Slots } from "../../../utils/slot-pool.js";
 import { relayArch } from "../../arch/arch.js";
 import type { RelayArch } from "../../arch/schema.js";
 import { environmentFor } from "../../connections/environment.js";
@@ -242,6 +243,8 @@ export interface DefaultUnderstandOptions {
 	env?: NodeJS.ProcessEnv;
 	log?: (line: string) => void;
 	signal?: AbortSignal;
+	/** Added in round 3 (D-98): the machine's E2B pool, which the clean machines in the person's account take slots from. */
+	machineSlots?: Slots;
 }
 
 /**
@@ -272,7 +275,10 @@ export function understandFor(options: DefaultUnderstandOptions): UnderstandWith
  * with the queue's check machine here for the checks that need the person's environment, secrets or services.
  */
 export function cleanMachinesFor(
-	options: Pick<DefaultUnderstandOptions, "agentDir" | "services" | "plan" | "commandEnv" | "env" | "log">,
+	options: Pick<
+		DefaultUnderstandOptions,
+		"agentDir" | "services" | "plan" | "commandEnv" | "env" | "log" | "machineSlots"
+	>,
 ): (input: { repo: string; queueDir: string; projectKey: string }) => Promise<MachinesSetup> {
 	const env = options.env ?? process.env;
 	return async ({ repo, queueDir, projectKey }) => {
@@ -289,6 +295,7 @@ export function cleanMachinesFor(
 					...(options.plan ? { plan: options.plan } : {}),
 				}),
 			...(options.log ? { log: options.log } : {}),
+			...(options.machineSlots ? { slots: options.machineSlots } : {}),
 		});
 		if ("unavailable" in opened) return opened;
 		const commandEnv = options.commandEnv ?? environmentFor(options.agentDir, githubNameOf(projectKey));

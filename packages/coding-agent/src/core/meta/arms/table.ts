@@ -83,6 +83,9 @@ export function endingText(ending: ArmEnding, error?: string): string {
 			return "stopped: a person cancelled the task";
 		case "paused":
 			return "stopped: a person paused the task";
+		case "superseded":
+			// Round 3: stopped while it worked, once another attempt was proven.
+			return "stopped: another attempt was proven first";
 		default: {
 			const why = error?.replace(/\s+/gu, " ").trim();
 			if (!why) return "failed";

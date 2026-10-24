@@ -1296,4 +1296,41 @@ describe("a task's attempts at once (D-98, amended 25 Oct 2026)", () => {
 		expect(plain.tasks[0]?.arms).toBeUndefined();
 		expect(renderReport(plain, "r1").text).not.toContain(ATTEMPTS_HEADING);
 	});
+	it("says in one sentence what was tried and where the closest attempt's work is kept, when none was (round 3)", async () => {
+		const runDir = join(root, "run");
+		mkdirSync(runDir, { recursive: true });
+		const kept =
+			"Relay made 2 attempts at once (Relay and Claude Code) and gave a1 one more try, but none was handed over: the closest, a1's, still fails `npm test`, and its work is kept on the local branch relay/t0001/best-attempt (never pushed) and in ~/.relay/agent/supervisor/acme/lib/meta/best/t0001.patch.";
+		const events: LoggedEvent[] = [
+			{ ts: at(0), run: "r1", type: "run.started", model: "faux/m", base: "main" },
+			{ ts: at(1), run: "r1", type: "attempt.started", taskId: "t0001", attempt: 1, branch: "relay/add-a-helper" },
+			{
+				ts: at(20),
+				run: "r1",
+				type: "meta.pick",
+				taskId: "t0001",
+				attempt: 1,
+				picked: null,
+				reason: "No attempt is good enough to hand over.",
+				attempts: [row("a1", false), row("a2", false, { harness: "Claude Code" })],
+				kept,
+			},
+		];
+		const data = await collectReport({
+			events,
+			runDir,
+			repo,
+			repoName: "acme/lib",
+			runId: "r1",
+			baseBranch: "main",
+			tasks: [task()],
+			startedAt: Date.parse(at(0)),
+			finishedAt: Date.parse(at(23)),
+		});
+		expect(data.tasks[0]?.arms?.kept).toBe(kept);
+		const { text } = renderReport(data, "r1");
+		expect(text).toContain(
+			`t0001 was worked by 2 attempts at once, each in its own copy of the repository, and none was kept.\n\n${kept}\n\n| Attempt |`,
+		);
+	});
 });

@@ -48,6 +48,25 @@
  * - The verifier's checks run on the person's own runner (D-69) only over ssh, one command per run; a runner command
  *   or a GitHub Actions workflow gives one verdict for them all, so they run in a clean checkout here, and the pick
  *   says why (`verifierMachine`). The stand-in's checks never push a branch to GitHub Actions for an attempt either.
+ *
+ * AMENDED IN ROUND 3, 25 Oct 2026 (D-98, D-103):
+ * - **Every arm and every check starts from the same runnable snapshot** (`arms/start.ts`). Once the profile is known,
+ *   its snapshot is checked to be current for the attempt's base commit; then an arm in E2B starts its sandbox from it,
+ *   the verifier's E2B checks start from it, and an arm's copy here is set up with its setup commands instead of the
+ *   blueprint's `initialize` and `maintenance`. Otherwise, or with no snapshot, the arms start as before, and the run's
+ *   log says why.
+ * - **An arm still working when another attempt is proven is stopped.** Each attempt is checked as soon as its arm ends
+ *   (`Verify.start`: its tests, project checks and requirements), and once one is proven (no failed project check or
+ *   reproducing test, every requirement met) the arms still working stop, end `superseded` for the router, and the
+ *   pick goes on with what finished. While arms work, what they may yet spend (their budgets, and an hour of E2B for one
+ *   in E2B) is held back from what the checks may spend, and every early check's cost is the attempt's, picked or not.
+ * - **Nothing proven after the repair try: an honest stop, work kept** (`arms/kept.ts`). The closest attempt's change is
+ *   kept as a patch beside the queue and on the local branch `relay/<task>/best-attempt`, never pushed; the other
+ *   copies are removed as before; and one plain sentence on the report says what was tried, why none was handed over,
+ *   and where the work is.
+ * - **Limits across tasks** (`limits.ts`): every E2B machine takes a slot of the machine's pool (`E2BTasks`'s `slots`,
+ *   made by `relay queue run` while the meta-harness is on) and every model call of an arm in E2B one of its
+ *   provider's pool (`callSlots`); one that finds none free waits, and the log says so.
  */
 
 import { mkdir, writeFile } from "node:fs/promises";
@@ -71,15 +90,20 @@ import {
 	type TaskRunner,
 	withoutAttemptsTable,
 } from "@relay/supervisor";
+import type { Slots } from "../../utils/slot-pool.js";
 import { taskText } from "../queue/task-text.js";
+import { sandboxUsd } from "../sandbox/e2b-pricing.js";
 import type { FetchLike } from "../sandbox/envd.js";
 import { type CliArmOptions, cliArmDriver, type OpenArmSandbox } from "./arms/cli-arm.js";
 import { ArmSteering } from "./arms/control.js";
 import { type DeclaredHarness, declaredArmDrivers } from "./arms/declared.js";
 import { CLAUDE_CODE, type CliHarness, CODEX } from "./arms/harnesses.js";
+import { keepBestAttempt } from "./arms/kept.js";
+import type { PricedProvider } from "./arms/pricing.js";
 import { RelayArmDriver } from "./arms/relay-arm.js";
 import { ArmResumeStore, removeTaskArms, tasksWithArms } from "./arms/resume.js";
-import { type ArmDriver, armTaskDir, createRunArms, describeArm, repairArm } from "./arms/run-arms.js";
+import { type ArmDriver, type ArmWatch, armTaskDir, createRunArms, describeArm, repairArm } from "./arms/run-arms.js";
+import { type ArmStart, armStartFor, armStartLine } from "./arms/start.js";
 import { armRows, armTable, endingText } from "./arms/table.js";
 import { applyAttempt, armBaseCommit, attemptCommit, removeArmWorktree } from "./arms/worktrees.js";
 import { hasEntries, withCommandEnv } from "./check-env.js";
@@ -95,6 +119,7 @@ import type {
 	TaskDifficulty,
 	TaskProfile,
 	VerifierCheck,
+	VerifySession,
 } from "./types.js";
 import {
 	ACTIONS_NOTE,
@@ -110,6 +135,11 @@ const DEFAULT_GATE_TIMEOUT_MS = 20 * 60_000;
 /** How often a running task looks for a person's cancel or pause, while its arms work. */
 const CONTROL_POLL_MS = 2_000;
 const MAX_CHECK_DETAIL_CHARS = 600;
+/**
+ * How long an arm in E2B is held to have its sandbox, for what checks made while it works may not spend: E2B's Hobby
+ * plan ends a sandbox after an hour (D-89).
+ */
+const E2B_ARM_HELD_SECONDS = 60 * 60;
 
 export interface MetaTaskRunnerOptions {
 	/** The main checkout. */
@@ -124,9 +154,15 @@ export interface MetaTaskRunnerOptions {
 	fallback: TaskRunner;
 	/**
 	 * A Relay worker runner for one arm, following the control channel from `since`: on this machine, or in E2B when
-	 * the arm asks and the run has it. Undefined when it cannot run where the arm asks.
+	 * the arm asks and the run has it, its sandbox from the repository's runnable snapshot when `start` names a current
+	 * one (round 3). Undefined when it cannot run where the arm asks.
 	 */
-	relayRunner: (arm: ArmSpec, since: number) => TaskRunner | undefined;
+	relayRunner: (arm: ArmSpec, since: number, start?: { snapshotId?: string }) => TaskRunner | undefined;
+	/**
+	 * Added in round 3 (D-98): the queue's E2B check machine, each check's sandbox from the repository's runnable
+	 * snapshot. Given only when the queue's checks run in the person's E2B account and no runner of theirs takes its place.
+	 */
+	snapshotChecks?: (snapshotId: string) => CheckRunner;
 	/** Opens an E2B sandbox for a Claude Code or Codex arm, when the run has E2B (D-89). */
 	openSandbox?: OpenArmSandbox;
 	/** Where the queue's checks run. Default: a clean checkout beside the queue's worktrees, as the supervisor's. */
@@ -159,6 +195,11 @@ export interface MetaTaskRunnerOptions {
 	install?: NonNullable<CliArmOptions["e2b"]>["install"];
 	/** Tests replace the Python the model proxy runs on in the sandbox. */
 	proxyPython?: string;
+	/**
+	 * Added in round 3 (D-98): each provider's pool of model calls at once, which the arms in E2B take slots of through
+	 * the model proxy, for every task on this machine (`limits.ts`).
+	 */
+	callSlots?: (provider: PricedProvider) => Slots | undefined;
 	/** How often a task looks for a person's cancel or pause while its arms work. Tests shorten it. */
 	controlPollMs?: number;
 	/** The run's real parts, each while its switch is on (D-103, `wire.ts`). Without it, every part is its stand-in. */
@@ -182,8 +223,11 @@ const LIVE_STATUSES: ReadonlySet<string> = new Set(["queued", "running"]);
 export class MetaTaskRunner implements TaskRunner {
 	private readonly picks = new Map<string, MetaPick>();
 	private swept = false;
-	/** The verifier's check machine, made once for the run, so each check's estimate follows the machine's last one. */
-	private verifierChecks?: { runner: CheckRunner; info: CheckMachineInfo };
+	/**
+	 * The verifier's check machines, made once for the run (one for each snapshot checks start from), so each check's
+	 * estimate follows the machine's last one.
+	 */
+	private readonly verifierChecks = new Map<string, { runner: CheckRunner; info: CheckMachineInfo }>();
 
 	constructor(private readonly options: MetaTaskRunnerOptions) {}
 
@@ -199,7 +243,14 @@ export class MetaTaskRunner implements TaskRunner {
 		const steering = new ArmSteering();
 		const control = this.followControl(request.task.id, since, () => stopArms.abort(), steering);
 		const resume = new ArmResumeStore(this.armsDir, request.attempt);
-		const spend: AttemptSpend = { usd: 0, attempts: [], keep: false, copies: [] };
+		const spend: AttemptSpend = {
+			usd: 0,
+			attempts: [],
+			keep: false,
+			copies: [],
+			repairUsd: 0,
+			verifierCounted: false,
+		};
 		try {
 			return await this.work(
 				request,
@@ -212,6 +263,10 @@ export class MetaTaskRunner implements TaskRunner {
 			);
 		} finally {
 			control.close();
+			// Round 3: what checks made while the arms worked spent is the attempt's, also when no pick followed (a stop).
+			if (spend.session && !spend.verifierCounted) {
+				spend.usd += Math.max(0, finite(spend.session.spentUsd) - spend.repairUsd);
+			}
 			request.onCost?.(spend.usd);
 			const keep = request.signal.aborted || spend.keep;
 			if (keep) {
@@ -290,13 +345,21 @@ export class MetaTaskRunner implements TaskRunner {
 			budgetUsd: queueTask.budgets.usd ?? options.ceilingUsd?.() ?? Number.POSITIVE_INFINITY,
 		};
 		const commands: QueueCommands = { ...options.commands, gates: request.gates };
-		const relay = new RelayArmDriver({ request, runnerFor: (arm) => options.relayRunner(arm, since) });
+		// Round 3: where the arms start, once the profile is known: the runnable snapshot when it is current.
+		let start: ArmStart | undefined;
+		let snapshotRunner: CheckRunner | undefined;
+		const relay = new RelayArmDriver({
+			request,
+			runnerFor: (arm, runnable) =>
+				options.relayRunner(arm, since, runnable?.snapshotId ? { snapshotId: runnable.snapshotId } : undefined),
+		});
 		const e2b: CliArmOptions["e2b"] = options.openSandbox
 			? {
 					open: options.openSandbox,
 					...(options.install ? { install: options.install } : {}),
 					...(options.proxyPython ? { python: options.proxyPython } : {}),
 					...(options.fetch ? { fetch: options.fetch } : {}),
+					...(options.callSlots ? { callSlots: options.callSlots } : {}),
 				}
 			: undefined;
 		const cli = (harness: CliHarness) =>
@@ -316,19 +379,29 @@ export class MetaTaskRunner implements TaskRunner {
 			}),
 		};
 		const onEvent = (event: TaskEvent) => request.onEvent?.(event);
+		const prepare = (worktree: string, prepareSignal: AbortSignal) =>
+			this.prepare(commands, worktree, prepareSignal, start);
+		// Round 3: each attempt is checked as soon as its arm ends; once one is proven, the arms still working stop.
+		const proven = new AbortController();
+		let provenBy: string | undefined;
+		let onArmEnded: ((attempt: FinishedAttempt) => void) | undefined;
+		const watch: ArmWatch = {
+			stop: proven.signal,
+			stopReason: () => `another attempt, ${provenBy ?? "one of them"}, was proven first`,
+			finished: (attempt) => onArmEnded?.(attempt),
+		};
 		const runArms = createRunArms({
 			dir: this.armsDir,
 			drivers,
-			prepare: (worktree, prepareSignal) => this.prepare(commands, worktree, prepareSignal),
+			prepare,
 			...(log ? { log } : {}),
 			steering,
 			resume,
 			onEvent,
+			watch,
 		});
 		// The profile and the budget the arms were given, for the one repair try, which the verifier asks for later.
 		let worked: { task: MetaTask; profile: TaskProfile } | undefined;
-		// What the one repair try spent, counted as it is spent.
-		let repairUsd = 0;
 		const machine = this.verifierMachine();
 		const context: MetaContext = {
 			checks: [...request.gates],
@@ -340,7 +413,7 @@ export class MetaTaskRunner implements TaskRunner {
 					: { attempts: options.attempts }),
 			e2b: options.e2b,
 			queueChecks: (metaTask, attempt, checkSignal) =>
-				this.queueChecks(request, commands, metaTask, attempt, checkSignal),
+				this.queueChecks(request, commands, metaTask, attempt, checkSignal, snapshotRunner),
 			runArms,
 			...(log ? { log } : {}),
 			signal: armSignal,
@@ -355,7 +428,7 @@ export class MetaTaskRunner implements TaskRunner {
 				const next = await repairArm(
 					{
 						drivers,
-						prepare: (worktree, prepareSignal) => this.prepare(commands, worktree, prepareSignal),
+						prepare,
 						...(log ? { log } : {}),
 						onEvent,
 					},
@@ -372,7 +445,7 @@ export class MetaTaskRunner implements TaskRunner {
 				if (next.worktree !== attempt.worktree) spend.copies.push(next.worktree);
 				const spent = Math.max(0, finite(next.costUsd) - finite(attempt.costUsd));
 				spend.usd += spent;
-				repairUsd += spent;
+				spend.repairUsd += spent;
 				return next;
 			},
 			...(options.real ? { real: options.real } : {}),
@@ -408,6 +481,22 @@ export class MetaTaskRunner implements TaskRunner {
 				log?.(`${task.id} could not keep its attempts' plan for a later run: ${messageOf(error)}`);
 			});
 		}
+		// Round 3: every arm and every check starts from the repository's runnable snapshot while it is current.
+		start = await armStartFor({ profile, queueDir: options.queueDir, repo: options.repo, baseCommit });
+		log?.(armStartLine(task.id, start));
+		profile = start.profile;
+		let verify = parts.verify;
+		if (start.snapshotId) {
+			const fromSnapshot = this.verifierMachine(start.snapshotId);
+			if (fromSnapshot.runner !== machine.runner) {
+				snapshotRunner = fromSnapshot.runner;
+				verify = metaParts({
+					...context,
+					checkRunner: fromSnapshot.runner,
+					checkMachine: fromSnapshot.info,
+				}).verify;
+			}
+		}
 		worked = { task: budgeted, profile };
 		log?.(
 			`${task.id} works ${plan.arms.length === 1 ? "1 attempt" : `${plan.arms.length} attempts at once`}: ${plan.arms.map((arm) => `${arm.id} ${describeArm(arm)}`).join("; ")} (${plan.reason})`,
@@ -421,7 +510,43 @@ export class MetaTaskRunner implements TaskRunner {
 			profile: profile.reason,
 			...(earlier ? { resumed: true } : {}),
 		});
+		const running = new Set(plan.arms.map((arm) => arm.id));
+		const session = verify.start?.(budgeted, profile, {
+			armsHeldUsd: () =>
+				plan.arms.filter((arm) => running.has(arm.id)).reduce((sum, arm) => sum + heldForArm(arm), 0),
+			signal: armSignal,
+		});
+		if (session) spend.session = session;
+		const early: Promise<void>[] = [];
+		onArmEnded = (attempt) => {
+			running.delete(attempt.arm.id);
+			if (!session) return;
+			early.push(
+				session.check(attempt).then(
+					(verdict) => {
+						if (!verdict.proven || proven.signal.aborted) return;
+						provenBy = verdict.armId;
+						const still = plan.arms.filter((arm) => running.has(arm.id)).map((arm) => arm.id);
+						log?.(
+							`${task.id} ${verdict.armId} is proven as soon as its arm ended (${verdict.reason})${still.length > 0 ? `, so the attempts still working are stopped: ${still.join(", ")}` : ""}`,
+						);
+						request.onEvent?.({
+							type: "meta.proven",
+							arm: verdict.armId,
+							stopped: still,
+							reason: verdict.reason,
+						});
+						proven.abort();
+					},
+					(error: unknown) => {
+						log?.(`${task.id} ${attempt.arm.id} could not be checked as its arm ended: ${messageOf(error)}`);
+					},
+				),
+			);
+		};
 		const attempts = await parts.runArms(budgeted, profile, plan, armSignal);
+		// The checks made as each arm ended are done before anything reads them.
+		await Promise.allSettled(early);
 		spend.attempts = attempts;
 		// An arm an earlier run finished was counted in that run's spend, unless that run was killed before it could say.
 		spend.usd += attempts
@@ -434,6 +559,10 @@ export class MetaTaskRunner implements TaskRunner {
 			// Either way what the arms did is written down, each arm it stopped ending so, for the router.
 			const how: ArmEnding = stopped.cancelled !== undefined ? "cancelled" : "paused";
 			spend.keep = how === "paused";
+			if (session) {
+				spend.usd += finite(session.spentUsd);
+				spend.verifierCounted = true;
+			}
 			const ended = attempts.map((attempt) => stoppedBy(attempt, how));
 			await parts
 				.record(budgeted, profile, ended, {
@@ -448,9 +577,11 @@ export class MetaTaskRunner implements TaskRunner {
 				});
 			return stopped;
 		}
-		const pick = await parts.verify(budgeted, profile, attempts, signal);
+		const pick = session ? await session.pick(attempts, signal) : await verify(budgeted, profile, attempts, signal);
 		// The repair try is counted above as it was spent; the pick's cost holds it too, unless its attempt is handed over.
-		spend.usd += Math.max(0, finite(pick.costUsd) - (pick.repairedAttempt ? 0 : repairUsd));
+		// With early checks, the pick's cost holds what they spent as well.
+		spend.usd += Math.max(0, finite(pick.costUsd) - (pick.repairedAttempt ? 0 : spend.repairUsd));
+		spend.verifierCounted = true;
 		signal.throwIfAborted();
 		// The attempts as the verifier last checked them: the one repair try's result in place of the attempt it repaired,
 		// when it stands; the copy that lost is removed now.
@@ -470,6 +601,18 @@ export class MetaTaskRunner implements TaskRunner {
 		await parts.record(budgeted, profile, final, pick).catch((error: unknown) => {
 			log?.(`${task.id} could not record what its attempts did: ${messageOf(error)}`);
 		});
+		// Round 3: nothing proven after the repair try: the closest attempt's work is kept, never pushed, and said so.
+		const kept = pick.picked
+			? undefined
+			: await keepBestAttempt({
+					repo: options.repo,
+					queueDir: options.queueDir,
+					task,
+					attempts: final,
+					pick,
+					...(log ? { log } : {}),
+				});
+		if (kept) log?.(`${task.id} ${kept.sentence}`);
 		// D-98's amendment: a row for every arm, in words, which the task's report shows as a table (`arms/table.ts`).
 		request.onEvent?.({
 			type: "meta.pick",
@@ -477,6 +620,7 @@ export class MetaTaskRunner implements TaskRunner {
 			repaired: pick.repaired,
 			reason: pick.reason,
 			attempts: armRows(shownAttempts(final, pick), pick.picked),
+			...(kept ? { kept: kept.sentence } : {}),
 		});
 		log?.(`${task.id} ${pick.picked ? `keeps ${pick.picked}` : "keeps no attempt"}: ${pick.reason}`);
 		const picked = pick.picked
@@ -511,7 +655,9 @@ export class MetaTaskRunner implements TaskRunner {
 		if (limit) {
 			return { providerLimit: limit, error: `the model provider's usage limit: ${limit.message}` };
 		}
-		return { error: `no attempt was good enough to hand over: ${pick.reason}` };
+		return {
+			error: `no attempt was good enough to hand over: ${pick.reason}${kept ? ` ${kept.sentence}` : ""}`,
+		};
 	}
 
 	/**
@@ -583,27 +729,47 @@ export class MetaTaskRunner implements TaskRunner {
 	 * their own runner, only one that runs each command on its own (ssh); otherwise a clean checkout here, and the pick
 	 * says why (D-99, amended 25 Oct 2026). Made once for the run.
 	 */
-	private verifierMachine(): { runner: CheckRunner; info: CheckMachineInfo } {
+	private verifierMachine(snapshotId?: string): { runner: CheckRunner; info: CheckMachineInfo } {
 		const { options } = this;
 		const own = options.ownRunner;
-		this.verifierChecks ??= verifierMachine({
-			machine: withCommandEnv(options.checkRunner ?? this.localChecks(), options.commandEnv),
-			local: () => withCommandEnv(this.localChecks(), options.commandEnv),
-			...(own?.used ? { ownRunner: own.kind } : {}),
-			// The queue's checks are in E2B in the person's own account only when no runner of theirs takes their place.
-			billed: options.e2b && own === undefined,
-		});
-		return this.verifierChecks;
+		// Round 3: with a current runnable snapshot, each E2B check starts from it (one machine for each snapshot).
+		const fromSnapshot = snapshotId && own === undefined ? options.snapshotChecks : undefined;
+		const key = fromSnapshot && snapshotId ? snapshotId : "";
+		let made = this.verifierChecks.get(key);
+		if (!made) {
+			made = verifierMachine({
+				machine: withCommandEnv(
+					(fromSnapshot && snapshotId ? fromSnapshot(snapshotId) : options.checkRunner) ?? this.localChecks(),
+					options.commandEnv,
+				),
+				local: () => withCommandEnv(this.localChecks(), options.commandEnv),
+				...(own?.used ? { ownRunner: own.kind } : {}),
+				// The queue's checks are in E2B in the person's own account only when no runner of theirs takes their place.
+				billed: options.e2b && own === undefined,
+			});
+			this.verifierChecks.set(key, made);
+		}
+		return made;
 	}
 
 	private localChecks(): CheckRunner {
 		return new LocalCheckRunner({ repo: this.options.repo, worktreesDir: this.options.worktreesDir });
 	}
 
-	/** Readies an arm's worktree here as the supervisor readies a task's: `initialize`, then `maintenance`. */
-	private async prepare(commands: QueueCommands, worktree: string, signal: AbortSignal): Promise<string | undefined> {
-		const workDir = commands.workingDirectory ? join(worktree, commands.workingDirectory) : worktree;
-		for (const stage of [commands.initialize, commands.maintenance]) {
+	/**
+	 * Readies an arm's worktree here as the supervisor readies a task's: `initialize`, then `maintenance`. Round 3: with
+	 * a current runnable snapshot, its setup commands instead, in its folder, so every copy is set up the same way.
+	 */
+	private async prepare(
+		commands: QueueCommands,
+		worktree: string,
+		signal: AbortSignal,
+		start?: ArmStart,
+	): Promise<string | undefined> {
+		const folder = start?.setup ? start.workingDirectory : commands.workingDirectory;
+		const workDir = folder ? join(worktree, folder) : worktree;
+		const stages = start?.setup ? [start.setup] : [commands.initialize, commands.maintenance];
+		for (const stage of stages) {
 			if (stage.length === 0) continue;
 			const report = await runGates(stage, workDir, {
 				timeoutMs: this.options.gateTimeoutMs ?? DEFAULT_GATE_TIMEOUT_MS,
@@ -627,6 +793,8 @@ export class MetaTaskRunner implements TaskRunner {
 		task: MetaTask,
 		attempt: FinishedAttempt,
 		signal: AbortSignal | undefined,
+		/** Round 3: the E2B check machine from the repository's runnable snapshot, when it is current. */
+		fromSnapshot?: CheckRunner,
 	): Promise<VerifierCheck[]> {
 		const { options } = this;
 		const head = await attemptCommit(attempt.worktree, task.baseCommit, `relay: ${attempt.arm.id}'s change, checked`);
@@ -635,7 +803,7 @@ export class MetaTaskRunner implements TaskRunner {
 		const runner =
 			options.ownRunner?.used && options.ownRunner.kind === "github_actions"
 				? new RunnerNotUsed(this.localChecks(), "github_actions", ACTIONS_NOTE)
-				: (options.checkRunner ?? this.localChecks());
+				: (fromSnapshot ?? options.checkRunner ?? this.localChecks());
 		const result = await runner.check({
 			task: { ...request.task, id: `${request.task.id}.${attempt.arm.id}` },
 			attempt: request.attempt,
@@ -711,6 +879,21 @@ interface AttemptSpend {
 	copies: string[];
 	/** A person paused the task: the finished arms are kept for the run that resumes it. */
 	keep: boolean;
+	/** What the one repair try spent, counted as it was spent. */
+	repairUsd: number;
+	/** Round 3: the verification begun as the arms ended, whose spend is counted once, with the pick or without one. */
+	session?: VerifySession;
+	/** What verifying spent is in `usd` already. */
+	verifierCounted: boolean;
+}
+
+/**
+ * What an arm still working may yet spend (round 3): its budget, and an arm in E2B its sandbox for an hour, as E2B's
+ * Hobby plan lets one live (D-89). Held back from what checks made meanwhile may spend.
+ */
+export function heldForArm(arm: ArmSpec): number {
+	const budget = Number.isFinite(arm.budgetUsd) ? Math.max(0, arm.budgetUsd) : Number.POSITIVE_INFINITY;
+	return budget + (arm.where === "e2b" ? sandboxUsd(E2B_ARM_HELD_SECONDS) : 0);
 }
 
 /**
@@ -720,7 +903,10 @@ interface AttemptSpend {
  */
 export function stoppedBy(attempt: FinishedAttempt, how: "cancelled" | "paused"): FinishedAttempt {
 	const before =
-		attempt.ending === "timed-out" || attempt.ending === "cancelled" || attempt.ending === "paused"
+		attempt.ending === "timed-out" ||
+		attempt.ending === "cancelled" ||
+		attempt.ending === "paused" ||
+		attempt.ending === "superseded"
 			? "before this arm finished"
 			: `before it was checked (it had ${endingText(attempt.ending, attempt.error)})`;
 	return { ...attempt, ending: how, error: `a person ${how} the task ${before}` };

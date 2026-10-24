@@ -12,7 +12,9 @@
  *
  * A run a person cancelled or paused (an arm of it ended `cancelled` or `paused`, D-98's amendment of 25 Oct 2026) is
  * left out: its arms were stopped before anything was checked, so it neither wins nor loses. A paused task's run that
- * resumes it is a run of its own.
+ * resumes it is a run of its own. An arm stopped because another attempt of its run was proven first (`superseded`,
+ * round 3 of 25 Oct 2026) is not a person's stop: it stays in its run's set of arms, which counts by whether an attempt
+ * was verified and picked, so the arm itself counts neither for nor against it.
  *
  * Amended 25 Oct 2026 (round 3): an arm counts as proven by the verifier's own rule where its line says it (`proven`:
  * every project check and reproducing test ran and passed), and by `verified` (every check passed) on a line written

@@ -499,6 +499,24 @@ Each attempt gets an equal share of the task's spend limit, so three attempts ne
 
 **Which attempt is kept.** With the verifier on, the proven one ([Verifying several attempts](#verifying-several-attempts)), and its pull request has a **Proof** section after the report. With `RELAY_META_VERIFY=0`, the first attempt, in order, that finished (or used up its budget) with a change whose checks pass: the task's checks run on each attempt's change in a clean checkout, as the queue checks any attempt, in E2B when the queue's tasks run there, and the pull request says under "How this change was chosen" which attempts there were and why that one was kept. Either way, an attempt that failed, changed nothing or only wrote a BLOCKED.md is passed over. When none is kept, the attempt ends with the reason ("no attempt was good enough to hand over: ...") and the task is tried again or parked like any failed attempt; when the attempts only reported they were blocked, the task's BLOCKED.md is theirs and the queue handles it as any blocked attempt.
 
+**When none is kept, the closest one's work is.** Nothing unproven is handed over, but the work is not thrown away: the attempt the checks put nearest to done (the fewest failed checks, then the most passed, then the smallest change) is kept on a local branch, `relay/<task>/best-attempt`, which Relay never pushes, and as a patch, `meta/best/<task>.patch` beside the queue. The other attempts' copies are removed as before. One sentence on the task's report, under "Attempts at once", and in the run's log says what was tried, why none was handed over and where the work is:
+
+```
+Relay made 2 attempts at once (Relay and Claude Code) and gave a1 one more try, but none was handed over: the closest, a1's, still fails `npm test`, and its work is kept on the local branch relay/t0004/best-attempt (never pushed) and in ~/.relay/agent/supervisor/acme/app/meta/best/t0004.patch.
+```
+
+To go on from it yourself: `git switch relay/t0004/best-attempt`, or `git apply` the patch in a checkout of the task's base. A later try of the task keeps its own closest attempt in the same place.
+
+**The first one proven stops the others.** Each attempt is checked as soon as it finishes, while the others still work: its tests, its project checks and the request's requirements, everything one attempt can be checked on alone. Once one is proven (no project check or test that shows the bug failed, and every requirement written from the request is met), the attempts still working are stopped, and the pick goes on with the ones that finished; the review that compares attempts, the one more try and the blind pick need every finished attempt, so they come then. An attempt stopped that way says "stopped: another attempt was proven first" in the report's table, what it spent counts in the task's spend, and the router counts it neither for nor against its set of attempts. While attempts still work, what they may yet spend (their share of the budget, and an hour of E2B for one there) is kept back from what these checks may spend, so they never spend money an attempt may still need; a check that does not fit then is made once every attempt has finished.
+
+**From the same runnable snapshot.** Every attempt and every check starts from the repository's [runnable snapshot](#does-it-run-in-a-clean-machine) while it is current for the task's commit: an attempt in E2B starts its sandbox from the snapshot, its setup already done there; the checks of each attempt in E2B start from it too; and an attempt's copy on this machine is set up with the snapshot's own setup commands rather than the blueprint's `initialize` and `maintenance`. Only a snapshot in your own E2B account is used, never one in Relay's sandboxes. When there is none, it is out of date (a lockfile, a manifest or the blueprint's setup changed since it was made), it is no longer kept, E2B cannot start it, or it lacks Relay's Python runtime, the attempts and checks start as the queue's own do, and the run's log says why.
+
+**Limits across tasks.** Several tasks, each with several attempts, can run at once, in one repository or in many. While the meta-harness is on, every E2B machine it starts on this machine (an attempt's sandbox, a check's, a build) takes a place in one pool every Relay process here shares, and gives it back when the machine is killed; and every model call an attempt in E2B makes through Relay takes a place in its provider's pool for as long as its answer streams. One that finds no place free waits, never fails, and the run's log says so ("t0003's sandbox waits for a free E2B machine: all 20 that this machine runs at once are in use (...)"). The pools start at E2B's Hobby plan's 20 machines at once and 8 calls at once to each provider (relay.arch's `limits`); change them in your global settings:
+
+```json
+{ "meta": { "machines": 100, "providerCalls": { "anthropic": 16, "openai": 8 } } }
+```
+
 **What it costs.** What Understand spent counts against the task's spend limit first, and the router splits what is left. Every attempt's spend, the one more try and the verifier's checks all count as the spend of that try of the task, as one attempt's would.
 
 **Claude Code and Codex.** An attempt can also be worked by your own Claude Code or Codex, when the router chooses them (for a hard task, Claude Code beside Relay, once it is installed and signed in with a Claude account). They run on your own install and your own login, on this machine: Relay finds `claude` or `codex` on your PATH, never ships, installs or signs in to either, and says plainly when one is not installed ("Claude Code is not installed on this machine: no `claude` command was found") or not signed in. That attempt then ends, and the others go on.
@@ -553,6 +571,8 @@ It always works on this machine, on your own install and login, in its own copy 
 - Claude Code and Codex in E2B need an API key on this machine; a Claude or ChatGPT subscription login is used only on this machine.
 - How long Codex on this machine may work for its budget is an estimate, not measured.
 - A Relay attempt that was working when the run stopped starts afresh, rather than going on with its session.
+- The pools' sizes are starting choices: 20 machines is E2B's Hobby plan, and 8 calls a provider is not measured against your rate limits. Relay's own model calls (a Relay attempt's session, the verifier) are not in the providers' pools; only the calls of Claude Code and Codex in E2B are.
+- An attempt in E2B is held to have its sandbox for an hour (E2B's Hobby plan) when what checks may spend meanwhile is worked out; one that runs longer on another plan can leave the checks less than they were given.
 
 ## Does it run in a clean machine
 

@@ -450,7 +450,7 @@ describe("the arm outcome store (D-101)", () => {
 		expect(parseArmOutcome({ ...good, ending: "cancelled" })).toMatchObject({ ending: "cancelled" });
 		expect(parseArmOutcome({ ...good, ending: "paused" })).toMatchObject({ ending: "paused" });
 		expect(parseArmOutcome({ ...good, ending: "gone" })).toBe(
-			"ending is not one of finished, stopped-at-budget, timed-out, failed, cancelled, paused",
+			"ending is not one of finished, stopped-at-budget, timed-out, failed, cancelled, paused, superseded",
 		);
 	});
 

@@ -157,6 +157,11 @@ export interface ReportTask {
 export interface ReportArms {
 	attempt: number;
 	rows: ReportArm[];
+	/**
+	 * Added in round 3 (D-98, 25 Oct 2026): when no attempt was handed over, one plain sentence saying what was tried, why
+	 * none was handed over and where the closest attempt's work is kept.
+	 */
+	kept?: string;
 }
 
 export interface ReportArm {

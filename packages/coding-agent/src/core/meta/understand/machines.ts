@@ -27,6 +27,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { QueueCommands } from "@relay/supervisor";
+import type { Slots } from "../../../utils/slot-pool.js";
 import type { TemplatePreparation, TemplateRef } from "../../sandbox/broker.js";
 import {
 	bringToTree,
@@ -157,6 +158,11 @@ export interface E2BMachinesOptions {
 	fetch?: FetchLike;
 	log?: (line: string) => void;
 	now?: () => number;
+	/**
+	 * Added in round 3 (D-98): the machine's E2B pool, which every E2B machine of the meta-harness takes a slot from. Own
+	 * account only; Relay's sandboxes are on Relay's plan.
+	 */
+	slots?: Slots;
 }
 
 /** Recipes tried in E2B sandboxes, the person's own or Relay's, with the queue's template builds and check sandboxes. */
@@ -175,6 +181,7 @@ export class E2BCleanMachines implements CleanMachines {
 				stateDir: join(options.agentDir, "e2b"),
 				...(options.log ? { log: options.log } : {}),
 				...(options.now ? { now: options.now } : {}),
+				...(options.slots ? { slots: options.slots } : {}),
 			});
 			control = direct;
 			this.sandboxes = "own";

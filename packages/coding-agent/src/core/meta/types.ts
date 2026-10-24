@@ -145,8 +145,19 @@ export interface ArmStep {
  * How an arm stopped. `cancelled` and `paused` were added by D-98's amendment of 25 Oct 2026: a person cancelled or
  * paused the task while the arm worked. They are written down for the router, which counts such a run neither as a
  * win nor as a loss (D-101), and are never handed to the verifier.
+ *
+ * `superseded` was added by D-98's round-3 amendment of 25 Oct 2026: the arm was still working when another attempt of
+ * the task was proven, so it was stopped. It is written down for the router, which counts the arm neither for nor
+ * against its set (the run counts by whether an attempt was proven and picked), and it is never checked.
  */
-export type ArmEnding = "finished" | "stopped-at-budget" | "timed-out" | "failed" | "cancelled" | "paused";
+export type ArmEnding =
+	| "finished"
+	| "stopped-at-budget"
+	| "timed-out"
+	| "failed"
+	| "cancelled"
+	| "paused"
+	| "superseded";
 
 /** What an arm left when it stopped (D-98), for the verifier (D-99). */
 export interface FinishedAttempt {
@@ -307,12 +318,55 @@ export type RunArms = (
 	plan: RoutePlan,
 	signal?: AbortSignal,
 ) => Promise<FinishedAttempt[]>;
-export type Verify = (
+export type Verify = ((
 	task: MetaTask,
 	profile: TaskProfile,
 	attempts: FinishedAttempt[],
 	signal?: AbortSignal,
-) => Promise<PickResult>;
+) => Promise<PickResult>) & {
+	/**
+	 * Added by D-99's round-3 amendment of 25 Oct 2026. A verifier that can check each attempt as soon as its arm ends,
+	 * while the other arms still work, so the arms still running can be stopped once one attempt is proven. Without it,
+	 * every attempt is checked once all the arms have ended, as before.
+	 */
+	start?: (task: MetaTask, profile: TaskProfile, options: VerifyStart) => VerifySession;
+};
+
+/** Added by D-99's round-3 amendment of 25 Oct 2026. What a verifier checking attempts as they end is told. */
+export interface VerifyStart {
+	/**
+	 * What the arms still working may yet spend, in US dollars: held back from what the verifier may spend until they
+	 * end, so checks made while they work never spend money an arm may still claim.
+	 */
+	armsHeldUsd: () => number;
+	/** Stops the checks made while the arms work: a person's cancel or pause, or the run's own stop. */
+	signal?: AbortSignal;
+}
+
+/** Added by D-99's round-3 amendment of 25 Oct 2026. One attempt as the verifier found it as soon as its arm ended. */
+export interface EarlyVerdict {
+	armId: string;
+	/**
+	 * Proven: no project check or reproducing test failed and each one ran and passed (there was at least one), and every
+	 * requirement written from the request is met. The arms still working may then be stopped.
+	 */
+	proven: boolean;
+	/** Why, in plain words. */
+	reason: string;
+}
+
+/** Added by D-99's round-3 amendment of 25 Oct 2026. A verification started before every arm has ended. */
+export interface VerifySession {
+	/** Checks one attempt now, as far as one attempt can be checked alone (its tests, its checks, its requirements). */
+	check(attempt: FinishedAttempt): Promise<EarlyVerdict>;
+	/**
+	 * The pick, once every arm has ended: the attempts checked already are not checked again (only against a test that
+	 * came later); then the cross-review, the one repair try and the blind tie-break, as `Verify` does.
+	 */
+	pick(attempts: FinishedAttempt[], signal?: AbortSignal): Promise<PickResult>;
+	/** What verifying has spent so far, its early checks included: the queue counts it if no pick follows. */
+	readonly spentUsd: number;
+}
 export type RecordOutcomes = (
 	task: MetaTask,
 	profile: TaskProfile,

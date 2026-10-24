@@ -12,11 +12,16 @@
  * the arm's budget. Once the arm has spent its budget, the next call is refused with an error the harness reports, and
  * the arm is stopped.
  *
+ * Amended in round 3 on 25 Oct 2026 (D-98): each call first takes a slot of its provider's pool (`core/meta/limits.ts`),
+ * shared by every arm of every task on this machine, and holds it while its answer streams, so parallel tasks stay
+ * within the person's rate limits. A call that finds none free waits, and the run's log says so.
+ *
  * The frames, one JSON object a line. From the sandbox: `req` (id, method, path, headers, body in base64), `out` and
  * `err` (a line of the harness's stdout or stderr) and `exit` (its exit code). To the sandbox: `head` (id, status,
  * headers), `data` (id, a chunk in base64) and `end` (id).
  */
 
+import type { Slots } from "../../../utils/slot-pool.js";
 import type { FetchLike } from "../../sandbox/envd.js";
 import { anthropicUsage, openaiUsage, type PricedProvider, type TokenUsage, usageCostUsd } from "./pricing.js";
 import { isRecord, parseJsonLine } from "./steps.js";
@@ -75,6 +80,10 @@ export interface ModelProxyHostOptions {
 	/** Called once, when the arm has spent its budget. */
 	onOverBudget: () => void;
 	signal?: AbortSignal;
+	/** Added in round 3 (D-98): the provider's pool of calls at once, which each call takes a slot of while it runs. */
+	slots?: Slots;
+	/** What the calls are for, in the log's words while one waits for a slot: "t0001's arm a2". */
+	what?: string;
 }
 
 /** This machine's side of the model proxy, for one arm. */
@@ -200,6 +209,40 @@ export class ModelProxyHost {
 		}
 		Object.assign(headers, upstream.headers);
 		const meter = new UsageMeter(upstream.provider, requestModel(body));
+		// Round 3 (D-98): a slot of the provider's pool, held while the answer streams; waited for, never refused.
+		let release: (() => void) | undefined;
+		try {
+			release = await this.options.slots?.acquire({
+				what: `${this.options.what ?? "an arm"}'s model call`,
+				...(this.options.signal ? { signal: this.options.signal } : {}),
+			});
+		} catch (error) {
+			this.reply(id, 502, errorBody(upstream.provider, `Relay stopped this call: ${messageOf(error)}`));
+			return;
+		}
+		try {
+			// Calls of the arm that ran while this one waited may have spent its budget.
+			if (this.spent >= this.budget) {
+				this.refused++;
+				this.overBudget();
+				this.reply(id, 400, budgetRefusal(upstream.provider, this.budget));
+				return;
+			}
+			await this.forward(id, url, method, headers, body, meter);
+		} finally {
+			release?.();
+		}
+	}
+
+	private async forward(
+		id: number,
+		url: URL,
+		method: string,
+		headers: Record<string, string>,
+		body: Buffer,
+		meter: UsageMeter,
+	): Promise<void> {
+		const { upstream } = this.options;
 		this.calls++;
 		let response: Response;
 		try {

@@ -153,6 +153,23 @@ export async function applyAttempt(target: string, base: string, commit: string)
 	await gitWithInput(target, ["apply", "--binary", "--whitespace=nowarn", "-"], patch);
 }
 
+/**
+ * The change from `base` to `commit` as a patch `git apply` takes, binary files and deletions included, an arm's own
+ * notes left out (round 3: the closest attempt's work, kept when none was handed over).
+ */
+export async function attemptPatch(cwd: string, base: string, commit: string): Promise<Buffer> {
+	return gitBuffer(cwd, ["diff", "--binary", "--no-color", "--no-ext-diff", base, commit, ...CHANGE_PATHS]);
+}
+
+/**
+ * Points the local branch `name` of `repo` at `commit`, made or moved; never pushed (round 3). Git refuses a name it
+ * does not take and a branch checked out in a worktree, and so does this.
+ */
+export async function keepBranch(repo: string, name: string, commit: string): Promise<void> {
+	await git(repo, ["check-ref-format", "--branch", name]);
+	await git(repo, ["branch", "--force", "--no-track", name, commit]);
+}
+
 async function commitTree(
 	cwd: string,
 	tree: string,

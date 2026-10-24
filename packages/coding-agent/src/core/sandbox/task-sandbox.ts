@@ -9,6 +9,11 @@
  * The work comes back as files in the task's worktree here, after every cell (`task-sync.ts`), so the supervisor
  * commits it and opens the pull request exactly as it does without a sandbox. `close` brings it back once more, kills
  * the sandbox and says how long it ran and what that cost.
+ *
+ * Amended in round 3 on 25 Oct 2026 (D-98): a meta-harness arm's sandbox can start from the repository's runnable
+ * snapshot (D-100) instead of the queue's own template (`fromSnapshot`). Such a sandbox is first asked whether it has
+ * Relay's Python runtime, which every arm in E2B runs on; one that does not, or that E2B cannot start, is a
+ * `SnapshotUnusableError`, so the caller starts the queue's own template instead.
  */
 
 import { execFile } from "node:child_process";
@@ -92,7 +97,15 @@ export interface OpenTaskSandboxInput {
 	signal?: AbortSignal;
 	fetch?: FetchLike;
 	log?: (line: string) => void;
+	/**
+	 * Added in round 3 (D-98): the template is the repository's runnable snapshot (D-100), not the queue's own. A start
+	 * that fails, or a sandbox without Relay's Python runtime, is then a `SnapshotUnusableError`.
+	 */
+	fromSnapshot?: boolean;
 }
+
+/** The repository's runnable snapshot cannot be started from: the caller starts the queue's own template instead. */
+export class SnapshotUnusableError extends SandboxError {}
 
 export class E2BTaskSandbox implements QueueTaskSandbox {
 	readonly workspaceDir = SANDBOX_REPO_DIR;
@@ -124,15 +137,40 @@ export class E2BTaskSandbox implements QueueTaskSandbox {
 	static async open(input: OpenTaskSandboxInput): Promise<E2BTaskSandbox> {
 		const head = (await git(input.worktree, ["rev-parse", "HEAD"])).toString("utf8").trim();
 		const template = await input.template(head);
-		const lease = await input.start(template);
+		let lease: TaskLease;
+		try {
+			lease = await input.start(template);
+		} catch (error) {
+			input.signal?.throwIfAborted();
+			if (input.fromSnapshot) {
+				throw new SnapshotUnusableError(`E2B could not start a sandbox from it: ${messageOf(error)}`);
+			}
+			throw error;
+		}
 		const sandbox = new E2BTaskSandbox(lease, new EnvdClient(lease.connection, input.fetch), input);
 		try {
+			if (input.fromSnapshot) await sandbox.hasRuntime();
 			await sandbox.prepare(template);
 		} catch (error) {
 			await lease.finish().catch(() => undefined);
 			throw error;
 		}
 		return sandbox;
+	}
+
+	/** A sandbox from a snapshot must have Relay's Python runtime: an arm's kernel and its model proxy run on it. */
+	private async hasRuntime(): Promise<void> {
+		const { signal } = this.input;
+		const run = await this.envd.run(`test -x ${shellQuote(SANDBOX_KERNEL_PYTHON)}`, {
+			cwd: "/home/user",
+			timeoutMs: SETUP_TIMEOUT_MS,
+			...(signal ? { signal } : {}),
+		});
+		if (run.exitCode !== 0) {
+			throw new SnapshotUnusableError(
+				"it has no Relay Python runtime, which an arm in E2B runs on (it was made while the runtime could not be read)",
+			);
+		}
 	}
 
 	private async prepare(template: TemplateRef): Promise<void> {

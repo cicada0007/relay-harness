@@ -67,6 +67,7 @@ const ENDINGS = [
 	"failed",
 	"cancelled",
 	"paused",
+	"superseded",
 ] as const satisfies readonly ArmEnding[];
 const PULL_OUTCOMES = [
 	"merged",

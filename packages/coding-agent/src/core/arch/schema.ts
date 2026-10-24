@@ -572,6 +572,31 @@ export const RelayArchSchema = Type.Object(
 				},
 			),
 		),
+		limits: Type.Optional(
+			Type.Object(
+				{
+					e2bMachines: Type.Integer({
+						minimum: 1,
+						description: `${SET_HERE} The most E2B machines the meta-harness runs at once on this machine, for every task and every repository together: each arm in E2B and each check in E2B takes one, and one that finds none free waits (D-98, amended 25 Oct 2026). E2B's Hobby plan runs 20 sandboxes at once, the plan D-89 assumes; the meta.machines setting changes it here.`,
+					}),
+					providerCalls: Type.Object(
+						{
+							anthropic: Type.Integer({ minimum: 1 }),
+							openai: Type.Integer({ minimum: 1 }),
+						},
+						{
+							additionalProperties: false,
+							description: `${SET_HERE} The most model calls the arms in E2B make at once through the model proxy to each provider, for every task together, so parallel tasks stay within the person's rate limits; a call that finds none free waits (D-98, amended 25 Oct 2026). A starting choice, not a measured one; the meta.providerCalls setting changes it here.`,
+						},
+					),
+				},
+				{
+					additionalProperties: false,
+					description:
+						"Limits across the meta-harness's tasks (D-98, amended 25 Oct 2026). Every relay.arch from the version that added them has them; an older one, read by relay arch diff, does not.",
+				},
+			),
+		),
 		topology: Type.Array(Role, { description: "Who does what, on which tier, with which prompts." }),
 		selfModel: Type.Object(
 			{
@@ -597,3 +622,4 @@ export type RelayArchVerify = NonNullable<RelayArch["verify"]>;
 export type RelayArchRouter = NonNullable<RelayArch["router"]>;
 export type RelayArchRouterRow = RelayArchRouter["table"][number];
 export type RelayArchMeta = NonNullable<RelayArch["meta"]>;
+export type RelayArchLimits = NonNullable<RelayArch["limits"]>;
