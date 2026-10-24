@@ -1,3 +1,0 @@
-- Changed what the terminal says to plain words: the planner (not the Decider), a task's branch (not its worktree), set aside (not parked), checks (not gates), first try and second try (not attempt 1 of 2), and waiting on you for a task blocked on something only a person can give; `relay --help` now says what Relay is in the website's words.
-- Changed `relay queue run`, `relay queue plan` and `relay queue list` to show tiers, routing rows, the policy version and task folders only with the new `--verbose`.
-- Changed the line first run leaves when it is put off to "No model yet. Connect one with /login." when there is no model yet.

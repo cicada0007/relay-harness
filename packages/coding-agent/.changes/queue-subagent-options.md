@@ -1,1 +1,0 @@
-- Fixed subagents of a queue task running as if each were the task: they now work their prompt with autonomous mode off, without the task's checks, goal or turn and time budget, and keep the task's model, pinned lessons, sandbox and learning accounting.

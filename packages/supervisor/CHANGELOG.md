@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.6.122] - 2026-10-24
+
+- Added `listClosedPullRequests`, which returns the pull requests closed without a merge beside the merged ones from one listing (`listMergedPullRequests` is built on it), and a `taskId` on each "Needs you" item that is about one task, for Relay's self record (D-77).
+- Changed a run's lines, failure reasons and the queue's refusals to plain words (set aside, checks, first try, waiting on you, the planner), and added `verbose` to `runSupervisor` for a task's tier, routing row and folder; added `tryWord`, `statusWord` and `outcomeWord`.
+- Added a new project's set-up task (`setsUp`, D-84): with `setUp` given, it runs with no gate on a project with nothing to build or test, is verified when Relay's setup finds a passing test command on its commit, and the tasks built on it are checked with what setup found there; failed twice, it is parked in plain words and the tasks built on it wait for it.
+- Added `SupervisorOptions.release` (D-88): each task is pinned to the release it started with when its first attempt starts, every later attempt is checked against the pin and a different release is recorded on the task; while it is enforced, such a task is parked without spending its attempt, the tasks built on it wait for it, and its report names the release. `retryTask` pins a task again.
+- Changed the default suitability table, the Decider's share of the spend cap and what counts as stuck to come from relay.arch; their values are unchanged.
+- Added an E2B column beside each task's model spend in the run report, and an E2B total under Cost, when tasks ran in E2B sandboxes in your own account (D-89).
+- Added tasks that build on several tasks: such a task waits until every one of them is verified, starts from a commit merging their branches, counts only its own changes, and its pull request targets the first one's branch. Branches that do not merge cleanly set it aside at once, without spending an attempt. A queue file with one upstream reads and runs as before.
+- Added two lines to the run report, while the client model is on: what Relay knows about you that went into the run, and what each plan's Decider said it followed. A task's report and its pull request never carry them (D-96).
+- Added a task's saved workflow: a task keeps the workflow and run that made it, is checked with the checks the workflow adds, opens its pull request as a draft when the workflow asks, and its report names the workflow.
+
 ## [0.6.120] - 2026-10-18
 
 - An agent's first `BLOCKED.md` gets the task's next attempt: the note is set aside in a commit of its own and goes into the brief (`RetryBrief.blockedNoteRemoved`). A second report, or a note the Decider wrote (`DECIDER_BLOCKED_NOTE_OPENING`), parks the task as before.

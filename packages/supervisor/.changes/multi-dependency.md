@@ -1,1 +1,0 @@
-- Added tasks that build on several tasks: such a task waits until every one of them is verified, starts from a commit merging their branches, counts only its own changes, and its pull request targets the first one's branch. Branches that do not merge cleanly set it aside at once, without spending an attempt. A queue file with one upstream reads and runs as before.

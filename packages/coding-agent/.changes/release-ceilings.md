@@ -1,2 +1,0 @@
-- Added Relay's highest limits, shipped inside each release above team, organization and repository ceilings; as shipped they are today's limits, including the 12 hours a queue attempt has.
-- Added a signed switch-off list that tells a withdrawn version, at start, why and which version to update to. Off until switched on.
