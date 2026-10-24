@@ -109,7 +109,7 @@ export function lessonsFromPull(input: PullInput): PullLesson {
 	}
 	if (pull.state !== "merged") return { confirms: false, candidates: [] };
 	const candidates: ClientCandidate[] = [];
-	const edited = Boolean(pull.headSha && task.commit && pull.headSha !== task.commit && input.after);
+	const edited = editedAfterRelay(pull, task.commit) && input.after !== undefined;
 	if (edited && input.after) {
 		const others = input.after.authors.filter((author) => !me || author.toLowerCase() !== me.toLowerCase());
 		const held =
@@ -152,6 +152,33 @@ export function lessonsFromPull(input: PullInput): PullLesson {
 		confirms: !edited && !input.revert,
 		candidates,
 	};
+}
+
+/**
+ * Whether a merged pull request was changed after Relay's commit before it merged: its head moved on from it. The
+ * router's own read of a pull request (D-101) counts it merged after edits by this same rule.
+ */
+export function editedAfterRelay(pull: PullState, commit: string | undefined): boolean {
+	return pull.state === "merged" && Boolean(pull.headSha && commit && pull.headSha !== commit);
+}
+
+/** A commit on the default branch that says it reverts others: the commits it names, when, and who made it. */
+export interface RevertCommit {
+	reverts: string[];
+	at: number;
+	by?: string;
+}
+
+/** The revert of a merged pull request within 14 days of its merge (D-56's rule), among the default branch's. */
+export function revertOf<T extends RevertCommit>(pull: PullState, reverts: readonly T[]): T | undefined {
+	const mergedAt = pull.mergedAt;
+	if (mergedAt === undefined) return undefined;
+	return reverts.find(
+		(each) =>
+			each.reverts.some((sha) => matchesSha(sha, pull.mergeSha) || matchesSha(sha, pull.headSha)) &&
+			each.at >= mergedAt &&
+			each.at - mergedAt <= PULL_REVERT_WINDOW_MS,
+	);
 }
 
 type DiffFinding = Omit<ClientCandidate, "source" | "explicit" | "held"> & { what: string };
@@ -414,7 +441,7 @@ export interface PullReader {
 	pull(fullName: string, number: number): Promise<PullState>;
 	compare(fullName: string, base: string, head: string): Promise<{ authors: string[]; files: PullFile[] }>;
 	/** Commits on the default branch since `since` that say they revert a commit, with who made them. */
-	reverts(fullName: string, since: number): Promise<Array<{ reverts: string[]; at: number; by?: string }>>;
+	reverts(fullName: string, since: number): Promise<RevertCommit[]>;
 }
 
 /** What one pass learned, for the run's log. */
@@ -463,18 +490,10 @@ export async function learnFromPullRequests(input: {
 		const number = task.pullRequest?.number;
 		if (!state || number === undefined || state.state === "open") continue;
 		const after =
-			state.state === "merged" && state.headSha && task.commit && state.headSha !== task.commit
+			editedAfterRelay(state, task.commit) && task.commit && state.headSha
 				? await reader.compare(fullName, task.commit, state.headSha).catch(() => undefined)
 				: undefined;
-		const revert =
-			state.mergedAt === undefined
-				? undefined
-				: reverts.find(
-						(each) =>
-							each.reverts.some((sha) => matchesSha(sha, state.mergeSha) || matchesSha(sha, state.headSha)) &&
-							each.at >= (state.mergedAt ?? 0) &&
-							each.at - (state.mergedAt ?? 0) <= PULL_REVERT_WINDOW_MS,
-					);
+		const revert = revertOf(state, reverts);
 		const lesson = lessonsFromPull({
 			task,
 			repo: fullName,
@@ -531,12 +550,24 @@ function matchesSha(short: string, full: string | undefined): boolean {
 const API = "https://api.github.com";
 const REQUEST_TIMEOUT_MS = 4_000;
 
+/** Where the reads go and how the token is found; tests stand in for GitHub with them. */
+export interface GitHubPullReaderOptions {
+	/** The environment the token is read from (`GH_TOKEN`, `GITHUB_TOKEN`), as the publisher reads it. */
+	env?: NodeJS.ProcessEnv;
+	/** The `gh` CLI's token, when the environment has none. */
+	ghToken?: () => Promise<string | undefined>;
+	fetch?: typeof fetch;
+	api?: string;
+}
+
 /** Reads GitHub with the token the publisher uses, or undefined without one. */
-export async function gitHubPullReader(): Promise<PullReader | undefined> {
-	const token = await resolveGitHubToken().catch(() => undefined);
+export async function gitHubPullReader(options: GitHubPullReaderOptions = {}): Promise<PullReader | undefined> {
+	const token = await resolveGitHubToken(options.env, options.ghToken).catch(() => undefined);
 	if (!token) return undefined;
+	const request = options.fetch ?? fetch;
+	const api = options.api ?? API;
 	const get = async <T>(path: string): Promise<T> => {
-		const response = await fetch(`${API}${path}`, {
+		const response = await request(`${api}${path}`, {
 			headers: {
 				Accept: "application/vnd.github+json",
 				Authorization: `Bearer ${token.token}`,

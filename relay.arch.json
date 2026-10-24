@@ -2,7 +2,7 @@
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
 	"version": 11,
-	"hash": "80e260f3a6977a126c8d795cf85c1f7b5988a878087bc7c8a9db90e8673b43c0",
+	"hash": "b6e62a584b8a8e244e4bcdae8eec955f1ac6256fb31d44ed06131875e0f9f7c6",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -624,12 +624,12 @@
 			{
 				"id": "router-explore",
 				"decision": "D-101",
-				"words": "On router.exploreShare of tasks, chosen by the task's id alone, the router adds one arm to the set it chose or swaps one, for a set with fewer than selfModel.minSamples results here, and says so in the plan's reason; never on a task worked one attempt at a time, nor one whose budget, with the checks' share kept back, leaves less than router.minArmUsd an arm.",
+				"words": "On router.exploreShare of tasks, chosen by the task's id alone, the router adds one arm to the set it chose or swaps one, for a set with fewer than selfModel.minSamples results here, and says so in the plan's reason; never on a task worked one attempt at a time, nor one whose budget, with the checks' share kept back, cannot give one more arm than the chosen set router.minArmUsd each.",
 				"code": {
 					"file": "packages/coding-agent/src/core/meta/router/explore.ts",
 					"symbol": "explorationFor"
 				},
-				"sha256": "f8f7d31f3ba1670873c8cfcfb392e023450315aea5fe4f209387e2de0b7cac49"
+				"sha256": "a5d9f05dc8845a329a6c1544d61354f05122adbf328a30bb9f1a9b049a8cd1ed"
 			},
 			{
 				"id": "meta-switch",

@@ -2,6 +2,10 @@
  * The loop at a glance (D-56): the status card (DASHBOARD §4 Home), the four indicators with their counter-indicators,
  * what is running, what the latest report says needs you, what waits on a person, and what it cost against the
  * ceilings. Every number links to the page that shows the runs behind it (DASHBOARD §2 principle 4).
+ *
+ * Above them, the week's "what Relay learned" note of each repository that has one not shown yet (D-101, amended 25 Oct
+ * 2026): taken once as the page loads, so each is shown once across the chat, the Relay window and here, and kept on
+ * the page while it stays open.
  */
 
 import type {
@@ -10,6 +14,7 @@ import type {
 	PanelHorizon,
 	PanelHorizonPoint,
 	PanelIndicators,
+	PanelLearnedNotes,
 	PanelNeedsYou,
 	PanelOverview,
 	PanelQueue,
@@ -47,6 +52,7 @@ export function overviewView(): View {
 	let data: PanelOverview | undefined;
 	let indicators: PanelIndicators | undefined;
 	let indicatorError: string | undefined;
+	let learned: PanelLearnedNotes["notes"] = [];
 
 	async function refresh(): Promise<void> {
 		data = await api.get<PanelOverview>("overview");
@@ -66,6 +72,16 @@ export function overviewView(): View {
 			});
 	}
 
+	function loadLearnedNotes(): void {
+		api.post<PanelLearnedNotes>("learned-notes")
+			.then((answer) => {
+				if (answer.notes.length === 0) return;
+				learned = answer.notes;
+				render();
+			})
+			.catch(() => {});
+	}
+
 	function render(): void {
 		if (!data) return;
 		// D-64: on Free, a run started here is attached to the panel. The plan is the machine's, so every queue agrees.
@@ -77,6 +93,14 @@ export function overviewView(): View {
 				headline(data),
 				"Is the loop improving, what is it doing, and what is it costing. Read from this machine's queues and run logs.",
 			),
+			learned.length > 0
+				? section(
+						"Learned this week",
+						...learned.map((note) =>
+							h("p", { class: "note", role: "status" }, h("strong", {}, note.project), ` · ${note.text}`),
+						),
+					)
+				: null,
 			statusSection(data),
 			section(
 				"Is it improving",
@@ -172,6 +196,7 @@ export function overviewView(): View {
 		async load() {
 			await refresh();
 			loadIndicators();
+			loadLearnedNotes();
 		},
 		onChange() {
 			void refresh();

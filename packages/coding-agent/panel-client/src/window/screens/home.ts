@@ -6,10 +6,14 @@
  *
  * Commands are shown the way people type them: the record's test command carries Relay's own JUnit wrapper, and Home
  * shows `npm run test` (`core/self/typed-command.ts`).
+ *
+ * Under the project's name, the week's "what Relay learned" note for this project when there is one not shown yet
+ * (D-101, amended 25 Oct 2026): taken once as Home opens, so it is shown once across the chat, this window and the
+ * panel, and kept on Home while it stays open.
  */
 
 import { typedCommandsIn, withoutRelayWrappers } from "../../../../src/core/self/typed-command.js";
-import type { SelfRecord, SelfSourced, WindowState } from "../../../../src/panel/api-types.js";
+import type { PanelLearnedNotes, SelfRecord, SelfSourced, WindowState } from "../../../../src/panel/api-types.js";
 import { api, queuePath, reportPath, taskPath } from "../../api.js";
 import { type Child, h, replace } from "../../dom.js";
 import { go, type Screen } from "../screen.js";
@@ -40,6 +44,8 @@ export function homeScreen(): Screen {
 	let openLine: string | undefined;
 	let lastJson = "";
 	let draw: (() => void) | undefined;
+	/** The week's note, once taken: it stays on Home while this screen is open. */
+	let learned: string | undefined;
 	const stop = () => {
 		if (timer !== undefined) window.clearInterval(timer);
 		timer = undefined;
@@ -104,6 +110,7 @@ export function homeScreen(): Screen {
 							body.querySelector<HTMLElement>(`[data-line="${id}"]`)?.focus();
 						},
 						refresh,
+						learned,
 					),
 				);
 				if (focused) body.querySelector<HTMLElement>(`[data-line="${focused}"]`)?.focus();
@@ -113,6 +120,15 @@ export function homeScreen(): Screen {
 			} catch (error) {
 				replace(body, problem(error instanceof Error ? error.message : String(error)));
 			}
+			void api
+				.post<PanelLearnedNotes>("learned-notes", { path })
+				.then((answer) => {
+					const note = answer.notes[0]?.text;
+					if (!note) return;
+					learned = note;
+					draw?.();
+				})
+				.catch(() => {});
 			stop();
 			timer = window.setInterval(() => void refresh().catch(() => {}), REFRESH_MS);
 			return element;
@@ -135,6 +151,7 @@ function homeBody(
 	openLine: string | undefined,
 	toggle: (id: string) => void,
 	refresh: () => Promise<void>,
+	learned: string | undefined,
 ): Child[] {
 	const groups: Array<[string, HomeLine[], string]> = [
 		["Now", nowLines(record), "Nothing is being worked on right now."],
@@ -151,6 +168,7 @@ function homeBody(
 			button("About you", () => go("about-you"), "ghost", { class: "rw-btn rw-btn-ghost rw-btn-small" }),
 		),
 		seen.length > 0 ? h("p", { class: "rw-caption rw-home-seen" }, ...withCode(seen.join(" · "))) : null,
+		learned ? h("p", { class: "rw-caption rw-home-learned", role: "status" }, learned) : null,
 		...groups.map(([title, lines, empty]) =>
 			h(
 				"section",

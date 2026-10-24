@@ -15,8 +15,9 @@
  * cheaper one first. Below the minimum, nothing is chosen and the starting table stands.
  *
  * `learnRepository` rebuilds the repository's router table (`<queue>/meta/router.json`) from its outcomes and the
- * shared evidence, after filling in the pull requests whose outcome became final. The background service runs it
- * once a week, and `relay router learn` whenever the person asks.
+ * shared evidence, after filling in the pull requests whose outcome became final (`pulls.ts`: from the client model's
+ * watch while it is on, else from the router's own read of GitHub). The background service runs it once a week, and
+ * `relay router learn` whenever the person asks.
  */
 
 import { readFileSync } from "node:fs";
@@ -24,12 +25,12 @@ import { join } from "node:path";
 import type { QueueFile } from "@relay/supervisor";
 import { relayArch } from "../../arch/arch.js";
 import type { RelayArch, RelayArchRouter } from "../../arch/schema.js";
-import { clientModelEnabled } from "../../client/switch.js";
+import type { GitHubPullReaderOptions, PullReader } from "../../client/pulls.js";
 import type { ArmOutcome, PullRequestOutcome, TaskDifficulty, TaskKind } from "../types.js";
+import { fillPullOutcomes } from "./pulls.js";
 import {
 	DIFFICULTIES,
 	type FilledPull,
-	fillFromClientModel,
 	readOutcomes,
 	readSharedOutcomes,
 	repositoryDir,
@@ -332,30 +333,35 @@ export interface LearnedRepository {
 }
 
 /**
- * Rebuilds a repository's router table from its outcomes and the shared evidence, and writes it. While the client
- * model is on in this process, the pull requests whose outcome became final are filled in first, from its watch.
+ * Rebuilds a repository's router table from its outcomes and the shared evidence, and writes it. The pull requests
+ * whose outcome became final are filled in first: from the client model's watch while it is on in this process, else
+ * from the router's own read of GitHub (amended 25 Oct 2026).
  */
-export function learnRepository(input: {
+export async function learnRepository(input: {
 	agentDir: string;
 	projectKey: string;
 	now: number;
 	queueDir?: string;
 	env?: NodeJS.ProcessEnv;
 	arch?: RelayArch;
-}): LearnedRepository {
+	/** Tests stand in for GitHub with these. */
+	reader?: PullReader;
+	github?: GitHubPullReaderOptions;
+}): Promise<LearnedRepository> {
 	const queueDir = input.queueDir ?? repositoryDir(input.agentDir, input.projectKey);
 	let filled: FilledPull[] = [];
-	if (clientModelEnabled(input.env)) {
-		const queue = readQueue(queueDir);
-		if (queue) {
-			filled = fillFromClientModel({
-				agentDir: input.agentDir,
-				projectKey: input.projectKey,
-				queueDir,
-				tasks: queue.tasks,
-				now: input.now,
-			});
-		}
+	const queue = readQueue(queueDir);
+	if (queue) {
+		filled = await fillPullOutcomes({
+			agentDir: input.agentDir,
+			projectKey: input.projectKey,
+			queueDir,
+			queue,
+			now: input.now,
+			...(input.env ? { env: input.env } : {}),
+			...(input.reader ? { reader: input.reader } : {}),
+			...(input.github ? { github: input.github } : {}),
+		});
 	}
 	const before = readRouterTable(queueDir);
 	const table = buildRouterTable({
@@ -369,10 +375,14 @@ export function learnRepository(input: {
 	return { table, file, changes: tableChanges(bestOf(before), table), filled };
 }
 
-function readQueue(queueDir: string): Pick<QueueFile, "tasks"> | undefined {
+function readQueue(
+	queueDir: string,
+): { tasks: QueueFile["tasks"]; repo?: Pick<QueueFile["repo"], "github"> } | undefined {
 	try {
 		const queue = JSON.parse(readFileSync(join(queueDir, "queue.json"), "utf8")) as Partial<QueueFile>;
-		return Array.isArray(queue.tasks) ? { tasks: queue.tasks } : undefined;
+		if (!Array.isArray(queue.tasks)) return undefined;
+		const github = typeof queue.repo?.github === "string" ? queue.repo.github : undefined;
+		return { tasks: queue.tasks, ...(github ? { repo: { github } } : {}) };
 	} catch {
 		return undefined;
 	}

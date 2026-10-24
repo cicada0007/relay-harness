@@ -10,8 +10,8 @@
  * - **Which tasks.** Decided by the task's id alone (a hash of it under the share), so the same task explores the same
  *   way on every try and on every machine, and a test can say which tasks explore. Never a task worked one attempt at a
  *   time (the Claude plan route, D-103), whose other arms would never start; never a task with no budget; never a task
- *   whose budget, with the checks' share kept back, leaves less than `router.minArmUsd` for each arm of the set it would
- *   try.
+ *   whose budget, with the checks' share kept back, cannot give one more arm than the chosen set `router.minArmUsd`
+ *   each, whether it then adds an arm or swaps one.
  * - **Which set.** Every set one arm away from the chosen one (an arm added, at most `MAX_META_ATTEMPTS` in all, or one
  *   arm swapped for another), whose arms can be used here and that has too few results here: the one with the fewest,
  *   and among those that have as few, the one the task's id draws. An arm that reproduces the problem first is tried
@@ -73,6 +73,10 @@ export function explorationFor(input: ExploreInput): Exploration | undefined {
 	const share = input.rules.exploreShare ?? 0;
 	if (input.oneAtATime || !(input.armsUsd > 0) || !exploresTask(input.taskId, share)) return undefined;
 	const chosen = sortArms(input.arms);
+	// A task too small to give one more arm its least, with the checks' share kept back, never explores.
+	const fitsOneMore = (count: number) =>
+		!Number.isFinite(input.armsUsd) || input.armsUsd / count >= input.rules.minArmUsd;
+	if (!fitsOneMore(chosen.length + 1)) return undefined;
 	const chosenKey = armSetKey(chosen);
 	const others = armChoices(input.kind).filter(input.usable);
 	const candidates = new Map<string, Omit<Exploration, "sample" | "words">>();
@@ -96,11 +100,7 @@ export function explorationFor(input: ExploreInput): Exploration | undefined {
 	const sampleOf = (key: string) => input.cell?.sets.find((set) => set.key === key)?.sample ?? 0;
 	const fits = [...candidates.entries()]
 		.map(([key, candidate]) => ({ key, candidate, sample: sampleOf(key) }))
-		.filter(
-			({ candidate, sample }) =>
-				sample < input.minSamples &&
-				(!Number.isFinite(input.armsUsd) || input.armsUsd / candidate.arms.length >= input.rules.minArmUsd),
-		)
+		.filter(({ candidate, sample }) => sample < input.minSamples && fitsOneMore(candidate.arms.length))
 		.sort((left, right) => left.sample - right.sample || left.key.localeCompare(right.key));
 	const fewest = fits.filter((each) => each.sample === fits[0]?.sample);
 	const drawn = fewest[Math.floor(taskDraw(input.taskId, "explore-set") * fewest.length)];
@@ -124,23 +124,27 @@ function armChoices(kind: TaskKind): ArmChoice[] {
 	);
 }
 
-/** "Relay", or "Relay planning first". */
-function armWords(arm: ArmChoice): string {
-	return arm.strategy === "direct"
+/**
+ * "Relay", or "Relay planning first": how the arm goes about it is said when that is not straight at it, or when its set
+ * has another arm of the same harness.
+ */
+function armWords(arm: ArmChoice, set: readonly ArmChoice[]): string {
+	const twice = set.filter((each) => each.harness === arm.harness).length > 1;
+	return arm.strategy === "direct" && !twice
 		? harnessName(arm.harness)
 		: `${harnessName(arm.harness)} ${doingWords(arm.strategy)}`;
 }
 
 function explorationWords(
-	change: Pick<Exploration, "added" | "swapped">,
+	change: Pick<Exploration, "arms" | "added" | "swapped">,
 	stats: ArmSetStats | undefined,
 	input: ExploreInput,
 	share: number,
 ): string {
 	const what = change.added
-		? `To learn, this task also tries ${armWords(change.added)}`
+		? `To learn, this task also tries ${armWords(change.added, change.arms)}`
 		: change.swapped
-			? `To learn, ${armWords(change.swapped.in)} takes the place of ${armWords(change.swapped.out)} on this task`
+			? `To learn, ${armWords(change.swapped.in, change.arms)} takes the place of ${armWords(change.swapped.out, input.arms)} on this task`
 			: "To learn, this task tries another way";
 	const results = (count: number) => `${count} ${count === 1 ? "result" : "results"}`;
 	const local = stats?.local.runs ?? 0;
