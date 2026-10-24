@@ -2,12 +2,12 @@
  * What every part of the verifier works with (D-99): the task, the model it asks, the check machine it runs commands
  * on, relay.arch's rules and the budget they all count against. A model call goes through Relay's own model layer,
  * the Decider's `askForJson` (one JSON answer, checked, sent back once when it fails its check), on the tier relay.arch
- * names for the verifier, and only when its most possible cost fits what is left.
+ * names for the verifier, and only when its most possible cost fits what is left; that cost is held while it runs.
  */
 
 import type { Checked, CheckRunner, QueueCommands } from "@relay/supervisor";
 import type { RelayArchVerify } from "../../arch/schema.js";
-import { askForJson, type DeciderCall } from "../../queue/decider.js";
+import { askForJson, type DeciderAnswer, type DeciderCall } from "../../queue/decider.js";
 import type { MetaTask, TaskProfile } from "../types.js";
 import { type VerifyBudget, worstCallUsd } from "./budget.js";
 
@@ -42,11 +42,16 @@ export async function ask<T>(
 	maxTokens: number,
 	check: (value: unknown) => Checked<T>,
 ): Promise<Asked<T>> {
-	const refused = ctx.budget.refusal(
-		worstCallUsd(ctx.call.model, systemPrompt.length + request.length, maxTokens, ROUNDS),
-	);
+	const worst = worstCallUsd(ctx.call.model, systemPrompt.length + request.length, maxTokens, ROUNDS);
+	const refused = ctx.budget.refusal(worst);
 	if (refused) return { ok: false, why: refused };
-	const answer = await askForJson(ctx.call, systemPrompt, request, maxTokens, check, ROUNDS);
+	const release = ctx.budget.hold(worst);
+	let answer: DeciderAnswer<T>;
+	try {
+		answer = await askForJson(ctx.call, systemPrompt, request, maxTokens, check, ROUNDS);
+	} finally {
+		release();
+	}
 	ctx.budget.spend(answer.costUsd);
 	ctx.signal?.throwIfAborted();
 	if (answer.value === undefined) return { ok: false, why: `${answer.model} gave no usable answer: ${answer.error}` };

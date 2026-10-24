@@ -188,7 +188,7 @@ async function tryOnBase(ctx: VerifyContext, candidate: Candidate, reproduction:
 	);
 	if (judged.ok && !judged.value.showsBug) {
 		reproduction.notes.push(
-			`${Who} fails on the base commit for another reason, so it is not used: ${judged.value.why}`,
+			`${Who} fails on the base commit for another reason, so it is not used: ${sentence(judged.value.why || "the check gave no reason")}`,
 		);
 		return;
 	}
@@ -327,6 +327,12 @@ function stem(path: string): string {
 	return basename(path)
 		.replace(/\.[^.]+$/u, "")
 		.replace(/^test_|_test$|\.test$|\.spec$/u, "");
+}
+
+/** Text as a sentence that ends with a stop, so the next one in a reason starts cleanly. */
+function sentence(value: string): string {
+	const trimmed = value.trim();
+	return /[.!?]$/u.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
 function filesWords(files: readonly FileOverlay[]): string {

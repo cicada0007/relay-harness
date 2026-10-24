@@ -606,6 +606,19 @@ When one appears, the session stops at the end of that turn, and the task's own 
 
 A failing gate is handled separately. Autonomous mode stops after three failed gate checks, and the supervisor then retries once with the gate output before it parks the task.
 
+## Verifying several attempts
+
+When several agents work one task (the meta-harness), `RELAY_META_VERIFY=1` (off by default; D-99) checks each result before one is handed over, and picks the proven one, or none:
+
+- **A test first, for a bug.** Before any result is read, Relay's model writes one test from the request alone, with the command that runs only it. It must fail on the base commit, and for the bug: a test that passes there, cannot run, or fails for another reason (the model looks at what it printed once more) is not used, and the pull request says so. An agent that worked test first gives its own test the same way. Every test that is used runs on every result.
+- **The project's checks** run on a clean copy of each result, on the same machine the queue checks tasks on (a clean checkout here, or an E2B sandbox with `RELAY_E2B_TASKS=1`). None runs where the repository's checks do not run in a clean machine.
+- **The request's requirements.** The request is turned into at most 8 requirements in its own words, before any result is read, and each result is judged on every one with the line that shows it, as the request check does.
+- **A review** of every change that is not told which agent made it, comparing them when there are several.
+- **One more try.** When no result passes everything but one is close (at most 2 failed checks), it is sent back once with what failed, then checked again.
+- **The pick.** Only a result that fails none of the project's checks or the tests may be handed over, and only when it is proven or meets every requirement and review. Proven first, then complete, then the most checks passed; results still level are shown to a blind picker that sees only what each did and its result, never which agent made it; when it cannot choose, the smaller change, then the cheaper.
+
+The verifier runs on the strong tier (relay.arch's `verify` section), and its calls and sandboxes count against the task's budget: a call is priced at its most before it is made, and a check that does not fit is recorded as not run, with why. The pull request gets a **Proof** section after the report: which result was picked and why, every check on each result, the test and what it printed on the base commit, and what each result cost and how long it took.
+
 ## Reports
 
 Every report has the same sections, from docs/plan.md's "The run report":

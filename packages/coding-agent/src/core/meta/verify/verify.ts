@@ -157,11 +157,22 @@ async function verifyAttempts(
 		log,
 	};
 	try {
+		const candidates = attempts.filter(changesSomething);
+		if (candidates.length === 0) {
+			const reason = reasonFor(attempts, [], { level: [], how: "none" }, []);
+			log(`${task.id} ${reason}`);
+			return {
+				picked: null,
+				checks: Object.fromEntries(attempts.map((attempt) => [attempt.arm.id, []])),
+				repaired: false,
+				reason,
+				costUsd: 0,
+			};
+		}
 		// The reproducing test and the requirements come from the request alone, before any attempt is read.
 		const reproduction = await prepareReproduction(ctx, attempts);
 		for (const note of reproduction.notes) log(`${task.id} ${note}`);
 		const requirements = await listRequirements(ctx);
-		const candidates = attempts.filter(changesSomething);
 		const verified = await mapLimit(candidates, options.concurrency ?? DEFAULT_CONCURRENCY, (attempt) =>
 			checkAttempt(ctx, attempt, reproduction, requirements),
 		);

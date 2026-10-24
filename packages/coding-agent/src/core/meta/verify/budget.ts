@@ -1,8 +1,9 @@
 /**
  * What the verifier may spend (D-99): the task's budget less what its arms spent, every check together. A model call is
  * priced at its most before it is made (every round of it, its whole answer, at the model's list prices) and made only
- * when that fits; a check machine's cost is counted once it is known, and none starts once the budget is spent. A check
- * that does not fit is recorded as not run, with why, never run over the budget.
+ * when that fits, and held while it runs so checks made at once cannot both spend it; a check machine's cost is counted
+ * once it is known, and none starts once the budget is spent. A check that does not fit is recorded as not run, with
+ * why, never run over the budget.
  */
 
 import type { Api, Model } from "@relay/ai";
@@ -13,6 +14,8 @@ export const CHARS_PER_TOKEN = 3;
 
 export class VerifyBudget {
 	private spentUsd = 0;
+	/** What calls under way could still cost, held so checks made at the same time cannot spend it twice. */
+	private heldUsd = 0;
 
 	constructor(readonly limitUsd: number) {}
 
@@ -22,7 +25,19 @@ export class VerifyBudget {
 	}
 
 	remaining(): number {
-		return this.limitUsd - this.spentUsd;
+		return this.limitUsd - this.spentUsd - this.heldUsd;
+	}
+
+	/** Holds `usd` for a call under way; the returned function lets it go once the call's real cost is spent. */
+	hold(usd: number): () => void {
+		const held = Number.isFinite(usd) && usd > 0 ? usd : 0;
+		this.heldUsd += held;
+		let released = false;
+		return () => {
+			if (released) return;
+			released = true;
+			this.heldUsd -= held;
+		};
 	}
 
 	spend(usd: number): void {

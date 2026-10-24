@@ -277,6 +277,15 @@ describe("the verifier's switch (D-99)", () => {
 			(1_000 * 3 + 1_000 * 15 + 2_200 * 6 + 1_000 * 30) / 1e6,
 			9,
 		);
+		// What a call under way could cost is held, so a second call made at the same time cannot spend it too.
+		const shared = new VerifyBudget(0.5);
+		const release = shared.hold(0.3);
+		expect(shared.refusal(0.3)).toBe("it could cost up to $0.30, and the task's budget has $0.20 left");
+		shared.spend(0.01);
+		release();
+		release();
+		expect(shared.remaining()).toBeCloseTo(0.49, 9);
+		expect(shared.refusal(0.3)).toBeUndefined();
 		const budget = new VerifyBudget(0.05);
 		expect(budget.refusal(0.04)).toBeUndefined();
 		expect(budget.refusal(0.06)).toBe("it could cost up to $0.06, and the task's budget has $0.05 left");
@@ -708,6 +717,24 @@ describe("verify and pick (D-99)", () => {
 		expect(pick.picked).toBe("a1");
 		expect(pick.checks.a1?.find((check) => check.name === "`npm test`")?.passed).toBe(true);
 		expect(machine.read(machine.requests[0]?.head ?? "", "src/expiry.js")).toBe(FIXED);
+	});
+
+	it("asks nothing and runs nothing when no attempt changed anything", async () => {
+		const machine = new FakeMachine(repo);
+		const a1 = { ...(await attempt(arm("a1", "relay"), {})), ending: "timed-out" as const };
+		const a2 = await attempt(arm("a2", "claude-code"), { ".claude/settings.json": "{}\n" });
+
+		const pick = await verifier(machine)(task(), PROFILE, [a1, a2]);
+
+		expect(pick).toEqual({
+			picked: null,
+			checks: { a1: [], a2: [] },
+			repaired: false,
+			reason: "No attempt is good enough to hand over. a1 changed nothing. a2 changed nothing.",
+			costUsd: 0,
+		});
+		expect(calls).toHaveLength(0);
+		expect(machine.requests).toHaveLength(0);
 	});
 
 	it("stops when its signal is aborted", async () => {
