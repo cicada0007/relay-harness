@@ -100,6 +100,7 @@ import { aboutThePerson, budgetHabitUsd, runClientWords } from "../core/client/v
 import { environmentFor } from "../core/connections/environment.js";
 import { countBlocked, countQueueRunStart } from "../core/counts/sender.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
+import { machinePool, providerPools } from "../core/meta/limits.js";
 import { metaEnabled } from "../core/meta/parts.js";
 import { queueRunnerFor } from "../core/meta/queue-runner.js";
 import { fillPullOutcomes } from "../core/meta/router/pulls.js";
@@ -1790,6 +1791,26 @@ async function runForeground(
 			services: blueprint.services,
 			...(blueprint.workingDirectory ? { workingDirectory: blueprint.workingDirectory } : {}),
 		};
+		// D-98, round 3: while the meta-harness is on, every E2B machine of every task on this machine takes a slot of one
+		// pool, and every model call of an arm in E2B one of its provider's (limits across tasks). Off, none is made.
+		const metaSlots = metaEnabled()
+			? {
+					machines: machinePool({
+						agentDir: getAgentDir(),
+						...(services.settingsManager.getMetaMachines() === undefined
+							? {}
+							: { setting: services.settingsManager.getMetaMachines() }),
+						log,
+					}),
+					calls: providerPools({
+						agentDir: getAgentDir(),
+						...(services.settingsManager.getMetaProviderCalls() === undefined
+							? {}
+							: { setting: services.settingsManager.getMetaProviderCalls() }),
+						log,
+					}),
+				}
+			: undefined;
 		// D-89: with its switch on and an E2B key, each task attempt works in its own E2B sandbox, and its checks run in
 		// a fresh one. Off, or without a key, the run is what it was.
 		const e2b = await setUpE2BTasks({
@@ -1802,6 +1823,7 @@ async function runForeground(
 			...(blueprint.runtime ? { runtime: blueprint.runtime } : {}),
 			secrets: blueprint.secrets,
 			log,
+			...(metaSlots ? { slots: metaSlots.machines } : {}),
 		});
 		const e2bTasks = e2b.state === "on" ? e2b.tasks : undefined;
 		// D-88: every task is pinned to the release and lessons it started with; held to them only while the switch is on.
@@ -1931,6 +1953,8 @@ async function runForeground(
 								: {}),
 						});
 					},
+					// Round 3: each provider's model calls at once from the arms in E2B, for every task on this machine.
+					...(metaSlots ? { callSlots: metaSlots.calls } : {}),
 					// Round 3: the verifier's E2B checks start from the repository's runnable snapshot too.
 					...(e2bTasks && !ownRunner
 						? { snapshotChecks: (snapshotId: string) => e2bTasks.checksFrom(snapshotId) }
@@ -1964,6 +1988,7 @@ async function runForeground(
 						plan,
 						commandEnv,
 						e2b: e2bTasks !== undefined,
+						...(metaSlots ? { machineSlots: metaSlots.machines } : {}),
 						verifierCall: () => ({
 							model: resolveModel(routing.registry, verifierModel(routing.policy.tiers)),
 							registry: routing.registry,

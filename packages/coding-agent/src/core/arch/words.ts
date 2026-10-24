@@ -85,6 +85,18 @@ export function describeArch(arch: RelayArch, from: string): string[] {
 		...metaWords(arch),
 		...verifyWords(arch),
 		...routerWords(arch),
+		...limitsWords(arch),
+	];
+}
+
+/** The meta-harness's limits across tasks (D-98, amended 25 Oct 2026), for a relay.arch that has them. */
+function limitsWords({ limits }: RelayArch): string[] {
+	if (!limits) return [];
+	return [
+		"",
+		"Limits across tasks (D-98)",
+		`  At most ${count(limits.e2bMachines, "E2B machine")} at once on this machine, every arm and check in E2B together; one that finds none free waits.`,
+		`  At most ${count(limits.providerCalls.anthropic, "model call")} at once to Anthropic and ${count(limits.providerCalls.openai, "model call")} to OpenAI from the arms in E2B; a call that finds none free waits.`,
 	];
 }
 
@@ -252,6 +264,11 @@ const LABELS: Record<string, string> = {
 	"verify.repairMaxFailures": "The most failed checks an attempt may have for the repair try",
 	"verify.diffChars": "Characters of each attempt's diff the verifier reads",
 	"verify.sandboxCheckUsd": "What a sandbox check is held at before it runs",
+	limits: "The meta-harness's limits across tasks",
+	"limits.e2bMachines": "The most E2B machines at once",
+	"limits.providerCalls": "The most model calls at once to each provider",
+	"limits.providerCalls.anthropic": "The most model calls at once to Anthropic",
+	"limits.providerCalls.openai": "The most model calls at once to OpenAI",
 };
 
 /** Lists of entries matched by a key rather than by place, so an insertion reads as one added entry. */

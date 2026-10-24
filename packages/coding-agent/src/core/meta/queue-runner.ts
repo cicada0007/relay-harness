@@ -64,6 +64,9 @@
  *   kept as a patch beside the queue and on the local branch `relay/<task>/best-attempt`, never pushed; the other
  *   copies are removed as before; and one plain sentence on the report says what was tried, why none was handed over,
  *   and where the work is.
+ * - **Limits across tasks** (`limits.ts`): every E2B machine takes a slot of the machine's pool (`E2BTasks`'s `slots`,
+ *   made by `relay queue run` while the meta-harness is on) and every model call of an arm in E2B one of its
+ *   provider's pool (`callSlots`); one that finds none free waits, and the log says so.
  */
 
 import { mkdir, writeFile } from "node:fs/promises";
@@ -87,6 +90,7 @@ import {
 	type TaskRunner,
 	withoutAttemptsTable,
 } from "@relay/supervisor";
+import type { Slots } from "../../utils/slot-pool.js";
 import { taskText } from "../queue/task-text.js";
 import { sandboxUsd } from "../sandbox/e2b-pricing.js";
 import type { FetchLike } from "../sandbox/envd.js";
@@ -94,6 +98,7 @@ import { type CliArmOptions, cliArmDriver, type OpenArmSandbox } from "./arms/cl
 import { ArmSteering } from "./arms/control.js";
 import { CLAUDE_CODE, type CliHarness, CODEX } from "./arms/harnesses.js";
 import { keepBestAttempt } from "./arms/kept.js";
+import type { PricedProvider } from "./arms/pricing.js";
 import { RelayArmDriver } from "./arms/relay-arm.js";
 import { ArmResumeStore, removeTaskArms, tasksWithArms } from "./arms/resume.js";
 import { type ArmDriver, type ArmWatch, armTaskDir, createRunArms, describeArm, repairArm } from "./arms/run-arms.js";
@@ -187,6 +192,11 @@ export interface MetaTaskRunnerOptions {
 	install?: NonNullable<CliArmOptions["e2b"]>["install"];
 	/** Tests replace the Python the model proxy runs on in the sandbox. */
 	proxyPython?: string;
+	/**
+	 * Added in round 3 (D-98): each provider's pool of model calls at once, which the arms in E2B take slots of through
+	 * the model proxy, for every task on this machine (`limits.ts`).
+	 */
+	callSlots?: (provider: PricedProvider) => Slots | undefined;
 	/** How often a task looks for a person's cancel or pause while its arms work. Tests shorten it. */
 	controlPollMs?: number;
 	/** The run's real parts, each while its switch is on (D-103, `wire.ts`). Without it, every part is its stand-in. */
@@ -346,6 +356,7 @@ export class MetaTaskRunner implements TaskRunner {
 					...(options.install ? { install: options.install } : {}),
 					...(options.proxyPython ? { python: options.proxyPython } : {}),
 					...(options.fetch ? { fetch: options.fetch } : {}),
+					...(options.callSlots ? { callSlots: options.callSlots } : {}),
 				}
 			: undefined;
 		const cli = (harness: CliHarness) =>

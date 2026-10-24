@@ -19,9 +19,11 @@
  *
  * Amended in round 3 on 25 Oct 2026: an arm in E2B starts from the repository's runnable snapshot (D-100) when its
  * profile has a current one (`Runnable.snapshotId`), its setup done there, and falls back to the queue's own template,
- * saying why, when it cannot (`E2BTasks.openAt`).
+ * saying why, when it cannot (`E2BTasks.openAt`); and each of its model calls takes a slot of its provider's pool
+ * (`core/meta/limits.ts`), waiting when every one is in use.
  */
 
+import type { Slots } from "../../../utils/slot-pool.js";
 import { SANDBOX_KERNEL_PYTHON, SANDBOX_REPO_DIR, shellQuote } from "../../sandbox/check-runner.js";
 import { usdText } from "../../sandbox/e2b-pricing.js";
 import type { EnvdProcess, FetchLike, SandboxCommandRun } from "../../sandbox/envd.js";
@@ -29,6 +31,7 @@ import type { HarnessId } from "../types.js";
 import { findOnPath, runCliOnce, startCli } from "./cli-process.js";
 import { type CliHarness, type HarnessStream, harnessModel } from "./harnesses.js";
 import { ARM_PROXY_SCRIPT, ModelProxyHost, type ProxyUpstream } from "./model-proxy.js";
+import type { PricedProvider } from "./pricing.js";
 import type { ArmDriver, ArmRunInput, ArmRunOutput, ArmSandboxUse } from "./run-arms.js";
 
 /** What an arm in E2B needs of its sandbox: what `E2BTaskSandbox` gives (D-89). */
@@ -79,6 +82,8 @@ export interface CliArmOptions {
 		python?: string;
 		/** How the proxy reaches the provider. Tests replace it. */
 		fetch?: FetchLike;
+		/** Added in round 3 (D-98): each provider's pool of model calls at once, for every arm on this machine. */
+		callSlots?: (provider: PricedProvider) => Slots | undefined;
 	};
 	log?: (line: string) => void;
 }
@@ -243,6 +248,7 @@ async function runInE2B(options: CliArmOptions, input: ArmRunInput): Promise<Arm
 			key,
 			e2b.python ?? SANDBOX_KERNEL_PYTHON,
 			e2b.fetch,
+			e2b.callSlots,
 		);
 	} catch (error) {
 		output = {
@@ -283,6 +289,7 @@ async function runInSandbox(
 	key: string,
 	python: string,
 	fetchImpl: FetchLike | undefined,
+	callSlots: ((provider: PricedProvider) => Slots | undefined) | undefined,
 ): Promise<ArmRunOutput> {
 	const { harness } = options;
 	const { signal } = input;
@@ -322,11 +329,13 @@ async function runInSandbox(
 		void child?.kill("SIGNAL_SIGTERM").catch(() => undefined);
 	};
 	const upstream: ProxyUpstream = harness.sandbox.upstream(key);
+	const slots = callSlots?.(upstream.provider);
 	const host = new ModelProxyHost({
 		upstream,
 		budgetUsd: input.control?.limitUsd(input.arm.budgetUsd) ?? input.arm.budgetUsd,
 		...(fetchImpl ? { fetch: fetchImpl } : {}),
 		signal,
+		...(slots ? { slots, what: `${input.task.id}'s arm ${input.arm.id}` } : {}),
 		onLine: (line) => stream.add(line),
 		onStderr: (line) => {
 			stderr.push(line);

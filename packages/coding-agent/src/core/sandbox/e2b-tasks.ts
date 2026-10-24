@@ -9,13 +9,15 @@
  *
  * Amended in round 3 on 25 Oct 2026 (D-98), for the meta-harness only: an arm's sandbox and the verifier's checks can
  * start from the repository's runnable snapshot (D-100) when this machine still keeps it (`openAt` with `snapshotId`,
- * `checksFrom`), and fall back to the queue's own template, saying why, when it is gone or cannot be started.
+ * `checksFrom`), and fall back to the queue's own template, saying why, when it is gone or cannot be started; and every
+ * sandbox takes a slot of the machine's E2B pool (`slots`).
  */
 
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { CheckRunner, QueueCommands, RunRequest, Task } from "@relay/supervisor";
+import type { Slots } from "../../utils/slot-pool.js";
 import { resolveRuntimeIdentity, resolveRuntimeSource } from "../kernel/bootstrap.js";
 import type { TemplateRef } from "./broker.js";
 import { type KernelLayer, SandboxCheckRunner } from "./check-runner.js";
@@ -63,6 +65,8 @@ export interface E2BTasksOptions {
 	kernel: KernelLayer;
 	fetch?: FetchLike;
 	log?: (line: string) => void;
+	/** Added in round 3 (D-98): the machine's E2B pool, while the meta-harness is on. */
+	slots?: Slots;
 }
 
 /** One queue run's use of E2B: the check runner, and a sandbox for each task attempt. */
@@ -75,6 +79,7 @@ export class E2BTasks {
 			api: options.api,
 			stateDir: join(options.agentDir, "e2b"),
 			...(options.log ? { log: options.log } : {}),
+			...(options.slots ? { slots: options.slots } : {}),
 		});
 		this.checks = new SandboxCheckRunner({
 			repo: options.repo,
@@ -161,7 +166,8 @@ export class E2BTasks {
 			taskId: input.taskId,
 			commands: options.commands,
 			template,
-			start: (from) => this.control.startTask({ repo: options.repoKey, task: input.taskId, template: from.id }),
+			start: (from) =>
+				this.control.startTask({ repo: options.repoKey, task: input.taskId, template: from.id }, input.signal),
 			...(input.signal ? { signal: input.signal } : {}),
 			...(options.fetch ? { fetch: options.fetch } : {}),
 			...(options.log ? { log: options.log } : {}),

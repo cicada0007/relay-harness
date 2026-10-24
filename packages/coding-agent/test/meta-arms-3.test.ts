@@ -8,6 +8,8 @@
  *    ended `superseded` for the router, what they spent counted.
  * 3. Nothing proven after the repair try: the closest attempt's work kept on a local branch and as a patch, said in one
  *    plain sentence, the other copies removed.
+ * 4. Limits across tasks: one pool of E2B machines for every Relay process on this machine, and one of model calls for
+ *    each provider, that one who finds no slot free waits for.
  *
  * Against the fake E2B (`fixtures/fake-e2b.ts`), scripted Relay workers and the real supervisor. Nothing here reaches
  * a model, E2B or GitHub.
@@ -29,11 +31,15 @@ import {
 	type TaskRunner,
 } from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { RELAY_ARCH } from "../src/core/arch/relay-arch.generated.js";
+import { describeArch } from "../src/core/arch/words.js";
 import { keepBestAttempt } from "../src/core/meta/arms/kept.js";
+import { ModelProxyHost } from "../src/core/meta/arms/model-proxy.js";
 import { RelayArmDriver } from "../src/core/meta/arms/relay-arm.js";
 import { type ArmDriver, createRunArms } from "../src/core/meta/arms/run-arms.js";
 import { armStartFor, armStartLine } from "../src/core/meta/arms/start.js";
 import { armRows } from "../src/core/meta/arms/table.js";
+import { machinePool, providerPools } from "../src/core/meta/limits.js";
 import { setMetaPart, standInVerify } from "../src/core/meta/parts.js";
 import { type MetaTaskRunnerOptions, queueRunnerFor } from "../src/core/meta/queue-runner.js";
 import { runsOf } from "../src/core/meta/router/learn.js";
@@ -45,6 +51,8 @@ import { SandboxCheckRunner } from "../src/core/sandbox/check-runner.js";
 import { E2BApi } from "../src/core/sandbox/e2b-api.js";
 import { DirectSandboxControl } from "../src/core/sandbox/e2b-control.js";
 import { E2BTasks } from "../src/core/sandbox/e2b-tasks.js";
+import { SettingsManager } from "../src/core/settings-manager.js";
+import { SlotPool } from "../src/utils/slot-pool.js";
 import { FAKE_E2B_API, FAKE_E2B_KEY, FakeE2BCloud, removeFakeCloud } from "./fixtures/fake-e2b.js";
 
 function git(cwd: string, ...args: string[]): string {
@@ -892,5 +900,177 @@ describe("nothing proven after the repair try: an honest stop, work kept (round 
 				"Relay made one attempt with Codex, but none was handed over, as none changed anything that could be checked, so there is no work to keep.",
 		});
 		expect(git(repo, "branch", "--list", "relay/t0002/best-attempt")).toBe("");
+	});
+});
+
+describe("limits across tasks: one machine pool and each provider's calls (round 3)", () => {
+	let root: string;
+
+	beforeEach(() => {
+		root = mkdtempSync(join(tmpdir(), "meta-limits-"));
+	});
+
+	afterEach(() => {
+		rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+	});
+
+	it("starts at E2B's Hobby plan's 20 machines and 8 calls to each provider, and settings change them", () => {
+		expect(RELAY_ARCH.limits).toEqual({ e2bMachines: 20, providerCalls: { anthropic: 8, openai: 8 } });
+		expect(machinePool({ agentDir: root }).max).toBe(20);
+		expect(machinePool({ agentDir: root, setting: 3 }).max).toBe(3);
+		expect(providerPools({ agentDir: root })("anthropic").max).toBe(8);
+		expect(providerPools({ agentDir: root, setting: { openai: 2 } })("openai").max).toBe(2);
+		const settings = SettingsManager.inMemory({ meta: { machines: 5, providerCalls: { anthropic: 4, openai: 0 } } });
+		expect(settings.getMetaMachines()).toBe(5);
+		expect(settings.getMetaProviderCalls()).toEqual({ anthropic: 4 });
+		expect(SettingsManager.inMemory({ meta: { machines: 2.5 } }).getMetaMachines()).toBeUndefined();
+		expect(SettingsManager.inMemory({}).getMetaProviderCalls()).toBeUndefined();
+		expect(describeArch(RELAY_ARCH, "relay.arch.json").join("\n")).toContain(
+			"At most 20 E2B machines at once on this machine, every arm and check in E2B together; one that finds none free waits.",
+		);
+	});
+
+	it("makes one who finds every slot in use wait, never fail, in the order they came, and says so", async () => {
+		const lines: string[] = [];
+		const options = { dir: join(root, "slots"), max: 1, noun: "E2B machine", from: "a test", pollMs: 20 };
+		// Two pools on one folder stand for two Relay processes.
+		const one = new SlotPool({ ...options, log: (line) => lines.push(line) });
+		const two = new SlotPool({ ...options, log: (line) => lines.push(line) });
+		const first = await one.acquire({ what: "t0001's sandbox" });
+		const order: string[] = [];
+		const second = two.acquire({ what: "t0002's sandbox" }).then((release) => {
+			order.push("t0002");
+			return release;
+		});
+		const third = two.acquire({ what: "t0003's sandbox" }).then((release) => {
+			order.push("t0003");
+			return release;
+		});
+		await new Promise((resolve) => setTimeout(resolve, 80));
+		expect(order).toEqual([]);
+		expect(one.inUse()).toBe(1);
+		expect(lines).toContain(
+			"t0002's sandbox waits for a free E2B machine: all 1 that this machine runs at once are in use (a test)",
+		);
+		first();
+		const releaseSecond = await second;
+		expect(order).toEqual(["t0002"]);
+		releaseSecond();
+		(await third)();
+		expect(order).toEqual(["t0002", "t0003"]);
+		expect(lines.some((line) => line.startsWith("t0002's sandbox has its E2B machine after waiting"))).toBe(true);
+		expect(one.inUse()).toBe(0);
+	});
+
+	it("stops a wait with its signal, and takes back a slot whose process is gone", async () => {
+		const dead = 999_999;
+		const options = { dir: join(root, "slots"), max: 1, noun: "E2B machine", from: "a test", pollMs: 20 };
+		const pool = new SlotPool({ ...options, alive: (pid) => pid !== dead });
+		const held = await pool.acquire({ what: "a" });
+		const stop = new AbortController();
+		const waiting = pool.acquire({ what: "b", signal: stop.signal });
+		stop.abort(new Error("the task was stopped"));
+		await expect(waiting).rejects.toThrow("the task was stopped");
+		held();
+		// A process that died holding a slot never gave it back: the next one takes it back.
+		mkdirSync(options.dir, { recursive: true });
+		writeFileSync(join(options.dir, "slot-0.json"), JSON.stringify({ pid: dead, token: "old", what: "x", at: 0 }));
+		const taken = await pool.acquire({ what: "c" });
+		expect(JSON.parse(readFileSync(join(options.dir, "slot-0.json"), "utf8")).pid).toBe(process.pid);
+		taken();
+	});
+
+	it("makes a second E2B sandbox wait for the machine pool until the first is killed", async () => {
+		const cloud = new FakeE2BCloud(join(root, "cloud"));
+		const lines: string[] = [];
+		const control = new DirectSandboxControl({
+			api: new E2BApi({ key: FAKE_E2B_KEY, baseUrl: FAKE_E2B_API, fetch: cloud.fetch }),
+			stateDir: join(root, "e2b"),
+			slots: new SlotPool({
+				dir: join(root, "slots"),
+				max: 1,
+				noun: "E2B machine",
+				from: "a test",
+				pollMs: 20,
+				log: (line) => lines.push(line),
+			}),
+		});
+		try {
+			const first = await control.startTask({ repo: "r", task: "t0001-a1", template: "base" });
+			let started = false;
+			const second = control.startTask({ repo: "r", task: "t0001-a2", template: "base" }).then((lease) => {
+				started = true;
+				return lease;
+			});
+			await new Promise((resolve) => setTimeout(resolve, 80));
+			expect(started).toBe(false);
+			expect(cloud.sandboxes.size).toBe(1);
+			expect(lines).toContain(
+				"t0001-a2's sandbox waits for a free E2B machine: all 1 that this machine runs at once are in use (a test)",
+			);
+			await first.finish();
+			const lease = await second;
+			expect(cloud.sandboxes.size).toBe(2);
+			await lease.finish();
+		} finally {
+			cloud.stopAll();
+		}
+	});
+
+	it("holds an arm's model call in E2B until its provider has a free slot, and says so", async () => {
+		const pool = new SlotPool({
+			dir: join(root, "anthropic"),
+			max: 1,
+			noun: "model call to Anthropic",
+			from: "a test",
+			pollMs: 20,
+		});
+		const lines: string[] = [];
+		const logged = new SlotPool({
+			dir: join(root, "anthropic"),
+			max: 1,
+			noun: "model call to Anthropic",
+			from: "a test",
+			pollMs: 20,
+			log: (line) => lines.push(line),
+		});
+		const busy = await pool.acquire({ what: "another task's arm" });
+		const fetched: string[] = [];
+		const written: string[] = [];
+		const host = new ModelProxyHost({
+			upstream: { provider: "anthropic", baseUrl: "https://api.anthropic.com", headers: { "x-api-key": "k" } },
+			budgetUsd: 5,
+			fetch: async (url) => {
+				fetched.push(url);
+				return new Response(JSON.stringify({ usage: { input_tokens: 10, output_tokens: 1 } }), {
+					headers: { "content-type": "application/json" },
+				});
+			},
+			onLine: () => {},
+			onOverBudget: () => {},
+			slots: logged,
+			what: "t0001's arm a2",
+		});
+		host.attach({
+			write: async (data) => {
+				written.push(new TextDecoder().decode(data));
+			},
+		});
+		host.stdout(
+			`${JSON.stringify({ t: "req", id: 1, method: "POST", path: "/v1/messages", headers: {}, body: "" })}\n`,
+		);
+		await new Promise((resolve) => setTimeout(resolve, 80));
+		expect(fetched).toEqual([]);
+		expect(lines).toContain(
+			"t0001's arm a2's model call waits for a free model call to Anthropic: all 1 that this machine runs at once are in use (a test)",
+		);
+		busy();
+		for (let tries = 0; tries < 50 && !written.join("").includes('"t":"end"'); tries++) {
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		}
+		expect(fetched).toEqual(["https://api.anthropic.com/v1/messages"]);
+		expect(written.join("")).toContain('"t":"end"');
+		// The slot is given back once the answer has streamed.
+		expect(pool.inUse()).toBe(0);
 	});
 });

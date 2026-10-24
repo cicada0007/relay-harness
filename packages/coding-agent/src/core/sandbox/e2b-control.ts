@@ -10,12 +10,16 @@
  * killed, so the next queue run kills any a gone process left behind.
  *
  * Amended in round 3 on 25 Oct 2026 (D-98): a repository's runnable snapshot (D-100), kept with the templates, can be
- * looked up by its id (`keptTemplate`), so a meta-harness arm and its checks start from it.
+ * looked up by its id (`keptTemplate`), so a meta-harness arm and its checks start from it. And while the meta-harness
+ * is on, every sandbox made here takes a slot of the machine's E2B pool first (`slots`, `core/meta/limits.ts`) and gives
+ * it back when it is killed, so the tasks of every Relay process here together never run more machines at once than
+ * the person's E2B plan does; one that finds none free waits.
  */
 
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomicSync } from "../../utils/atomic-write.js";
+import type { Slots } from "../../utils/slot-pool.js";
 import type { TemplatePreparation, TemplateRef } from "./broker.js";
 import type { FinishedSandboxCheck, SandboxControl, StartedCheck } from "./check-runner.js";
 import { TEMPLATE_BASE } from "./check-runner.js";
@@ -66,11 +70,18 @@ export interface DirectSandboxControlOptions {
 	log?: (line: string) => void;
 	/** How often a task's sandbox is kept alive. Tests shorten it. */
 	extendEveryMs?: number;
+	/**
+	 * Added in round 3 (D-98): the machine's E2B pool, while the meta-harness is on. Each sandbox takes a slot before it
+	 * is made and gives it back when it is killed. Absent, sandboxes are made as they always were.
+	 */
+	slots?: Slots;
 }
 
 export class DirectSandboxControl implements SandboxControl {
 	private readonly builds = new Map<string, { repo: string; key: string; startedAt: number }>();
 	private readonly checks = new Map<string, { startedAt: number; size: SandboxSize; measured: boolean }>();
+	/** The slot each sandbox made here holds, given back when it is killed. */
+	private readonly held = new Map<string, () => void>();
 
 	constructor(private readonly options: DirectSandboxControlOptions) {}
 
@@ -97,15 +108,18 @@ export class DirectSandboxControl implements SandboxControl {
 		return killed;
 	}
 
-	async prepareTemplate(body: { repo: string; key: string }): Promise<TemplatePreparation> {
+	async prepareTemplate(body: { repo: string; key: string }, signal?: AbortSignal): Promise<TemplatePreparation> {
 		const kept = this.readTemplates().find((entry) => entry.key === body.key);
 		if (kept) {
 			return { state: "ready", template: refOf(kept) };
 		}
-		const sandbox = await this.create(TEMPLATE_BASE, BUILD_TIMEOUT_MS, "build", {
-			relay: "template",
-			repo: body.repo,
-		});
+		const sandbox = await this.create(
+			TEMPLATE_BASE,
+			BUILD_TIMEOUT_MS,
+			"build",
+			{ relay: "template", repo: body.repo },
+			signal,
+		);
 		this.builds.set(sandbox.sandboxId, { repo: body.repo, key: body.key, startedAt: this.now() });
 		return { state: "build", buildId: sandbox.sandboxId, sandbox, timeoutMs: BUILD_TIMEOUT_MS };
 	}
@@ -128,12 +142,17 @@ export class DirectSandboxControl implements SandboxControl {
 		await this.end(buildId);
 	}
 
-	async startCheck(body: { repo: string; task: string; template: string }): Promise<StartedCheck> {
-		const sandbox = await this.fromTemplate(body.template, CHECK_TIMEOUT_MS, "check", {
-			relay: "check",
-			repo: body.repo,
-			task: body.task,
-		});
+	async startCheck(
+		body: { repo: string; task: string; template: string },
+		signal?: AbortSignal,
+	): Promise<StartedCheck> {
+		const sandbox = await this.fromTemplate(
+			body.template,
+			CHECK_TIMEOUT_MS,
+			"check",
+			{ relay: "check", repo: body.repo, task: body.task },
+			signal,
+		);
 		this.checks.set(sandbox.sandboxId, { startedAt: this.now(), ...(await this.measuredSizeOf(sandbox.sandboxId)) });
 		return { id: sandbox.sandboxId, sandbox, timeoutMs: CHECK_TIMEOUT_MS };
 	}
@@ -169,12 +188,14 @@ export class DirectSandboxControl implements SandboxControl {
 	}
 
 	/** A sandbox for one attempt of a queue task, from the repository's template, kept alive until `finish`. */
-	async startTask(body: { repo: string; task: string; template: string }): Promise<TaskLease> {
-		const connection = await this.fromTemplate(body.template, TASK_KEEPALIVE_MS, "task", {
-			relay: "task",
-			repo: body.repo,
-			task: body.task,
-		});
+	async startTask(body: { repo: string; task: string; template: string }, signal?: AbortSignal): Promise<TaskLease> {
+		const connection = await this.fromTemplate(
+			body.template,
+			TASK_KEEPALIVE_MS,
+			"task",
+			{ relay: "task", repo: body.repo, task: body.task },
+			signal,
+		);
 		const id = connection.sandboxId;
 		const startedAt = this.now();
 		const size = await this.sizeOf(id);
@@ -211,9 +232,10 @@ export class DirectSandboxControl implements SandboxControl {
 		timeoutMs: number,
 		what: LiveEntry["what"],
 		metadata: Record<string, string>,
+		signal?: AbortSignal,
 	): Promise<SandboxConnection> {
 		try {
-			return await this.create(snapshotId, timeoutMs, what, metadata);
+			return await this.create(snapshotId, timeoutMs, what, metadata, signal);
 		} catch (error) {
 			const status = (error as { status?: number }).status;
 			if (status === 404 || status === 400) {
@@ -228,8 +250,21 @@ export class DirectSandboxControl implements SandboxControl {
 		timeoutMs: number,
 		what: LiveEntry["what"],
 		metadata: Record<string, string>,
+		signal?: AbortSignal,
 	): Promise<SandboxConnection> {
-		const sandbox = await this.options.api.createSandbox({ template, timeoutSeconds: timeoutMs / 1000, metadata });
+		// Round 3 (D-98): a slot of the machine's E2B pool first, waited for when every one is in use.
+		const release = await this.options.slots?.acquire({
+			what: slotWhat(what, metadata),
+			...(signal ? { signal } : {}),
+		});
+		let sandbox: SandboxConnection;
+		try {
+			sandbox = await this.options.api.createSandbox({ template, timeoutSeconds: timeoutMs / 1000, metadata });
+		} catch (error) {
+			release?.();
+			throw error;
+		}
+		if (release) this.held.set(sandbox.sandboxId, release);
 		this.writeLive([
 			...this.readLive(),
 			{ sandboxId: sandbox.sandboxId, pid: process.pid, what, startedAt: this.now() },
@@ -238,6 +273,9 @@ export class DirectSandboxControl implements SandboxControl {
 	}
 
 	private async end(sandboxId: string): Promise<void> {
+		// The slot is given back whether or not the kill is heard: E2B's own timeout ends a sandbox that outlives it.
+		this.held.get(sandboxId)?.();
+		this.held.delete(sandboxId);
 		try {
 			await this.options.api.kill(sandboxId);
 		} catch (error) {
@@ -324,6 +362,19 @@ export class DirectSandboxControl implements SandboxControl {
 	private write(name: string, entries: unknown[]): void {
 		mkdirSync(this.options.stateDir, { recursive: true, mode: 0o700 });
 		writeFileAtomicSync(join(this.options.stateDir, name), `${JSON.stringify(entries, null, 2)}\n`);
+	}
+}
+
+/** What a sandbox is for, in the log's words, while it waits for a slot. */
+function slotWhat(what: LiveEntry["what"], metadata: Record<string, string>): string {
+	const task = metadata.task;
+	switch (what) {
+		case "build":
+			return "a sandbox template's build";
+		case "check":
+			return task ? `${task}'s check` : "a check";
+		default:
+			return task ? `${task}'s sandbox` : "a task's sandbox";
 	}
 }
 
