@@ -107,6 +107,48 @@ const BlindSpot = Type.Object(
 	{ additionalProperties: false },
 );
 
+/** The meta-harness's shapes (core/meta/types.ts), as the router's table names them (D-101). */
+const Harness = Type.Union([Type.Literal("relay"), Type.Literal("claude-code"), Type.Literal("codex")]);
+const ArmStrategy = Type.Union([Type.Literal("direct"), Type.Literal("reproduce-first"), Type.Literal("plan-first")]);
+const TaskKind = Type.Union([
+	Type.Literal("bug"),
+	Type.Literal("feature"),
+	Type.Literal("refactor"),
+	Type.Literal("test"),
+	Type.Literal("docs"),
+	Type.Literal("chore"),
+	Type.Literal("other"),
+]);
+const Difficulty = Type.Union([Type.Literal("easy"), Type.Literal("medium"), Type.Literal("hard")]);
+
+const RouterArm = Type.Object(
+	{
+		harness: Harness,
+		strategy: ArmStrategy,
+		otherwise: Type.Optional(
+			Type.Object(
+				{ harness: Harness, strategy: ArmStrategy },
+				{
+					additionalProperties: false,
+					description: "The arm that takes this one's place when its harness cannot be used here.",
+				},
+			),
+		),
+	},
+	{ additionalProperties: false },
+);
+
+const RouterRow = Type.Object(
+	{
+		id: Type.String(),
+		difficulty: Type.Array(Difficulty, { minItems: 1 }),
+		kinds: Type.Optional(Type.Array(TaskKind, { minItems: 1, description: "Every kind when left out." })),
+		arms: Type.Array(RouterArm, { minItems: 1 }),
+		words: Type.String({ description: "Why, in plain words: the evidence behind the row." }),
+	},
+	{ additionalProperties: false },
+);
+
 export const RelayArchSchema = Type.Object(
 	{
 		$schema: Type.Optional(Type.String()),
@@ -387,6 +429,61 @@ export const RelayArchSchema = Type.Object(
 				},
 			),
 		),
+		router: Type.Optional(
+			Type.Object(
+				{
+					table: Type.Array(RouterRow, {
+						minItems: 1,
+						description: `${SET_HERE} The arms a task starts with until this repository's own outcomes say otherwise, first match wins (D-101).`,
+					}),
+					verifierShare: Type.Number({
+						minimum: 0,
+						exclusiveMaximum: 1,
+						description: `${SET_HERE} The share of a task's budget kept for checking the arms' results; the arms split the rest (D-101).`,
+					}),
+					minArmUsd: Type.Number({
+						exclusiveMinimum: 0,
+						description: `${SET_HERE} The least an arm is given, in US dollars: a task too small for two arms gets one (D-101).`,
+					}),
+					minGain: Type.Number({
+						minimum: 0,
+						description: `${SET_HERE} How much better a dearer set of arms must have done here before Relay spends on it (D-101).`,
+					}),
+					sharedWeight: Type.Number({
+						exclusiveMinimum: 0,
+						maximum: 1,
+						description: `${SET_HERE} What one result imported from Relay's benchmark runs counts for, beside one from this repository (D-101).`,
+					}),
+					values: Type.Object(
+						{
+							proven: Type.Number(),
+							merged: Type.Number(),
+							mergedAfterEdits: Type.Number(),
+							closed: Type.Number(),
+							reverted: Type.Number(),
+						},
+						{
+							additionalProperties: false,
+							description: `${SET_HERE} What a task's result counts for when the router learns: a verified and picked result, then by what became of its pull request (D-101).`,
+						},
+					),
+					provenHarnesses: Type.Array(
+						Type.Object({ harness: Harness, evidence: Type.String() }, { additionalProperties: false }),
+						{
+							description: `${SET_HERE} Harnesses beside Relay that have won on Relay's exam, with the evidence; any other is used only once the person allows it or imported benchmark results show it winning (D-101).`,
+						},
+					),
+					learnSchedule: Type.String({
+						description: `${SET_HERE} When the background service rebuilds each repository's router table and writes the week's note, as relay schedule reads a cron (D-101).`,
+					}),
+				},
+				{
+					additionalProperties: false,
+					description:
+						"The meta-harness's router (D-101). Every relay.arch from the version that added it has it; an older one, read by relay arch diff, does not.",
+				},
+			),
+		),
 		topology: Type.Array(Role, { description: "Who does what, on which tier, with which prompts." }),
 		selfModel: Type.Object(
 			{
@@ -409,3 +506,5 @@ export type RelayArchBlindSpot = RelayArch["selfModel"]["blindSpots"][number];
 export type RelayArchAdapter = NonNullable<RelayArch["adapter"]>;
 export type RelayArchWorkflows = NonNullable<RelayArch["workflows"]>;
 export type RelayArchVerify = NonNullable<RelayArch["verify"]>;
+export type RelayArchRouter = NonNullable<RelayArch["router"]>;
+export type RelayArchRouterRow = RelayArchRouter["table"][number];

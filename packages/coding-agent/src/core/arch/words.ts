@@ -83,6 +83,7 @@ export function describeArch(arch: RelayArch, from: string): string[] {
 		...adapterWords(arch),
 		...workflowWords(arch),
 		...verifyWords(arch),
+		...routerWords(arch),
 	];
 }
 
@@ -95,6 +96,30 @@ function verifyWords({ verify }: RelayArch): string[] {
 		`  The verifier's model calls run on the ${verify.tier} tier and read ${number(verify.diffChars)} characters of each attempt's diff.`,
 		`  A request is turned into at most ${count(verify.maxRequirements, "checkable requirement")}.`,
 		`  When no attempt passes every check, one with at most ${count(verify.repairMaxFailures, "failed check")} gets one repair try.`,
+	];
+}
+
+/** The meta-harness's router (D-101), for a relay.arch that has it. */
+function routerWords({ router, selfModel }: RelayArch): string[] {
+	if (!router) return [];
+	const names: Record<string, string> = { relay: "Relay", "claude-code": "Claude Code", codex: "Codex" };
+	const arm = (each: { harness: string; strategy: string }) =>
+		`${names[each.harness] ?? each.harness}${each.strategy === "direct" ? "" : ` (${each.strategy})`}`;
+	return [
+		"",
+		"Router (D-101)",
+		"  Which arms a task starts with until this repository's outcomes say otherwise, first match wins:",
+		...router.table.map(
+			(row) =>
+				`    ${row.id}: ${list(row.difficulty)}${row.kinds ? ` ${list(row.kinds)}` : ""} tasks get ${list(
+					row.arms.map((each) => (each.otherwise ? `${arm(each)}, else ${arm(each.otherwise)}` : arm(each))),
+				)}. ${row.words}`,
+		),
+		`  Once a set of arms has ${count(selfModel.minSamples, "result")} on a kind and difficulty here, the one that proved the most within the budget is used; a dearer one must do ${percent(router.minGain)} better.`,
+		`  A proven result counts ${router.values.proven}; merged ${router.values.merged}, merged after edits ${router.values.mergedAfterEdits}, closed ${router.values.closed}, reverted ${router.values.reverted}. An imported benchmark result counts ${percent(router.sharedWeight)} of one from here.`,
+		`  ${percent(router.verifierShare)} of a task's budget is kept for checking; the arms split the rest, at least $${router.minArmUsd} each.`,
+		`  Harnesses that won on Relay's exam: ${router.provenHarnesses.length > 0 ? router.provenHarnesses.map((each) => `${names[each.harness] ?? each.harness} (${each.evidence})`).join("; ") : "none"}.`,
+		`  The background service relearns on "${router.learnSchedule}".`,
 	];
 }
 
@@ -171,6 +196,14 @@ const LABELS: Record<string, string> = {
 	"workflows.templates": "Workflow template",
 	"workflows.limits.maxRunUsd": "The most a workflow run may spend",
 	"workflows.limits.improveAfterRuns": "Finished runs before Relay proposes a change to a workflow",
+	router: "The router's rules",
+	"router.table": "The router's starting table",
+	"router.verifierShare": "The share of a task's budget kept for checking its arms",
+	"router.minArmUsd": "The least an arm is given",
+	"router.minGain": "How much better a dearer set of arms must do",
+	"router.sharedWeight": "What an imported benchmark result counts for",
+	"router.provenHarnesses": "Harnesses that won on Relay's exam",
+	"router.learnSchedule": "When the router relearns",
 	"adapter.lowPassRate": "The pass rate below which the adapter moves a task up",
 	"adapter.highPassRate": "The pass rate from which the adapter skips the Decider's look at done",
 	"adapter.tightBudgetShare": "The share of a task's limit that makes its budget tight",
@@ -191,6 +224,7 @@ const KEYED: Record<string, string> = {
 	"queue.rules": "id",
 	"routing.suitability": "id",
 	"selfModel.blindSpots": "id",
+	"router.table": "id",
 };
 
 function walk(before: unknown, after: unknown, path: string[], lines: string[]): void {

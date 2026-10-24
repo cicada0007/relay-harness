@@ -64,6 +64,19 @@ const LISTING_TIMEOUT_MS = 60_000;
 const MAX_LISTING_CHARS = 200_000;
 const MAX_GIT_BYTES = 512 * 1024 * 1024;
 
+/**
+ * One of the repository's own `initialize` commands failed while its template was built: the project's setup failed,
+ * not the sandbox. Understand reads which command and its output to repair the setup once (D-100).
+ */
+export class TemplateCommandError extends SandboxError {
+	constructor(
+		readonly command: string,
+		readonly run: SandboxCommandRun,
+	) {
+		super(`\`${command}\` failed while building the template: ${describeRun(run)}`);
+	}
+}
+
 /** A sandbox handed out for one check. */
 export interface StartedCheck {
 	id: string;
@@ -352,7 +365,7 @@ export class SandboxCheckRunner implements CheckRunner {
 				...(signal ? { signal } : {}),
 			});
 			if (run.exitCode !== 0) {
-				throw new SandboxError(`\`${command}\` failed while building the template: ${describeRun(run)}`);
+				throw new TemplateCommandError(command, run);
 			}
 		}
 		const browsers = await envd.run(

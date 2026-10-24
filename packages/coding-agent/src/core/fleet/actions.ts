@@ -48,6 +48,7 @@ import {
 	isConnectionAction,
 } from "../connections/actions.js";
 import { MAX_SCHEDULE_LABEL_LENGTH } from "../cron-jobs.js";
+import { applyGitHubIssueCommand, type GitHubCommandDeps, readGitHubIssueArgs } from "../meta/github/command.js";
 import { type AttachedRuns, startUnattendedRun, stopQueueRun, type UnattendedStart } from "../queue/control.js";
 import { checkQueuePlan, PlanRefusal, type QueueDoor, type QueueWork } from "../queue/plan-gate.js";
 import {
@@ -481,6 +482,11 @@ export interface FleetCommandDeps {
 	 * the background sign-ins. Absent on a caller that does not offer them, and then each is refused by name.
 	 */
 	connections?: ConnectionCommandDeps;
+	/**
+	 * D-102: what `github.issue` records a GitHub task through (`core/meta/github/command.ts`). Absent on a caller that
+	 * does not offer it, and then the command is refused by name.
+	 */
+	github?: GitHubCommandDeps;
 }
 
 export interface FleetCommandResult {
@@ -531,7 +537,9 @@ export async function applyFleetCommand(command: FleetCommand, deps: FleetComman
 		? ""
 		: isConnectionAction(command.action)
 			? (connectionAuditTarget(command) ?? "")
-			: [command.queueKey, command.taskId].filter(Boolean).join(" ");
+			: command.action === "github.issue"
+				? githubAuditTarget(command.args)
+				: [command.queueKey, command.taskId].filter(Boolean).join(" ");
 	try {
 		await deps.audit.append(`remote.${known ? command.action : "unknown"}`, target || undefined, {
 			command: command.id,
@@ -545,6 +553,12 @@ export async function applyFleetCommand(command: FleetCommand, deps: FleetComman
 		};
 	}
 	return result;
+}
+
+/** A GitHub task's line in the audit log names its issue, `owner/name#<n>`, and nothing it carries besides. */
+function githubAuditTarget(args: Readonly<Record<string, unknown>>): string {
+	const read = readGitHubIssueArgs(args);
+	return typeof read === "string" ? "" : `${read.repo}#${read.issue}`;
 }
 
 function isFleetAction(value: string): value is FleetAction {
@@ -569,6 +583,13 @@ async function decide(command: FleetCommand, deps: FleetCommandDeps): Promise<Fl
 			return refusal(`This ${APP_NAME} cannot change connections from relayevals.com. Update it on this machine.`);
 		}
 		return applyConnectionCommand(command, deps.connections);
+	}
+	/* D-102: an issue relayevals.com's GitHub App hands this machine. Recorded here; worked by the sync loop. */
+	if (command.action === "github.issue") {
+		if (!deps.github) {
+			return refusal(`This ${APP_NAME} cannot take GitHub tasks from relayevals.com. Update it on this machine.`);
+		}
+		return applyGitHubIssueCommand(command.args, deps.github);
 	}
 	const { args, createdBy } = command;
 	const by = createdBy.replace(/[^A-Za-z0-9-]/gu, "") || "someone";

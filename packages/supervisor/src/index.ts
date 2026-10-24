@@ -200,6 +200,7 @@ export {
 	GitHubError,
 	type GitHubTokenSource,
 	getIssue,
+	getIssueComment,
 	type IssueDetails,
 	issueBrief,
 	type LinkedPullRequest,

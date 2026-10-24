@@ -28,6 +28,7 @@
  */
 
 import { CONNECTIONS_EXTENSION } from "../connections/snapshot.js";
+import { GITHUB_EXTENSION } from "../meta/github/snapshot.js";
 import { ROUTER_EXTENSION } from "./router.js";
 import { SANDBOX_EXTENSION } from "./sandbox.js";
 import { SCHEDULES_EXTENSION } from "./schedules.js";
@@ -53,6 +54,7 @@ export const SNAPSHOT_EXTENSIONS: readonly SnapshotExtension[] = [
 	TEAM_AUTONOMY_EXTENSION,
 	SESSIONS_EXTENSION,
 	CONNECTIONS_EXTENSION,
+	GITHUB_EXTENSION,
 ];
 
 /** How long extensions a site refused stay out before they are offered again. */

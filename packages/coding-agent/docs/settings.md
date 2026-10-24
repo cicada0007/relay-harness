@@ -142,6 +142,7 @@ Signing out with `relay logout`, `/account logout` or the panel asks relayevals.
 | `relayUsageReporting` | boolean | `true` | Report what each session costs to the signed-in Relay account |
 | `sandboxChecks` | boolean | `true` | Run `relay queue` checks in Relay's E2B sandboxes when signed in and the plan includes them; `false` keeps them on this machine. See [queue.md](queue.md#sandbox-checks) and [plans.md](plans.md) |
 | `e2bTasks` | boolean | `false` | Run each `relay queue` task attempt, and its checks, in E2B sandboxes in your own E2B account, with `E2B_API_KEY`. Read from the global settings only; `RELAY_E2B_TASKS` (`1` or `0`) wins. See [queue.md](queue.md#tasks-in-e2b) |
+| `meta.attempts` | number | unset | While the meta-harness is on (`RELAY_META=1`), how many Relay attempts work each `relay queue` task at once, from 1 to 5, each with an equal share of its budget. Unset means 1. See [queue.md](queue.md#several-attempts-at-once) |
 
 Turn it off from inside Relay:
 

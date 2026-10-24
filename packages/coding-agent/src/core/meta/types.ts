@@ -47,6 +47,13 @@ export interface Runnable {
 	checks: string[];
 	/** Why it is not runnable, in plain words, when it is not. */
 	why?: string;
+	/**
+	 * The commands that install the project in a fresh copy of it, in order, already done in the snapshot (D-100). An
+	 * arm working in a copy on this machine runs them before the checks.
+	 */
+	setup?: string[];
+	/** Where the setup and the checks run, relative to the repository root, when not at the root (D-100). */
+	workingDirectory?: string;
 }
 
 /** What Understand says about a task before any arm starts (D-100). */
@@ -56,6 +63,11 @@ export interface TaskProfile {
 	runnable: Runnable;
 	/** Why, in plain words. */
 	reason: string;
+	/**
+	 * What Understand spent on this task: a model call when its rules could not tell, and the clean machine and the one
+	 * repair when the repository's snapshot was made for it (D-100). Counted against the task's budget.
+	 */
+	costUsd?: number;
 }
 
 /** How an arm goes about the task. */
@@ -174,6 +186,11 @@ export interface ArmOutcome {
 	pullRequest?: PullRequestOutcome;
 	costUsd: number;
 	durationMs: number;
+	/**
+	 * The arm's id within its task ("a1"), so a later line that fills in `pullRequest` names the same arm (D-101). Every
+	 * line Relay writes has it; a line imported from a benchmark run may not.
+	 */
+	armId?: string;
 }
 
 /** The parts, as functions. Each part's module exports one; a part that is off is replaced by its stand-in. */

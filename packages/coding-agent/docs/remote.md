@@ -82,6 +82,8 @@ While sync is on, a background agent sends a snapshot about every 30 seconds. It
   - when it started and when it was last active (its newest message), and whether it is archived;
   - and, once for the list, how many subagent sessions those chats ran.
 
+- **GitHub tasks**, only with `RELAY_GITHUB_TASKS=1` (see [GitHub tasks](#github-tasks)): for each issue relayevals.com handed this machine in the last week, the id the site gave it, whether it is being worked, opened (with its pull request's link) or stopped (with why, as one line with anything that looks like a path, a key or an email address replaced by "…"). Never the issue's title or text, the repository's folder, the queue or the branch.
+
 ## What is never sent
 
 - a task's brief, done-criteria or failure output;
@@ -136,6 +138,7 @@ With control on, each snapshot's reply can carry commands. The agent applies the
 - **Learning:** pause or resume.
 - **Brakes:** pause every queue (running attempts finish), or stop every queue and run.
 - **Schedules:** add a scheduled prompt, name one, or cancel one. An add names the agent to prompt (its name, as `relay agents` lists it), when it fires (a cron expression, `every 30m`, `in 2 hours` or `at <ISO date>`), the prompt itself and, if you like, a name for it. It goes to the agent daemon running that agent, exactly as `relay schedule add` does. **The prompt is stored, not run:** it is sent to the agent when the schedule fires, never when the command arrives. Naming and cancelling take a schedule's id and reach whichever daemon holds it, as `relay schedule edit` and `relay schedule cancel` do. A heartbeat and an unattended queue run are not `relay schedule` entries and are not offered.
+- **GitHub tasks:** an issue relayevals.com's GitHub App hands this machine, sent by the site itself and never by a person, only with `RELAY_GITHUB_TASKS=1` ([GitHub tasks](#github-tasks)).
 - **Tiers:** set the decider, strong and fast tiers, through the same function as the panel's Models page, with the same refusal for a model this machine cannot use. A tier sent empty goes back to the default model. Tasks routed from then on use the new tiers; a task already routed keeps its model.
 
 A command is refused, with the reason sent back, when:
@@ -154,6 +157,15 @@ Every command, applied or refused, is one line in the panel's audit log (`~/.rel
 The Audit page of `relay panel` shows these lines with the rest. relayevals.com keeps its own record of who sent what.
 
 Each result is kept on disk until a snapshot carries it, so a crash between applying a command and reporting it loses nothing.
+
+## GitHub tasks
+
+With relayevals.com's GitHub App installed on a repository, an issue assigned to Relay, or a comment saying `@relay` on it by the repository's owner, a member or a collaborator, goes to a machine of the person who installed the App, and a pull request comes back. It is off on each machine until its sync runs with `RELAY_GITHUB_TASKS=1` in its environment, and it needs control on (`relay remote on --control`).
+- **Off,** the snapshot says nothing about GitHub tasks, so relayevals.com hands this machine none; one that arrives anyway is refused: "This machine does not take GitHub tasks. Turn them on with RELAY_GITHUB_TASKS=1 in the environment of its sync."
+- **The command** (`github.issue`) carries ids only: the task's id on relayevals.com, the repository's `owner/name`, the issue's number, the comment that asked, and who asked. The agent records it in `github-tasks.json` in the agent folder and answers at once; the work happens on its next turns, in the background, so a clone never holds up a sync.
+- **The work.** The agent asks relayevals.com for a token for that one repository, from the GitHub App and good for an hour (it stays in memory, and git gets it only through the environment of the one command that needs it). It works in the repository's checkout when this machine already has a queue for it, and otherwise clones it into `repos/` in the agent folder, private ones too. It reads the issue and the comment that asked from GitHub, adds the issue to the repository's queue as `relay queue add #<n>` would, and starts a run on it, as relayevals.com's Run does; on Free, a run nobody is at is refused and the issue says why. The run works it like any task: through the meta-harness when `RELAY_META` is on, otherwise the normal queue.
+- **The pull request** is the task's: the run opens it with this machine's GitHub token when it has one that can push there, and otherwise the agent opens it with the App's token. Either way its description is the task's report and it says "Closes #<n>". The agent then tells relayevals.com, which comments the link on the issue; a task set aside, taken off the queue or finished with nothing changed is reported as stopped, with the queue's own reason.
+- What may pass (relayevals.com or GitHub out of reach) is tried again on later syncs, five times.
 
 ## Connections: keys, MCP servers and environment variables
 

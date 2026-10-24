@@ -33,6 +33,7 @@ import { FIRST_RUN_SPEND_CAP } from "../../modes/interactive/onboarding-steps.js
 import { DEFAULT_AUTONOMOUS_CONTINUATION_PROMPT } from "../autonomous.js";
 import { standInAboutThePerson } from "../client/block.js";
 import { SUMMARIZATION_SYSTEM_PROMPT } from "../compaction/utils.js";
+import { CLASSIFY_SYSTEM_PROMPT, REPAIR_SYSTEM_PROMPT } from "../meta/understand/model.js";
 import { PICK_SYSTEM_PROMPT } from "../meta/verify/pick.js";
 import {
 	REPRODUCE_JUDGE_SYSTEM_PROMPT,
@@ -419,6 +420,20 @@ function observePrompts(source: (file: string) => string, root: string): RelayAr
 			file: `${CA}/queue/decider.ts`,
 			symbol: "SETUP_FIX_SYSTEM_PROMPT",
 			text: () => SETUP_FIX_SYSTEM_PROMPT,
+		},
+		{
+			id: "understand.classify",
+			words: "Understand's question about a task's kind and difficulty, asked only when its rules are not sure (D-100).",
+			file: `${CA}/meta/understand/model.ts`,
+			symbol: "CLASSIFY_SYSTEM_PROMPT",
+			text: () => CLASSIFY_SYSTEM_PROMPT,
+		},
+		{
+			id: "understand.repair",
+			words: "Understand's one repair of a setup that failed in a clean machine (D-100).",
+			file: `${CA}/meta/understand/model.ts`,
+			symbol: "REPAIR_SYSTEM_PROMPT",
+			text: () => REPAIR_SYSTEM_PROMPT,
 		},
 		{
 			id: "refine.refine",

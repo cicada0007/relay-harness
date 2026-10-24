@@ -1,0 +1,123 @@
+/**
+ * Fake `claude` and `codex` for D-98's tests: small Node scripts put on a PATH of the test's own, which answer the
+ * commands an arm runs (`--version`, the login check, and an unattended run) the way the real CLIs do, write a file in
+ * their working folder and print stream-json or `exec --json` events. Nothing reaches a model: in "proxy" mode a fake
+ * makes its model call to the base URL it is given, which is the meta-harness's model proxy.
+ *
+ * What each does is set by variables: FAKE_CLAUDE_MODE / FAKE_CODEX_MODE (work, spend, hang, fail, proxy),
+ * FAKE_CLAUDE_LOGGED_IN / FAKE_CODEX_LOGGED_IN (0 for signed out). Each writes its arguments and environment to
+ * `$HOME/<name>-call.json` for the test to read.
+ */
+
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const COMMON = String.raw`
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+const print = (event) => process.stdout.write(JSON.stringify(event) + "\n");
+const record = (name) => {
+	try {
+		fs.writeFileSync(path.join(process.env.HOME || ".", name + "-call.json"), JSON.stringify({ args, env: process.env, cwd: process.cwd() }));
+	} catch {}
+};
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function call(url, headers, body) {
+	const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+	const text = await response.text();
+	return { status: response.status, text };
+}
+`;
+
+export const FAKE_CLAUDE = String.raw`#!/usr/bin/env node
+${COMMON}
+(async () => {
+	if (args[0] === "--version") { console.log("2.1.303 (Claude Code)"); return; }
+	if (args[0] === "auth" && args[1] === "status") {
+		console.log(JSON.stringify({ loggedIn: process.env.FAKE_CLAUDE_LOGGED_IN !== "0", authMethod: "claude.ai" }, null, 2));
+		return;
+	}
+	record("claude");
+	const mode = process.env.FAKE_CLAUDE_MODE || "work";
+	print({ type: "system", subtype: "init", model: "claude-sonnet-5-5", cwd: process.cwd() });
+	if (mode === "fail") {
+		print({ type: "result", subtype: "success", is_error: true, result: "Invalid API key · Please run /login", total_cost_usd: 0 });
+		process.exit(1);
+	}
+	if (mode === "spend") {
+		for (let n = 1; ; n++) {
+			print({ type: "assistant", message: { id: "msg_" + n, model: "claude-sonnet-5-5", content: [{ type: "text", text: "thinking" }], usage: { input_tokens: 100000, output_tokens: 1000 } } });
+			await sleep(20);
+		}
+	}
+	if (mode === "hang") {
+		await sleep(600000);
+		return;
+	}
+	if (mode === "proxy") {
+		const base = process.env.ANTHROPIC_BASE_URL;
+		for (const turn of [1, 2]) {
+			const answer = await call(base + "/v1/messages", { "x-api-key": process.env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01" }, { model: "claude-sonnet-5-5", stream: true, messages: [{ role: "user", content: "turn " + turn }] });
+			fs.appendFileSync(path.join(process.env.HOME, "claude-answers.txt"), answer.status + " " + answer.text + "\n");
+			if (answer.status !== 200) {
+				print({ type: "result", subtype: "success", is_error: true, result: "API Error: " + answer.status + " " + answer.text });
+				process.exit(1);
+			}
+		}
+	}
+	fs.writeFileSync(path.join(process.cwd(), "claude.txt"), "from claude\n");
+	print({ type: "assistant", message: { id: "msg_1", model: "claude-sonnet-5-5", content: [{ type: "text", text: "I will write the file." }], usage: { input_tokens: 1000, output_tokens: 100 } } });
+	print({ type: "assistant", message: { id: "msg_1", model: "claude-sonnet-5-5", content: [{ type: "tool_use", id: "toolu_1", name: "Write", input: { file_path: "claude.txt", content: "from claude\n" } }], usage: { input_tokens: 1000, output_tokens: 100 } } });
+	print({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "File created successfully" }] } });
+	print({ type: "assistant", message: { id: "msg_2", model: "claude-sonnet-5-5", content: [{ type: "text", text: "Done: I wrote claude.txt and it is perfect." }], usage: { input_tokens: 1200, output_tokens: 20 } } });
+	print({ type: "result", subtype: "success", is_error: false, result: "Done.", num_turns: 2, total_cost_usd: 0.25 });
+})();
+`;
+
+export const FAKE_CODEX = String.raw`#!/usr/bin/env node
+${COMMON}
+(async () => {
+	if (args[0] === "--version") { console.log("codex-cli 0.146.0"); return; }
+	if (args[0] === "login" && args[1] === "status") {
+		if (process.env.FAKE_CODEX_LOGGED_IN === "0") { console.error("Not logged in"); process.exit(1); }
+		console.log("Logged in using ChatGPT");
+		return;
+	}
+	record("codex");
+	const mode = process.env.FAKE_CODEX_MODE || "work";
+	const cd = args[args.indexOf("--cd") + 1] || ".";
+	print({ type: "thread.started", thread_id: "thread-1" });
+	print({ type: "turn.started" });
+	if (mode === "fail") {
+		print({ type: "error", message: "stream disconnected" });
+		print({ type: "turn.failed", error: { message: "unexpected status 401 Unauthorized" } });
+		process.exit(1);
+	}
+	if (mode === "proxy") {
+		const setting = args.find((arg) => arg.startsWith("model_providers.relay.base_url="));
+		const base = JSON.parse(setting.slice(setting.indexOf("=") + 1));
+		const answer = await call(base + "/responses", { authorization: "Bearer " + process.env.OPENAI_API_KEY }, { model: "gpt-5.6-sol", stream: true, input: "go" });
+		fs.appendFileSync(path.join(process.env.HOME, "codex-answers.txt"), answer.status + " " + answer.text + "\n");
+	}
+	fs.writeFileSync(path.join(path.resolve(cd), "codex.txt"), "from codex\n");
+	print({ type: "item.started", item: { id: "item_0", type: "command_execution", command: "bash -lc ls", aggregated_output: "", status: "in_progress" } });
+	print({ type: "item.completed", item: { id: "item_0", type: "command_execution", command: "bash -lc ls", aggregated_output: "README.md\n", exit_code: 0, status: "completed" } });
+	print({ type: "item.completed", item: { id: "item_1", type: "reasoning", text: "I should write codex.txt" } });
+	print({ type: "item.completed", item: { id: "item_2", type: "file_change", changes: [{ path: "codex.txt", kind: "add" }], status: "completed" } });
+	print({ type: "item.completed", item: { id: "item_3", type: "agent_message", text: "All done, and it is excellent." } });
+	print({ type: "turn.completed", usage: { input_tokens: 1000, cached_input_tokens: 200, output_tokens: 300 } });
+})();
+`;
+
+/** Writes `claude` and `codex` into `dir`, which a test puts first on the PATH of the arms' environment. */
+export function installFakeHarnesses(dir: string): { claude: string; codex: string } {
+	mkdirSync(dir, { recursive: true });
+	const claude = join(dir, "claude");
+	const codex = join(dir, "codex");
+	writeFileSync(claude, FAKE_CLAUDE);
+	writeFileSync(codex, FAKE_CODEX);
+	chmodSync(claude, 0o755);
+	chmodSync(codex, 0o755);
+	return { claude, codex };
+}

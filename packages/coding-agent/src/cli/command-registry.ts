@@ -1,5 +1,7 @@
 import { APP_NAME } from "../config.js";
 import { clientModelEnabled } from "../core/client/switch.js";
+import { metaRouterEnabled } from "../core/meta/router/switch.js";
+import { understandEnabled } from "../core/meta/understand/switch.js";
 import { signInFirstEnabled } from "../core/relay-account/sign-in-first.js";
 import { selfModelEnabled } from "../core/self/self-model-switch.js";
 import { teachingEnabled } from "../core/teaching/switch.js";
@@ -90,6 +92,19 @@ export const SKILLS_COMMAND_SPECS: readonly CommandSpec[] = [
 ];
 
 /** `relay me` (D-96), which exists only while the client model is on: with it off, `relay me` is a prompt as before. */
+/** `relay queue runnable` (D-100), only while RELAY_META_UNDERSTAND is on. */
+export const QUEUE_RUNNABLE_SPECS: readonly CommandSpec[] = [
+	{
+		path: ["queue", "runnable"],
+		usage: "queue runnable [--rebuild] [--json]",
+		summary: "Show whether this repository's own checks run in a clean machine, and try it again",
+		description:
+			"Relay sets the repository up once in a clean E2B machine in your E2B account (E2B_API_KEY), keeps a snapshot of it, and runs each of its checks there. When the setup or a check fails, the fast model reads the output and repairs the setup once. The checks that pass are the clean checks each task's attempts get; one that fails is left out with its reason. It is tried again when a lockfile or a setup file changes. Without flags, prints what was found, from what, when, and whether it is still up to date.",
+		options: ["--rebuild  Try it again now, whatever changed", "--json     Print what is kept, as JSON"],
+		examples: ["queue runnable", "queue runnable --rebuild"],
+	},
+];
+
 export const ME_COMMAND_SPECS: readonly CommandSpec[] = [
 	{
 		path: ["me"],
@@ -158,6 +173,37 @@ export const WORKFLOW_COMMAND_SPECS: readonly CommandSpec[] = [
 		path: ["workflow", "history"],
 		usage: "workflow history <name> [--json]",
 		summary: "List a workflow's runs and how their tasks went",
+	},
+];
+
+/** `relay router` (D-101), which exists only while the router is switched on: with it off, it is a prompt as before. */
+export const ROUTER_COMMAND_SPECS: readonly CommandSpec[] = [
+	{
+		path: ["router"],
+		usage: "router [--json]",
+		summary: "Show how Relay starts tasks here: one attempt or several at once, and what it learned about which win",
+		description:
+			"Relay can work a task with one attempt or several at once, its own and Claude Code's, and keep the result that passes its checks. The router decides which, from what tasks of the same kind and difficulty did in this repository, and from Relay's starting table until enough have finished. It relearns every week, and the chat says what it learned once. Everything stays on this computer.",
+		options: ["--json  Print the table, and which harnesses can be used here, as JSON"],
+		examples: ["router", "router learn", "router learn --import bench-outcomes.jsonl", "router allow codex"],
+	},
+	{
+		path: ["router", "learn"],
+		usage: "router learn [--import <file>]...",
+		summary: "Rebuild this repository's router table now, after importing benchmark results",
+		options: [
+			"--import <file>  A JSONL file of results from Relay's benchmark runs, kept for every repository here and counted for less than this repository's own (repeatable)",
+		],
+	},
+	{
+		path: ["router", "allow"],
+		usage: "router allow <claude-code|codex>",
+		summary: "Let Relay start Claude Code or Codex on this machine before it has won on Relay's exam",
+	},
+	{
+		path: ["router", "disallow"],
+		usage: "router disallow <claude-code|codex>",
+		summary: "Take back what router allow let Relay start",
 	},
 ];
 
@@ -441,6 +487,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 			"--dry-run           Say what would go, and delete nothing",
 		],
 	},
+	...(understandEnabled() ? QUEUE_RUNNABLE_SPECS : []),
 	{
 		path: ["blueprint"],
 		usage: "blueprint [verify|edit|commit]",
@@ -539,6 +586,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	...(teachingEnabled() ? SKILLS_COMMAND_SPECS : []),
 	...(clientModelEnabled() ? ME_COMMAND_SPECS : []),
 	...(workflowsEnabled() ? WORKFLOW_COMMAND_SPECS : []),
+	...(metaRouterEnabled() ? ROUTER_COMMAND_SPECS : []),
 	{
 		path: ["plan"],
 		usage: "plan [--json] [--refresh]",

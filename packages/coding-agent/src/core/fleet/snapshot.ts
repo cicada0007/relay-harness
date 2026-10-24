@@ -27,6 +27,8 @@ import { readPanelPreferences } from "../../panel/settings-view.js";
 import type { SetupServices } from "../../panel/setup.js";
 import { computeSpend, PanelState } from "../../panel/state.js";
 import { type FleetConnections, readFleetConnections } from "../connections/snapshot.js";
+import { type FleetGitHub, readFleetGitHub } from "../meta/github/snapshot.js";
+import { githubTasksEnabled } from "../meta/github/switch.js";
 import { effectivePolicy, type OrgPolicy, readOrgPolicy, readTeamCeilings } from "../queue/policy.js";
 import { type FleetRouter, fleetRouter } from "./router.js";
 import { type FleetSandbox, fleetSandbox, sandboxOfKeptQueues } from "./sandbox.js";
@@ -164,6 +166,11 @@ export interface FleetSnapshot {
 	 * Sent whenever sync is on; the signed connections key only while control is on. An extension too.
 	 */
 	connections?: FleetConnections;
+	/**
+	 * Where each GitHub task relayevals.com handed this machine stands (D-102, `meta/github/snapshot.ts`). Sent only
+	 * while `RELAY_GITHUB_TASKS` is on, and its being there says this machine takes them. An extension too.
+	 */
+	github?: FleetGitHub;
 }
 
 export interface FleetIndicator {
@@ -319,6 +326,8 @@ export const FLEET_ACTIONS = [
 	"mcp.remove",
 	"env.set",
 	"env.remove",
+	// D-102: an issue relayevals.com's GitHub App hands this machine. Only the site sends it, never a person.
+	"github.issue",
 ] as const;
 
 export type FleetAction = (typeof FLEET_ACTIONS)[number];
@@ -429,6 +438,8 @@ export async function buildFleetSnapshot(input: FleetSnapshotInput): Promise<Fle
 	}
 	const connections = await fleetConnections(services, agentDir, input.machine.controlEnabled, now);
 	if (connections) snapshot.connections = connections;
+	// D-102: only while this machine takes GitHub tasks; with the switch off the snapshot is as it was.
+	if (githubTasksEnabled(services.env ?? process.env)) snapshot.github = await readFleetGitHub(agentDir, sanitizeLine);
 	return fitSnapshot(fitScheduleFires(snapshot, MAX_SNAPSHOT_BYTES), MAX_SNAPSHOT_BYTES);
 }
 

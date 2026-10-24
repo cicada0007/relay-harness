@@ -142,6 +142,8 @@ import {
 	SESSION_SLASH_COMMAND_CUSTOM_TYPE,
 	SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE,
 } from "../../core/messages.js";
+import { takeLearnedNote } from "../../core/meta/router/note.js";
+import { metaRouterEnabled } from "../../core/meta/router/switch.js";
 import { getModelCatalogCachePath, type ModelCatalogUpdater } from "../../core/model-catalog-cache.js";
 import { catalogUnavailableReason, describeUnavailableModel } from "../../core/model-registry.js";
 import { findExactModelReferenceMatch, resolveModelScopeFromModels } from "../../core/model-resolver.js";
@@ -2049,6 +2051,10 @@ export class InteractiveMode {
 		this.firstRunCountsNotice = countsNotice;
 		await this.runStartupOnboarding();
 		if (countsNotice && !this.countsNoticeUnderWelcome) this.showCountsNotice(countsNotice);
+		// D-101: the week's "what Relay learned" note for this repository, once, while the router is switched on.
+		if (metaRouterEnabled()) {
+			void takeLearnedNote({ cwd: this.getCurrentCwd() }).then((note) => note && this.showLearnedNote(note));
+		}
 		showDeferredStartupNotifications();
 		showModelFallbackWarning();
 		void this.maybeWarnAboutAnthropicSubscriptionToken();
@@ -2618,6 +2624,13 @@ export class InteractiveMode {
 	private showCountsNotice(notice: string): void {
 		this.chatContainer.addChild(new Spacer(1));
 		this.chatContainer.addChild(new Text(theme.fg("dim", notice), 1, 0));
+		this.ui.requestRender();
+	}
+
+	/** The week's "what Relay learned" note (D-101), as its own dim line that a later status line does not replace. */
+	private showLearnedNote(note: string): void {
+		this.chatContainer.addChild(new Spacer(1));
+		this.chatContainer.addChild(new Text(theme.fg("dim", note), 1, 0));
 		this.ui.requestRender();
 	}
 

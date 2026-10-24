@@ -5,8 +5,8 @@ import type { RelayArch } from "./schema.js";
 export const RELAY_ARCH: RelayArch = {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 7,
-	"hash": "d930316926274af683138d3a4e34d4bd4fa83f3531b5f114e0c14de42c28391b",
+	"version": 9,
+	"hash": "f08ee4d6c4c335d2e57afa0f10511f0fa07c5e5ba41238b9b69e7ffa3ff038d3",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -167,6 +167,22 @@ export const RELAY_ARCH: RelayArch = {
 			"symbol": "SETUP_FIX_SYSTEM_PROMPT",
 			"chars": 1511,
 			"sha256": "a19ffccfb9c683d854b6e597eb6364f18232cdb5ca292c199543e79de147a97b"
+		},
+		{
+			"id": "understand.classify",
+			"words": "Understand's question about a task's kind and difficulty, asked only when its rules are not sure (D-100).",
+			"file": "packages/coding-agent/src/core/meta/understand/model.ts",
+			"symbol": "CLASSIFY_SYSTEM_PROMPT",
+			"chars": 797,
+			"sha256": "4d8359157df19547c29e0b719cacabf870339996be8d0329dbc07cf805752299"
+		},
+		{
+			"id": "understand.repair",
+			"words": "Understand's one repair of a setup that failed in a clean machine (D-100).",
+			"file": "packages/coding-agent/src/core/meta/understand/model.ts",
+			"symbol": "REPAIR_SYSTEM_PROMPT",
+			"chars": 2122,
+			"sha256": "e5b01a1a13eb9996868445789e5ecd202164e75d67ae73cee0ff4a7c1ad30883"
 		},
 		{
 			"id": "refine.refine",
@@ -598,6 +614,16 @@ export const RELAY_ARCH: RelayArch = {
 					"symbol": "checkRequest"
 				},
 				"sha256": "7fd3eb93850aa1bea30285710c9bd4b2085b2fcb9578e8faa1c17b80f3ea0afd"
+			},
+			{
+				"id": "router-choice",
+				"decision": "D-101",
+				"words": "A set of arms the outcomes of tasks like it here choose is used only once it has selfModel.minSamples results; a dearer set must have done router.minGain better, and every set must fit the task's budget with the checks' share kept back.",
+				"code": {
+					"file": "packages/coding-agent/src/core/meta/router/learn.ts",
+					"symbol": "chooseArmSet"
+				},
+				"sha256": "ce7435f4d9aee378c7480c21f2e17760ce810f16ab37ce762746a034bdf6d230"
 			}
 		]
 	},
@@ -691,6 +717,100 @@ export const RELAY_ARCH: RelayArch = {
 		"maxRequirements": 8,
 		"repairMaxFailures": 2,
 		"diffChars": 60000
+	},
+	"router": {
+		"table": [
+			{
+				"id": "easy",
+				"difficulty": [
+					"easy"
+				],
+				"arms": [
+					{
+						"harness": "relay",
+						"strategy": "direct"
+					}
+				],
+				"words": "On easy tasks a second attempt added nothing in Relay's tests and doubled the cost."
+			},
+			{
+				"id": "medium",
+				"difficulty": [
+					"medium"
+				],
+				"arms": [
+					{
+						"harness": "relay",
+						"strategy": "direct"
+					}
+				],
+				"words": "One attempt, until this repository's own results show a second one pays on tasks like it."
+			},
+			{
+				"id": "hard-bug",
+				"difficulty": [
+					"hard"
+				],
+				"kinds": [
+					"bug",
+					"test"
+				],
+				"arms": [
+					{
+						"harness": "relay",
+						"strategy": "reproduce-first"
+					},
+					{
+						"harness": "claude-code",
+						"strategy": "direct",
+						"otherwise": {
+							"harness": "relay",
+							"strategy": "direct"
+						}
+					}
+				],
+				"words": "On hard tasks a second attempt and a good pick did better than one attempt in Relay's tests."
+			},
+			{
+				"id": "hard",
+				"difficulty": [
+					"hard"
+				],
+				"arms": [
+					{
+						"harness": "relay",
+						"strategy": "direct"
+					},
+					{
+						"harness": "claude-code",
+						"strategy": "direct",
+						"otherwise": {
+							"harness": "relay",
+							"strategy": "plan-first"
+						}
+					}
+				],
+				"words": "On hard tasks a second attempt and a good pick did better than one attempt in Relay's tests."
+			}
+		],
+		"verifierShare": 0.2,
+		"minArmUsd": 0.5,
+		"minGain": 0.05,
+		"sharedWeight": 0.25,
+		"values": {
+			"proven": 1,
+			"merged": 1.5,
+			"mergedAfterEdits": 1.25,
+			"closed": 0.5,
+			"reverted": -1
+		},
+		"provenHarnesses": [
+			{
+				"harness": "claude-code",
+				"evidence": "Round 1 of Relay's benchmark (October 2026), Terminal-Bench: Relay plus Claude Code with a good pick solved 86 to 87 percent, Claude Code alone 83 percent."
+			}
+		],
+		"learnSchedule": "0 6 * * 1"
 	},
 	"topology": [
 		{

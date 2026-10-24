@@ -1,0 +1,476 @@
+/**
+ * PARALLEL ATTEMPTS IN THE QUEUE (D-98). With the meta-harness on, the supervisor's runner for a task's attempt is this
+ * one: the task goes through the parts (`parts.ts`), understand, route, run arms, verify and record, and the picked
+ * attempt's change is applied to the task's own worktree. From there the supervisor does what it always does: commits
+ * it, verifies it with the queue's checks in a clean checkout, writes the report, and opens the pull request through
+ * the publisher, which here adds how the change was chosen and why.
+ *
+ * The arms start from the task's worktree as it is (an attempt that carries on from earlier work starts every arm
+ * there), so the picked change applies to it as one patch. When no attempt is picked, the attempt ends with the
+ * verifier's reason and the queue tries again or parks the task, as it does any failed attempt; an attempt that only
+ * reported it was blocked brings its BLOCKED.md, so the queue handles it as it handles any blocked attempt (D-38, D-74).
+ *
+ * A person's cancel or pause for the task stops every arm: Relay's arms read it from the control channel as any queue
+ * attempt does, and this runner stops the others. What every arm spent, and the verifier's checks, count as the
+ * attempt's spend. A task the queue has no checks for (a new project's set-up task, D-84) is worked as before, by the
+ * queue's own runner in the task's worktree: there is nothing to tell its attempts apart by.
+ */
+
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+import {
+	type CheckRunner,
+	type ControlCommand,
+	ControlFollower,
+	LocalCheckRunner,
+	type QueueCommands,
+	type RunRequest,
+	type RunResult,
+	runGates,
+	type Task,
+	type TaskPublisher,
+	type TaskRunner,
+} from "@relay/supervisor";
+import { taskText } from "../queue/task-text.js";
+import type { FetchLike } from "../sandbox/envd.js";
+import { type CliArmOptions, cliArmDriver, type OpenArmSandbox } from "./arms/cli-arm.js";
+import { CLAUDE_CODE, type CliHarness, CODEX } from "./arms/harnesses.js";
+import { RelayArmDriver } from "./arms/relay-arm.js";
+import { armTaskDir, createRunArms, describeArm } from "./arms/run-arms.js";
+import { applyAttempt, armBaseCommit, attemptCommit, removeArmWorktree } from "./arms/worktrees.js";
+import { type MetaContext, metaParts, writesBlockedNote } from "./parts.js";
+import type { ArmSpec, FinishedAttempt, MetaTask, PickResult, TaskDifficulty, VerifierCheck } from "./types.js";
+
+/** The line a run logs once when the meta-harness is on. */
+export const META_NOTE =
+	"the meta-harness is on (RELAY_META): each task is worked by several attempts at once, each in its own copy of the repository, and the first whose change passes the checks is kept";
+
+const DEFAULT_GATE_TIMEOUT_MS = 20 * 60_000;
+/** How often a running task looks for a person's cancel or pause, while its arms work. */
+const CONTROL_POLL_MS = 2_000;
+const MAX_CHECK_DETAIL_CHARS = 600;
+
+export interface MetaTaskRunnerOptions {
+	/** The main checkout. */
+	repo: string;
+	/** The project's key, as the self model and the client model name it (`owner/name`). */
+	projectKey: string;
+	/** The queue's folder: arms work in `<queueDir>/meta/arms/<task>/<arm>`, and its control channel is here. */
+	queueDir: string;
+	/** The blueprint's commands: arms on this machine are readied with `initialize` and `maintenance`. */
+	commands: QueueCommands;
+	/** The queue's own runner: it works a task there is nothing to check attempts of. */
+	fallback: TaskRunner;
+	/**
+	 * A Relay worker runner for one arm, following the control channel from `since`: on this machine, or in E2B when
+	 * the arm asks and the run has it. Undefined when it cannot run where the arm asks.
+	 */
+	relayRunner: (arm: ArmSpec, since: number) => TaskRunner | undefined;
+	/** Opens an E2B sandbox for a Claude Code or Codex arm, when the run has E2B (D-89). */
+	openSandbox?: OpenArmSandbox;
+	/** Where the queue's checks run. Default: a clean checkout beside the queue's worktrees, as the supervisor's. */
+	checkRunner?: CheckRunner;
+	worktreesDir: string;
+	/** `meta.attempts`, when a person set it. */
+	attempts?: number;
+	/** Whether a task must be worked one attempt at a time, whatever `meta.attempts` says (the Claude plan route). */
+	singleArm?: (task: Task) => boolean;
+	/** Whether the queue's tasks work in E2B. */
+	e2b: boolean;
+	/** The spend ceiling per attempt in force now, for a task with no spend limit of its own. */
+	ceilingUsd?: () => number | undefined;
+	gateTimeoutMs?: number;
+	/** Extra environment for the blueprint's commands, as the supervisor's. Empty means none. */
+	commandEnv?: Record<string, string>;
+	/** The environment the person's Claude Code and Codex run with here. Default: this process's. */
+	env?: NodeJS.ProcessEnv;
+	/** How the model proxy of arms in E2B reaches the providers. Tests replace it. */
+	fetch?: FetchLike;
+	/** Tests replace the harnesses' E2B install. */
+	install?: NonNullable<CliArmOptions["e2b"]>["install"];
+	/** Tests replace the Python the model proxy runs on in the sandbox. */
+	proxyPython?: string;
+	/** How often a task looks for a person's cancel or pause while its arms work. Tests shorten it. */
+	controlPollMs?: number;
+	log?: (line: string) => void;
+}
+
+/** What a task's last meta attempt picked, for its pull request. */
+interface MetaPick {
+	pick: PickResult;
+	attempts: Array<Pick<FinishedAttempt, "arm" | "ending" | "costUsd" | "durationMs" | "error">>;
+}
+
+export class MetaTaskRunner implements TaskRunner {
+	private readonly picks = new Map<string, MetaPick>();
+
+	constructor(private readonly options: MetaTaskRunnerOptions) {}
+
+	async run(request: RunRequest): Promise<RunResult> {
+		if (request.gates.length === 0) {
+			return this.options.fallback.run(request);
+		}
+		const since = Date.now();
+		const stopArms = new AbortController();
+		const control = this.followControl(request.task.id, since, () => stopArms.abort());
+		const spend: AttemptSpend = { usd: 0, attempts: [] };
+		try {
+			return await this.work(request, since, AbortSignal.any([request.signal, stopArms.signal]), control, spend);
+		} finally {
+			control.close();
+			request.onCost?.(spend.usd);
+			for (const attempt of spend.attempts) await removeArmWorktree(this.options.repo, attempt.worktree);
+			await rm(armTaskDir(this.armsDir, request.task.id), { recursive: true, force: true }).catch(() => undefined);
+		}
+	}
+
+	/** Where the arms work: `<queueDir>/meta/arms`. */
+	private get armsDir(): string {
+		return join(this.options.queueDir, "meta", "arms");
+	}
+
+	/** One attempt of a task, through the parts. What the arms and the verifier spent goes in `spend` as it is known. */
+	private async work(
+		request: RunRequest,
+		since: number,
+		armSignal: AbortSignal,
+		control: ControlWatch,
+		spend: AttemptSpend,
+	): Promise<RunResult> {
+		const { options } = this;
+		const { task: queueTask, cwd, signal } = request;
+		const log = options.log;
+		const baseCommit = await armBaseCommit(cwd);
+		const task: MetaTask = {
+			id: queueTask.id,
+			repoDir: options.repo,
+			projectKey: options.projectKey,
+			request: request.planRequest
+				? `${taskText(queueTask)}\n\nFrom the request:\n${request.planRequest}`
+				: taskText(queueTask),
+			baseCommit,
+			budgetUsd: queueTask.budgets.usd ?? options.ceilingUsd?.() ?? Number.POSITIVE_INFINITY,
+		};
+		const commands: QueueCommands = { ...options.commands, gates: request.gates };
+		const relay = new RelayArmDriver({ request, runnerFor: (arm) => options.relayRunner(arm, since) });
+		const e2b: CliArmOptions["e2b"] = options.openSandbox
+			? {
+					open: options.openSandbox,
+					...(options.install ? { install: options.install } : {}),
+					...(options.proxyPython ? { python: options.proxyPython } : {}),
+					...(options.fetch ? { fetch: options.fetch } : {}),
+				}
+			: undefined;
+		const cli = (harness: CliHarness) =>
+			cliArmDriver({
+				harness,
+				...(options.env ? { env: options.env } : {}),
+				...(e2b ? { e2b } : {}),
+				...(log ? { log } : {}),
+			});
+		const runArms = createRunArms({
+			dir: this.armsDir,
+			drivers: { relay, "claude-code": cli(CLAUDE_CODE), codex: cli(CODEX) },
+			prepare: (worktree, prepareSignal) => this.prepare(commands, worktree, prepareSignal),
+			...(log ? { log } : {}),
+		});
+		const context: MetaContext = {
+			checks: [...request.gates],
+			...(difficultyOf(queueTask) ? { difficulty: difficultyOf(queueTask) } : {}),
+			...(options.singleArm?.(queueTask)
+				? { attempts: 1 }
+				: options.attempts === undefined
+					? {}
+					: { attempts: options.attempts }),
+			e2b: options.e2b,
+			queueChecks: (metaTask, attempt, checkSignal) =>
+				this.queueChecks(request, commands, metaTask, attempt, checkSignal),
+			runArms,
+			...(log ? { log } : {}),
+		};
+		const parts = metaParts(context);
+		const profile = await parts.understand(task);
+		signal.throwIfAborted();
+		const plan = await parts.route(task, profile);
+		signal.throwIfAborted();
+		log?.(
+			`${task.id} works ${plan.arms.length === 1 ? "1 attempt" : `${plan.arms.length} attempts at once`}: ${plan.arms.map((arm) => `${arm.id} ${describeArm(arm)}`).join("; ")} (${plan.reason})`,
+		);
+		request.onEvent?.({
+			type: "meta.route",
+			kind: profile.kind,
+			difficulty: profile.difficulty,
+			arms: plan.arms,
+			reason: plan.reason,
+		});
+		const attempts = await parts.runArms(task, profile, plan, armSignal);
+		spend.attempts = attempts;
+		spend.usd += attempts.reduce((sum, attempt) => sum + finite(attempt.costUsd), 0);
+		signal.throwIfAborted();
+		const stopped = control.stopped() ?? queueStop(relay.results);
+		if (stopped) return stopped;
+		const pick = await parts.verify(task, profile, attempts, signal);
+		spend.usd += finite(pick.costUsd);
+		signal.throwIfAborted();
+		await parts.record(task, profile, attempts, pick).catch((error: unknown) => {
+			log?.(`${task.id} could not record what its attempts did: ${messageOf(error)}`);
+		});
+		request.onEvent?.({
+			type: "meta.pick",
+			picked: pick.picked,
+			repaired: pick.repaired,
+			reason: pick.reason,
+			attempts: attempts.map((attempt) => ({
+				arm: attempt.arm.id,
+				harness: attempt.arm.harness,
+				ending: attempt.ending,
+				costUsd: attempt.costUsd,
+				durationMs: attempt.durationMs,
+			})),
+		});
+		log?.(`${task.id} ${pick.picked ? `keeps ${pick.picked}` : "keeps no attempt"}: ${pick.reason}`);
+		const picked = pick.picked ? attempts.find((attempt) => attempt.arm.id === pick.picked) : undefined;
+		if (picked) {
+			await this.bring(picked, task, cwd);
+			this.picks.set(queueTask.id, { pick, attempts: attempts.map(summaryOf) });
+			const sessionFile = relay.results.get(picked.arm.id)?.sessionFile;
+			return sessionFile ? { sessionFile } : {};
+		}
+		this.picks.delete(queueTask.id);
+		const blocked = attempts.find(
+			(attempt) =>
+				(attempt.ending === "finished" || attempt.ending === "stopped-at-budget") &&
+				writesBlockedNote(attempt.diff),
+		);
+		if (blocked) {
+			// D-38: the queue reads BLOCKED.md in the task's branch, and parks or retries the task as it always has.
+			await this.bring(blocked, task, cwd);
+			return { blocked: true };
+		}
+		const limit = [...relay.results.values()].find((result) => result.providerLimit)?.providerLimit;
+		if (limit) {
+			return { providerLimit: limit, error: `the model provider's usage limit: ${limit.message}` };
+		}
+		return { error: `no attempt was good enough to hand over: ${pick.reason}` };
+	}
+
+	/** The publisher, with how each picked change was chosen in its pull request. */
+	publisher(inner: TaskPublisher): TaskPublisher {
+		return {
+			publish: (task, context) => {
+				const picked = this.picks.get(task.id);
+				return inner.publish(
+					task,
+					picked ? { ...context, report: withPick(context.report, task, picked) } : context,
+				);
+			},
+		};
+	}
+
+	/** What the task's last meta attempt picked, when it picked one. */
+	pickFor(taskId: string): PickResult | undefined {
+		return this.picks.get(taskId)?.pick;
+	}
+
+	/** Applies an attempt's change to the task's worktree, whose files are the arms' base. */
+	private async bring(attempt: FinishedAttempt, task: MetaTask, cwd: string): Promise<void> {
+		const commit = await attemptCommit(attempt.worktree, task.baseCommit, `relay: ${attempt.arm.id}'s change`);
+		await applyAttempt(cwd, task.baseCommit, commit);
+	}
+
+	/** Readies an arm's worktree here as the supervisor readies a task's: `initialize`, then `maintenance`. */
+	private async prepare(commands: QueueCommands, worktree: string, signal: AbortSignal): Promise<string | undefined> {
+		const workDir = commands.workingDirectory ? join(worktree, commands.workingDirectory) : worktree;
+		for (const stage of [commands.initialize, commands.maintenance]) {
+			if (stage.length === 0) continue;
+			const report = await runGates(stage, workDir, {
+				timeoutMs: this.options.gateTimeoutMs ?? DEFAULT_GATE_TIMEOUT_MS,
+				signal,
+				...(hasEntries(this.options.commandEnv) ? { env: this.options.commandEnv } : {}),
+			});
+			if (!report.passed) {
+				const failed = report.runs.at(-1);
+				return failed
+					? `\`${failed.command}\` ${failed.timedOut ? "timed out" : `exited ${failed.exitCode ?? "without a code"}`}`
+					: "a command failed";
+			}
+		}
+		return undefined;
+	}
+
+	/** The queue's own checks on one attempt's change, in a clean checkout of a commit of it, as the queue verifies. */
+	private async queueChecks(
+		request: RunRequest,
+		commands: QueueCommands,
+		task: MetaTask,
+		attempt: FinishedAttempt,
+		signal: AbortSignal | undefined,
+	): Promise<VerifierCheck[]> {
+		const { options } = this;
+		const head = await attemptCommit(attempt.worktree, task.baseCommit, `relay: ${attempt.arm.id}'s change, checked`);
+		const runner =
+			options.checkRunner ?? new LocalCheckRunner({ repo: options.repo, worktreesDir: options.worktreesDir });
+		const result = await runner.check({
+			task: { ...request.task, id: `${request.task.id}.${attempt.arm.id}` },
+			attempt: request.attempt,
+			head,
+			base: request.base ?? task.baseCommit,
+			commands,
+			timeoutMs: options.gateTimeoutMs ?? DEFAULT_GATE_TIMEOUT_MS,
+			...(signal ? { signal } : {}),
+			...(hasEntries(options.commandEnv) ? { env: options.commandEnv } : {}),
+		});
+		const ran = result.report.runs;
+		if (result.failedStage) {
+			const failed = ran.at(-1);
+			return [
+				{
+					name: failed?.command ?? result.failedStage,
+					kind: "project",
+					passed: false,
+					detail: `readying ${result.place} failed during ${result.failedStage}${failed ? `: ${tail(failed.output)}` : ""}`,
+				},
+			];
+		}
+		return ran.map((run) => ({
+			name: run.command,
+			kind: "project" as const,
+			passed: run.exitCode === 0 && !run.timedOut,
+			detail: `${run.timedOut ? "timed out" : `exit ${run.exitCode ?? "without a code"}`} in ${result.where}${run.exitCode === 0 ? "" : `: ${tail(run.output)}`}`,
+		}));
+	}
+
+	/** Follows the control channel for the task's cancel and pause while its arms work. */
+	private followControl(taskId: string, since: number, stop: () => void): ControlWatch {
+		const follower = new ControlFollower(this.options.queueDir, since);
+		let seen: ControlCommand | undefined;
+		const look = () => {
+			if (seen) return;
+			try {
+				seen = follower
+					.take()
+					.find(
+						(command) => command.taskId === taskId && (command.action === "cancel" || command.action === "pause"),
+					);
+			} catch {
+				return;
+			}
+			if (seen) stop();
+		};
+		const timer = setInterval(look, this.options.controlPollMs ?? CONTROL_POLL_MS);
+		timer.unref?.();
+		return {
+			stopped: () => {
+				look();
+				if (seen?.action === "cancel") return { cancelled: seen.note ?? "" };
+				if (seen?.action === "pause") return { paused: seen.reason ?? "" };
+				return undefined;
+			},
+			close: () => clearInterval(timer),
+		};
+	}
+}
+
+/** What one attempt of a task spent, and the arms' attempts to clean up after it. */
+interface AttemptSpend {
+	usd: number;
+	attempts: FinishedAttempt[];
+}
+
+interface ControlWatch {
+	stopped(): RunResult | undefined;
+	close(): void;
+}
+
+/** A person's cancel or pause a Relay arm read, which the queue acts on for the whole task. */
+function queueStop(results: ReadonlyMap<string, RunResult>): RunResult | undefined {
+	for (const result of results.values()) {
+		if (result.cancelled !== undefined) return { cancelled: result.cancelled };
+	}
+	for (const result of results.values()) {
+		if (result.paused !== undefined) return { paused: result.paused };
+	}
+	return undefined;
+}
+
+/** The queue's difficulty for a task, from the size its profile gives it. */
+export function difficultyOf(task: Task): TaskDifficulty | undefined {
+	switch (task.profile?.size) {
+		case "S":
+			return "easy";
+		case "M":
+			return "medium";
+		case "L":
+			return "hard";
+		default:
+			return undefined;
+	}
+}
+
+function summaryOf(attempt: FinishedAttempt): MetaPick["attempts"][number] {
+	return {
+		arm: attempt.arm,
+		ending: attempt.ending,
+		costUsd: attempt.costUsd,
+		durationMs: attempt.durationMs,
+		...(attempt.error ? { error: attempt.error } : {}),
+	};
+}
+
+/** The task's report, then how its change was chosen: the verifier's reason, and each attempt in a line. */
+export function withPick(report: string | undefined, task: Pick<Task, "title">, picked: MetaPick): string {
+	const lines = [
+		(report ?? `# ${task.title}\n`).trimEnd(),
+		"",
+		"## How this change was chosen",
+		"",
+		picked.pick.reason.endsWith(".") ? picked.pick.reason : `${picked.pick.reason}.`,
+		"",
+		...picked.attempts.map((attempt) => {
+			const minutes = Math.max(1, Math.round(attempt.durationMs / 60_000));
+			const how =
+				attempt.ending === "finished"
+					? "finished"
+					: attempt.ending === "stopped-at-budget"
+						? "stopped at its budget"
+						: attempt.ending === "timed-out"
+							? "was stopped with the task"
+							: `failed: ${attempt.error ?? "it gave no reason"}`;
+			const mark = attempt.arm.id === picked.pick.picked ? " (kept)" : "";
+			return `- ${attempt.arm.id}${mark}: ${describeArm(attempt.arm)}; ${how}; $${attempt.costUsd.toFixed(2)}, ${minutes} min`;
+		}),
+		"",
+	];
+	return lines.join("\n");
+}
+
+/** What the queue command runs with: the plain runner and publisher, or the meta-harness's while its switch is on. */
+export function queueRunnerFor(input: {
+	enabled: boolean;
+	runner: TaskRunner;
+	publisher?: TaskPublisher;
+	meta: () => Omit<MetaTaskRunnerOptions, "fallback">;
+}): { runner: TaskRunner; publisher?: TaskPublisher; meta?: MetaTaskRunner } {
+	if (!input.enabled) {
+		return { runner: input.runner, ...(input.publisher ? { publisher: input.publisher } : {}) };
+	}
+	const meta = new MetaTaskRunner({ ...input.meta(), fallback: input.runner });
+	return { runner: meta, meta, ...(input.publisher ? { publisher: meta.publisher(input.publisher) } : {}) };
+}
+
+function hasEntries(env: Record<string, string> | undefined): env is Record<string, string> {
+	return env !== undefined && Object.keys(env).length > 0;
+}
+
+function finite(value: number): number {
+	return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function tail(text: string): string {
+	const trimmed = text.trim();
+	return trimmed.length > MAX_CHECK_DETAIL_CHARS ? `…${trimmed.slice(-MAX_CHECK_DETAIL_CHARS)}` : trimmed;
+}
+
+function messageOf(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}

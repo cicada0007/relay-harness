@@ -100,6 +100,11 @@ import { aboutThePerson, budgetHabitUsd, runClientWords } from "../core/client/v
 import { environmentFor } from "../core/connections/environment.js";
 import { countBlocked, countQueueRunStart } from "../core/counts/sender.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
+import { metaEnabled } from "../core/meta/parts.js";
+import { META_NOTE, queueRunnerFor } from "../core/meta/queue-runner.js";
+import { fillFromClientModel } from "../core/meta/router/store.js";
+import { metaRouterEnabled } from "../core/meta/router/switch.js";
+import { understandEnabled } from "../core/meta/understand/switch.js";
 import { ModelHealth } from "../core/model-team.js";
 import { connectedIn, ModelWatch, modelWatchEnabled, newModelWords, waitingModels } from "../core/model-watch.js";
 import { formatUntrustedProjectNotice } from "../core/project-trust.js";
@@ -150,7 +155,12 @@ import {
 	runningRelease,
 	withoutUnshownRelease,
 } from "../core/queue/task-release.js";
-import { DEFAULT_QUEUE_LIMITS, QueueTaskRunner, resolveModel } from "../core/queue/task-runner.js";
+import {
+	DEFAULT_QUEUE_LIMITS,
+	QueueTaskRunner,
+	type QueueTaskRunnerOptions,
+	resolveModel,
+} from "../core/queue/task-runner.js";
 import { QueueUsageReporter } from "../core/queue/usage.js";
 import { type PlanFreshness, type PlanState, refusalLine } from "../core/relay-account/plan.js";
 import { spendGateHolds, spendGateNeedsYou, spendGateState } from "../core/relay-account/spend.js";
@@ -185,6 +195,7 @@ import {
 /** Kept here for callers that read it from the queue command; it lives with the other issue rules (D-06, D-28). */
 export { priorityFromLabels };
 
+import { runQueueRunnable } from "./queue-runnable.js";
 import { chooseRepository, reposHome, repositoryAt } from "./repository-step.js";
 import { askInTerminal } from "./terminal-question.js";
 
@@ -255,6 +266,10 @@ export async function runQueueCommand(args: string[], cwd = process.cwd()): Prom
 			return queuePolicy(rest, cwd);
 		case "prune":
 			return queuePrune(rest, cwd);
+		case "runnable":
+			// D-100: only while Understand is on; off, it is an unknown command as before.
+			if (understandEnabled()) return runQueueRunnable(rest, cwd);
+			throw new Error(`Unknown queue command: ${subcommand}`);
 		default:
 			throw new Error(subcommand ? `Unknown queue command: ${subcommand}` : "Missing queue command.");
 	}
@@ -1789,10 +1804,9 @@ async function runForeground(
 		const e2bTasks = e2b.state === "on" ? e2b.tasks : undefined;
 		// D-88: every task is pinned to the release and lessons it started with; held to them only while the switch is on.
 		const pinning = new QueueReleasePinning({ queueDir: dir, agentDir: getAgentDir() });
-		const runner = new QueueTaskRunner({
+		const runnerOptions: QueueTaskRunnerOptions = {
 			sessionDir: join(dir, "sessions"),
 			log,
-			...(e2bTasks ? { taskSandbox: (request: RunRequest) => e2bTasks.open(request) } : {}),
 			...(decider ? { decider } : {}),
 			onSessionUsage: (usage, task) => usageReporter.session(task, usage),
 			// D-56: people steer live attempts through the queue's control channel, and ceilings hold each attempt.
@@ -1805,6 +1819,10 @@ async function runForeground(
 				...(policy.maxMinutesPerTask ? { minutes: policy.maxMinutesPerTask.value } : {}),
 			}),
 			release: pinning,
+		};
+		const runner = new QueueTaskRunner({
+			...runnerOptions,
+			...(e2bTasks ? { taskSandbox: (request: RunRequest) => e2bTasks.open(request) } : {}),
 		});
 		// D-69: a runner the blueprint names takes the sandbox's place; `sandboxChecks` decides only without one.
 		const ownRunner = runnerChecks({ identity, dir, blueprint, plan });
@@ -1846,6 +1864,20 @@ async function runForeground(
 					`Relay learned ${taught === 1 ? "1 thing" : `${taught} things`} about how you work from its pull requests here: ${APP_NAME} me shows ${taught === 1 ? "it" : "them"}`,
 				);
 			}
+			// D-101: while the router is on, the arm outcomes of pull requests whose outcome became final are filled in.
+			if (metaRouterEnabled()) {
+				try {
+					fillFromClientModel({
+						agentDir: getAgentDir(),
+						projectKey: clientProject.key,
+						queueDir: dir,
+						tasks: (await store.read()).tasks,
+						now: Date.now(),
+					});
+				} catch {
+					// The weekly rebuild fills them in again; a run never waits on it.
+				}
+			}
 		}
 		// D-92: while its switch is on, each task is fitted to this repository and its budget before it starts.
 		const adapter = adapterEnabled()
@@ -1865,11 +1897,54 @@ async function runForeground(
 		const draft = policy.autonomy.value === "propose";
 		// D-64, C13: the version of the team policy whose ceilings this run started under.
 		const teamPolicyVersion = cachedTeamPolicy()?.version;
-		const publisher = await publisherFor(identity, { draft });
+		const plainPublisher = await publisherFor(identity, { draft });
+		// D-98: while RELAY_META is on, each task is worked by several attempts at once, and the pull request says which
+		// one was kept and why. Off, the runner and the publisher are the ones above, unchanged.
+		const worked = queueRunnerFor({
+			enabled: metaEnabled(),
+			runner,
+			...(plainPublisher ? { publisher: plainPublisher } : {}),
+			meta: () => ({
+				repo: identity.path,
+				projectKey: `${identity.owner}/${identity.name}`,
+				queueDir: dir,
+				commands: runCommands,
+				relayRunner: (arm, since) => {
+					if (arm.where === "e2b" && !e2bTasks) return undefined;
+					return new QueueTaskRunner({
+						...runnerOptions,
+						controlSince: since,
+						...(arm.model === "default" ? {} : { model: arm.model }),
+						...(arm.where === "e2b" && e2bTasks
+							? { taskSandbox: (request: RunRequest) => e2bTasks.open(request) }
+							: {}),
+					});
+				},
+				...(e2bTasks
+					? {
+							openSandbox: (input: { worktree: string; taskId: string; signal: AbortSignal }) =>
+								e2bTasks.openAt(input),
+						}
+					: {}),
+				...(checkRunner ? { checkRunner } : {}),
+				worktreesDir: join(dir, "worktrees"),
+				...(services.settingsManager.getMetaAttempts() === undefined
+					? {}
+					: { attempts: services.settingsManager.getMetaAttempts() }),
+				e2b: e2bTasks !== undefined,
+				ceilingUsd: () => policy.maxUsdPerTask?.value,
+				commandEnv: environmentFor(getAgentDir(), identity.github),
+				// The Claude plan route works its tasks one at a time, so such a task gets one attempt at a time too.
+				singleArm: (task) => isClaudePlanModel(task.route?.model ?? defaultModel),
+				log,
+			}),
+		});
+		const publisher = worked.publisher;
 		log(
 			`run ${runId}: ${verbose ? `${describeTiers(routing)} (policy ${routing.version}), ` : ""}base ${queue.baseBranch}, checks ${gates.length > 0 ? gates.join(" && ") : "none verified on this machine"}`,
 		);
 		log(checks.note);
+		if (worked.meta) log(META_NOTE);
 		if (e2b.state === "unavailable") {
 			log(e2b.note);
 		} else if (e2bTasks) {
@@ -1956,7 +2031,7 @@ async function runForeground(
 		summary = await runSupervisor({
 			repo: identity.path,
 			store,
-			runner,
+			runner: worked.runner,
 			router,
 			...(adapter ? { adapter } : {}),
 			...(reviewer ? { reviewer } : {}),
