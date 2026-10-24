@@ -301,7 +301,7 @@ async function setProviderKey(command: FleetCommand, deps: ConnectionCommandDeps
 	const name = providerName(deps, provider);
 	if (!canSetKeyFor(deps, provider)) {
 		return refused(
-			`A key for ${name} cannot be saved from relayevals.com. Use /login in ${APP_NAME} on that machine.`,
+			`A key for ${name} cannot be saved from relayevals.com. Use /connect in ${APP_NAME} on that machine.`,
 		);
 	}
 	const key = openCommandSecret(deps.agentDir, command, provider).trim();
@@ -375,8 +375,8 @@ async function signInProvider(
 		const noBrowser = noBrowserHere(deps.env);
 		return refused(
 			noBrowser
-				? `${noBrowser} Sign in to ${name} on ${machine} with /login in ${APP_NAME}.`
-				: `${name} cannot be signed in from relayevals.com. Use /login in ${APP_NAME} on ${machine}.`,
+				? `${noBrowser} Sign in to ${name} on ${machine} with /connect in ${APP_NAME}.`
+				: `${name} cannot be signed in from relayevals.com. Use /connect in ${APP_NAME} on ${machine}.`,
 		);
 	}
 	const started = await deps.signIns.start(provider, (end) => {

@@ -98,7 +98,8 @@ export async function readFirstTasks(cwd: string, ports: FirstTaskReadPorts): Pr
 			line: `This folder isn't saved with git, so I can't run a task in it yet. Type what you want, or start ${APP_NAME} in a project folder.`,
 		};
 	}
-	const name = identity.github ?? identity.name;
+	// A repository with no GitHub origin is called by its folder, as a person does; its queue's name carries a hash.
+	const name = identity.github ?? folderName(identity.path);
 	if (!(await hasCommit(identity.path))) {
 		if (folderIsEmpty(identity.path)) {
 			return { kind: "set-up", name, folder: identity.path, git: "no-commits" };

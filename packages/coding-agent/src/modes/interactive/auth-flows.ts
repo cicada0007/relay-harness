@@ -82,7 +82,7 @@ export const BEDROCK_PROVIDER_ID = "amazon-bedrock";
 export const API_KEY_BILLING_NOTE = "Note: this bills your platform account, not a subscription.";
 
 /** Where the API-key path is, in words that hold on every screen that names it. */
-const API_KEY_PATH = "/login, then an API key";
+const API_KEY_PATH = "/connect, then an API key";
 
 /**
  * Where "use an API key instead" goes after a subscription sign-in fails its test: the platform that sells keys for
@@ -323,7 +323,7 @@ export class ProviderAuthFlows {
 		const providerOptions = this.getLogoutProviderOptions();
 		if (providerOptions.length === 0) {
 			this.host.showStatus(
-				"No stored credentials to remove. /logout only removes credentials saved by /login; environment variables and models.json config are unchanged.",
+				"No stored credentials to remove. /logout only removes credentials saved by /connect; environment variables and models.json config are unchanged.",
 			);
 			return Promise.resolve(null);
 		}
@@ -604,7 +604,7 @@ export class ProviderAuthFlows {
 							description: keyReplaces ? "replaces this sign-in" : "keeps this sign-in",
 						},
 				{ value: "another_provider", label: "Choose another provider", description: `keeps this ${credential}` },
-				{ value: "skip", label: "Keep it and continue", description: "fix it later with /login" },
+				{ value: "skip", label: "Keep it and continue", description: "fix it later with /connect" },
 			];
 			const choice = await dialog.showConnectionTestFailed(lines, choices, "skip");
 			if (choice === "retry") continue;
@@ -624,7 +624,7 @@ export class ProviderAuthFlows {
 			}
 			return {
 				check,
-				note: `${failure}. The ${credential} is still saved: /login replaces it, /logout removes it`,
+				note: `${failure}. The ${credential} is still saved: /connect replaces it, /logout removes it`,
 				next: "continue",
 			};
 		}
@@ -735,7 +735,7 @@ export class ProviderAuthFlows {
 					closeDialog();
 					const kept = await this.finishConnection(providerId, providerName, "api_key", kind, {
 						...test,
-						note: `${test.note}. The key is still saved: /login replaces it, /logout removes it`,
+						note: `${test.note}. The key is still saved: /connect replaces it, /logout removes it`,
 						next: "continue",
 					});
 					this.reportSaveFailure(saveFailure, [apiKey]);
@@ -1041,7 +1041,7 @@ export class ProviderAuthFlows {
 				this.host.modelRegistry.refresh();
 				await this.host.onAuthChanged?.();
 				this.host.showError(
-					`${CLAUDE_NOT_SIGNED_IN} /login, then Claude Pro/Max, opens the sign-in page.${removed.saved ? "" : ` ${formatAuthRemoveFailure(removed.error)}`}`,
+					`${CLAUDE_NOT_SIGNED_IN} /connect, then Claude Pro/Max, opens the sign-in page.${removed.saved ? "" : ` ${formatAuthRemoveFailure(removed.error)}`}`,
 				);
 				return { status: "failed" };
 			}
@@ -1131,7 +1131,7 @@ export class ProviderAuthFlows {
 					: []),
 				{ value: "retry", label: "Try again", description: "sign in again" },
 				{ value: "api_key", label: "Use an API key instead", description: "bills your Anthropic platform account" },
-				{ value: "close", label: "Close", description: "sign in later with /login" },
+				{ value: "close", label: "Close", description: "sign in later with /connect" },
 			],
 			"close",
 			"close",
@@ -1161,7 +1161,7 @@ export class ProviderAuthFlows {
 					[theme.fg("error", `${CLAUDE_NOT_SIGNED_IN} Press Enter to open the sign-in page.`)],
 					[
 						{ value: "login", label: "Open the sign-in page", description: "sign in with your Claude account" },
-						{ value: "not_now", label: "Not now", description: "sign in later with /login" },
+						{ value: "not_now", label: "Not now", description: "sign in later with /connect" },
 					],
 					"not_now",
 					"not now",
@@ -1177,7 +1177,7 @@ export class ProviderAuthFlows {
 				],
 				[
 					{ value: "retry", label: "Try again", description: "ask Claude once more" },
-					{ value: "continue", label: "Continue", description: "you are signed in; fix it later with /login" },
+					{ value: "continue", label: "Continue", description: "you are signed in; fix it later with /connect" },
 				],
 				"continue",
 				"continue",
@@ -1259,7 +1259,7 @@ export class ProviderAuthFlows {
 				{ value: "retry", label: "Try again", description: "sign in again" },
 				{ value: "api_key", label: "Use an API key instead", description: "bills your platform account" },
 				{ value: "another_provider", label: "Choose another provider", description: "back to the list" },
-				{ value: "close", label: "Close", description: "sign in later with /login" },
+				{ value: "close", label: "Close", description: "sign in later with /connect" },
 			],
 			"close",
 			"close",

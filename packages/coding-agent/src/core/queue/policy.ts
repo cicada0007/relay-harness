@@ -100,11 +100,15 @@ type OrgFields = Omit<OrgPolicy, "version" | "updatedAt">;
 /** When no layer sets one: verified tasks open pull requests ready for review, and a person merges. */
 const DEFAULT_AUTONOMY: AutonomyLevel = "deliver";
 
-const LAYER_NAMES: Record<PolicyLayer, string> = {
-	release: "Relay release",
-	team: "team",
-	org: "organization",
-	repo: "repository",
+/**
+ * Each layer's limit as a person reads it. The machine's own layer is "your limit on this computer", not an
+ * organization's: a person on their own has no organization (D-81, amended 24 Oct 2026).
+ */
+const LAYER_LIMITS: Record<PolicyLayer, string> = {
+	release: "the Relay release's limit",
+	team: "the team's limit",
+	org: "your limit on this computer",
+	repo: "this repository's limit",
 };
 
 export function orgPolicyPath(agentDir: string = getAgentDir()): string {
@@ -252,9 +256,9 @@ export function readTeamCeilings(agentDir?: string): TeamCeilings | undefined {
 	return cachedTeamPolicy(agentDir ?? getAgentDir())?.ceilings;
 }
 
-/** Throws when a repository's ceiling is above the organization's, naming both. */
+/** Throws when a repository's ceiling is above this computer's own, naming both. */
 export function checkRepoPolicy(org: OrgPolicy, repo: RepoPolicy): void {
-	const raise = `Lower it, or raise the organization's with \`${APP_NAME} policy\`.`;
+	const raise = `Lower it, or raise this computer's with \`${APP_NAME} policy\`.`;
 	const pairs = [
 		["turn ceiling", org.maxTurnsPerTask, repo.maxTurnsPerTask, (value: number) => `${value} turns`],
 		["per-task spend ceiling", org.maxUsdPerTask, repo.maxUsdPerTask, formatUsd],
@@ -263,13 +267,13 @@ export function checkRepoPolicy(org: OrgPolicy, repo: RepoPolicy): void {
 	for (const [name, above, below, format] of pairs) {
 		if (above !== undefined && below !== undefined && below > above) {
 			throw new Error(
-				`The repository's ${name} of ${format(below)} is above the organization's ceiling of ${format(above)}. ${raise}`,
+				`The repository's ${name} of ${format(below)} is above your limit on this computer of ${format(above)}. ${raise}`,
 			);
 		}
 	}
 	if (org.autonomy !== undefined && repo.autonomy !== undefined && rank(repo.autonomy) > rank(org.autonomy)) {
 		throw new Error(
-			`The repository's autonomy level ${repo.autonomy} is above the organization's ${org.autonomy}. ${raise}`,
+			`The repository's autonomy level ${repo.autonomy} is above this computer's ${org.autonomy}. ${raise}`,
 		);
 	}
 }
@@ -279,13 +283,13 @@ export function checkTaskBudgets(policy: EffectivePolicy, budgets: Partial<TaskB
 	const turns = policy.maxTurnsPerTask;
 	if (budgets.turns !== undefined && turns && budgets.turns > turns.value) {
 		throw new Error(
-			`The turn budget ${budgets.turns} is above the ${LAYER_NAMES[turns.from]} ceiling of ${turns.value}. Give ${turns.value} or fewer${orRaise(turns.from, "--turns <n>")}`,
+			`The turn budget ${budgets.turns} is above ${LAYER_LIMITS[turns.from]} of ${turns.value}. Give ${turns.value} or fewer${orRaise(turns.from, "--turns <n>")}`,
 		);
 	}
 	const usd = policy.maxUsdPerTask;
 	if (budgets.usd !== undefined && usd && budgets.usd > usd.value) {
 		throw new Error(
-			`The spend budget of ${formatUsd(budgets.usd)} is above the ${LAYER_NAMES[usd.from]} ceiling of ${formatUsd(usd.value)} per task. Give ${formatUsd(usd.value)} or less${orRaise(usd.from, "--usd <amount>")}`,
+			`The spend budget of ${formatUsd(budgets.usd)} is above ${LAYER_LIMITS[usd.from]} of ${formatUsd(usd.value)} per task. Give ${formatUsd(usd.value)} or less${orRaise(usd.from, "--usd <amount>")}`,
 		);
 	}
 }
@@ -422,5 +426,5 @@ function orRaise(layer: PolicyLayer, flag: string): string {
 function howToRaise(layer: AutonomyLayer, flag: string): string {
 	return layer === "team"
 		? "ask an admin of your team to change it on relayevals.com. A team ceiling is applied above this machine's own and cannot be raised here."
-		: `raise the ceiling with \`${layer === "org" ? `${APP_NAME} policy` : `${APP_NAME} queue policy`} ${flag}\` or in the panel's Budgets & Policies.`;
+		: `raise the limit with \`${layer === "org" ? `${APP_NAME} policy` : `${APP_NAME} queue policy`} ${flag}\`${layer === "org" ? ", or the spending limit in /settings" : ""}.`;
 }

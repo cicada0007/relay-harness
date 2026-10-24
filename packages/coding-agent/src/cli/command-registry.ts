@@ -27,25 +27,12 @@ const PANEL_OPTIONS = [
 
 const PANEL_DESCRIPTION = `Starts a small server on 127.0.0.1 and opens a link that signs your browser in. The panel reads this machine's queues and run logs, and every change it makes goes through the same commands as ${APP_NAME} queue. It is its own process: closing it stops nothing, except on Free, where a run started from the panel stops with it and its task goes back in the queue. When a panel is already running on this machine, it opens that one with a new one-time link rather than starting another.`;
 
-/** The three sign-ins, said the same way in `help login`, `help login claude` and a mistyped `login`. */
-export const SIGN_IN_FORMS: readonly (readonly [command: string, what: string])[] = [
-	[
-		`${APP_NAME} login`,
-		SIGN_IN_FIRST
-			? "Your Relay account on relayevals.com: your plan and machines. Free; asked for before you start."
-			: "Your Relay account on relayevals.com: your plan and machines. Free; asked for after $20 of work on a machine.",
-	],
-	[`${APP_NAME} login claude`, "Your Claude Pro or Max plan, to run Claude models on it."],
-	[`/login inside ${APP_NAME}`, "A model provider: an API key, or a sign-in such as OpenAI Codex."],
-];
-
-/** SIGN_IN_FORMS as aligned, indented lines. */
-export function formatSignInForms(): string[] {
-	const width = Math.max(...SIGN_IN_FORMS.map(([command]) => command.length));
-	return SIGN_IN_FORMS.map(([command, what]) => `  ${command.padEnd(width)}  ${what}`);
-}
-
-const SIGN_INS_BLOCK = ["Three sign-ins, each for its own thing:", ...formatSignInForms()].join("\n");
+/**
+ * One word for one thing (D-81, amended 24 Oct 2026): `relay login` is the Relay account, and connecting a model is
+ * "Connect AI", /connect inside relay (or `relay login claude` for a Claude plan). Said the same way in `help login`,
+ * `help login claude` and a mistyped `login`, now that the words no longer need a table of three sign-ins.
+ */
+export const CONNECT_AI_ELSEWHERE = `To connect AI, use /connect inside ${APP_NAME}, or run ${APP_NAME} login claude for a Claude Pro or Max plan.`;
 
 /** `relay arch` (D-91), which exists only while the self model is on: with it off, `relay arch` is a prompt as before. */
 export const ARCH_COMMAND_SPECS: readonly CommandSpec[] = [
@@ -468,7 +455,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	{
 		path: ["queue", "policy"],
 		usage: "queue policy [--turns <n>] [--usd <amount>] [--day-usd <amount>] [--autonomy <level>] [--clear]",
-		summary: "Show or set this repository's ceilings, which stay at or below the organization's",
+		summary: "Show or set this repository's ceilings, which stay at or below this computer's limits",
 		description:
 			"Without flags, prints the ceilings in force and the layer that sets each. Flags change only what they name. Budgets above a ceiling are refused, and a run stops starting tasks once today's spend reaches the daily ceiling (UTC). Autonomy propose opens draft pull requests; deliver, the default, opens ready ones.",
 		options: [
@@ -485,7 +472,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		usage: "queue prune [--days <n>] [--dry-run]",
 		summary: "Delete finished runs, their reports, and the sessions of finished tasks older than a number of days",
 		description:
-			"The newest run, runs that never finished, and the sessions of tasks that were set aside are kept. Without --days, the organization's retention (relay policy --retention-days) is used.",
+			"The newest run, runs that never finished, and the sessions of tasks that were set aside are kept. Without --days, this computer's retention (relay policy --retention-days) is used.",
 		options: [
 			"--days <n>          Delete what is older than this",
 			"--dry-run           Say what would go, and delete nothing",
@@ -524,7 +511,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	{
 		path: ["policy"],
 		usage: "policy [--turns <n>] [--usd <amount>] [--day-usd <amount>] [--month-usd <amount>] [--autonomy <level>] [--retention-days <n>] [--learning-ablation on|off] [--clear]",
-		summary: "Show or set the organization's ceilings, which every queue on this machine is held to",
+		summary: "Show or set the limits every queue on this computer is held to",
 		description:
 			"Without flags, prints the policy. Flags change only what they name. Days and months are UTC. A repository's own ceilings (relay queue policy) may only be lower.",
 		options: [
@@ -595,8 +582,9 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		path: ["plan"],
 		usage: "plan [--json] [--refresh]",
 		summary: "Show the plan this machine is on, what it allows and its sandbox minutes",
-		description:
-			"The agent asks relayevals.com which plan your Relay account is on, keeps the answer for an hour, and keeps using it for three days when it cannot ask. Sessions ask in the background when they start and before a turn, whenever the answer is older than that, and never wait for it. A machine that is not signed in runs as Free, and is asked to sign in once it has done $20 of model work. Nothing but the sign-in leaves the machine.",
+		description: SIGN_IN_FIRST
+			? `The agent asks relayevals.com which plan your Relay account is on, keeps the answer for an hour, and keeps using it for three days when it cannot ask. Sessions ask in the background when they start and before a turn, whenever the answer is older than that, and never wait for it. A machine that is not signed in runs as Free, and is asked to sign in before its first task (${APP_NAME} login). Besides the sign-in and the plan, Relay sends only anonymous usage counts; see relayevals.com/privacy.`
+			: `The agent asks relayevals.com which plan your Relay account is on, keeps the answer for an hour, and keeps using it for three days when it cannot ask. Sessions ask in the background when they start and before a turn, whenever the answer is older than that, and never wait for it. A machine that is not signed in runs as Free, and is asked to sign in once it has done $20 of model work (${APP_NAME} login). Besides the sign-in and the plan, Relay sends only anonymous usage counts; see relayevals.com/privacy.`,
 		options: [
 			"--json     Print the answer, and how old this machine's copy of it is",
 			"--refresh  Ask now rather than using the hour-old answer, e.g. right after paying",
@@ -626,18 +614,18 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		path: ["login"],
 		usage: "login [claude]",
 		summary: SIGN_IN_FIRST
-			? "Sign this machine in to your Relay account (free; asked for before you start)"
+			? "Sign this machine in to your Relay account (free; asked for before your first task)"
 			: "Sign this machine in to your Relay account (free; asked for after $20 of work)",
 		description: SIGN_IN_FIRST
-			? `${SIGN_INS_BLOCK}\n\n${APP_NAME} login opens the sign-in page on relayevals.com with a one-time code, for approving with GitHub, Google or Agent ID on this or any other device. It links this machine to your account, so your plan and machines show up at relayevals.com. It is free, and Relay asks for it before you start; a machine that already used Relay has seven days. Signed in or not, Relay sends only anonymous counts; see relayevals.com/privacy. A script or CI is told what to run instead. ${APP_NAME} logout signs the Relay account out; /logout inside ${APP_NAME} removes a model provider's sign-in.`
-			: `${SIGN_INS_BLOCK}\n\n${APP_NAME} login opens the sign-in page on relayevals.com with a one-time code, for approving with GitHub on this or any other device. It links this machine to your account, so your plan and machines show up at relayevals.com. It is free, and Relay asks for it once this machine has done $20 of model work, counted on the machine. Signed in or not, Relay sends only anonymous counts; see relayevals.com/privacy. A script or CI is told what to run instead. ${APP_NAME} logout signs the Relay account out; /logout inside ${APP_NAME} removes a model provider's sign-in.`,
+			? `Your Relay account. ${APP_NAME} login opens the sign-in page on relayevals.com with a one-time code filled in, for signing in with GitHub, Google, Agent ID or an email link, on this or any other device. It links this machine to your account, so your plan and machines show up at relayevals.com. It is free, and Relay asks for it before your first task; a machine that already used Relay has seven days. Signed in or not, Relay sends only anonymous counts; see relayevals.com/privacy. A script or CI is told what to run instead. ${APP_NAME} logout signs the Relay account out.\n\n${CONNECT_AI_ELSEWHERE}`
+			: `Your Relay account. ${APP_NAME} login opens the sign-in page on relayevals.com with a one-time code, for approving with GitHub on this or any other device. It links this machine to your account, so your plan and machines show up at relayevals.com. It is free, and Relay asks for it once this machine has done $20 of model work, counted on the machine. Signed in or not, Relay sends only anonymous counts; see relayevals.com/privacy. A script or CI is told what to run instead. ${APP_NAME} logout signs the Relay account out.\n\n${CONNECT_AI_ELSEWHERE}`,
 		examples: ["login", "login claude"],
 	},
 	{
 		path: ["login", "claude"],
 		usage: "login claude",
-		summary: "Sign in with your Claude Pro or Max plan",
-		description: `Runs Claude models on your Claude Pro or Max plan. Uses Claude's own sign-in on this computer when there is one, and opens Claude's sign-in page otherwise. Relay stores only a note that the plan is in use; Claude keeps the sign-in. /logout inside ${APP_NAME} stops using it.\n\n${SIGN_INS_BLOCK}`,
+		summary: "Connect AI: your Claude Pro or Max plan",
+		description: `Runs Claude models on your Claude Pro or Max plan. Uses Claude's own sign-in on this computer when there is one, and opens Claude's sign-in page otherwise. Relay stores only a note that the plan is in use; Claude keeps the sign-in. /logout inside ${APP_NAME} stops using it.\n\nThis connects AI, the same as choosing Claude Pro/Max in /connect inside ${APP_NAME}. Your Relay account is ${APP_NAME} login.`,
 	},
 	{
 		path: ["logout"],

@@ -109,14 +109,14 @@ export async function ceilingReached(options: {
 	if (policy.orgMaxUsdPerDay !== undefined) {
 		const spent = await spendBetween({ home, ...today });
 		if (spent >= policy.orgMaxUsdPerDay) {
-			return `model spend across every queue today (UTC), ${formatUsd(spent)}, reached the organization's daily ceiling of ${formatUsd(policy.orgMaxUsdPerDay)}`;
+			return `model spend across every queue today (UTC), ${formatUsd(spent)}, reached your daily limit on this computer of ${formatUsd(policy.orgMaxUsdPerDay)}`;
 		}
 	}
 	const monthly = policy.maxUsdPerMonth?.value;
 	if (monthly !== undefined) {
 		const spent = await spendBetween({ home, ...month });
 		if (spent >= monthly) {
-			return `model spend across every queue this month (UTC), ${formatUsd(spent)}, reached the organization's monthly ceiling of ${formatUsd(monthly)}`;
+			return `model spend across every queue this month (UTC), ${formatUsd(spent)}, reached your monthly limit on this computer of ${formatUsd(monthly)}`;
 		}
 	}
 	return undefined;

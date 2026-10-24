@@ -16,7 +16,7 @@ Relay supports subscription-based providers via OAuth and API key providers via 
 
 ## Subscriptions
 
-Use `/login` in interactive mode, then select a provider:
+Use `/connect` in interactive mode, then select a provider:
 
 - ChatGPT Plus/Pro (Codex)
 - GitHub Copilot
@@ -25,7 +25,7 @@ Claude has no subscription sign-in in Relay: use an Anthropic API key, Amazon Be
 
 Use `/logout` to clear credentials. Tokens are stored in `~/.relay/agent/auth.json` and auto-refresh when expired.
 
-`auth.json` is owner-only and replaced in one step on every save, so a crash mid-write cannot leave it half-written. When a sign-in works but cannot be saved (a full disk, a read-only folder), `/login` says so: "Relay couldn't save your sign-in: <reason>. You're signed in for this session only." If `auth.json` ever cannot be read, Relay keeps its bytes as `auth.json.corrupt-<time>` beside it, starts the file again and says so once at the next start; sign in again with `/login`.
+`auth.json` is owner-only and replaced in one step on every save, so a crash mid-write cannot leave it half-written. When a sign-in works but cannot be saved (a full disk, a read-only folder), `/connect` says so: "Relay couldn't save your sign-in: <reason>. You're signed in for this session only." If `auth.json` ever cannot be read, Relay keeps its bytes as `auth.json.corrupt-<time>` beside it, starts the file again and says so once at the next start; sign in again with `/connect`.
 
 The ChatGPT sign-in waits for your browser on a local port bound to `127.0.0.1`. `RELAY_OAUTH_CALLBACK_HOST` can move it to another loopback address (`::1` or `localhost`); any other value, such as `0.0.0.0`, stops the sign-in before it starts, so the sign-in code can only reach this machine. The same applies to MCP server sign-ins.
 
@@ -38,9 +38,9 @@ The ChatGPT sign-in waits for your browser on a local port bound to `127.0.0.1`.
 
 Relay's old Claude Pro/Max sign-in has been replaced by the [Claude plan](#claude-plan) route, which signs in through Anthropic's official Claude Code. An Anthropic API key, Amazon Bedrock or OpenRouter also run Claude.
 
-- **Every Claude model runs on an Anthropic API key.** Run `/login`, choose Anthropic's API key and paste one, or set `ANTHROPIC_API_KEY`. [Amazon Bedrock](#amazon-bedrock) and OpenRouter (`OPENROUTER_API_KEY`) serve Claude too.
+- **Every Claude model runs on an Anthropic API key.** Run `/connect`, choose Anthropic's API key and paste one, or set `ANTHROPIC_API_KEY`. [Amazon Bedrock](#amazon-bedrock) and OpenRouter (`OPENROUTER_API_KEY`) serve Claude too.
 - **A sign-in you had is deleted on the first start of 0.6.103.** Relay removes only the stored Claude sign-in from `~/.relay/agent/auth.json` (an Anthropic API key there is kept), and lifts the holds the old sign-in left on Fable 5.1, Opus 5.5 and Sonnet 5.5 in `model-health.json`.
-- **The first interactive start asks one Y/n question, Yes by default.** "Relay's Claude sign-in changed. Sign in with your Claude Pro/Max plan now?" When Claude on this computer is already signed in with a Claude account (Relay's runtime is installed, or `claude.executable` is set), the question names the plan instead: "Relay's Claude sign-in changed. Use your Claude Max plan?". Yes runs the one-step Claude Pro/Max sign-in (below), which moves your saved `anthropic/<id>` default model and tier pins, and the session's model, to `claude-plan/<id>` and says so: "Signed in with your Claude Max plan. Using Claude Opus 5.5." and one line with what moved. No shows the way back instead: `/login`, then Claude Pro/Max, or `relay login claude`.
+- **The first interactive start asks one Y/n question, Yes by default.** "Relay's Claude sign-in changed. Sign in with your Claude Pro/Max plan now?" When Claude on this computer is already signed in with a Claude account (Relay's runtime is installed, or `claude.executable` is set), the question names the plan instead: "Relay's Claude sign-in changed. Use your Claude Max plan?". Yes runs the one-step Claude Pro/Max sign-in (below), which moves your saved `anthropic/<id>` default model and tier pins, and the session's model, to `claude-plan/<id>` and says so: "Signed in with your Claude Max plan. Using Claude Opus 5.5." and one line with what moved. No shows the way back instead: `/connect`, then Claude Pro/Max, or `relay login claude`.
 - **`relay update` and the installer** print one line on a machine that still has the old sign-in stored: run `relay login claude` once, or start Relay and it will ask.
 - **`ANTHROPIC_OAUTH_TOKEN` is no longer read**, and a Claude subscription token (`sk-ant-oat…`) pasted or set as an API key is refused with a message pointing to `relay login claude` instead of failing with a 401.
 - **Runs without a terminal** (`relay -p`, the daemon, the queue) that would have used the removed sign-in stop at once with "Run `relay login claude` once to keep using your Claude plan.", instead of retrying. Once the machine is signed in to the Claude plan, they keep working: the saved `anthropic/<id>` default model and tier pins move to `claude-plan/<id>`, said in one line. `relay login claude` moves them too.
@@ -53,7 +53,7 @@ Use your Claude Pro/Max plan in Relay. It runs on Anthropic's official Claude Ag
 It is on by default. Set `RELAY_CLAUDE_PLAN=0` in the environment to turn it off on your machine; Relay's model catalogue can also switch it off for everyone.
 
 - **What it is.** Claude models run through your own Claude Code login, by way of Anthropic's official Claude Agent SDK and the Claude Code binary it ships. Relay never sees your Claude credentials: `~/.relay/agent/auth.json` holds only a marker that says to use Claude Code's login, and your email is never stored. Usage counts against your Claude plan's limits, which you share with your own Claude Code; programmatic and unattended use drains them faster.
-- **Signing in.** One step, with no question: `/login`, then "Claude Pro/Max — sign in with your Claude account" (first in first-run setup), or `relay login claude`. The first time, Relay downloads Anthropic's SDK runtime from npm into `~/.relay/agent/runtimes` ("Getting Claude ready (one-time, about 95 MB)…", then a tick; Anthropic's software under [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance)). If Claude on this computer is already signed in with a Claude account (`claude auth status` says `authMethod: "claude.ai"`), Relay uses it; otherwise Anthropic's own `claude auth login --claudeai` opens your browser. A login with an API key, a gateway or a cloud provider is refused with what to do. Then a check runs with the same binary, environment and folder as chat (no model call); if it finds Claude signed out, Enter opens the sign-in page. Last, a missing or unrunnable model becomes Claude Sonnet 5.5 (or the best Claude plan model that runs), saved `anthropic/<id>` choices with no Anthropic key move to `claude-plan/<id>`, and one line says it: "Signed in with your Claude Max plan. Using Claude Sonnet 5.5." Runs without a screen (`relay -p`, the daemon, a queue) download the runtime the same way when a Claude plan model needs it, with that one line on stderr; `RELAY_CLAUDE_PLAN=0` and the remote switch stop any download. The panel shows the command to run instead. `/logout` only stops Relay using the route; it offers `claude auth logout` and never runs it without asking.
+- **Signing in.** One step, with no question: `/connect`, then "Claude Pro/Max — sign in with your Claude account" (first in first-run setup), or `relay login claude`. The first time, Relay downloads Anthropic's SDK runtime from npm into `~/.relay/agent/runtimes` ("Getting Claude ready (one-time, about 95 MB)…", then a tick; Anthropic's software under [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance)). If Claude on this computer is already signed in with a Claude account (`claude auth status` says `authMethod: "claude.ai"`), Relay uses it; otherwise Anthropic's own `claude auth login --claudeai` opens your browser. A login with an API key, a gateway or a cloud provider is refused with what to do. Then a check runs with the same binary, environment and folder as chat (no model call); if it finds Claude signed out, Enter opens the sign-in page. Last, a missing or unrunnable model becomes Claude Sonnet 5.5 (or the best Claude plan model that runs), saved `anthropic/<id>` choices with no Anthropic key move to `claude-plan/<id>`, and one line says it: "Signed in with your Claude Max plan. Using Claude Sonnet 5.5." Runs without a screen (`relay -p`, the daemon, a queue) download the runtime the same way when a Claude plan model needs it, with that one line on stderr; `RELAY_CLAUDE_PLAN=0` and the remote switch stop any download. The panel shows the command to run instead. `/logout` only stops Relay using the route; it offers `claude auth logout` and never runs it without asking.
 - **What a request carries.** The official Claude Code binary makes every request, never Relay, and Relay never presents itself as Claude Code. Each request has the SDK's identity line ("You are a Claude agent, built on Anthropic's Claude Agent SDK."), Anthropic's `x-anthropic-billing-header` (the Claude Code version and the `sdk-ts` entrypoint), Relay's system prompt as written, and an environment block Claude Code adds (working folder, git state, platform, OS, model and date). Relay's tools go through as MCP tools; Claude Code's own tools, memory, `CLAUDE.md` files and compaction are off.
 - **What it does not send.** Claude Code's nonessential traffic (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`): its telemetry and other calls besides the model requests. No Anthropic key, OAuth token or other provider key from your environment reaches the binary. Claude Code still writes its own `~/.claude.json` on each run, as it does when you use it.
 - **Models.** They are listed under "Claude plan". One the installed Claude Code is too old for is greyed out with "update Relay", and one Anthropic refuses as needing a newer Claude Code is set aside until the binary changes. With no Anthropic API key, the model team's Claude choices (`models.tiers` and its automatic candidates) run on the plan.
@@ -71,9 +71,9 @@ It is on by default. Set `RELAY_CLAUDE_PLAN=0` in the environment to turn it off
 
 ## Signing In Without a Browser
 
-Over SSH, in CI, or on a Linux machine with no display (`DISPLAY` and `WAYLAND_DISPLAY` unset), Relay does not open a browser: over SSH it would open on the far machine's screen, and elsewhere there is none. `/login --device` does the same on any machine.
+Over SSH, in CI, or on a Linux machine with no display (`DISPLAY` and `WAYLAND_DISPLAY` unset), Relay does not open a browser: over SSH it would open on the far machine's screen, and elsewhere there is none. `/connect --device` does the same on any machine.
 
-- **The list puts device codes first.** `/login` and first run list the sign-ins that use a code entered on any device (GitHub Copilot) first, then API keys, then the sign-ins that need a browser, and each row says which it is. Every row is still there.
+- **The list puts device codes first.** `/connect` and first run list the sign-ins that use a code entered on any device (GitHub Copilot) first, then API keys, then the sign-ins that need a browser, and each row says which it is. Every row is still there.
 - **ChatGPT has no device code.** Choosing it says so, and offers an API key first, which works without a browser and bills your platform account. Its sign-in still works from a link: open it on another device, then paste back the address the browser ends on.
 - **Nothing opens here.** The link is shown to open on any device.
 - **Codes go on the clipboard** only when a person is at the terminal: never in a script, a pipe or CI.
@@ -86,7 +86,7 @@ The same applies to signing in to Relay (`/account login`): the code is copied t
 
 An API key bills your account on the provider's platform, not a subscription.
 
-Use `/login` in interactive mode and select a provider to store an API key in `auth.json` (the key shows as `*` while you type or paste it), or set credentials via environment variable:
+Use `/connect` in interactive mode and select a provider to store an API key in `auth.json` (the key shows as `*` while you type or paste it), or set credentials via environment variable:
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-...
@@ -162,7 +162,7 @@ The `key` field supports three formats:
   { "type": "api_key", "key": "sk-ant-..." }
   ```
 
-OAuth credentials are also stored here after `/login` and managed automatically.
+OAuth credentials are also stored here after `/connect` and managed automatically.
 
 ### Azure OpenAI
 
@@ -224,10 +224,10 @@ export AWS_BEDROCK_FORCE_HTTP1=1
 
 ### Cloudflare AI Gateway
 
-`CLOUDFLARE_API_KEY` can be set via `/login`. The account ID and gateway slug must be set as environment variables.
+`CLOUDFLARE_API_KEY` can be set via `/connect`. The account ID and gateway slug must be set as environment variables.
 
 ```bash
-export CLOUDFLARE_API_KEY=...           # or use /login
+export CLOUDFLARE_API_KEY=...           # or use /connect
 export CLOUDFLARE_ACCOUNT_ID=...
 export CLOUDFLARE_GATEWAY_ID=...        # create at dash.cloudflare.com → AI → AI Gateway
 relay --provider cloudflare-ai-gateway --model "claude-sonnet-4-5"
@@ -248,10 +248,10 @@ For normal Relay usage, prefer unified billing or stored BYOK. Inline BYOK requi
 
 ### Cloudflare Workers AI
 
-`CLOUDFLARE_API_KEY` can be set via `/login`. `CLOUDFLARE_ACCOUNT_ID` must be set as an environment variable.
+`CLOUDFLARE_API_KEY` can be set via `/connect`. `CLOUDFLARE_ACCOUNT_ID` must be set as an environment variable.
 
 ```bash
-export CLOUDFLARE_API_KEY=...           # or use /login
+export CLOUDFLARE_API_KEY=...           # or use /connect
 export CLOUDFLARE_ACCOUNT_ID=...
 relay --provider cloudflare-workers-ai --model "@cf/moonshotai/kimi-k2.6"
 ```
@@ -272,7 +272,7 @@ Or set `GOOGLE_APPLICATION_CREDENTIALS` to a service account key file.
 
 ## Testing a Connection
 
-When you sign in or save a key with `/login` (or during first-run setup, or on the Get started page of `relay panel`), Relay tests it before the dialog closes. It sends one short request to that provider, in the same way a session would, and shows how long the model took:
+When you sign in or save a key with `/connect` (or during first-run setup, or on the Get started page of `relay panel`), Relay tests it before the dialog closes. It sends one short request to that provider, in the same way a session would, and shows how long the model took:
 
 ```text
 Testing… ok (claude-haiku-4-5 responded in 1.2 s)

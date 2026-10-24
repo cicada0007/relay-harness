@@ -4,6 +4,7 @@
  * service; what comes back is one sandbox's own access token.
  */
 
+import { APP_NAME } from "../../config.js";
 import type { FetchLike, SandboxConnection } from "./envd.js";
 
 export const SANDBOX_API = "/api/sandbox";
@@ -162,7 +163,10 @@ export class BrokerClient {
 		}
 		const error = record(parsed).error;
 		if (response.status === 401) {
-			throw new BrokerError("signed_out", "the Relay sign-in is no longer valid; sign in again with /account login");
+			throw new BrokerError(
+				"signed_out",
+				`the Relay sign-in is no longer valid; sign in again with ${APP_NAME} login`,
+			);
 		}
 		if (response.status === 404) {
 			throw new BrokerError("not_configured", "this Relay server has no sandbox service");

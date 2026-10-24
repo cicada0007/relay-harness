@@ -112,8 +112,8 @@ export const SLASH_COMMAND_SURFACE: ReadonlyArray<SlashCommandSurfaceRow> = [
 	{ name: "rewind", description: "Go back to an earlier message" },
 	{ name: "compact", description: "Shorten this chat to free up room" },
 	{ name: "usage", description: "Tokens, cost, and how full this chat is" },
-	{ name: "login", description: "Sign in: Anthropic, ChatGPT, Copilot, or an API key" },
-	{ name: "account", description: "Sign in to Relay with GitHub and report what chats cost" },
+	{ name: "connect", description: "Connect AI: Claude, ChatGPT, Copilot, or an API key" },
+	{ name: "account", description: "Your Relay account: sign in, and see who you are" },
 	{ name: "logout", description: "Sign out of a provider or a connected service" },
 	{ name: "model", description: "Pick the model and how hard it thinks" },
 	{ name: "mcp", description: "Connect and manage MCP tools" },
@@ -174,7 +174,8 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		argumentHint: "[instructions]",
 	},
 	{ name: "usage", description: surfaced("usage"), argumentHint: "[session]" },
-	{ name: "login", description: surfaced("login") },
+	// "Connect AI" (D-81, amended 24 Oct 2026): /connect is the name shown; /login still runs it, as an older name.
+	{ name: "login", displayName: "connect", description: surfaced("connect") },
 	{
 		name: "account",
 		description: surfaced("account"),
@@ -303,7 +304,7 @@ const BUILTIN_SLASH_COMMAND_ALIASES: ReadonlyArray<BuiltinSlashCommandAlias> = [
  */
 const SLASH_COMMAND_HELP_GROUPS: ReadonlyArray<{ label: string; commands: ReadonlyArray<string> }> = [
 	{ label: "chat", commands: ["new", "resume", "rewind", "compact", "usage"] },
-	{ label: "connect", commands: ["login", "account", "logout", "mcp"] },
+	{ label: "AI and account", commands: ["connect", "account", "logout", "mcp"] },
 	{ label: "model", commands: ["model", "settings"] },
 ];
 

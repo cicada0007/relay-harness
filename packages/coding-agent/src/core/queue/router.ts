@@ -144,7 +144,7 @@ export async function loadRouting(options: {
 		}
 		if (!registry.hasConfiguredAuth(model)) {
 			throw new Error(
-				`models.tiers.${tier} is ${spec.trim()}, which has no credentials. Connect it with /login, or change the setting.`,
+				`models.tiers.${tier} is ${spec.trim()}, which has no credentials. Connect it with /connect, or change the setting.`,
 			);
 		}
 		const refused = cannotRun(modelName(model));

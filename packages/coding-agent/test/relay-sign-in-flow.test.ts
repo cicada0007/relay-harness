@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ENV_AGENT_DIR } from "../src/config.js";
-import type { DeviceLoginPorts } from "../src/core/relay-account/device-login.js";
+import { type DeviceLoginPorts, signInPageFor } from "../src/core/relay-account/device-login.js";
 import { signOutOfRelay } from "../src/core/relay-account/sign-out.js";
 import { loadRelayAccount, relayAccountPath } from "../src/core/relay-account/store.js";
 import type { RelaySignInState } from "../src/modes/interactive/components/relay-sign-in.js";
@@ -369,5 +369,46 @@ describe("RelaySignInDriver: new codes and the clipboard", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+});
+
+/* D-81, amended 24 Oct 2026: the way in the person picked (GitHub, Google, Agent ID, email) goes to the site on the page
+   the browser opens, so it shows that one first. The short page on screen stays short; nothing else changes. */
+describe("the way in, on the page", () => {
+	it("adds ?provider= to the opened page, beside the code, and keeps it for Try again", async () => {
+		const prefilled = {
+			...STARTED,
+			body: { ...STARTED.body, verification_uri_complete: "https://relay.test/device?code=RLAY-A1B2-C3D4" },
+		};
+		const { driver, states, opened, urls } = harness([{ status: 503 }, CHALLENGE, prefilled, GRANTED]);
+		await driver.start("google");
+		expect(states.at(-1)).toMatchObject({ phase: "failed" });
+		await driver.start();
+		expect(opened).toEqual(["https://relay.test/device?code=RLAY-A1B2-C3D4&provider=google"]);
+		// The short page shown is untouched, and the site is not told the choice any other way.
+		expect(states.find((state) => state.phase === "waiting")).toMatchObject({
+			verificationUri: "https://relay.test/device",
+		});
+		expect(urls.every((url) => !url.includes("provider"))).toBe(true);
+		driver.dispose();
+	});
+
+	it("opens the short page with the choice when the site sends no prefilled page, and nothing extra with no choice", async () => {
+		const chosen = harness([CHALLENGE, STARTED, GRANTED]);
+		await chosen.driver.start("agentid");
+		expect(chosen.opened).toEqual(["https://relay.test/device?provider=agentid"]);
+		const plain = harness([CHALLENGE, STARTED, GRANTED]);
+		await plain.driver.start();
+		expect(plain.opened).toEqual(["https://relay.test/device"]);
+	});
+
+	it("leaves a page it cannot read as it is", () => {
+		expect(signInPageFor("not a url", "email")).toBe("not a url");
+		expect(signInPageFor("https://relayevals.com/device?code=X", undefined)).toBe(
+			"https://relayevals.com/device?code=X",
+		);
+		expect(signInPageFor("https://relayevals.com/device?provider=github", "email")).toBe(
+			"https://relayevals.com/device?provider=email",
+		);
 	});
 });

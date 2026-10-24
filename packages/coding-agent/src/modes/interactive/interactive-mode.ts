@@ -158,7 +158,7 @@ import { parseNewSessionCommand } from "../../core/new-session-command.js";
 import { parseCommandArgs } from "../../core/prompt-templates.js";
 import { checkProviderConnection } from "../../core/provider-check.js";
 import { startUnattendedRun } from "../../core/queue/control.js";
-import { readOrgPolicy, writeSpendCeilings } from "../../core/queue/policy.js";
+import { readOrgPolicy, writeOrgPolicy, writeSpendCeilings } from "../../core/queue/policy.js";
 import type { DeviceLoginPorts, DeviceLoginReason, SignInProvider } from "../../core/relay-account/device-login.js";
 import { describeRelayLogout, logOutOfRelay } from "../../core/relay-account/logout.js";
 import { signInFirstEnabled } from "../../core/relay-account/sign-in-first.js";
@@ -295,7 +295,12 @@ import {
 	MalformedRefinementOutcomeMessageComponent,
 	RefinementOutcomeMessageComponent,
 } from "./components/refinement-outcome-message.js";
-import { type RelaySignInAction, RelaySignInComponent, type RelaySignInState } from "./components/relay-sign-in.js";
+import {
+	type RelaySignInAction,
+	RelaySignInComponent,
+	type RelaySignInState,
+	SIGN_IN_WAYS,
+} from "./components/relay-sign-in.js";
 import { ScopedModelsSelectorComponent } from "./components/scoped-models-selector.js";
 import { SessionStripComponent } from "./components/session-strip.js";
 import { SettingsSelectorComponent } from "./components/settings-selector.js";
@@ -349,6 +354,7 @@ import type {
 import { isOnboardingModelReady, type OnboardingStartupState, shouldRunOnboarding } from "./onboarding.js";
 import {
 	API_KEY_ROW,
+	FIRST_RUN_SPEND_CAP,
 	firstRunPutOffLine,
 	getConnectProviderOptions,
 	getRecommendedModels,
@@ -2172,6 +2178,31 @@ export class InteractiveMode {
 		await this.refreshSpendCapLabel();
 	}
 
+	/** /settings' spending limit: a task's cap, with the day's raised to it when it would be lower; null clears both. */
+	private async setSpendCap(perTaskUsd: number | null): Promise<void> {
+		try {
+			const policy = await readOrgPolicy();
+			if (perTaskUsd === null) {
+				const {
+					version: _version,
+					updatedAt: _updatedAt,
+					maxUsdPerTask: _task,
+					maxUsdPerDay: _day,
+					...rest
+				} = policy;
+				await writeOrgPolicy(rest);
+			} else {
+				await writeSpendCeilings({
+					maxUsdPerTask: perTaskUsd,
+					maxUsdPerDay: Math.max(policy.maxUsdPerDay ?? FIRST_RUN_SPEND_CAP.perDayUsd, perTaskUsd),
+				});
+			}
+		} catch (error) {
+			this.showError(`The spending limit was not saved: ${error instanceof Error ? error.message : String(error)}`);
+		}
+		await this.refreshSpendCapLabel();
+	}
+
 	/** Reads the per-task cap for the status line: "cap $25 a task", or nothing when there is none. */
 	private async refreshSpendCapLabel(): Promise<void> {
 		try {
@@ -2744,11 +2775,11 @@ export class InteractiveMode {
 				existing
 					? { phase: "linked", account: existing.githubLogin, producerId: existing.producerId }
 					: { phase: "idle" },
-				(action) => {
+				(action, provider) => {
 					if (settled) return;
 					switch (action) {
 						case "sign-in":
-							void driver.start();
+							void driver.start(provider);
 							return;
 						case "open-browser":
 							driver.openVerificationPage();
@@ -2765,11 +2796,13 @@ export class InteractiveMode {
 				{
 					getRows: () => this.ui.terminal.rows,
 					openBrowser: browser,
-					// D-81: with sign in first on, the sign-in is not about $20, and the page offers more than GitHub.
+					// D-81: with sign in first on, the sign-in is not about $20, and there are four ways in.
 					...(signInFirstEnabled()
 						? {
-								subtitle: "Free. You can use GitHub, Google or Agent ID.",
-								idleChoices: { signIn: "Sign in", skip: "Not now" },
+								title: "Your Relay account",
+								subtitle: "Free, with GitHub, Google, Agent ID or an email link.",
+								ways: SIGN_IN_WAYS,
+								compactWaiting: true,
 							}
 						: {}),
 				},
@@ -8825,6 +8858,8 @@ export class InteractiveMode {
 			this.showError(error instanceof Error ? error.message : String(error));
 			return;
 		}
+		// The spending limit (D-81, amended 24 Oct 2026): first run sets it without asking; here is where it changes.
+		const spendPolicy = await readOrgPolicy().catch(() => undefined);
 		this.showSelector((done) => {
 			const selector = new SettingsSelectorComponent(
 				{
@@ -8853,8 +8888,12 @@ export class InteractiveMode {
 					showTerminalProgress: this.settingsManager.getShowTerminalProgress(),
 					fullscreen: this.fullscreenEnabled,
 					warnings: this.settingsManager.getWarnings(),
+					...(spendPolicy ? { spendCapPerTaskUsd: spendPolicy.maxUsdPerTask ?? null } : {}),
 				},
 				{
+					onSpendCapChange: (perTaskUsd) => {
+						void this.setSpendCap(perTaskUsd);
+					},
 					onAutoCompactChange: (enabled) => {
 						this.patchConnectionState({ autoCompactionEnabled: enabled });
 						void this.agentConnection.setAutoCompactionEnabled(enabled).catch((error) => {

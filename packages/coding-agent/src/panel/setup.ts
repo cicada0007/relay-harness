@@ -510,7 +510,7 @@ export class ProviderSignIns {
 	saveKey(providerId: string, key: string): ProviderSignInView {
 		if (!FIRST_RUN_API_KEY_PROVIDERS.includes(providerId)) {
 			throw new Error(
-				`The panel takes a key for ${FIRST_RUN_API_KEY_PROVIDERS.join(", ")}. Use /login in the terminal for ${providerId}.`,
+				`The panel takes a key for ${FIRST_RUN_API_KEY_PROVIDERS.join(", ")}. Use /connect in the terminal for ${providerId}.`,
 			);
 		}
 		const value = key.trim();

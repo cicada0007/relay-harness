@@ -89,7 +89,7 @@ const MAX_LOG_BYTES = 1024 * 1024;
 const DAEMON_CACHE_MS = 2 * 60 * 1000;
 const STOP_WAIT_MS = 5_000;
 
-export const SIGN_IN_FIRST = `This machine is not signed in to Relay, so there is nothing to sync with. Sign in first: start ${APP_NAME} and run /account login, or use Sign in to Relay on the Get started page of ${APP_NAME} panel. Then turn remote sync on again.`;
+export const SIGN_IN_FIRST = `This machine is not signed in to Relay, so there is nothing to sync with. Sign in first with ${APP_NAME} login, or use Sign in to Relay on the Get started page of ${APP_NAME} panel. Then turn remote sync on again.`;
 export const REVOKED_MESSAGE = `The Relay sign-in was revoked; run ${APP_NAME} remote on after signing in again.`;
 export const SIGNED_OUT_MESSAGE = `This machine is signed out of Relay, so sync stopped. Sign in again and it starts with the next ${APP_NAME} panel or ${APP_NAME} queue run.`;
 

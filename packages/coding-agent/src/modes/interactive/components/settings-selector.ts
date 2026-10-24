@@ -56,6 +56,20 @@ export interface SettingsConfig {
 	showTerminalProgress: boolean;
 	fullscreen: boolean;
 	warnings: WarningSettings;
+	/**
+	 * The spending limit a task may use, in US dollars, from policies.json; null when there is none. Shown only when
+	 * given (D-81, amended 24 Oct 2026: first run sets it without asking, and /settings is where it changes).
+	 */
+	spendCapPerTaskUsd?: number | null;
+}
+
+/** The spending limits /settings offers, per task: the first-run default among them. */
+export const SPEND_CAP_CHOICES: readonly number[] = [10, 25, 50, 100];
+
+/** "$25 a task", or "no cap". */
+export function spendCapChoiceLabel(perTaskUsd: number | null): string {
+	if (perTaskUsd === null) return "no cap";
+	return `$${Number.isInteger(perTaskUsd) ? perTaskUsd : perTaskUsd.toFixed(2)} a task`;
 }
 
 export interface SettingsCallbacks {
@@ -83,6 +97,8 @@ export interface SettingsCallbacks {
 	onShowTerminalProgressChange: (enabled: boolean) => void;
 	onFullscreenChange: (enabled: boolean) => void;
 	onWarningsChange: (warnings: WarningSettings) => void;
+	/** The spending limit chosen: dollars a task, or null for no cap. Set with `spendCapPerTaskUsd`. */
+	onSpendCapChange?: (perTaskUsd: number | null) => void;
 	onCancel: () => void;
 }
 
@@ -202,7 +218,31 @@ export class SettingsSelectorComponent extends Container {
 			idleEvictionValues.sort((a, b) => a - b);
 		}
 
+		const spendCap = config.spendCapPerTaskUsd;
+		const spendCapValues =
+			spendCap === undefined
+				? []
+				: [
+						...new Set([
+							...SPEND_CAP_CHOICES,
+							...(spendCap === null || SPEND_CAP_CHOICES.includes(spendCap) ? [] : [spendCap]),
+						]),
+					]
+						.sort((a, b) => a - b)
+						.map((value) => spendCapChoiceLabel(value));
 		const items: SettingItem[] = [
+			...(spendCap === undefined || !callbacks.onSpendCapChange
+				? []
+				: [
+						{
+							id: "spend-cap",
+							label: "Spending limit",
+							description:
+								"The most one task may spend on your AI account. Every queue on this computer is held to it.",
+							currentValue: spendCapChoiceLabel(spendCap),
+							values: [...spendCapValues, spendCapChoiceLabel(null)],
+						},
+					]),
 			{
 				id: "autocompact",
 				label: "Auto-compact",
@@ -520,6 +560,11 @@ export class SettingsSelectorComponent extends Container {
 					case "fullscreen":
 						callbacks.onFullscreenChange(newValue === "true");
 						break;
+					case "spend-cap": {
+						const match = /^\$(\d+(?:\.\d+)?) a task$/u.exec(newValue);
+						callbacks.onSpendCapChange?.(match ? Number(match[1]) : null);
+						break;
+					}
 				}
 			},
 			callbacks.onCancel,

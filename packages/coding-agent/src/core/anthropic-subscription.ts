@@ -23,14 +23,14 @@ export const RETIRED_SIGN_INS: ReadonlySet<string> = new Set(["anthropic"]);
  * The one-line fix, said wherever the removed sign-in is asked for (a run without a terminal, `-p`, a pasted
  * `sk-ant-oat…` token): the Claude plan route first. anthropicSignInRemovedMessage() picks it while the route is on.
  */
-export const ANTHROPIC_SIGN_IN_REMOVED = `Relay's old Claude Pro/Max sign-in has been replaced. Run \`${CLAUDE_PLAN_LOGIN_COMMAND}\` once to keep using your Claude plan. An Anthropic API key (/login), Bedrock or OpenRouter also work.`;
+export const ANTHROPIC_SIGN_IN_REMOVED = `Relay's old Claude Pro/Max sign-in has been replaced. Run \`${CLAUDE_PLAN_LOGIN_COMMAND}\` once to keep using your Claude plan. An Anthropic API key (/connect), Bedrock or OpenRouter also work.`;
 
 /** The one-line fix while the Claude plan route is off (RELAY_CLAUDE_PLAN=0, or switched off by the catalogue). */
 export const ANTHROPIC_SIGN_IN_REMOVED_WITHOUT_PLAN =
-	"Relay's Claude Pro/Max sign-in has been removed. Use an Anthropic API key (/login), Bedrock or OpenRouter.";
+	"Relay's Claude Pro/Max sign-in has been removed. Use an Anthropic API key (/connect), Bedrock or OpenRouter.";
 
 /** Why an Anthropic model cannot run on a machine that used the removed sign-in and has no other Anthropic credential. */
-export const ANTHROPIC_SIGN_IN_REMOVED_REASON = `has no credential since Relay's old Claude Pro/Max sign-in was replaced: run \`${CLAUDE_PLAN_LOGIN_COMMAND}\` once to keep using your Claude plan, or add an Anthropic API key (/login), Bedrock or OpenRouter`;
+export const ANTHROPIC_SIGN_IN_REMOVED_REASON = `has no credential since Relay's old Claude Pro/Max sign-in was replaced: run \`${CLAUDE_PLAN_LOGIN_COMMAND}\` once to keep using your Claude plan, or add an Anthropic API key (/connect), Bedrock or OpenRouter`;
 
 /** The same, once this machine is signed in to the Claude plan: the model's id there. */
 export function anthropicSignInSwitchedReason(id: string): string {
@@ -39,7 +39,7 @@ export function anthropicSignInSwitchedReason(id: string): string {
 
 /** The same, while the Claude plan route is off. */
 export const ANTHROPIC_SIGN_IN_REMOVED_REASON_WITHOUT_PLAN =
-	"needs an Anthropic API key (/login), Bedrock or OpenRouter: Relay's Claude Pro/Max sign-in has been removed";
+	"needs an Anthropic API key (/connect), Bedrock or OpenRouter: Relay's Claude Pro/Max sign-in has been removed";
 
 /** Whether the Claude plan route is on here; the remote switch is read from the downloaded catalogue by default. */
 function claudePlanRouteOn(options: ClaudePlanSwitchOptions): boolean {

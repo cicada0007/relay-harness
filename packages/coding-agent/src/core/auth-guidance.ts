@@ -2,11 +2,11 @@ import { join } from "node:path";
 import { getDocsPath } from "../config.js";
 
 const UNKNOWN_PROVIDER = "unknown";
-export const LOGIN_RECOVERY_MESSAGE = "Run /login to update credentials.";
+export const LOGIN_RECOVERY_MESSAGE = "Run /connect to update credentials.";
 
 export function getProviderLoginHelp(): string {
 	return [
-		"Use /login to log into a provider via OAuth or API key. See:",
+		"Use /connect to log into a provider via OAuth or API key. See:",
 		`  ${join(getDocsPath(), "providers.md")}`,
 		`  ${join(getDocsPath(), "models.md")}`,
 	].join("\n");
@@ -54,7 +54,7 @@ export function isLikelyAuthenticationError(message: string): boolean {
 }
 
 export function addLoginGuidanceToAuthError(message: string): string {
-	if (/\/login\b/.test(message)) {
+	if (/\/(login|connect)\b/.test(message)) {
 		return message;
 	}
 	return `${message}\n\n${LOGIN_RECOVERY_MESSAGE}`;

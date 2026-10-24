@@ -249,7 +249,7 @@ pi.registerProvider("custom-api", {
 
 ## OAuth Support
 
-Add OAuth/SSO authentication that integrates with `/login`:
+Add OAuth/SSO authentication that integrates with `/connect`:
 
 ```typescript
 import type { OAuthCredentials, OAuthLoginCallbacks } from "@relay/ai";
@@ -309,7 +309,7 @@ pi.registerProvider("corporate-ai", {
 });
 ```
 
-After registration, users can authenticate via `/login corporate-ai`.
+After registration, users can authenticate via `/connect corporate-ai`.
 
 ### OAuthLoginCallbacks
 
@@ -544,7 +544,7 @@ Run tests with your provider/model pairs to verify compatibility.
 
 ```typescript
 interface ProviderConfig {
-  /** Display name for the provider in UI such as /login. */
+  /** Display name for the provider in UI such as /connect. */
   name?: string;
 
   /** API endpoint URL. Required when defining models. */
@@ -572,7 +572,7 @@ interface ProviderConfig {
   /** Models to register. If provided, replaces all existing models for this provider. */
   models?: ProviderModelConfig[];
 
-  /** OAuth provider for /login support. */
+  /** OAuth provider for /connect support. */
   oauth?: {
     name: string;
     login(callbacks: OAuthLoginCallbacks): Promise<OAuthCredentials>;

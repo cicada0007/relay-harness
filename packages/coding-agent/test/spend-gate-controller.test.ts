@@ -471,7 +471,7 @@ describe("sign in first, in a chat", () => {
 				"· Pro free for 14 days. Relay keeps working overnight on every repo, even after you close the terminal.",
 				"· Apps in one click. Add Linear, Figma, Sentry and 20 more on relayevals.com, and they're ready here.",
 				`· Every ${machine} in one place. Send keys, apps and secrets to any of your machines from the browser.`,
-				`It takes a minute, with GitHub, Google or Agent ID. Your message is saved and goes out the moment you're back. We see this ${machine}'s name and what each session cost, never your code, prompts or files.`,
+				`It takes a minute, with GitHub, Google, Agent ID or an email link. Your message is saved and goes out the moment you're back. We see this ${machine}'s name and what each session cost, never your code, prompts or files.`,
 				"[Enter] Sign in [Esc] Not now, I'm just reading",
 				"The two of us who build Relay",
 			]),
