@@ -250,7 +250,7 @@ describe("the switch (D-101)", () => {
 	it("is wired into the queue run, the background service and the chat only behind the switch", () => {
 		const source = (file: string) => readFileSync(fileURLToPath(new URL(`../src/${file}`, import.meta.url)), "utf8");
 		expect(source("cli/queue-command.ts")).toMatch(
-			/if \(metaRouterEnabled\(\)\) \{\s+try \{\s+fillFromClientModel\(/u,
+			/if \(metaRouterEnabled\(\)\) \{\s+try \{\s+await settleWithin\(\s+fillPullOutcomes\(/u,
 		);
 		expect(source("modes/interactive/interactive-mode.ts")).toMatch(
 			/if \(metaRouterEnabled\(\)\) \{\s+void takeLearnedNote\(/u,
@@ -821,7 +821,7 @@ describe("which harnesses may be used (D-101)", () => {
 
 	it("routes from the table on disk and this machine's harnesses, asking about each harness once", async () => {
 		writeOutcomes([...runs([RELAY], 6, 1), ...runs([RELAY, CLAUDE], 6, 6, { usd: 2 })]);
-		learnRepository({ agentDir, projectKey: PROJECT, now: NOW, env: {} });
+		await learnRepository({ agentDir, projectKey: PROJECT, now: NOW, env: {} });
 		const { fake, asked } = probe({ "claude-code": { installed: true, signedIn: true } });
 		const route = createRoute({ agentDir, probe: fake });
 		const first = await route(metaTask(), profile("bug", "hard"));
@@ -837,14 +837,14 @@ describe("which harnesses may be used (D-101)", () => {
 });
 
 describe("rebuilding the router table (D-101)", () => {
-	it("writes the table from the outcomes and says what changed since the one it replaces", () => {
+	it("writes the table from the outcomes and says what changed since the one it replaces", async () => {
 		writeOutcomes(runs([RELAY, CLAUDE], 4, 4, { usd: 2 }));
-		const first = learnRepository({ agentDir, projectKey: PROJECT, now: NOW, env: {} });
+		const first = await learnRepository({ agentDir, projectKey: PROJECT, now: NOW, env: {} });
 		expect(first.file).toBe(routerTablePath(queueDir));
 		expect(first.changes).toEqual([]);
 		expect(readRouterTable(queueDir)?.cells[0]?.sets[0]?.local.runs).toBe(4);
 		writeOutcomes(runs([RELAY, CLAUDE], 5, 5, { usd: 2 }));
-		const second = learnRepository({ agentDir, projectKey: PROJECT, now: NOW + DAY, env: {} });
+		const second = await learnRepository({ agentDir, projectKey: PROJECT, now: NOW + DAY, env: {} });
 		expect(second.changes.map((change) => [change.kind, change.difficulty, change.from, change.to?.key])).toEqual([
 			["bug", "hard", undefined, armSetKey([RELAY, CLAUDE])],
 		]);
@@ -852,7 +852,7 @@ describe("rebuilding the router table (D-101)", () => {
 		expect(readRouterTable(queueDir)?.arch).toEqual({ version: ARCH.version, hash: ARCH.hash });
 	});
 
-	it("fills in pull requests from the client model's watch first, only while the client model is on", () => {
+	it("fills in pull requests from the client model's watch first while the client model is on", async () => {
 		writeOutcomes(runs([RELAY], 1, 1, { at: NOW - 30 * DAY }));
 		const taskId = readOutcomes(queueDir)[0]?.taskId ?? "";
 		writeFileSync(
@@ -879,10 +879,12 @@ describe("rebuilding the router table (D-101)", () => {
 				signals: [],
 			}),
 		);
-		expect(learnRepository({ agentDir, projectKey: PROJECT, now: NOW, env: {} }).filled).toEqual([]);
+		// With the client model off, the router reads GitHub itself (meta-router-amendment.test.ts); this queue names no
+		// GitHub repository, so nothing is read and nothing is filled in.
+		expect((await learnRepository({ agentDir, projectKey: PROJECT, now: NOW, env: {} })).filled).toEqual([]);
 		expect(readOutcomes(queueDir)[0]?.pullRequest).toBeUndefined();
 		expect(
-			learnRepository({ agentDir, projectKey: PROJECT, now: NOW, env: { RELAY_CLIENT_MODEL: "1" } }).filled,
+			(await learnRepository({ agentDir, projectKey: PROJECT, now: NOW, env: { RELAY_CLIENT_MODEL: "1" } })).filled,
 		).toEqual([{ taskId, number: 7, outcome: "merged-after-edits" }]);
 		expect(readOutcomes(queueDir)[0]?.pullRequest).toBe("merged-after-edits");
 		expect(runsOf(readOutcomes(queueDir))[0]).toMatchObject({ proven: true, pullRequest: "merged-after-edits" });
@@ -1076,7 +1078,7 @@ describe("the weekly rebuild in the background service (D-101)", () => {
 		clock = new Date(next.getTime() + 1000);
 		expect(await learning?.runDue(clock)).toBe(1);
 		learning?.stop();
-		expect(lines).toEqual(["The router learned for acme/app: 1 change, and a note for the chat."]);
+		expect(lines).toEqual(["The router learned for acme/app: 1 change, and a note on what it learned."]);
 		expect(readRouterTable(queueDir)?.cells[0]?.best).toBe(armSetKey([RELAY, CLAUDE]));
 		expect(existsSync(routerTablePath(quiet))).toBe(false);
 		expect(takeNoteFor(queueDir, clock.getTime())).toContain(
@@ -1084,7 +1086,7 @@ describe("the weekly rebuild in the background service (D-101)", () => {
 		);
 	});
 
-	it("learns for every repository once benchmark results were imported, and one that fails does not stop the rest", () => {
+	it("learns for every repository once benchmark results were imported, and one that fails does not stop the rest", async () => {
 		writeFileSync(join(queueDir, "queue.json"), JSON.stringify({ tasks: [] }));
 		const other = repositoryDir(agentDir, "acme/other");
 		mkdirSync(join(other, "meta", "router.json"), { recursive: true });
@@ -1095,7 +1097,7 @@ describe("the weekly rebuild in the background service (D-101)", () => {
 				.map((line) => JSON.stringify(line))
 				.join("\n"),
 		);
-		const results = learnTheWeek({ agentDir, now: NOW, env: {} });
+		const results = await learnTheWeek({ agentDir, now: NOW, env: {} });
 		expect(results.map((each) => [each.projectKey, each.error === undefined])).toEqual([
 			["acme/app", true],
 			["acme/other", false],

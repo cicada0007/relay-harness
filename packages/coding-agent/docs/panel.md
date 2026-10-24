@@ -44,7 +44,7 @@ Behind `RELAY_WINDOW=1` (off by default; D-82), `relay` typed alone at a desktop
 - **Keys.** Every choice is a button. Up and down move between choices, Enter does the highlighted thing, Esc goes back, ? shows the keys.
 - **The first run.** Welcome, sign in to Relay (its device sign-in), connect your AI, about you, your idea. The answers are kept in `~/.relay/agent/about-you.json`, which the window's About you page shows and changes (D-82).
 - **Setup and the first plan.** Relay sets the project up (a folder saved with git, a memory in its AGENTS.md, its checks and a spending limit), then plans the first version with the queue's planner; Start runs the queue (D-83).
-- **Home.** The checklist: NOW, NEEDS YOU, DONE and NEXT, built from Relay's self record (`GET /api/self`), each line opening to where it came from (D-83).
+- **Home.** The checklist: NOW, NEEDS YOU, DONE and NEXT, built from Relay's self record (`GET /api/self`), each line opening to where it came from (D-83). With the router on, the week's "What Relay learned" note for the project is under its name, once ([The router](queue.md#the-router), D-101).
 
 ## What it is, and what it is not
 
@@ -111,6 +111,7 @@ Before a queue's first task runs, the panel shows the lines the terminal shows (
 
 ### Overview
 
+- **Learned this week:** with the router on, each repository's weekly "What Relay learned" note not shown yet, under its name ([The router](queue.md#the-router), D-101). A note is shown once, here, in the Relay window or in the chat, wherever you look first; it stays while the page is open. The page asks for the notes with `POST /api/learned-notes`, which marks them shown.
 - **Status:** how many tasks wait in a backlog, run now, are parked, and were verified today (since 00:00 UTC, as spend's "today" is). Each opens what it counts: the Queue's column, or the runs.
 - **Is it improving:** four indicators, each with its counter-indicator beside it.
   - **Cost per resolved task.** Model spend in the last 30 days, failed attempts and the Decider included, divided by the tasks verified. Shown with its change against the 30 days before, a daily trend, and a breakdown by worker model. Its counter is the number of tasks resolved.

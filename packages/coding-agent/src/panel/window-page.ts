@@ -213,6 +213,7 @@ code, .rw-code { font-family: var(--rw-mono); font-size: 0.92em; }
 .rw-home { gap: 24px; }
 .rw-home-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 12px 24px; }
 .rw-home-seen { margin-top: -12px; }
+.rw-home-learned { margin-top: -12px; }
 .rw-group { display: flex; flex-direction: column; }
 .rw-group-title { margin: 0; padding-bottom: 8px; font-weight: 400; }
 .rw-home-empty { padding: 12px 0; border-top: 1px solid var(--rw-border); border-bottom: 1px solid var(--rw-border); font-size: 16px; color: var(--rw-text-3); }
