@@ -64,7 +64,15 @@ import type {
 } from "../types.js";
 import { VerifyBudget, worstCallUsd } from "./budget.js";
 import { ask, type CheckMachineInfo, cut, type VerifyContext } from "./context.js";
-import { changedLines, diffPath, ensureCommitIn, overlayCommit, readAtCommit, snapshotCommit } from "./git.js";
+import {
+	changedLines,
+	diffPath,
+	ensureCommitIn,
+	ignoredPaths,
+	overlayCommit,
+	readAtCommit,
+	snapshotCommit,
+} from "./git.js";
 import { checkEstimateUsd, ending, outputOf, placeOf, runClean, runOf } from "./machine.js";
 import {
 	ATTEMPT_BUDGET_CHARS,
@@ -879,6 +887,18 @@ async function addTests(ctx: VerifyContext, picked: Verified, tests: readonly Re
 		if (outside.length > 0) {
 			placed.notes.push(
 				`${capitalized(name)} is not added to ${id}'s change, as the blueprint's scope does not let a task change ${andList(outside.map((violation) => violation.path))}.`,
+			);
+			continue;
+		}
+		// The task's commit is made from its files as git sees them: a path the repository ignores would never be in it.
+		const ignored = await ignoredPaths(
+			picked.attempt.worktree,
+			test.files.map((file) => file.path),
+			ctx.signal,
+		);
+		if (ignored.length > 0) {
+			placed.notes.push(
+				`${capitalized(name)} is not added to ${id}'s change, as the repository ignores ${andList(ignored)}.`,
 			);
 			continue;
 		}

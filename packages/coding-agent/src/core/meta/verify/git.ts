@@ -99,6 +99,23 @@ export async function hasCommit(repo: string, commit: string, signal?: AbortSign
 	}
 }
 
+/** The paths of `paths` that the repository's ignore rules in `worktree` leave out, so a commit of it would not hold them. */
+export async function ignoredPaths(
+	worktree: string,
+	paths: readonly string[],
+	signal?: AbortSignal,
+): Promise<string[]> {
+	if (paths.length === 0) return [];
+	try {
+		const out = await git(worktree, ["check-ignore", "--no-index", "--", ...paths], process.env, signal);
+		return out.split("\n").filter(Boolean);
+	} catch {
+		// git check-ignore exits 1 when it ignores none of them.
+		signal?.throwIfAborted();
+		return [];
+	}
+}
+
 /** A file's text at a commit, or undefined when the commit has no such file. */
 export async function readAtCommit(
 	repo: string,
