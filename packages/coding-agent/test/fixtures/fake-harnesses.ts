@@ -10,7 +10,9 @@
  *
  * Claude's "file" mode (D-103) writes FAKE_CLAUDE_TEXT to FAKE_CLAUDE_FILE in its working folder, or, when its prompt
  * is the verifier's send-back ("these checks failed") and FAKE_CLAUDE_FOLLOW_UP_TEXT is set, that instead; every
- * prompt it gets is appended to `$HOME/claude-prompts.jsonl`.
+ * prompt it gets is appended to `$HOME/claude-prompts.jsonl`. D-98's amendment: a first round waits
+ * FAKE_CLAUDE_DELAY_MS before it ends, so a test can steer it meanwhile, and a round a person's message started also
+ * writes `steered.txt`. Codex's "hang" mode starts its turn and never ends it, saying nothing of its spend.
  */
 
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
@@ -63,6 +65,9 @@ ${COMMON}
 		const prompt = args[args.indexOf("-p") + 1] || "";
 		fs.appendFileSync(path.join(process.env.HOME, "claude-prompts.jsonl"), JSON.stringify({ prompt, cwd: process.cwd() }) + "\n");
 		const followUp = prompt.includes("these checks failed") && process.env.FAKE_CLAUDE_FOLLOW_UP_TEXT !== undefined;
+		const again = prompt.includes("You have already worked on this task");
+		if (!again && process.env.FAKE_CLAUDE_DELAY_MS) await sleep(Number(process.env.FAKE_CLAUDE_DELAY_MS));
+		if (prompt.includes("A person watching the run says:")) fs.writeFileSync(path.join(process.cwd(), "steered.txt"), "steered\n");
 		const file = process.env.FAKE_CLAUDE_FILE || "claude.txt";
 		const text = followUp ? process.env.FAKE_CLAUDE_FOLLOW_UP_TEXT : process.env.FAKE_CLAUDE_TEXT || "from claude\n";
 		fs.mkdirSync(path.dirname(path.join(process.cwd(), file)), { recursive: true });
@@ -110,6 +115,10 @@ ${COMMON}
 		print({ type: "error", message: "stream disconnected" });
 		print({ type: "turn.failed", error: { message: "unexpected status 401 Unauthorized" } });
 		process.exit(1);
+	}
+	if (mode === "hang") {
+		await sleep(600000);
+		return;
 	}
 	if (mode === "proxy") {
 		const setting = args.find((arg) => arg.startsWith("model_providers.relay.base_url="));

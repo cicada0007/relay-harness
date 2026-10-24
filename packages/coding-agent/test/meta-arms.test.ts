@@ -20,12 +20,19 @@ import { QueueStore, type RunRequest, type RunResult, type Task, type TaskRunner
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ToolDefinition } from "../src/core/extensions/types.js";
 import { type CliArmOptions, cliArmDriver } from "../src/core/meta/arms/cli-arm.js";
+import { ArmSteering } from "../src/core/meta/arms/control.js";
 import { CLAUDE_CODE, CODEX, codexConfiguredModel, harnessModel } from "../src/core/meta/arms/harnesses.js";
-import { budgetRefusal, UsageMeter } from "../src/core/meta/arms/model-proxy.js";
+import { budgetRefusal, ModelProxyHost, UsageMeter } from "../src/core/meta/arms/model-proxy.js";
 import { pricedModel, usageCostUsd } from "../src/core/meta/arms/pricing.js";
 import { armTask, RelayArmDriver } from "../src/core/meta/arms/relay-arm.js";
+import { ArmResumeStore } from "../src/core/meta/arms/resume.js";
 import { armPrompt, createRunArms } from "../src/core/meta/arms/run-arms.js";
 import { stepsFromClaudeStream, stepsFromCodexEvents, stepsFromRelaySession } from "../src/core/meta/arms/steps.js";
+import {
+	ARM_NOTES_FILE,
+	PLAN_FIRST_INSTRUCTIONS,
+	REPRODUCE_FIRST_INSTRUCTIONS,
+} from "../src/core/meta/arms/strategy.js";
 import { applyAttempt, armBaseCommit, attemptCommit } from "../src/core/meta/arms/worktrees.js";
 import type { ArmSpec, MetaTask, RoutePlan, TaskProfile } from "../src/core/meta/types.js";
 import { QueueTaskRunner } from "../src/core/queue/task-runner.js";
@@ -218,6 +225,22 @@ describe("an arm's steps, read from each harness's record (D-98)", () => {
 		expect(JSON.parse(budgetRefusal("anthropic", 2)).error.message).toBe(
 			"Relay stopped this attempt: it has spent its budget of $2.00 on model calls",
 		);
+	});
+
+	it("lets a person lower an arm's budget in E2B while it works: the proxy refuses the next call and stops it", () => {
+		let stopped = 0;
+		const host = new ModelProxyHost({
+			upstream: { provider: "anthropic", baseUrl: "https://api.anthropic.com", headers: {} },
+			budgetUsd: 5,
+			onLine: () => {},
+			onOverBudget: () => {
+				stopped++;
+			},
+		});
+		host.setBudget(1);
+		expect(stopped).toBe(0);
+		host.setBudget(0);
+		expect(stopped).toBe(1);
 	});
 
 	it("reads the model the person's Codex uses by default from its config", () => {
@@ -480,14 +503,20 @@ describe("arms on this machine (D-98)", () => {
 						writeFileSync(join(dir, "new.bin"), Buffer.from([0, 1, 2, 255]));
 						rmSync(join(dir, "README.md"));
 						writeFileSync(join(dir, "carried.txt"), "carried, and changed\n");
+						// An arm that plans first writes its plan in its own notes, which are not part of its change.
+						mkdirSync(join(dir, ".relay"), { recursive: true });
+						writeFileSync(join(dir, ARM_NOTES_FILE), "1. change carried.txt\n");
 						return { steps: [], costUsd: 0, ending: "finished" };
 					},
 				},
 			},
 		})(task, PROFILE, plan([arm("a1", "relay")]));
 		if (!attempt) throw new Error("one attempt");
+		expect(attempt.diff).not.toContain(ARM_NOTES_FILE);
+		expect(attempt.diff).toContain("carried.txt");
 		const commit = await attemptCommit(attempt.worktree, task.baseCommit, "test");
 		await applyAttempt(worktree, task.baseCommit, commit);
+		expect(existsSync(join(worktree, ARM_NOTES_FILE))).toBe(false);
 		expect([...readFileSync(join(worktree, "new.bin"))]).toEqual([0, 1, 2, 255]);
 		expect(existsSync(join(worktree, "README.md"))).toBe(false);
 		expect(readFileSync(join(worktree, "carried.txt"), "utf8")).toBe("carried, and changed\n");
@@ -517,12 +546,229 @@ describe("arms on this machine (D-98)", () => {
 		expect(copy.sessionFile).toBeUndefined();
 		expect(copy.budgets).toEqual({ turns: 4, usd: 0.5 });
 		expect(copy.route?.model).toBe("anthropic/claude-opus-5-5");
-		expect(copy.brief).toContain("First write a test that shows the problem");
+		expect(copy.brief).toBe(`${routed.brief}\n\n${REPRODUCE_FIRST_INSTRUCTIONS}`);
+		expect(REPRODUCE_FIRST_INSTRUCTIONS).toMatch(/fail.*confirm.*Leave the test in your change/su);
+		expect(PLAN_FIRST_INSTRUCTIONS).toContain(ARM_NOTES_FILE);
 		expect(routed.sessionFile).toBe("/x/session.jsonl");
 		expect(routed.route?.model).toBe("faux/fast");
+		// The same words reach Claude Code and Codex in their prompt.
 		expect(armPrompt(task, PROFILE, arm("a1", "codex", { strategy: "plan-first" }), "/w")).toContain(
-			"First write down your plan",
+			PLAN_FIRST_INSTRUCTIONS,
 		);
+		expect(armPrompt(task, PROFILE, arm("a1", "claude-code", { strategy: "reproduce-first" }), "/w")).toContain(
+			REPRODUCE_FIRST_INSTRUCTIONS,
+		);
+		expect(armPrompt(task, PROFILE, arm("a1", "codex"), "/w")).not.toContain("Work test first");
+	});
+
+	it("keeps an arm that finished for a later run of the attempt, and starts only the one that had not", async () => {
+		const dir = join(root, "queue", "meta", "arms");
+		const relay = new ScriptedRelay(join(root, "sessions"));
+		const controller = new AbortController();
+		// The run stops once Relay's arm has finished and been kept, while Claude Code is still working.
+		const stopping = setInterval(() => {
+			if (existsSync(join(dir, task.id, "a1.json")) && existsSync(join(home, "claude-call.json"))) {
+				controller.abort();
+			}
+		}, 20);
+		const first = await createRunArms({
+			dir,
+			drivers: {
+				relay: new RelayArmDriver({ request: request(), runnerFor: () => relay }),
+				"claude-code": cliArmDriver({ harness: CLAUDE_CODE, env: personEnv({ FAKE_CLAUDE_MODE: "hang" }) }),
+			},
+			resume: new ArmResumeStore(dir, 1),
+		})(task, PROFILE, plan([arm("a1", "relay"), arm("a2", "claude-code")]), controller.signal);
+		clearInterval(stopping);
+		expect(first.map((attempt) => attempt.ending)).toEqual(["finished", "timed-out"]);
+		expect(existsSync(`${first[0]?.worktree}.json`)).toBe(true);
+		expect(existsSync(`${first[1]?.worktree}.json`)).toBe(false);
+
+		// The next run of the same attempt: Relay's arm is not worked again, Claude Code's is.
+		const again = new ScriptedRelay(join(root, "sessions"));
+		const resume = new ArmResumeStore(dir, 1);
+		const relayDriver = new RelayArmDriver({ request: request(), runnerFor: () => again });
+		const lines: string[] = [];
+		const second = await createRunArms({
+			dir,
+			drivers: { relay: relayDriver, "claude-code": cliArmDriver({ harness: CLAUDE_CODE, env: personEnv() }) },
+			resume,
+			log: (line) => lines.push(line),
+		})(task, PROFILE, plan([arm("a1", "relay"), arm("a2", "claude-code")]));
+		expect(again.requests).toHaveLength(0);
+		expect([...resume.reused]).toEqual(["a1"]);
+		expect(second.map((attempt) => [attempt.arm.id, attempt.ending])).toEqual([
+			["a1", "finished"],
+			["a2", "finished"],
+		]);
+		expect(second[0]?.diff).toBe(first[0]?.diff);
+		expect(second[0]?.costUsd).toBeCloseTo(0.1, 9);
+		expect(second[1]?.diff).toContain("+++ b/claude.txt");
+		// Its session goes on with it, for its repair try.
+		expect(relayDriver.results.get("a1")?.sessionFile).toBe(join(root, "sessions", `${queueTask.id}-1.jsonl`));
+		expect(lines).toContain(
+			`${task.id} arm a1 (Relay, its own model) finished in an earlier run of this attempt, so what it left is used again`,
+		);
+
+		// Not for another attempt of the task, another base or another arm.
+		const workedAgain = async (store: ArmResumeStore, metaTask: MetaTask, spec: ArmSpec) => {
+			const runner = new ScriptedRelay(join(root, "sessions-other"));
+			await createRunArms({
+				dir,
+				drivers: { relay: new RelayArmDriver({ request: request(), runnerFor: () => runner }) },
+				resume: store,
+			})(metaTask, PROFILE, plan([spec]));
+			return runner.requests.length;
+		};
+		expect(await workedAgain(new ArmResumeStore(dir, 2), task, arm("a1", "relay"))).toBe(1);
+		// The second try saved a1 again for attempt 2; attempt 1's record is gone with it.
+		writeFileSync(join(worktree, "carried.txt"), "carried, then changed\n");
+		const moved = { ...task, baseCommit: await armBaseCommit(worktree) };
+		expect(moved.baseCommit).not.toBe(task.baseCommit);
+		expect(await workedAgain(new ArmResumeStore(dir, 2), moved, arm("a1", "relay"))).toBe(1);
+		expect(await workedAgain(new ArmResumeStore(dir, 2), moved, arm("a1", "relay", { budgetUsd: 2 }))).toBe(1);
+		expect(await workedAgain(new ArmResumeStore(dir, 2), moved, arm("a1", "relay", { budgetUsd: 2 }))).toBe(0);
+	});
+
+	it("makes the same base commit from the same files on the same HEAD, so a later run can tell", async () => {
+		const base = await armBaseCommit(worktree);
+		await new Promise((resolve) => setTimeout(resolve, 1100));
+		expect(await armBaseCommit(worktree)).toBe(base);
+		expect(base).toBe(task.baseCommit);
+	});
+
+	it("gives Claude Code a person's message as one more round once its current one ends, in the same copy", async () => {
+		const steering = new ArmSteering();
+		const events: Array<Record<string, unknown>> = [];
+		setTimeout(() => steering.message("also write steered.txt"), 200);
+		const [attempt] = await createRunArms({
+			dir: join(root, "queue", "meta", "arms"),
+			drivers: {
+				"claude-code": cliArmDriver({
+					harness: CLAUDE_CODE,
+					env: personEnv({ FAKE_CLAUDE_MODE: "file", FAKE_CLAUDE_DELAY_MS: "1500" }),
+				}),
+			},
+			steering,
+			onEvent: (event) => events.push(event),
+		})(task, PROFILE, plan([arm("a1", "claude-code", { budgetUsd: 2 })]));
+		expect(attempt?.ending).toBe("finished");
+		const prompts = readFileSync(join(home, "claude-prompts.jsonl"), "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as { prompt: string; cwd: string });
+		expect(prompts).toHaveLength(2);
+		expect(prompts[1]?.cwd).toBe(attempt?.worktree);
+		expect(prompts[1]?.prompt).toContain("You have already worked on this task in this copy");
+		expect(prompts[1]?.prompt).toContain("A person watching the run says: also write steered.txt");
+		// Held to what was left of its budget: $2 less the first round's $0.25.
+		const call = JSON.parse(readFileSync(join(home, "claude-call.json"), "utf8")) as { args: string[] };
+		expect(call.args[call.args.indexOf("--max-budget-usd") + 1]).toBe("1.75");
+		// Both rounds' work, steps and cost.
+		expect(attempt?.diff).toContain("+++ b/steered.txt");
+		expect(attempt?.steps).toHaveLength(2);
+		expect(attempt?.costUsd).toBeCloseTo(0.5, 9);
+		expect(events).toContainEqual({
+			type: "control.applied",
+			action: "message",
+			text: "also write steered.txt",
+			arm: "a1",
+		});
+	});
+
+	it("never steers Relay's arm itself, which reads the control channel", async () => {
+		const steering = new ArmSteering();
+		steering.message("hello");
+		const relay = new ScriptedRelay(join(root, "sessions"));
+		await createRunArms({
+			dir: join(root, "queue", "meta", "arms"),
+			drivers: { relay: new RelayArmDriver({ request: request(), runnerFor: () => relay }) },
+			steering,
+		})(task, PROFILE, plan([arm("a1", "relay")]));
+		expect(relay.requests).toHaveLength(1);
+	});
+
+	it("stops a Claude Code arm once a person lowers the budget below what it has spent", async () => {
+		const steering = new ArmSteering();
+		const started = Date.now();
+		// Once it is working and spending, the person lowers the task's budget.
+		const lowering = setInterval(() => {
+			if (!existsSync(join(home, "claude-call.json"))) return;
+			clearInterval(lowering);
+			setTimeout(() => steering.budget(0.05), 200);
+		}, 20);
+		const lines: string[] = [];
+		const [attempt] = await createRunArms({
+			dir: join(root, "queue", "meta", "arms"),
+			drivers: {
+				"claude-code": cliArmDriver({
+					harness: CLAUDE_CODE,
+					env: personEnv({ FAKE_CLAUDE_MODE: "spend" }),
+					log: (line) => lines.push(line),
+				}),
+			},
+			steering,
+		})(task, PROFILE, plan([arm("a1", "claude-code", { budgetUsd: 1000 })]));
+		expect(attempt?.ending).toBe("stopped-at-budget");
+		expect(Date.now() - started).toBeLessThan(15_000);
+		expect(lines.some((line) => line.includes("is stopped: a person set the task's budget to $0.05"))).toBe(true);
+		// A raised budget never gives an arm more than its share.
+		const control = new ArmSteering();
+		const reader = control.forArm();
+		control.budget(50);
+		expect(reader.limitUsd(1)).toBe(1);
+		control.budget(0.5);
+		expect(reader.limitUsd(1)).toBe(0.5);
+	});
+
+	it("stops Codex on this machine on time, since it says what it spent only when its turn ends, and says so", async () => {
+		const lines: string[] = [];
+		const minute = CODEX.minuteUsd?.("gpt-5.6-sol", personEnv()) ?? 0;
+		expect(minute).toBeCloseTo(
+			usageCostUsd("openai", "gpt-5.6-sol", { input: 20_000, cacheRead: 180_000, output: 4_000, cacheWrite: 0 }),
+			9,
+		);
+		// About 1.5 seconds of work at that rate.
+		const budget = (minute * 1.5) / 60;
+		const started = Date.now();
+		const [attempt] = await createRunArms({
+			dir: join(root, "queue", "meta", "arms"),
+			drivers: {
+				codex: cliArmDriver({
+					harness: CODEX,
+					env: personEnv({ FAKE_CODEX_MODE: "hang" }),
+					log: (line) => lines.push(line),
+				}),
+			},
+		})(task, PROFILE, plan([arm("a1", "codex", { model: "openai/gpt-5.6-sol", budgetUsd: budget })]));
+		const took = Date.now() - started;
+		expect(attempt?.ending).toBe("stopped-at-budget");
+		expect(took).toBeGreaterThanOrEqual(1400);
+		expect(took).toBeLessThan(15_000);
+		// What it spent is never said, so its cost is counted as its budget.
+		expect(attempt?.costUsd).toBeCloseTo(budget, 9);
+		expect(
+			lines.some((line) =>
+				line.includes("Codex says what it spent only when its turn ends, so it is stopped after about"),
+			),
+		).toBe(true);
+		expect(lines.some((line) => line.includes("was stopped on time"))).toBe(true);
+		// Claude Code says its spend as it goes, so it is never stopped on time.
+		expect(CLAUDE_CODE.minuteUsd).toBeUndefined();
+	});
+
+	it("ends a Relay arm a person cancelled or paused so, for the router", async () => {
+		for (const [result, ending] of [
+			[{ cancelled: "not now" }, "cancelled"],
+			[{ paused: "" }, "paused"],
+		] as const) {
+			const relay = new ScriptedRelay(join(root, `sessions-${ending}`), result);
+			const [attempt] = await createRunArms({
+				dir: join(root, "queue", "meta", `arms-${ending}`),
+				drivers: { relay: new RelayArmDriver({ request: request(), runnerFor: () => relay }) },
+			})(task, PROFILE, plan([arm("a1", "relay")]));
+			expect(attempt?.ending).toBe(ending);
+		}
 	});
 });
 
@@ -772,16 +1018,23 @@ describe("Claude Code and Codex in E2B, behind the model proxy (D-98)", () => {
 
 	it("runs Claude Code in the sandbox with its calls made here, metered, and its work back in the arm's worktree", async () => {
 		const upstream = provider();
+		const events: Array<Record<string, unknown>> = [];
 		const [attempt] = await createRunArms({
 			dir: join(root, "queue", "meta", "arms"),
 			drivers: {
 				"claude-code": driver(CLAUDE_CODE, upstream.fetch, env({ ANTHROPIC_API_KEY: REAL_ANTHROPIC })),
 			},
+			onEvent: (event) => events.push(event),
 		})(task, PROFILE, plan([arm("a1", "claude-code", { where: "e2b" })]));
+		// D-98's amendment: its sandbox's cost is in its cost, and in the run's log as the queue's own attempts' are.
+		const sandboxEvent = events.find((event) => event.type === "attempt.sandbox");
+		expect(sandboxEvent).toMatchObject({ arm: "a1", inSpend: true, usd: attempt?.sandboxUsd });
+		expect(typeof sandboxEvent?.sandboxId).toBe("string");
 		expect(attempt?.error).toBeUndefined();
 		expect(attempt?.ending).toBe("finished");
-		// Two calls, each 1,000 tokens in and 500 out at Relay's price for claude-sonnet-5-5.
-		expect(attempt?.costUsd).toBeCloseTo(2 * ((1000 * 2 + 500 * 10) / 1e6), 9);
+		// Two calls, each 1,000 tokens in and 500 out at Relay's price for claude-sonnet-5-5, and the sandbox's time.
+		expect(attempt?.sandboxUsd).toBeGreaterThan(0);
+		expect((attempt?.costUsd ?? 0) - (attempt?.sandboxUsd ?? 0)).toBeCloseTo(2 * ((1000 * 2 + 500 * 10) / 1e6), 9);
 		expect(attempt?.steps).toEqual([
 			{ call: "Write claude.txt (12 characters):\nfrom claude\n", output: "File created successfully" },
 		]);
@@ -832,7 +1085,7 @@ describe("Claude Code and Codex in E2B, behind the model proxy (D-98)", () => {
 		})(task, PROFILE, plan([arm("a1", "codex", { where: "e2b" })]));
 		expect(attempt?.error).toBeUndefined();
 		expect(attempt?.ending).toBe("finished");
-		expect(attempt?.costUsd).toBeCloseTo(
+		expect((attempt?.costUsd ?? 0) - (attempt?.sandboxUsd ?? 0)).toBeCloseTo(
 			usageCostUsd("openai", "gpt-5.6-sol", { input: 1000, output: 100, cacheRead: 0, cacheWrite: 0 }),
 			9,
 		);
@@ -861,7 +1114,7 @@ describe("Claude Code and Codex in E2B, behind the model proxy (D-98)", () => {
 		})(task, PROFILE, plan([arm("a1", "claude-code", { where: "e2b", budgetUsd: 0.005 })]));
 		expect(attempt?.ending).toBe("stopped-at-budget");
 		expect(upstream.calls).toHaveLength(1);
-		expect(attempt?.costUsd).toBeCloseTo((1000 * 2 + 500 * 10) / 1e6, 9);
+		expect((attempt?.costUsd ?? 0) - (attempt?.sandboxUsd ?? 0)).toBeCloseTo((1000 * 2 + 500 * 10) / 1e6, 9);
 		expect([...cloud.sandboxes.values()].every((each) => each.killed)).toBe(true);
 	});
 

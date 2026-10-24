@@ -48,7 +48,14 @@ export const TASK_KINDS = [
 ] as const satisfies readonly TaskKind[];
 export const DIFFICULTIES = ["easy", "medium", "hard"] as const satisfies readonly TaskDifficulty[];
 export const STRATEGIES = ["direct", "reproduce-first", "plan-first"] as const satisfies readonly ArmStrategy[];
-const ENDINGS = ["finished", "stopped-at-budget", "timed-out", "failed"] as const satisfies readonly ArmEnding[];
+const ENDINGS = [
+	"finished",
+	"stopped-at-budget",
+	"timed-out",
+	"failed",
+	"cancelled",
+	"paused",
+] as const satisfies readonly ArmEnding[];
 const PULL_OUTCOMES = [
 	"merged",
 	"merged-after-edits",

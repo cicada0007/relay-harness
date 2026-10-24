@@ -226,11 +226,10 @@ export const standInRecord: RecordOutcomes = async () => {};
 
 /** Why an attempt is not checked at all, when it is not. */
 export function whyNotChecked(attempt: FinishedAttempt): string | undefined {
-	if (attempt.ending === "failed" || attempt.ending === "timed-out") {
-		return attempt.ending === "failed"
-			? `failed: ${attempt.error ?? "it gave no reason"}`
-			: "was stopped with the task";
-	}
+	if (attempt.ending === "failed") return `failed: ${attempt.error ?? "it gave no reason"}`;
+	if (attempt.ending === "timed-out") return "was stopped with the task";
+	if (attempt.ending === "cancelled" || attempt.ending === "paused")
+		return `was stopped: a person ${attempt.ending} the task`;
 	if (!attempt.diff.trim()) return "changed nothing";
 	if (onlyBlockedNote(attempt.diff)) return "only wrote a BLOCKED.md";
 	return undefined;

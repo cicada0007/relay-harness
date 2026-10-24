@@ -1,8 +1,8 @@
 {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 11,
-	"hash": "b6e62a584b8a8e244e4bcdae8eec955f1ac6256fb31d44ed06131875e0f9f7c6",
+	"version": 12,
+	"hash": "4caceb0519c8cf5a59bc7fdd3f18afafb0f10822460ef88dc280e41165ad5479",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -307,6 +307,30 @@
 			"symbol": "PICK_SYSTEM_PROMPT",
 			"chars": 1134,
 			"sha256": "3ff16fd5abf30da99860ac299e4aa1789320f913e47bbf56062c03967a8bf9fa"
+		},
+		{
+			"id": "meta.arm",
+			"words": "What the person's Claude Code or Codex is asked when it works an arm of a meta-harness task, unattended in its own copy of the repository; Relay's own arm is asked as a queue attempt is (D-98).",
+			"file": "packages/coding-agent/src/core/meta/arms/run-arms.ts",
+			"symbol": "armPrompt",
+			"chars": 649,
+			"sha256": "e2abf753411a312fe63a00d704e5148bff6bb12e4b01faa9d1d41153f266c26b"
+		},
+		{
+			"id": "meta.reproduceFirst",
+			"words": "What an arm that works test first is told, whichever harness it is: a failing test that shows the problem, confirmed failing, then the fix, with the test left in (D-98).",
+			"file": "packages/coding-agent/src/core/meta/arms/strategy.ts",
+			"symbol": "REPRODUCE_FIRST_INSTRUCTIONS",
+			"chars": 326,
+			"sha256": "a03ddd3f8a63dc120acfdefab428c127fd30200418fff19a8536f67879555d49"
+		},
+		{
+			"id": "meta.planFirst",
+			"words": "What an arm that plans first is told, whichever harness it is: a short plan of the change in its own notes, left out of its change, then the work, following it (D-98).",
+			"file": "packages/coding-agent/src/core/meta/arms/strategy.ts",
+			"symbol": "PLAN_FIRST_INSTRUCTIONS",
+			"chars": 364,
+			"sha256": "fc6c0d17b936bc6a1ba39fa8b55e2b01f1ceb0904c9930c583155e65a19e03fc"
 		}
 	],
 	"skills": [

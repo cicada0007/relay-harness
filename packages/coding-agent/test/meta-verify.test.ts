@@ -673,7 +673,7 @@ describe("verify and pick (D-99)", () => {
 			"a1 fails `npm test` and would not be merged by the reviewer as it is, so it was given the failures and one more try, after which it fails no check.",
 		);
 		expect(renderProof(pick, [a1])).toContain(
-			"| a1 (picked) | Relay | Sonnet 5.5 | straight to the change | finished | $0.90 | 7 min |",
+			"| a1 (picked) | Relay | Sonnet 5.5 | straight to the change | this machine | finished | $0.90 | 7 min |",
 		);
 	});
 
@@ -979,6 +979,7 @@ describe("the proof on the pull request (D-99)", () => {
 			costUsd: 1.1,
 			durationMs: 45_000,
 			ending: "stopped-at-budget",
+			sandboxUsd: 0.05,
 		},
 	];
 	const pick: PickResult = {
@@ -1028,9 +1029,12 @@ describe("the proof on the pull request (D-99)", () => {
 			"Written from the request alone, before any attempt was read: `test/repro.test.js`, run with `node test/repro.test.js`. It fails on the base commit:\n\n```\nError: expected true\n```",
 		);
 		expect(proof).toContain("````\nassert(expired(0, 60)); // ``` fence\n````");
-		expect(proof).toContain("| a1 | Relay | Sonnet 5.5 | straight to the change | finished | $0.42 | 6 min |");
+		expect(proof).toContain("| Attempt | Harness | Model | How it worked | Where | Ended | Cost | Time |");
 		expect(proof).toContain(
-			"| a2 (picked) | Claude Code | its own default | test first | stopped at its budget | $1.10 | 45 s |",
+			"| a1 | Relay | Sonnet 5.5 | straight to the change | this machine | finished | $0.42 | 6 min |",
+		);
+		expect(proof).toContain(
+			"| a2 (picked) | Claude Code | its own default | test first | E2B | stopped at its budget | $1.10, $0.05 of it E2B | 45 s |",
 		);
 		expect(proof).toContain("The attempts cost $1.52; checking them cost $0.18.");
 		expect(proof).toContain(

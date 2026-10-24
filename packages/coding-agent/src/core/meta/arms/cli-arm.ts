@@ -11,6 +11,11 @@
  * enters the sandbox, and each call counts against the arm's budget. Its login here is not used there, so it is not
  * asked for; a missing key here ends the arm `failed`, saying which. When the harness ends, its work comes back to the
  * arm's worktree here and the sandbox is killed.
+ *
+ * Amended 25 Oct 2026: a person's lowered budget reaches the arm while it works (`ArmRunInput.control`), and one that
+ * has already spent it is stopped; Codex on this machine, which says what it spent only when a turn ends, is stopped on
+ * time scaled to its budget (`CliHarness.minuteUsd`); and an arm's E2B sandbox goes back with its output, so what it
+ * cost is counted in the arm's cost.
  */
 
 import { SANDBOX_KERNEL_PYTHON, SANDBOX_REPO_DIR, shellQuote } from "../../sandbox/check-runner.js";
@@ -20,7 +25,7 @@ import type { HarnessId } from "../types.js";
 import { findOnPath, runCliOnce, startCli } from "./cli-process.js";
 import { type CliHarness, type HarnessStream, harnessModel } from "./harnesses.js";
 import { ARM_PROXY_SCRIPT, ModelProxyHost, type ProxyUpstream } from "./model-proxy.js";
-import type { ArmDriver, ArmRunInput, ArmRunOutput } from "./run-arms.js";
+import type { ArmDriver, ArmRunInput, ArmRunOutput, ArmSandboxUse } from "./run-arms.js";
 
 /** What an arm in E2B needs of its sandbox: what `E2BTaskSandbox` gives (D-89). */
 export interface ArmSandbox {
@@ -87,9 +92,39 @@ async function runHere(options: CliArmOptions, input: ArmRunInput): Promise<ArmR
 	const model = harnessModel(input.arm.model);
 	const stream = harness.stream(model, env);
 	const budget = input.arm.budgetUsd;
+	// What the arm may spend now: its budget, or less once a person lowers the task's (D-98's amendment).
+	let limit = input.control?.limitUsd(budget) ?? budget;
 	let atBudget = false;
+	let timeLimited = false;
 	const stderr: string[] = [];
 	let stop: (() => void) | undefined;
+	const atLimit = () => {
+		if (atBudget) return;
+		atBudget = true;
+		stop?.();
+	};
+	// A harness that says what it spent only when a turn ends is stopped on time: after as long as what is left of its
+	// budget lasts at what a minute of its work costs, counted again from each turn it says it spent.
+	const minuteUsd = harness.minuteUsd?.(model, env) ?? 0;
+	let turnStartedAt = Date.now();
+	let knownUsd = 0;
+	let timer: NodeJS.Timeout | undefined;
+	const schedule = () => {
+		if (timer) clearTimeout(timer);
+		timer = undefined;
+		if (!(minuteUsd > 0) || !Number.isFinite(limit) || atBudget) return;
+		const ms = ((limit - knownUsd) / minuteUsd) * 60_000 - (Date.now() - turnStartedAt);
+		const outOfTime = () => {
+			timeLimited = true;
+			atLimit();
+		};
+		if (ms <= 0) {
+			outOfTime();
+			return;
+		}
+		timer = setTimeout(outOfTime, ms);
+		timer.unref?.();
+	};
 	const run = startCli({
 		command: ready,
 		args: harness.args({ prompt: input.prompt, cwd: input.worktree, ...(model ? { model } : {}), budgetUsd: budget }),
@@ -97,17 +132,38 @@ async function runHere(options: CliArmOptions, input: ArmRunInput): Promise<ArmR
 		env,
 		onLine: (line) => {
 			stream.add(line);
-			if (!atBudget && stream.costUsd >= budget) {
-				atBudget = true;
-				stop?.();
+			if (stream.costUsd >= limit) atLimit();
+			else if (minuteUsd > 0 && stream.costUsd !== knownUsd) {
+				knownUsd = stream.costUsd;
+				turnStartedAt = Date.now();
+				schedule();
 			}
 		},
 	});
 	stop = run.stop;
+	if (minuteUsd > 0 && Number.isFinite(limit)) {
+		options.log?.(
+			`${input.task.id} arm ${input.arm.id}: ${harness.name} says what it spent only when its turn ends, so it is stopped after about ${minutesText((limit / minuteUsd) * 60_000)}, what its ${usdText(limit)} lasts at about ${usdText(minuteUsd)} a minute`,
+		);
+	}
+	schedule();
+	const unlisten = input.control?.onBudget(() => {
+		limit = input.control?.limitUsd(budget) ?? budget;
+		if (stream.costUsd >= limit) {
+			options.log?.(
+				`${input.task.id} arm ${input.arm.id} (${harness.name}) is stopped: a person set the task's budget to ${usdText(limit)}, and it has spent ${usdText(stream.costUsd)}`,
+			);
+			atLimit();
+		} else schedule();
+	});
 	const onAbort = () => run.stop();
 	input.signal.addEventListener("abort", onAbort, { once: true });
 	if (input.signal.aborted) run.stop();
-	const exit = await run.done.finally(() => input.signal.removeEventListener("abort", onAbort));
+	const exit = await run.done.finally(() => {
+		input.signal.removeEventListener("abort", onAbort);
+		unlisten?.();
+		if (timer) clearTimeout(timer);
+	});
 	stderr.push(...exit.stderr.split("\n"));
 	if (exit.error) {
 		return {
@@ -117,7 +173,14 @@ async function runHere(options: CliArmOptions, input: ArmRunInput): Promise<ArmR
 			error: `${harness.name} could not be started: ${exit.error}`,
 		};
 	}
-	return ended(harness, stream, stream.costUsd, {
+	// Stopped on time, its cost is what its budget allowed: what it really spent on the turn cut short is never said.
+	const costUsd = timeLimited ? Math.max(stream.costUsd, limit) : stream.costUsd;
+	if (timeLimited) {
+		options.log?.(
+			`${input.task.id} arm ${input.arm.id} (${harness.name}) was stopped on time, at its budget of ${usdText(limit)}: it says what it spent only when its turn ends, so its cost is counted as that budget`,
+		);
+	}
+	return ended(harness, stream, costUsd, {
 		code: exit.code,
 		stderr,
 		atBudget,
@@ -185,14 +248,17 @@ async function runInE2B(options: CliArmOptions, input: ArmRunInput): Promise<Arm
 	options.log?.(
 		`${input.task.id} arm ${input.arm.id}'s E2B sandbox ${sandbox.id} ran ${minutes} min, about ${usdText(closed.usd)} at E2B's prices`,
 	);
+	// D-98's amendment: what the sandbox cost goes with the arm, into its cost and the task's report.
+	const used: ArmSandboxUse = { id: sandbox.id, seconds: closed.seconds, usd: closed.usd };
 	if (!closed.synced) {
 		return {
 			...output,
 			ending: "failed",
 			error: `the work in its E2B sandbox could not all be brought back: ${closed.failure ?? "the last bring-back failed"}`,
+			sandbox: used,
 		};
 	}
-	return output;
+	return { ...output, sandbox: used };
 }
 
 async function runInSandbox(
@@ -244,7 +310,7 @@ async function runInSandbox(
 	const upstream: ProxyUpstream = harness.sandbox.upstream(key);
 	const host = new ModelProxyHost({
 		upstream,
-		budgetUsd: input.arm.budgetUsd,
+		budgetUsd: input.control?.limitUsd(input.arm.budgetUsd) ?? input.arm.budgetUsd,
 		...(fetchImpl ? { fetch: fetchImpl } : {}),
 		signal,
 		onLine: (line) => stream.add(line),
@@ -274,9 +340,14 @@ async function runInSandbox(
 	);
 	host.attach(child);
 	void child.done.then((done) => host.ended(done.error));
+	// A person's lowered budget reaches the proxy: a call over it is refused, and an arm already over it is stopped.
+	const unlisten = input.control?.onBudget(() => host.setBudget(input.control?.limitUsd(input.arm.budgetUsd) ?? 0));
 	signal.addEventListener("abort", stopHarness, { once: true });
 	if (signal.aborted) stopHarness();
-	const exit = await host.exited.finally(() => signal.removeEventListener("abort", stopHarness));
+	const exit = await host.exited.finally(() => {
+		signal.removeEventListener("abort", stopHarness);
+		unlisten?.();
+	});
 	if (exit.error && exit.code === null && !signal.aborted && !atBudget) {
 		return {
 			steps: stream.steps,
@@ -368,6 +439,12 @@ export async function installedVersion(path: string, env: NodeJS.ProcessEnv, cwd
 /** The harnesses this module works, by id. */
 export function isCliHarness(id: HarnessId): id is CliHarness["id"] {
 	return id === "claude-code" || id === "codex";
+}
+
+/** `4 min`, `45 s`. */
+function minutesText(ms: number): string {
+	const seconds = Math.max(1, Math.round(ms / 1000));
+	return seconds < 60 ? `${seconds} s` : `${Math.round(seconds / 60)} min`;
 }
 
 function failed(error: string): ArmRunOutput {
