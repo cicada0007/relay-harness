@@ -5,8 +5,9 @@
  * `<agentDir>/supervisor/<owner>/<repo>/` (D-05), where its sessions, runs and reports are. The meta-harness's Record
  * part (`createRecordOutcomes`) appends one `ArmOutcome` per arm per task once the verifier has picked. A line is never
  * changed in place: when the pull request's outcome becomes final, as the client model's watch reads it (D-96,
- * `client/pulls.ts`), the picked run's lines are appended again with `pullRequest` filled in, and a reader keeps the
- * last line of each arm (`armId` names it).
+ * `client/pulls.ts`) or, while the client model is off, as the router's own read of GitHub does by the same rules
+ * (`pulls.ts`, amended 25 Oct 2026), the picked run's lines are appended again with `pullRequest` filled in, and a
+ * reader keeps the last line of each arm (`armId` names it).
  *
  * Shared evidence is a JSONL of the same `ArmOutcome` lines, produced from Relay's benchmark runs. It is imported once
  * per machine into `<agentDir>/meta/shared-outcomes.jsonl`, for every repository here, and counts for less than a
@@ -15,7 +16,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Task } from "@relay/supervisor";
 import { canonicalJson } from "../../arch/arch.js";
@@ -76,6 +77,29 @@ export function repositoryDir(agentDir: string, projectKey: string): string {
 		throw new Error(`"${projectKey}" is not a repository's key (owner/name).`);
 	}
 	return join(agentDir, QUEUES_DIR, ...parts);
+}
+
+/** Every repository's queue folder on this machine, by key: each `<owner>/<name>` under the queues' home with a queue. */
+export function queueFolders(agentDir: string): Array<{ projectKey: string; queueDir: string }> {
+	const home = join(agentDir, QUEUES_DIR);
+	const found: Array<{ projectKey: string; queueDir: string }> = [];
+	for (const owner of folders(home)) {
+		for (const name of folders(join(home, owner))) {
+			const queueDir = join(home, owner, name);
+			if (existsSync(join(queueDir, "queue.json"))) found.push({ projectKey: `${owner}/${name}`, queueDir });
+		}
+	}
+	return found.sort((left, right) => left.projectKey.localeCompare(right.projectKey));
+}
+
+function folders(path: string): string[] {
+	try {
+		return readdirSync(path, { withFileTypes: true })
+			.filter((entry) => entry.isDirectory())
+			.map((entry) => entry.name);
+	} catch {
+		return [];
+	}
 }
 
 /** The router's folder beside a repository's queue. */
@@ -302,7 +326,7 @@ export interface FilledPull {
 export function fillPullRequestOutcomes(input: {
 	queueDir: string;
 	tasks: ReadonlyArray<Pick<Task, "id" | "pullRequest">>;
-	/** The client model's record of Relay's pull requests here, by number. */
+	/** What became of Relay's pull requests here, by number, as the client model records it. */
 	pulls: Readonly<Record<string, ClientPullOutcome>>;
 	now: number;
 }): FilledPull[] {
@@ -314,21 +338,42 @@ export function fillPullRequestOutcomes(input: {
 		if (number === undefined) continue;
 		const outcome = finalPullOutcome(input.pulls[String(number)], input.now);
 		if (!outcome) continue;
-		const runs = new Map<string, ArmOutcome[]>();
-		for (const line of outcomes) {
-			if (line.taskId !== task.id) continue;
-			runs.set(runKey(line), [...(runs.get(runKey(line)) ?? []), line]);
-		}
-		const opened = [...runs.values()]
-			.filter((run) => run.some((line) => line.picked))
-			.sort((left, right) => (left[0]?.at ?? "").localeCompare(right[0]?.at ?? ""))
-			.at(-1);
+		const opened = openedRun(outcomes, task.id);
 		if (!opened || opened.every((line) => line.pullRequest === outcome)) continue;
 		for (const line of opened) lines.push({ ...line, pullRequest: outcome });
 		filled.push({ taskId: task.id, number, outcome });
 	}
 	appendOutcomes(input.queueDir, lines);
 	return filled;
+}
+
+/** The run that opened a task's pull request: its latest run with a picked arm, every arm's line. */
+export function openedRun(outcomes: readonly ArmOutcome[], taskId: string): ArmOutcome[] | undefined {
+	const runs = new Map<string, ArmOutcome[]>();
+	for (const line of outcomes) {
+		if (line.taskId !== taskId) continue;
+		runs.set(runKey(line), [...(runs.get(runKey(line)) ?? []), line]);
+	}
+	return [...runs.values()]
+		.filter((run) => run.some((line) => line.picked))
+		.sort((left, right) => (left[0]?.at ?? "").localeCompare(right[0]?.at ?? ""))
+		.at(-1);
+}
+
+/**
+ * The tasks whose pull request the router still waits on (amended 25 Oct 2026): a run of the meta-harness here opened
+ * it, and what became of it is not filled in yet.
+ */
+export function awaitingPullOutcome<T extends Pick<Task, "id" | "pullRequest">>(
+	queueDir: string,
+	tasks: readonly T[],
+): T[] {
+	const outcomes = readOutcomes(queueDir);
+	return tasks.filter((task) => {
+		if (task.pullRequest?.number === undefined) return false;
+		const opened = openedRun(outcomes, task.id);
+		return opened !== undefined && !opened.some((line) => line.pullRequest !== undefined);
+	});
 }
 
 /** `fillPullRequestOutcomes` from the client model's own file. Only for a process where the client model is on. */

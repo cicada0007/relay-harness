@@ -5,18 +5,20 @@
  * `router.learnSchedule` (Monday 06:00 by default), with the same claims, fires and recovery as `relay schedule`'s jobs
  * and saved workflows (D-97). Relay's background service (the daemon supervisor) runs its scheduler while the switch is
  * on in its process. A fire, in that process and without a model call, rebuilds the router table of every repository
- * on this machine that has arm outcomes (or of every one, once benchmark results were imported), then writes the
- * week's note for each (`note.ts`). A job whose schedule relay.arch no longer says is replaced at start.
+ * on this machine that has arm outcomes (or of every one, once benchmark results were imported), after filling in what
+ * became of their pull requests (reading GitHub only for those it waits on, `pulls.ts`), then writes the week's note
+ * for each (`note.ts`). A job whose schedule relay.arch no longer says is replaced at start.
  */
 
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { relayArch } from "../../arch/arch.js";
 import type { RelayArch } from "../../arch/schema.js";
+import type { PullReader } from "../../client/pulls.js";
 import { type AgentCronJob, AgentCronJobStore, AgentCronScheduler } from "../../cron-jobs.js";
 import { learnRepository } from "./learn.js";
 import { type LearnedNote, makeWeeklyNote } from "./note.js";
-import { machineRouterDir, OUTCOMES_FILE, QUEUES_DIR, routerDir, sharedOutcomesPath } from "./store.js";
+import { machineRouterDir, OUTCOMES_FILE, queueFolders, routerDir, sharedOutcomesPath } from "./store.js";
 import { metaRouterEnabled } from "./switch.js";
 import { routerRules } from "./table.js";
 
@@ -53,28 +55,10 @@ export function ensureRouterJob(store: AgentCronJobStore, schedule: string, now 
 
 /** Every repository on this machine the router can learn for, by key: those with outcomes, or all once evidence was imported. */
 export function routerRepositories(agentDir: string): Array<{ projectKey: string; queueDir: string }> {
-	const home = join(agentDir, QUEUES_DIR);
 	const shared = existsSync(sharedOutcomesPath(agentDir));
-	const found: Array<{ projectKey: string; queueDir: string }> = [];
-	for (const owner of dirs(home)) {
-		for (const name of dirs(join(home, owner))) {
-			const queueDir = join(home, owner, name);
-			if (!existsSync(join(queueDir, "queue.json"))) continue;
-			if (!shared && !existsSync(join(routerDir(queueDir), OUTCOMES_FILE))) continue;
-			found.push({ projectKey: `${owner}/${name}`, queueDir });
-		}
-	}
-	return found.sort((left, right) => left.projectKey.localeCompare(right.projectKey));
-}
-
-function dirs(path: string): string[] {
-	try {
-		return readdirSync(path, { withFileTypes: true })
-			.filter((entry) => entry.isDirectory())
-			.map((entry) => entry.name);
-	} catch {
-		return [];
-	}
+	return queueFolders(agentDir).filter(
+		({ queueDir }) => shared || existsSync(join(routerDir(queueDir), OUTCOMES_FILE)),
+	);
 }
 
 export interface WeekLearned {
@@ -84,35 +68,51 @@ export interface WeekLearned {
 	error?: string;
 }
 
-/** The week's rebuild: every repository's router table, then its note. One repository that fails does not stop the rest. */
-export function learnTheWeek(input: {
+/**
+ * The week's rebuild: every repository's router table, one after another, then its note. One repository that fails
+ * does not stop the rest.
+ */
+export async function learnTheWeek(input: {
 	agentDir: string;
 	now: number;
 	env?: NodeJS.ProcessEnv;
 	arch?: RelayArch;
-}): WeekLearned[] {
-	return routerRepositories(input.agentDir).map(({ projectKey, queueDir }) => {
-		try {
-			const learned = learnRepository({
-				agentDir: input.agentDir,
-				projectKey,
-				queueDir,
-				now: input.now,
-				...(input.env ? { env: input.env } : {}),
-				...(input.arch ? { arch: input.arch } : {}),
-			});
-			const note = makeWeeklyNote({
-				agentDir: input.agentDir,
-				queueDir,
-				table: learned.table,
-				now: input.now,
-				...(input.arch ? { arch: input.arch } : {}),
-			});
-			return { projectKey, changes: learned.changes.length, ...(note ? { note } : {}) };
-		} catch (error) {
-			return { projectKey, changes: 0, error: error instanceof Error ? error.message : String(error) };
-		}
-	});
+	/** Tests stand in for GitHub with it. */
+	reader?: PullReader;
+}): Promise<WeekLearned[]> {
+	const results: WeekLearned[] = [];
+	for (const { projectKey, queueDir } of routerRepositories(input.agentDir)) {
+		results.push(await learnOne(input, projectKey, queueDir));
+	}
+	return results;
+}
+
+async function learnOne(
+	input: Parameters<typeof learnTheWeek>[0],
+	projectKey: string,
+	queueDir: string,
+): Promise<WeekLearned> {
+	try {
+		const learned = await learnRepository({
+			agentDir: input.agentDir,
+			projectKey,
+			queueDir,
+			now: input.now,
+			...(input.env ? { env: input.env } : {}),
+			...(input.arch ? { arch: input.arch } : {}),
+			...(input.reader ? { reader: input.reader } : {}),
+		});
+		const note = makeWeeklyNote({
+			agentDir: input.agentDir,
+			queueDir,
+			table: learned.table,
+			now: input.now,
+			...(input.arch ? { arch: input.arch } : {}),
+		});
+		return { projectKey, changes: learned.changes.length, ...(note ? { note } : {}) };
+	} catch (error) {
+		return { projectKey, changes: 0, error: error instanceof Error ? error.message : String(error) };
+	}
 }
 
 export interface RouterLearning {
@@ -142,7 +142,7 @@ export function startRouterLearning(input: {
 			...(input.now ? { now: input.now } : {}),
 			runJob: async () => {
 				const now = (input.now?.() ?? new Date()).getTime();
-				const results = learnTheWeek({
+				const results = await learnTheWeek({
 					agentDir: input.agentDir,
 					now,
 					...(input.env ? { env: input.env } : {}),
@@ -152,7 +152,7 @@ export function startRouterLearning(input: {
 					input.log(
 						result.error
 							? `The router could not learn for ${result.projectKey}: ${result.error}`
-							: `The router learned for ${result.projectKey}: ${result.changes === 1 ? "1 change" : `${result.changes} changes`}${result.note ? ", and a note for the chat" : ""}.`,
+							: `The router learned for ${result.projectKey}: ${result.changes === 1 ? "1 change" : `${result.changes} changes`}${result.note ? ", and a note on what it learned" : ""}.`,
 					);
 				}
 				return "ran";

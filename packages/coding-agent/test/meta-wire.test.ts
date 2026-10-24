@@ -261,7 +261,7 @@ describe("the parts' wiring (D-103)", () => {
 	it("is what relay queue run uses: the real parts, and the pull requests' outcomes filled in while the router is on", () => {
 		const source = readFileSync(join(harnessRoot(), "packages/coding-agent/src/cli/queue-command.ts"), "utf8");
 		expect(source).toMatch(/real: createRealParts\(\{\s+agentDir: getAgentDir\(\),\s+services: sessionServices,/u);
-		expect(source).toMatch(/if \(metaRouterEnabled\(\)\) \{\s+try \{\s+fillFromClientModel\(/u);
+		expect(source).toMatch(/if \(metaRouterEnabled\(\)\) \{\s+try \{\s+await settleWithin\(\s+fillPullOutcomes\(/u);
 		expect(source).toContain("if (worked.meta) log(metaRunNote());");
 		// With the one switch on and the router's own variable unset, that fill-in runs.
 		expect(metaRouterEnabled({ RELAY_META: "1" })).toBe(true);

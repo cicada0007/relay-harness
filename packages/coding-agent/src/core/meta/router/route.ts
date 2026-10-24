@@ -14,6 +14,9 @@
  *   differently.
  * - **The budget.** Never more than the task's own. `router.verifierShare` of it is kept for checking the results, and
  *   the arms split the rest evenly; a share under `router.minArmUsd` drops the extra arm.
+ * - **Exploring** (amended 25 Oct 2026, `explore.ts`). On `router.exploreShare` of tasks (one in ten), chosen by the
+ *   task's id, one arm is added to the chosen set or swapped, for a set with too few results here, so the sets that do
+ *   not lead still gather evidence. Never a task worked one attempt at a time, nor one too small for the extra arm.
  *
  * Every plan says why in plain words. `routerParts` gives the meta-harness the router and the outcome store while the
  * switch is on, and their plain stand-ins (one Relay arm with the whole budget, nothing recorded) while it is off.
@@ -22,7 +25,8 @@
 import { APP_NAME } from "../../../config.js";
 import { relayArch } from "../../arch/arch.js";
 import type { RelayArch, RelayArchRouter, RelayArchRouterRow } from "../../arch/schema.js";
-import type { ArmSpec, HarnessId, MetaParts, MetaTask, Route, RoutePlan, TaskProfile } from "../types.js";
+import type { ArmSpec, HarnessId, MetaTask, RecordOutcomes, Route, RoutePlan, TaskProfile } from "../types.js";
+import { explorationFor } from "./explore.js";
 import {
 	cachedProbe,
 	defaultHarnessProbe,
@@ -61,6 +65,8 @@ export interface RouteInput {
 	usability: Record<HarnessId, Usability>;
 	/** Relay's arms work in E2B when the repository has a runnable snapshot (D-89, D-100). */
 	e2b?: boolean;
+	/** The task is worked one attempt at a time (the Claude plan route, D-103), so it never explores. */
+	oneAtATime?: boolean;
 }
 
 /** The plan for one task. Pure: everything it reads is passed in. */
@@ -130,6 +136,23 @@ export function planRoute(input: RouteInput): RoutePlan {
 			);
 		}
 		why.push(startingTableWords(cell, input, armsUsd, usable));
+	}
+	// Amended 25 Oct 2026: a share of tasks also tries a set with too few results here, so the others still learn.
+	const explored = explorationFor({
+		taskId: task.id,
+		kind: profile.kind,
+		difficulty: profile.difficulty,
+		arms,
+		rules,
+		minSamples: input.minSamples,
+		...(cell ? { cell } : {}),
+		armsUsd,
+		usable,
+		...(input.oneAtATime ? { oneAtATime: true } : {}),
+	});
+	if (explored) {
+		arms = explored.arms;
+		why.push(explored.words);
 	}
 	const each = unlimited ? total : cents(armsUsd / arms.length);
 	why.push(
@@ -229,10 +252,19 @@ export interface RouterOptions {
 	env?: NodeJS.ProcessEnv;
 }
 
+/** What the queue tells the router about a task beyond the task itself (amended 25 Oct 2026). */
+export interface RouteOptions {
+	/** The task is worked one attempt at a time (the Claude plan route, D-103): it never explores. */
+	oneAtATime?: boolean;
+}
+
+/** The Route part, which also takes what the queue knows of how the task is worked. Still a `Route`. */
+export type RouteWithOptions = (task: MetaTask, profile: TaskProfile, options?: RouteOptions) => Promise<RoutePlan>;
+
 /** The meta-harness's Route part (D-101), reading the repository's router table and this machine's harnesses. */
-export function createRoute(options: RouterOptions): Route {
+export function createRoute(options: RouterOptions): RouteWithOptions {
 	const probe = cachedProbe(options.probe ?? defaultHarnessProbe({ agentDir: options.agentDir, env: options.env }));
-	return async (task, profile) => {
+	return async (task, profile, routeOptions = {}) => {
 		const arch = options.arch ?? relayArch();
 		const rules = routerRules(arch);
 		const minSamples = arch.selfModel.minSamples;
@@ -260,6 +292,7 @@ export function createRoute(options: RouterOptions): Route {
 			...(table ? { table } : {}),
 			usability,
 			...(options.e2b ? { e2b: true } : {}),
+			...(routeOptions.oneAtATime ? { oneAtATime: true } : {}),
 		});
 	};
 }
@@ -278,9 +311,10 @@ export const standInRoute: Route = async (task) => {
  * The router and the outcome store for the meta-harness, while RELAY_META_ROUTER is on; their stand-ins (one Relay
  * arm, nothing recorded) while it is off.
  */
-export function routerParts(
-	options: Partial<RouterOptions> & { agentDir: string; now?: () => number },
-): Pick<MetaParts, "route" | "record"> {
+export function routerParts(options: Partial<RouterOptions> & { agentDir: string; now?: () => number }): {
+	route: RouteWithOptions;
+	record: RecordOutcomes;
+} {
 	if (!metaRouterEnabled(options.env)) return { route: standInRoute, record: async () => {} };
 	return {
 		route: createRoute(options),

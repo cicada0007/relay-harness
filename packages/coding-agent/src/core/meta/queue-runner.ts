@@ -289,7 +289,7 @@ export class MetaTaskRunner implements TaskRunner {
 			checks: [...request.gates],
 			...(difficultyOf(queueTask) ? { difficulty: difficultyOf(queueTask) } : {}),
 			...(options.singleArm?.(queueTask)
-				? { attempts: 1 }
+				? { attempts: 1, oneAtATime: true }
 				: options.attempts === undefined
 					? {}
 					: { attempts: options.attempts }),

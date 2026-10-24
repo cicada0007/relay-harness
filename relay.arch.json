@@ -1,8 +1,8 @@
 {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 11,
-	"hash": "da0866452424d862561ca09ce34f67f7487474cf77db611a6e962277f80462c7",
+	"version": 12,
+	"hash": "4caceb0519c8cf5a59bc7fdd3f18afafb0f10822460ef88dc280e41165ad5479",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -646,6 +646,16 @@
 				"sha256": "ce7435f4d9aee378c7480c21f2e17760ce810f16ab37ce762746a034bdf6d230"
 			},
 			{
+				"id": "router-explore",
+				"decision": "D-101",
+				"words": "On router.exploreShare of tasks, chosen by the task's id alone, the router adds one arm to the set it chose or swaps one, for a set with fewer than selfModel.minSamples results here, and says so in the plan's reason; never on a task worked one attempt at a time, nor one whose budget, with the checks' share kept back, cannot give one more arm than the chosen set router.minArmUsd each.",
+				"code": {
+					"file": "packages/coding-agent/src/core/meta/router/explore.ts",
+					"symbol": "explorationFor"
+				},
+				"sha256": "a5d9f05dc8845a329a6c1544d61354f05122adbf328a30bb9f1a9b049a8cd1ed"
+			},
+			{
 				"id": "meta-switch",
 				"decision": "D-103",
 				"words": "A part of the meta-harness is on when its own variable says so, else when RELAY_META does, else by its own default: RELAY_META=1 turns on every part its own variable does not turn off, and with RELAY_META off no queue task is worked by the meta-harness.",
@@ -825,6 +835,7 @@
 		],
 		"verifierShare": 0.2,
 		"minArmUsd": 0.5,
+		"exploreShare": 0.1,
 		"minGain": 0.05,
 		"sharedWeight": 0.25,
 		"values": {
@@ -1007,17 +1018,6 @@
 			"prompts": [
 				"understand.classify",
 				"understand.repair"
-			]
-		},
-		{
-			"id": "arm",
-			"words": "An arm of a meta-harness task: Relay's own worker in its own copy of the repository, or the person's Claude Code or Codex on their own install and login, told the way of working the router chose for it.",
-			"runsOn": "the harness and model the router chose; Relay's arm on the queue's route for the task",
-			"prompts": [
-				"meta.arm",
-				"meta.reproduceFirst",
-				"meta.planFirst",
-				"queue.attempt"
 			]
 		},
 		{

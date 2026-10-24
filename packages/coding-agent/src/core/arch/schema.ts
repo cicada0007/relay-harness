@@ -12,6 +12,8 @@ import { type Static, Type } from "typebox";
 
 const SET_HERE = "Set here: Relay reads this value from relay.arch.";
 const FROM_CODE = "Read from the code: the generator writes it, and the checker fails when the code says otherwise.";
+/** The router's values the central improvement loop's routing lane may propose changes to (D-101, amended 25 Oct 2026). */
+const ROUTING_LANE = "The central improvement loop's routing lane may propose a change to it.";
 
 const Tier = Type.Union([Type.Literal("strong"), Type.Literal("fast")]);
 const Size = Type.Union([Type.Literal("S"), Type.Literal("M"), Type.Literal("L")]);
@@ -457,17 +459,24 @@ export const RelayArchSchema = Type.Object(
 				{
 					table: Type.Array(RouterRow, {
 						minItems: 1,
-						description: `${SET_HERE} The arms a task starts with until this repository's own outcomes say otherwise, first match wins (D-101).`,
+						description: `${SET_HERE} The arms a task starts with until this repository's own outcomes say otherwise, first match wins (D-101). ${ROUTING_LANE}`,
 					}),
 					verifierShare: Type.Number({
 						minimum: 0,
 						exclusiveMaximum: 1,
-						description: `${SET_HERE} The share of a task's budget kept for checking the arms' results; the arms split the rest (D-101).`,
+						description: `${SET_HERE} The share of a task's budget kept for checking the arms' results; the arms split the rest (D-101). ${ROUTING_LANE}`,
 					}),
 					minArmUsd: Type.Number({
 						exclusiveMinimum: 0,
-						description: `${SET_HERE} The least an arm is given, in US dollars: a task too small for two arms gets one (D-101).`,
+						description: `${SET_HERE} The least an arm is given, in US dollars: a task too small for two arms gets one (D-101). ${ROUTING_LANE}`,
 					}),
+					exploreShare: Type.Optional(
+						Type.Number({
+							minimum: 0,
+							maximum: 1,
+							description: `${SET_HERE} The share of tasks on which the router also tries a set of arms with too few results here, to learn about it, chosen by the task's id: never a task worked one attempt at a time, nor one whose budget cannot give the extra arm its least with the checks' share kept (D-101, amended 25 Oct 2026). Every relay.arch from the version that added it has it; an older one, read by relay arch diff, does not.`,
+						}),
+					),
 					minGain: Type.Number({
 						minimum: 0,
 						description: `${SET_HERE} How much better a dearer set of arms must have done here before Relay spends on it (D-101).`,
