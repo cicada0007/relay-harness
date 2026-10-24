@@ -5,8 +5,8 @@ import type { RelayArch } from "./schema.js";
 export const RELAY_ARCH: RelayArch = {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 9,
-	"hash": "f08ee4d6c4c335d2e57afa0f10511f0fa07c5e5ba41238b9b69e7ffa3ff038d3",
+	"version": 10,
+	"hash": "c91f74307903b6ce9f6487e807255acf1d7dd87e0a0241e6189c728b87b35f58",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -624,6 +624,16 @@ export const RELAY_ARCH: RelayArch = {
 					"symbol": "chooseArmSet"
 				},
 				"sha256": "ce7435f4d9aee378c7480c21f2e17760ce810f16ab37ce762746a034bdf6d230"
+			},
+			{
+				"id": "meta-switch",
+				"decision": "D-103",
+				"words": "A part of the meta-harness is on when its own variable says so, else when RELAY_META does, else by its own default: RELAY_META=1 turns on every part its own variable does not turn off, and with RELAY_META off no queue task is worked by the meta-harness.",
+				"code": {
+					"file": "packages/coding-agent/src/core/meta/switch.ts",
+					"symbol": "metaPartEnabled"
+				},
+				"sha256": "a3511bf33de3a957050723455f1066f2e743758198807b5c08f9ac1f0e624c5d"
 			}
 		]
 	},
@@ -812,6 +822,46 @@ export const RELAY_ARCH: RelayArch = {
 		],
 		"learnSchedule": "0 6 * * 1"
 	},
+	"meta": {
+		"switch": "RELAY_META",
+		"words": "Off unless RELAY_META=1. With it on, every part is on unless its own variable says off (RELAY_META_UNDERSTAND=0 and so on), and a part that is off is replaced by its plain stand-in; with it off, no queue task is worked by the meta-harness, whatever the parts' variables say.",
+		"parts": [
+			{
+				"id": "understand",
+				"decision": "D-100",
+				"switch": "RELAY_META_UNDERSTAND",
+				"words": "Says what kind of task it is and how hard, by plain rules first and the fast model only when they are not sure, and whether the repository's own checks run in a clean machine.",
+				"file": "packages/coding-agent/src/core/meta/understand/understand.ts"
+			},
+			{
+				"id": "route",
+				"decision": "D-101",
+				"switch": "RELAY_META_ROUTER",
+				"words": "Chooses which attempts work the task and what each may spend, from the starting table until this repository's own outcomes say otherwise.",
+				"file": "packages/coding-agent/src/core/meta/router/route.ts"
+			},
+			{
+				"id": "run-arms",
+				"decision": "D-98",
+				"words": "Works every attempt at once, each in its own copy of the repository: Relay's own worker, or the person's Claude Code or Codex on their own install and login.",
+				"file": "packages/coding-agent/src/core/meta/arms/run-arms.ts"
+			},
+			{
+				"id": "verify",
+				"decision": "D-99",
+				"switch": "RELAY_META_VERIFY",
+				"words": "Checks every finished attempt on a clean copy and keeps the proven one, or none; a close one gets one more try with what failed, and the pull request carries the proof.",
+				"file": "packages/coding-agent/src/core/meta/verify/verify.ts"
+			},
+			{
+				"id": "record",
+				"decision": "D-101",
+				"switch": "RELAY_META_ROUTER",
+				"words": "Writes down what every attempt did, picked or not, and later what became of the pull request, for the router to learn from.",
+				"file": "packages/coding-agent/src/core/meta/router/store.ts"
+			}
+		]
+	},
 	"topology": [
 		{
 			"id": "session",
@@ -928,6 +978,15 @@ export const RELAY_ARCH: RelayArch = {
 			"runsOn": "the model RELAY_SUMMARY_MODEL_PROVIDER and RELAY_SUMMARY_MODEL_ID name; off without one",
 			"prompts": [
 				"daemon.status"
+			]
+		},
+		{
+			"id": "understander",
+			"words": "Sizes up a meta-harness task the plain rules are not sure of, and proposes one repair to a setup that fails in a clean machine.",
+			"runsOn": "the fast tier",
+			"prompts": [
+				"understand.classify",
+				"understand.repair"
 			]
 		},
 		{

@@ -82,8 +82,30 @@ export function describeArch(arch: RelayArch, from: string): string[] {
 		...selfModel.blindSpots.map((spot) => `    ${spot.what}: ${spot.why}`),
 		...adapterWords(arch),
 		...workflowWords(arch),
+		...metaWords(arch),
 		...verifyWords(arch),
 		...routerWords(arch),
+	];
+}
+
+/** The meta-harness's parts in a task's order, and its one switch (D-98 to D-103), for a relay.arch that has them. */
+function metaWords({ meta }: RelayArch): string[] {
+	if (!meta) return [];
+	const names: Record<string, string> = {
+		understand: "understand",
+		route: "route",
+		"run-arms": "run arms",
+		verify: "verify",
+		record: "record",
+	};
+	return [
+		"",
+		"Meta-harness (D-98 to D-103)",
+		`  ${meta.words}`,
+		...meta.parts.map(
+			(part) =>
+				`  ${names[part.id] ?? part.id} (${part.decision}, ${part.switch ? `off with ${part.switch}=0` : `always, while the meta-harness is on`}): ${part.words}`,
+		),
 	];
 }
 
@@ -209,6 +231,10 @@ const LABELS: Record<string, string> = {
 	"adapter.tightBudgetShare": "The share of a task's limit that makes its budget tight",
 	"adapter.plan": "A task's plan without evidence",
 	"adapter.checks": "A task's optional checks without evidence",
+	meta: "The meta-harness",
+	"meta.switch": "The meta-harness's switch",
+	"meta.words": "The meta-harness's one-switch rule",
+	"meta.parts": "Meta-harness part",
 	verify: "How the meta-harness verifies attempts",
 	"verify.tier": "The tier the verifier runs on",
 	"verify.maxRequirements": "The most requirements a request is turned into",
@@ -225,6 +251,7 @@ const KEYED: Record<string, string> = {
 	"routing.suitability": "id",
 	"selfModel.blindSpots": "id",
 	"router.table": "id",
+	"meta.parts": "id",
 };
 
 function walk(before: unknown, after: unknown, path: string[], lines: string[]): void {

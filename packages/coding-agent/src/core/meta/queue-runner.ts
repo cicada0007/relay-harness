@@ -54,6 +54,7 @@ import type {
 	HarnessId,
 	MetaTask,
 	PickResult,
+	RoutePlan,
 	TaskDifficulty,
 	TaskProfile,
 	VerifierCheck,
@@ -256,7 +257,8 @@ export class MetaTaskRunner implements TaskRunner {
 		worked = { task: budgeted, profile };
 		const routed = await this.ask(() => parts.route(budgeted, profile), control);
 		if ("stopped" in routed) return routed.stopped;
-		const plan = routed.value;
+		// A task that must be worked one attempt at a time (the Claude plan route) gets the router's first arm alone.
+		const plan = options.singleArm?.(queueTask) ? oneAtATime(routed.value) : routed.value;
 		signal.throwIfAborted();
 		log?.(
 			`${task.id} works ${plan.arms.length === 1 ? "1 attempt" : `${plan.arms.length} attempts at once`}: ${plan.arms.map((arm) => `${arm.id} ${describeArm(arm)}`).join("; ")} (${plan.reason})`,
@@ -497,6 +499,20 @@ export function withQueueChecks(profile: TaskProfile, gates: readonly string[]):
 		...profile,
 		runnable: { ok: true, checks: [...gates] },
 		reason: `${profile.reason} The queue's own checks still run on every attempt, where the queue checks its tasks: ${gates.map((gate) => `\`${gate}\``).join(", ")}.`,
+	};
+}
+
+/**
+ * A plan cut to its first arm, which may spend what every arm could, for a task that is worked one attempt at a time
+ * (D-103): the Claude plan route's tasks run one at a time, and so do their attempts.
+ */
+export function oneAtATime(plan: RoutePlan): RoutePlan {
+	const [first, ...rest] = plan.arms;
+	if (!first || rest.length === 0) return plan;
+	return {
+		...plan,
+		arms: [{ ...first, budgetUsd: plan.arms.reduce((sum, arm) => sum + arm.budgetUsd, 0) }],
+		reason: `${plan.reason} This task's model works one attempt at a time, so only the first is started, with what ${rest.length === 1 ? "both" : "all of them"} could spend.`,
 	};
 }
 

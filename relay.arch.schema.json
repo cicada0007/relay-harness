@@ -1168,6 +1168,82 @@
 			"additionalProperties": false,
 			"description": "The meta-harness's router (D-101). Every relay.arch from the version that added it has it; an older one, read by relay arch diff, does not."
 		},
+		"meta": {
+			"type": "object",
+			"required": [
+				"switch",
+				"words",
+				"parts"
+			],
+			"properties": {
+				"switch": {
+					"type": "string",
+					"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise. The one variable a person turns the meta-harness on with (D-98, D-103)."
+				},
+				"words": {
+					"type": "string",
+					"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise. The one-switch rule, in plain words (D-103)."
+				},
+				"parts": {
+					"type": "array",
+					"items": {
+						"type": "object",
+						"required": [
+							"id",
+							"decision",
+							"words",
+							"file"
+						],
+						"properties": {
+							"id": {
+								"anyOf": [
+									{
+										"type": "string",
+										"const": "understand"
+									},
+									{
+										"type": "string",
+										"const": "route"
+									},
+									{
+										"type": "string",
+										"const": "run-arms"
+									},
+									{
+										"type": "string",
+										"const": "verify"
+									},
+									{
+										"type": "string",
+										"const": "record"
+									}
+								]
+							},
+							"decision": {
+								"type": "string",
+								"pattern": "^D-\\d+$"
+							},
+							"switch": {
+								"type": "string",
+								"description": "The part's own variable, which can turn it off while the meta-harness is on. Absent: always on with it."
+							},
+							"words": {
+								"type": "string",
+								"description": "What the part does, in plain words."
+							},
+							"file": {
+								"type": "string",
+								"description": "Where the part is made, from the harness's root."
+							}
+						},
+						"additionalProperties": false
+					},
+					"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise. The meta-harness's parts in a task's order, each with the variable that can turn it off (D-103)."
+				}
+			},
+			"additionalProperties": false,
+			"description": "The meta-harness's parts and its one switch (D-98 to D-103). Every relay.arch from the version that added it has it; an older one, read by relay arch diff, does not."
+		},
 		"topology": {
 			"type": "array",
 			"items": {

@@ -324,14 +324,14 @@ With `RELAY_MODEL_WATCH=1` (off by default; D-93), a model the catalogue adds is
 
 ### The router
 
-With `RELAY_META_ROUTER=1` (off by default; D-101), when Relay works a task with several attempts at once and keeps the one that passes its checks, the router decides which attempts (Relay's own, or Claude Code on your own install and login), each in its own copy of the repository, and how much of the task's budget each may spend. Its evidence is round 1 of Relay's benchmark: a second attempt and a good pick did better than one attempt on hard tasks, and on easy tasks it added nothing and doubled the cost.
+On with the meta-harness (`RELAY_META=1`) unless `RELAY_META_ROUTER=0` (D-101, D-103); `RELAY_META_ROUTER=1` on its own turns on only `relay router`, its weekly job and its note. When Relay works a task with several attempts at once and keeps the one that passes its checks, the router decides which attempts (Relay's own, or Claude Code on your own install and login), each in its own copy of the repository, and how much of the task's budget each may spend. Its evidence is round 1 of Relay's benchmark: a second attempt and a good pick did better than one attempt on hard tasks, and on easy tasks it added nothing and doubled the cost.
 
 - **The starting table** (relay.arch's `router.table`, first match wins): an easy task and a medium one get one Relay attempt; a hard one two at once, Relay and Claude Code (a hard bug fix or test task has Relay reproduce the problem first). When Claude Code cannot be used here, the second attempt is Relay going about it another way: working straight at it beside the one that reproduces first, or planning first beside the one that works straight at it.
-- **What it learns.** Every arm's outcome is recorded: the task's kind and difficulty, the arm, how it ended, whether every check on it passed, whether it was picked, its cost and time, and later what became of the pull request. Per kind and difficulty, each set of attempts that ran here gets its proven results (verified and picked, counting more when the pull request was merged and against when it was reverted) and its cost. Once one set has 5 results here (`selfModel.minSamples`), the router starts the set that proved the most within the task's budget; a dearer set must have done 5 points better than a cheaper one. Below that, the starting table stands.
-- **The budget.** Never more than the task's own: a fifth of it is kept for checking the results, and the attempts split the rest evenly. When that leaves less than $0.50 an attempt, the extra attempt is left out.
+- **What it learns.** Every arm's outcome is recorded after every task's attempt the verifier looked at, kept or not: the task's kind and difficulty, the arm, how it ended, whether every check on it passed, whether it was picked, its cost and time, and later what became of the pull request. Per kind and difficulty, each set of attempts that ran here gets its proven results (verified and picked, counting more when the pull request was merged and against when it was reverted) and its cost. Once one set has 5 results here (`selfModel.minSamples`), the router starts the set that proved the most within the task's budget; a dearer set must have done 5 points better than a cheaper one. Below that, the starting table stands.
+- **The budget.** Never more than the task's own: a fifth of it is kept for checking the results, and the attempts split the rest evenly. When that leaves less than $0.50 an attempt, the extra attempt is left out. A task with no spend limit gets its attempts from the table all the same, each with no limit.
 - **Harnesses.** Relay always. Claude Code only when it is installed (on your PATH, or the copy Relay installed for the Claude plan) and signed in with a Claude account, so nothing is billed to an API key. Claude Code won on Relay's exam in round 1; any other harness, such as Codex, is used only after it wins in imported benchmark results or you allow it with `relay router allow codex` (`relay router disallow codex` takes it back).
 - **Every plan says why**, in plain words: "A hard bug fix: two attempts at once, Relay reproducing the problem first and Claude Code. Here, that gave a proven result 7 of 9 times, for about $3.10 a task: the best of what fits this task's budget. Each may spend up to $4.00, with $2.00 kept for checking the results."
-- **Every week** (Monday 06:00, relay.arch's `router.learnSchedule`), Relay's background service rebuilds the router table of each repository with outcomes, after filling in the pull requests whose outcome became final (from the client model's watch, D-96, so only while `RELAY_CLIENT_MODEL=1` too), and writes one or two sentences on what it learned: which kinds of task now start which attempts, how many lessons the local gate let in (D-90), and whether Relay's own setup changed. The chat shows the note once, the first time Relay starts in that repository after it was made. The background service needs `RELAY_META_ROUTER=1` in its own environment.
+- **Every week** (Monday 06:00, relay.arch's `router.learnSchedule`), Relay's background service rebuilds the router table of each repository with outcomes, after filling in the pull requests whose outcome became final (from the client model's watch, D-96, so only while `RELAY_CLIENT_MODEL=1` too), and writes one or two sentences on what it learned: which kinds of task now start which attempts, how many lessons the local gate let in (D-90), and whether Relay's own setup changed. The chat shows the note once, the first time Relay starts in that repository after it was made. The background service needs `RELAY_META=1` (or `RELAY_META_ROUTER=1`) in its own environment. A run fills in the pull requests whose outcome became final as it starts, while `RELAY_CLIENT_MODEL=1` is on too.
 - **`relay router`** shows the table for the repository you are in, what is still on the starting table, and which harnesses can be used here; `--json` prints it. `relay router learn` rebuilds it now.
 
 **Benchmark results.** `relay router learn --import <file>` takes a JSONL file of arm outcomes, one per line, made from Relay's benchmark runs, and keeps it for every repository on this machine. Each imported result counts for a quarter of one from your own repository (`router.sharedWeight`). A line looks like this (on one line):
@@ -461,16 +461,29 @@ relay queue run
 
 ## Several attempts at once
 
-Off unless you turn it on. With it on, `relay queue run` works each task with several attempts at the same time, each in its own copy of the repository, checks each finished attempt with the task's checks, and keeps one: the change on the task's branch and in its pull request is that attempt's, and the pull request says which attempts there were and why that one was kept. Nothing else about the queue changes: the kept change is committed, checked again in a clean checkout and published exactly as a single attempt's is.
+Off unless you turn it on. With it on, `relay queue run` sizes up each task, chooses the attempts that suit it, works them at the same time, each in its own copy of the repository, checks each finished attempt on a clean copy, and keeps the proven one: the change on the task's branch and in its pull request is that attempt's, and the pull request carries the proof. Nothing else about the queue changes: the kept change is committed, checked again in a clean checkout and published exactly as a single attempt's is.
 
-**Turn it on.**
+**Turn it on.** One variable turns on all of it:
 
 ```bash
 export RELAY_META=1
 relay queue run
 ```
 
-`RELAY_META=0`, or leaving it unset, keeps the queue as it was. On its own it works each task with one Relay attempt, as the queue does without it, in a copy of the repository of its own. To have several Relay attempts at each task, set `meta.attempts` (1 to 5) in your settings:
+With `RELAY_META=1`, every part is on unless its own variable says off (D-103):
+
+| Part | What it does | Turn it off |
+|---|---|---|
+| [Understand](#does-it-run-in-a-clean-machine) (D-100) | what kind of task it is, how hard, and whether the repository's checks run in a clean machine | `RELAY_META_UNDERSTAND=0` |
+| [The router](#the-router) (D-101) | which attempts work the task and what each may spend, learned from what won here before; and what every attempt did, written down | `RELAY_META_ROUTER=0` |
+| Several attempts (D-98) | every attempt at once, each in its own copy of the repository | always on with the meta-harness |
+| [The verifier](#verifying-several-attempts) (D-99) | every attempt checked on a clean copy, the proven one kept, one more try for a close one, the proof on the pull request | `RELAY_META_VERIFY=0` |
+
+A part that is off is replaced by its plain stand-in: the queue's own checks and the task's size instead of Understand, one Relay attempt (or `meta.attempts` of them) instead of the router, nothing written down, and the first attempt whose change passes the queue's checks instead of the verifier. `relay arch` lists the parts and this rule.
+
+`RELAY_META=0`, or leaving it unset, keeps the queue as it was, whatever the parts' own variables say: no queue task is worked by the meta-harness. A part's own variable then turns on only what it did before on its own (`RELAY_META_UNDERSTAND=1` gives `relay queue runnable`, `RELAY_META_ROUTER=1` gives `relay router`, its weekly job and its note). [GitHub tasks](remote.md) have their own switch, `RELAY_GITHUB_TASKS`, since they decide what relayevals.com may hand this machine, not how a task is worked.
+
+With the router off, each task is worked by one Relay attempt, as the queue does without the meta-harness, in a copy of the repository of its own. To have several Relay attempts at each task then, set `meta.attempts` (1 to 5) in your settings:
 
 ```json
 { "meta": { "attempts": 3 } }
@@ -478,9 +491,11 @@ relay queue run
 
 Each attempt gets an equal share of the task's spend limit, so three attempts never cost more than one would have been allowed to. A task with no spend limit gives its attempts none, as it would have had none. A task on the Claude plan gets one attempt at a time, as the plan's tasks run one at a time.
 
-**Which attempt is kept.** The first attempt, in order, that finished (or used up its budget) with a change whose checks pass: the task's checks run on each attempt's change in a clean checkout, as the queue checks any attempt, in E2B when the queue's tasks run there. An attempt that failed, changed nothing or only wrote a BLOCKED.md is passed over. When none passes, the attempt ends with the reason ("no attempt was good enough to hand over: ...") and the task is tried again or parked like any failed attempt; when the attempts only reported they were blocked, the task's BLOCKED.md is theirs and the queue handles it as any blocked attempt.
+**Which attempt is kept.** With the verifier on, the proven one ([Verifying several attempts](#verifying-several-attempts)), and its pull request has a **Proof** section after the report. With `RELAY_META_VERIFY=0`, the first attempt, in order, that finished (or used up its budget) with a change whose checks pass: the task's checks run on each attempt's change in a clean checkout, as the queue checks any attempt, in E2B when the queue's tasks run there, and the pull request says under "How this change was chosen" which attempts there were and why that one was kept. Either way, an attempt that failed, changed nothing or only wrote a BLOCKED.md is passed over. When none is kept, the attempt ends with the reason ("no attempt was good enough to hand over: ...") and the task is tried again or parked like any failed attempt; when the attempts only reported they were blocked, the task's BLOCKED.md is theirs and the queue handles it as any blocked attempt.
 
-**Claude Code and Codex.** An attempt can also be worked by your own Claude Code or Codex, when the router chooses them (it is built separately; the one built in today chooses Relay). They run on your own install and your own login, on this machine: Relay finds `claude` or `codex` on your PATH, never ships, installs or signs in to either, and says plainly when one is not installed ("Claude Code is not installed on this machine: no `claude` command was found") or not signed in. That attempt then ends, and the others go on.
+**What it costs.** What Understand spent counts against the task's spend limit first, and the router splits what is left; every attempt's spend, its one more try and the verifier's checks are the task's attempt's spend. A task with no spend limit gives its attempts none, as it would have had none.
+
+**Claude Code and Codex.** An attempt can also be worked by your own Claude Code or Codex, when the router chooses them (for a hard task, Claude Code beside Relay, once it is installed and signed in with a Claude account). They run on your own install and your own login, on this machine: Relay finds `claude` or `codex` on your PATH, never ships, installs or signs in to either, and says plainly when one is not installed ("Claude Code is not installed on this machine: no `claude` command was found") or not signed in. That attempt then ends, and the others go on.
 - **Claude Code** runs as `claude -p ... --output-format stream-json --verbose` with `--permission-mode acceptEdits` and `--allowedTools Bash`: it may edit files in its copy of the repository and run commands, and anything else that would ask (a write outside its copy, a web fetch) is refused, since nobody is there to answer. `--max-budget-usd` holds it to its share of the budget.
 - **Codex** runs as `codex exec --json --cd <its copy> --sandbox workspace-write --ephemeral`, with network access for installs and tests. Codex says what it used only when it finishes, so on this machine its budget is checked then.
 
@@ -491,13 +506,14 @@ Each attempt gets an equal share of the task's spend limit, so three attempts ne
 **Where things are.** The attempts work in `meta/arms/<task>/<attempt>` beside the queue's own worktrees, and those copies are removed when the task's attempt ends. The run's log has a `meta.route` event (the attempts and why) and a `meta.pick` event (which was kept and why) for each attempt of a task.
 
 **Not yet.**
-- The parts that understand a task, choose its attempts and learn from them, and the verifier that reads each attempt's work, are built separately. Until they are switched on, a task is understood only by the queue's own checks, worked by Relay attempts alone, and the first attempt that passes is kept.
+- No run against a real model, Claude Code, Codex, E2B or GitHub: every test works a queue with fakes.
+- A person's cancel or pause stops every attempt, and what they did is not written down for the router, since nothing finished.
 - Claude Code and Codex in E2B need an API key on this machine; a Claude or ChatGPT subscription login is used only on this machine.
 - What an attempt in E2B costs in sandbox time is in the log, not yet in the report.
 
 ## Does it run in a clean machine
 
-Off unless you turn it on with `RELAY_META_UNDERSTAND=1` (D-100). It is the meta-harness's first part, which works out each task before any attempt starts:
+On with the meta-harness (`RELAY_META=1`) unless `RELAY_META_UNDERSTAND=0` (D-100, D-103); `RELAY_META_UNDERSTAND=1` on its own turns on only `relay queue runnable`. It is the meta-harness's first part, which works out each task before any attempt starts:
 
 - **What kind of task, and how hard.** Plain rules first: what the planner already said of the task (its size, risk and kind), how the request starts ("Fix ...", "Add tests for ...", `feat:`), words such as crash, regression, README or bump, and the files and names it gives, with how much of the repository they cover. Only when the rules are not sure is the fast model asked, once, and only while the task's budget has room for it. Every answer carries its reason: "Kind bug: the request starts with "fix", and it says "crash". Difficulty easy: it names one file, src/parser.ts (3 KB)."
 - **Whether the repository's own checks run in a clean machine.** Done once per repository and kept, because everything else depends on it.
@@ -531,7 +547,9 @@ It cost: $0.01
 Up to date: no lockfile or setup file has changed since.
 ```
 
-**Not yet.** Relay's own sandboxes (signed in, without your own E2B key) are not used for it. A check that needs the blueprint's secrets or services usually fails in a clean machine and is left out. Nothing in a queue run uses the answer until the rest of the meta-harness is switched on.
+**In a queue run.** The kind and difficulty choose the task's attempts ([The router](#the-router)), and the clean checks are what every attempt is told to pass and what the verifier runs. Where the repository was not found to run in a clean machine (most often because no E2B key is set here), the queue's own checks take their place, since the queue checks every attempt where it checks its tasks anyway; the task's reason says so.
+
+**Not yet.** Relay's own sandboxes (signed in, without your own E2B key) are not used for it. A check that needs the blueprint's secrets or services usually fails in a clean machine and is left out.
 
 ## Checks on your own runners
 
@@ -702,16 +720,16 @@ A failing gate is handled separately. Autonomous mode stops after three failed g
 
 ## Verifying several attempts
 
-When several agents work one task (the meta-harness), `RELAY_META_VERIFY=1` (off by default; D-99) checks each result before one is handed over, and picks the proven one, or none:
+When several agents work one task (the meta-harness), the verifier (D-99) checks each result before one is handed over, and picks the proven one, or none. It is on with the meta-harness (`RELAY_META=1`) unless `RELAY_META_VERIFY=0` (D-103):
 
 - **A test first, for a bug.** Before any result is read, Relay's model writes one test from the request alone, with the command that runs only it. It must fail on the base commit, and for the bug: a test that passes there, cannot run, or fails for another reason (the model looks at what it printed once more) is not used, and the pull request says so. An agent that worked test first gives its own test the same way. Every test that is used runs on every result.
 - **The project's checks** run on a clean copy of each result, on the same machine the queue checks tasks on (a clean checkout here, or an E2B sandbox with `RELAY_E2B_TASKS=1`). None runs where the repository's checks do not run in a clean machine.
 - **The request's requirements.** The request is turned into at most 8 requirements in its own words, before any result is read, and each result is judged on every one with the line that shows it, as the request check does.
 - **A review** of every change that is not told which agent made it, comparing them when there are several.
-- **One more try.** When no result passes everything but one is close (at most 2 failed checks), it is sent back once with what failed, then checked again.
+- **One more try.** When no result passes everything but one is close (at most 2 failed checks), it is sent back once with what failed to the agent that made it, in its own copy of the repository: a Relay attempt's session goes on, told what failed; Claude Code or Codex is asked again there with a follow-up that says what failed. It may spend what the task's budget has left, less what checking it again could cost, and is then checked again in full.
 - **The pick.** Only a result that fails none of the project's checks or the tests may be handed over, and only when it is proven or meets every requirement and review. Proven first, then complete, then the most checks passed; results still level are shown to a blind picker that sees only what each did and its result, never which agent made it; when it cannot choose, the smaller change, then the cheaper.
 
-The verifier runs on the strong tier (relay.arch's `verify` section), and its calls and sandboxes count against the task's budget: a call is priced at its most before it is made, and a check that does not fit is recorded as not run, with why. The pull request gets a **Proof** section after the report: which result was picked and why, every check on each result, the test and what it printed on the base commit, and what each result cost and how long it took.
+The verifier runs on the strong tier (relay.arch's `verify` section), and its calls and sandboxes count against the task's budget: a call is priced at its most before it is made, and a check that does not fit is recorded as not run, with why. The pull request gets a **Proof** section after the report, in place of "How this change was chosen": which result was picked and why, every check on each result, the test and what it printed on the base commit, and what each result cost and how long it took.
 
 ## Reports
 
@@ -866,7 +884,7 @@ Everything a queue keeps is under `~/.relay/agent/supervisor/<owner>/<repo>/`. A
 | `runs/<run-id>/artifacts/` | JUnit files, traces, screenshots and videos from the checks, by SHA-256 |
 | `runs/unattended.log` | Output of runs started in the background: `--unattended`, and runs started from the panel |
 | `sandbox-image.json` | When an unattended run last saw the repository's sandbox image ready |
-| `runnable.json` | With `RELAY_META_UNDERSTAND=1`: whether the repository's own checks run in a clean machine, the commands, the E2B snapshot, the files that decide it and every try ([Does it run in a clean machine](#does-it-run-in-a-clean-machine)) |
+| `runnable.json` | While Understand is on (`RELAY_META=1`, or `RELAY_META_UNDERSTAND=1`): whether the repository's own checks run in a clean machine, the commands, the E2B snapshot, the files that decide it and every try ([Does it run in a clean machine](#does-it-run-in-a-clean-machine)) |
 | `reports/<date>-run-<run-id>.md` | One report per run |
 | `plans/<plan-id>.json` | A plan: the request, the Decider, what it cost, and the tasks it added |
 | `control.jsonl` | Messages, budgets, cancels, pauses and resumes sent to a running task |
