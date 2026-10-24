@@ -42,6 +42,7 @@ import {
 	advanceGitHubTasks,
 	defaultGitHubWork,
 	type GitHubWork,
+	MAX_RESTARTS,
 	MAX_TRIES,
 	RESTART_RUN_MS,
 } from "../src/core/meta/github/worker.js";
@@ -392,6 +393,25 @@ describe("working a GitHub task", () => {
 			const busy = fakeWork(scratch, { running: async () => true });
 			await advance(scratch, busy.work, () => Date.now() + 2 * RESTART_RUN_MS);
 			expect(busy.calls.runs).toBe(0);
+		});
+
+		it("stops, with the run's own last words, when runs keep ending without the task", async () => {
+			const { work, calls } = fakeWork(scratch, {
+				lastRunLine: async () => "The blueprint has no test, lint or build command verified on this machine yet.",
+			});
+			let at = Date.now();
+			for (let restart = 1; restart <= MAX_RESTARTS; restart++) {
+				at += RESTART_RUN_MS + 1;
+				await advance(scratch, work, () => at);
+				expect(await record(scratch)).toMatchObject({ state: "queued", restarts: restart });
+			}
+			at += RESTART_RUN_MS + 1;
+			await advance(scratch, work, () => at);
+			expect(calls.runs).toBe(MAX_RESTARTS);
+			expect(await record(scratch)).toMatchObject({
+				state: "stopped",
+				reason: `Relay started a run on the repository's queue ${MAX_RESTARTS + 1} times and none worked the task. The last run said: The blueprint has no test, lint or build command verified on this machine yet.`,
+			});
 		});
 	});
 });

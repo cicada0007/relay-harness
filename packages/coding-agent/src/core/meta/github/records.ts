@@ -44,6 +44,8 @@ export interface GitHubTaskRecord {
 	taskId?: string;
 	/** When a run was last started on its queue, so a run that ended early is started again, but not every sync. */
 	runStartedAt?: number;
+	/** How many times a run was started again because the last one ended with the task still waiting. */
+	restarts?: number;
 	/** How many times getting it ready failed for a reason that may pass (the site or GitHub out of reach). */
 	tries?: number;
 	pullRequest?: string;

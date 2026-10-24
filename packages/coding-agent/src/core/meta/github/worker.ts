@@ -51,6 +51,7 @@ import {
 	addSuggestedQueueTask,
 	openQueueScope,
 	type QueueScope,
+	queueCeilings,
 	retryQueueTask,
 	runQueue,
 } from "../../fleet/actions.js";
@@ -64,6 +65,9 @@ export const MAX_TRIES = 5;
 
 /** A run that ended while its GitHub task still waits is started again, but not more often than this. */
 export const RESTART_RUN_MS = 5 * 60 * 1000;
+
+/** ...and at most this many times: a run that keeps ending without the task has a reason a retry will not mend. */
+export const MAX_RESTARTS = 2;
 
 type PullRequestRef = NonNullable<Task["pullRequest"]>;
 
@@ -87,6 +91,8 @@ export interface GitHubWork {
 	running(scope: QueueScope): Promise<boolean>;
 	/** Opens a verified task's pull request with the App's token. */
 	publish(scope: QueueScope, task: Task, token: string, repo: string): Promise<PullRequestRef>;
+	/** The last line the queue's unattended run wrote, to say why runs keep ending without the task. */
+	lastRunLine?(scope: QueueScope): Promise<string | undefined>;
 }
 
 export interface AdvanceInput {
@@ -274,16 +280,36 @@ async function watch(record: GitHubTaskRecord, input: AdvanceInput, now: () => n
 		default:
 			break;
 	}
-	// Still waiting or running: a run that ended early is started again, now and then.
+	// Still waiting or running: a run that ended early is started again, now and then, and not for ever.
 	if (now() - (record.runStartedAt ?? 0) < RESTART_RUN_MS || (await work.running(scope))) return;
+	if ((record.restarts ?? 0) >= MAX_RESTARTS) {
+		const said = await work.lastRunLine?.(scope);
+		await finish(input, now, record.ref, {
+			state: "stopped",
+			reason: `Relay started a run on the repository's queue ${MAX_RESTARTS + 1} times and none worked the task${said ? `. The last run said: ${said}` : "."}`,
+		});
+		return;
+	}
 	try {
 		await work.run(scope);
 		await updateGitHubTask(input.agentDir, record.ref, (current) => {
 			current.runStartedAt = now();
+			current.restarts = (current.restarts ?? 0) + 1;
 		});
 	} catch (error) {
 		await failed(input, now, record, error, "Starting a run");
 	}
+}
+
+/** The last line a queue's unattended run wrote: why it ended, when it ended early (a check it could not verify). */
+async function lastRunLine(scope: QueueScope): Promise<string | undefined> {
+	const log = await readFile(join(scope.dir, "runs", "unattended.log"), "utf8").catch(() => "");
+	const line = log
+		.split("\n")
+		.map((text) => text.trim())
+		.filter(Boolean)
+		.at(-1);
+	return line ? line.slice(0, 240) : undefined;
 }
 
 /** The real work: this machine's queues, clones and runs, GitHub, and relayevals.com for the token. */
@@ -344,12 +370,16 @@ export function defaultGitHubWork(input: {
 		async running(scope) {
 			return (await runningSupervisor(scope.dir)) !== undefined;
 		},
+		lastRunLine,
 		async publish(scope, task, token, repo) {
 			const report = task.reportPath ? await readFile(task.reportPath, "utf8").catch(() => undefined) : undefined;
+			// The ceilings in force decide a draft, as the run's own publisher is told (`propose` opens drafts).
+			const draft = (await queueCeilings(scope)).autonomy.value === "propose";
 			const ref = await new GitHubPublisher({
 				repo: scope.file.repo.path,
 				fullName: repo,
 				token: async () => token,
+				...(draft ? { draft: true } : {}),
 			}).publish(task, {
 				gates: [],
 				baseBranch: scope.file.baseBranch,
