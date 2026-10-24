@@ -371,13 +371,15 @@ export function kindByRules(request: string, hints: RuleHints = {}): RuleGuess<T
 		scores.set(kind, (scores.get(kind) ?? 0) + points);
 		reasons.set(kind, [...(reasons.get(kind) ?? []), reason]);
 	};
-	const opening = text.replace(/^[#>*\-\s]+/u, "");
-	const prefix = CONVENTIONAL.exec(opening)?.[1] ?? TAG.exec(opening)?.[1];
+	// A Markdown heading, quote or bullet, then an issue number such as "#42:", come before the words that say it.
+	const opening = text.replace(/^(?:#{1,6}\s+|[>*-]\s*)+/u, "").replace(/^#\d+\s*[:-]?\s*/u, "");
+	const marked = CONVENTIONAL.exec(opening) ?? TAG.exec(opening);
+	const prefix = marked?.[1];
 	const prefixKind = prefix ? PREFIX_KIND[prefix] : undefined;
 	if (prefix && prefixKind) {
 		add(prefixKind, 4, `it is marked ${prefix}`);
 	}
-	const lead = leadingText(opening);
+	const lead = leadingText(marked ? opening.slice(marked[0].length) : opening);
 	const phrase = OPENINGS.find((candidate) => candidate.pattern.test(lead));
 	if (phrase) {
 		add(phrase.kind, 3, phrase.what);
@@ -602,7 +604,6 @@ function normalize(text: string): string {
 /** The request's opening with the polite words before its verb taken out: "please", "can you", "we need to". */
 function leadingText(text: string): string {
 	return text
-		.replace(/^(?:#\d+\s*[:-]?\s*)/u, "")
 		.replace(/^(?:please|pls|kindly)\s+/u, "")
 		.replace(/^(?:can|could|would) you\s+(?:please\s+)?/u, "")
 		.replace(/^(?:we|i) (?:need|want|have|would like|'d like) to\s+/u, "")

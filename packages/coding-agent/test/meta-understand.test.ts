@@ -262,6 +262,8 @@ describe("kind by the rules (D-100)", () => {
 	const cases: [string, string, boolean][] = [
 		["Fix the crash when saving an empty file", "bug", true],
 		["fix(parser): handle empty input", "bug", true],
+		["#42: Fix the login redirect", "bug", true],
+		["## Add tests for the exporter", "test", true],
 		["The export button does nothing when clicked", "bug", true],
 		["Add tests for the CSV parser", "test", true],
 		["Add a --json flag to queue list", "feature", true],
