@@ -1,0 +1,189 @@
+/**
+ * THE META-HARNESS: the shapes its parts share.
+ *
+ * One queue task, worked by the meta-harness, goes through five parts, each its own decision:
+ *
+ *   Understand (D-100)   what kind of task it is, how hard, and whether the repository runs in a clean machine
+ *   Route (D-101)        which arms work it: harness, model, strategy and budget, learned from what won here before
+ *   Run arms (D-98)      every arm in its own copy of the repository, at once; model calls go through Relay
+ *   Verify (D-99)        checks each finished attempt and picks the proven one, or none
+ *   Record (D-101)       what every arm did, for the router to learn from
+ *
+ * Every part is a function of these shapes, so each can be built, tested and switched on alone, and a part that is
+ * off is replaced by its plain stand-in (one Relay arm, no checks beyond the queue's own). Nothing here is used by a
+ * queue task until the meta-harness is switched on (RELAY_META, D-98).
+ */
+
+/** The harnesses an arm can run. Claude Code and Codex run on the person's own install and login; Relay ships neither. */
+export type HarnessId = "relay" | "claude-code" | "codex";
+
+/** What kind of change a task asks for. */
+export type TaskKind = "bug" | "feature" | "refactor" | "test" | "docs" | "chore" | "other";
+
+export type TaskDifficulty = "easy" | "medium" | "hard";
+
+/** One queue task, as the meta-harness's parts see it. */
+export interface MetaTask {
+	/** The queue task's id. */
+	id: string;
+	/** The repository the task works on, on this machine. */
+	repoDir: string;
+	/** The project's key, as the self model and the client model name it. */
+	projectKey: string;
+	/** The request in the person's words. */
+	request: string;
+	/** The commit every arm starts from. */
+	baseCommit: string;
+	/** The most the whole task may spend, every arm and every check together. */
+	budgetUsd: number;
+}
+
+/** Whether the repository's own checks run in a clean machine, from its runnable snapshot (D-100). */
+export interface Runnable {
+	ok: boolean;
+	/** The snapshot every arm and check starts from, when there is one. */
+	snapshotId?: string;
+	/** The commands that run the project's own checks (tests, lint, types), in order. */
+	checks: string[];
+	/** Why it is not runnable, in plain words, when it is not. */
+	why?: string;
+}
+
+/** What Understand says about a task before any arm starts (D-100). */
+export interface TaskProfile {
+	kind: TaskKind;
+	difficulty: TaskDifficulty;
+	runnable: Runnable;
+	/** Why, in plain words. */
+	reason: string;
+}
+
+/** How an arm goes about the task. */
+export type ArmStrategy = "direct" | "reproduce-first" | "plan-first";
+
+/** One arm the router chooses (D-101). */
+export interface ArmSpec {
+	/** Unique within the task: "a1", "a2", ... */
+	id: string;
+	harness: HarnessId;
+	/** `provider/id`, or "default" for the harness's own choice. */
+	model: string;
+	strategy: ArmStrategy;
+	/** The most this arm may spend; the arm is stopped there. */
+	budgetUsd: number;
+	/** Where its copy of the repository is: a git worktree on this machine, or an E2B machine. */
+	where: "local" | "e2b";
+}
+
+/** The router's plan for one task (D-101). */
+export interface RoutePlan {
+	arms: ArmSpec[];
+	/** Every arm and every check together; never more than the task's own budget. */
+	budgetUsd: number;
+	/** Why these arms, in plain words. */
+	reason: string;
+}
+
+/** One action an arm took, as the verifier reads it: the call and what came back. Never the arm's own words. */
+export interface ArmStep {
+	call: string;
+	output?: string;
+}
+
+/** How an arm stopped. */
+export type ArmEnding = "finished" | "stopped-at-budget" | "timed-out" | "failed";
+
+/** What an arm left when it stopped (D-98), for the verifier (D-99). */
+export interface FinishedAttempt {
+	arm: ArmSpec;
+	/** A git worktree on this machine holding the arm's result (copied back from E2B when it ran there). */
+	worktree: string;
+	baseCommit: string;
+	/** The arm's whole change: `git diff <baseCommit>` in its worktree, new files included. */
+	diff: string;
+	steps: ArmStep[];
+	costUsd: number;
+	durationMs: number;
+	ending: ArmEnding;
+	/** What went wrong, when it failed. */
+	error?: string;
+}
+
+/** One check the verifier ran on one attempt (D-99). */
+export interface VerifierCheck {
+	name: string;
+	kind: "reproduce" | "project" | "requirement" | "review";
+	/** null when the check could not run. */
+	passed: boolean | null;
+	/** What it ran and what it saw, short. */
+	detail: string;
+}
+
+/** The verifier's choice (D-99). */
+export interface PickResult {
+	/** The picked arm's id, or null when no attempt is good enough to hand over. */
+	picked: string | null;
+	/** Every check, by arm id. */
+	checks: Record<string, VerifierCheck[]>;
+	/** Whether the picked attempt is the result of the one repair try. */
+	repaired: boolean;
+	/** Why, in plain words: what the person reads on the pull request. */
+	reason: string;
+	costUsd: number;
+}
+
+/** What the person did with the pull request, from the client model's watch (D-96). */
+export type PullRequestOutcome = "merged" | "merged-after-edits" | "closed" | "reverted";
+
+/** One line of the arm outcome store (D-101): what one arm did on one task, for the router to learn from. */
+export interface ArmOutcome {
+	at: string;
+	projectKey: string;
+	taskId: string;
+	kind: TaskKind;
+	difficulty: TaskDifficulty;
+	arm: Omit<ArmSpec, "id">;
+	ending: ArmEnding;
+	/** Every check the verifier ran on it passed. */
+	verified: boolean;
+	picked: boolean;
+	/** Filled in later, once the pull request's outcome is final. */
+	pullRequest?: PullRequestOutcome;
+	costUsd: number;
+	durationMs: number;
+	/**
+	 * The arm's id within its task ("a1"), so a later line that fills in `pullRequest` names the same arm (D-101). Every
+	 * line Relay writes has it; a line imported from a benchmark run may not.
+	 */
+	armId?: string;
+}
+
+/** The parts, as functions. Each part's module exports one; a part that is off is replaced by its stand-in. */
+export type Understand = (task: MetaTask) => Promise<TaskProfile>;
+export type Route = (task: MetaTask, profile: TaskProfile) => Promise<RoutePlan>;
+export type RunArms = (
+	task: MetaTask,
+	profile: TaskProfile,
+	plan: RoutePlan,
+	signal?: AbortSignal,
+) => Promise<FinishedAttempt[]>;
+export type Verify = (
+	task: MetaTask,
+	profile: TaskProfile,
+	attempts: FinishedAttempt[],
+	signal?: AbortSignal,
+) => Promise<PickResult>;
+export type RecordOutcomes = (
+	task: MetaTask,
+	profile: TaskProfile,
+	attempts: FinishedAttempt[],
+	pick: PickResult,
+) => Promise<void>;
+
+export interface MetaParts {
+	understand: Understand;
+	route: Route;
+	runArms: RunArms;
+	verify: Verify;
+	record: RecordOutcomes;
+}
