@@ -244,6 +244,12 @@ export interface Settings {
 export interface MetaSettings {
 	/** How many Relay attempts work each queue task at once while the router is a stand-in. Default: 1. */
 	attempts?: number;
+	/**
+	 * Command-line harnesses of the person's own the meta-harness may start, each a declaration (D-98's amendment of 25
+	 * Oct 2026, round 3; `core/meta/arms/declared.ts` reads them). Read from the global settings only: a repository's
+	 * settings cannot declare a command for this machine to run.
+	 */
+	harnesses?: unknown[];
 }
 
 /**
@@ -972,6 +978,15 @@ export class SettingsManager {
 		return typeof attempts === "number" && Number.isInteger(attempts) && attempts >= 1 && attempts <= 5
 			? attempts
 			: undefined;
+	}
+
+	/**
+	 * `meta.harnesses` (D-98's amendment of 25 Oct 2026, round 3): the person's declared harnesses, from the global
+	 * settings alone, never the project's, since each is a command this machine runs. Empty when unset.
+	 */
+	getMetaHarnesses(): unknown[] {
+		const harnesses = this.globalSettings.meta?.harnesses;
+		return Array.isArray(harnesses) ? structuredClone(harnesses) : [];
 	}
 
 	getModelsSettings(): ModelsSettings {

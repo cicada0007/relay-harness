@@ -5,8 +5,8 @@ import type { RelayArch } from "./schema.js";
 export const RELAY_ARCH: RelayArch = {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 14,
-	"hash": "b118ede734d150bed79aea4c358b8ad7a5b28ff6d88b4fa94eb72a9183e565fe",
+	"version": 15,
+	"hash": "4844fbcd78d26c6b5a8b3269d6c69b0cf19fbe38bf1b2d46d7489e8af55300fb",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -657,7 +657,7 @@ export const RELAY_ARCH: RelayArch = {
 					"file": "packages/coding-agent/src/core/meta/router/explore.ts",
 					"symbol": "explorationFor"
 				},
-				"sha256": "a5d9f05dc8845a329a6c1544d61354f05122adbf328a30bb9f1a9b049a8cd1ed"
+				"sha256": "8837b7b33842af189cf845252cd267b035ff395c1a52b6cf9987a1388cb1c2b3"
 			},
 			{
 				"id": "router-groups",

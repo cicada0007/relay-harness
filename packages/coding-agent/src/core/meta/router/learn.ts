@@ -14,6 +14,10 @@
  * left out: its arms were stopped before anything was checked, so it neither wins nor loses. A paused task's run that
  * resumes it is a run of its own.
  *
+ * Amended 25 Oct 2026 (round 3): an arm counts as proven by the verifier's own rule where its line says it (`proven`:
+ * every project check and reproducing test ran and passed), and by `verified` (every check passed) on a line written
+ * before that (`armProvenIn`).
+ *
  * `chooseArmSet` takes, among the sets with at least `selfModel.minSamples` runs, that fit the budget and whose
  * harnesses can be used now, the one that proved the most; a dearer set has to have done `router.minGain` better than a
  * cheaper one first. Below the minimum, nothing is chosen and the starting table stands.
@@ -48,6 +52,7 @@ import {
 } from "./features.js";
 import { fillPullOutcomes } from "./pulls.js";
 import {
+	armProvenIn,
 	DIFFICULTIES,
 	type FilledPull,
 	readOutcomes,
@@ -95,7 +100,7 @@ export function runsOf(outcomes: readonly ArmOutcome[]): ArmRun[] {
 				kind: first.kind,
 				difficulty: first.difficulty,
 				arms: sortArms(lines.map((line) => ({ harness: line.arm.harness, strategy: line.arm.strategy }))),
-				proven: lines.some((line) => line.verified && line.picked),
+				proven: lines.some((line) => armProvenIn(line) && line.picked),
 				...(pullRequest ? { pullRequest } : {}),
 				costUsd: lines.reduce((sum, line) => sum + line.costUsd, 0),
 				...(first.language ? { language: first.language } : {}),

@@ -39,6 +39,7 @@ import { armSetKey, matchingRow, routerRules } from "../src/core/meta/router/tab
 import type {
 	ArmOutcome,
 	ArmSpec,
+	BuiltInHarnessId,
 	FinishedAttempt,
 	HarnessId,
 	MetaTask,
@@ -384,7 +385,8 @@ const NO_CLAUDE: Record<HarnessId, Usability> = {
 	"claude-code": { usable: false, why: "Claude Code is not installed here" },
 };
 
-type Arm = { harness: HarnessId; strategy: ArmSpec["strategy"] };
+/** Relay's own harnesses only: these arms are also starting-table rows, which name no declared harness. */
+type Arm = { harness: BuiltInHarnessId; strategy: ArmSpec["strategy"] };
 const RELAY: Arm = { harness: "relay", strategy: "direct" };
 const RELAY_PLAN: Arm = { harness: "relay", strategy: "plan-first" };
 const RELAY_REPRO: Arm = { harness: "relay", strategy: "reproduce-first" };

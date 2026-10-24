@@ -20,6 +20,11 @@
  *   task's id, one arm is added to the chosen set or swapped, for a set with too few results here, so the sets that do
  *   not lead still gather evidence. Never a task worked one attempt at a time, nor one too small for the extra arm.
  *
+ * - **Declared harnesses and harness watch** (amended 25 Oct 2026, round 3). A command-line harness the person declared
+ *   (`arms/declared.ts`) is one more harness the router may start, under the same rule as Codex (`harnesses.ts`), and
+ *   may be explored once it can be used. While harness watch is on (`harness-watch.ts`), a version of a harness that
+ *   came after the first one found here waits for Relay's exam before the router starts it by itself.
+ *
  * Every plan says why in plain words. `routerParts` gives the meta-harness the router and the outcome store while the
  * switch is on, and their plain stand-ins (one Relay arm with the whole budget, nothing recorded) while it is off.
  */
@@ -27,9 +32,11 @@
 import { APP_NAME } from "../../../config.js";
 import { relayArch } from "../../arch/arch.js";
 import type { RelayArch, RelayArchRouter, RelayArchRouterRow } from "../../arch/schema.js";
+import type { DeclaredHarness } from "../arms/declared.js";
 import type { ArmSpec, HarnessId, MetaTask, RecordOutcomes, Route, RoutePlan, TaskProfile } from "../types.js";
 import { explorationFor } from "./explore.js";
 import { featuresOf, repositoryWords, type TaskFeatures } from "./features.js";
+import { HarnessWatch, harnessWatchEnabled, versionGate } from "./harness-watch.js";
 import {
 	cachedProbe,
 	defaultHarnessProbe,
@@ -38,6 +45,7 @@ import {
 	harnessUsability,
 	readAllowedHarnesses,
 	type Usability,
+	usabilityOf,
 } from "./harnesses.js";
 import {
 	type ArmSetStats,
@@ -63,7 +71,7 @@ import {
 	usd,
 } from "./table.js";
 
-const RELAY_DIRECT: ArmChoice = { harness: "relay", strategy: "direct" };
+const RELAY_DIRECT: { harness: "relay"; strategy: "direct" } = { harness: "relay", strategy: "direct" };
 
 export interface RouteInput {
 	task: MetaTask;
@@ -100,7 +108,7 @@ export function planRoute(input: RouteInput): RoutePlan {
 			reason: `${named}: one Relay attempt. The task has no budget to split, so it stops as soon as it would spend anything.`,
 		};
 	}
-	const usable = (arm: ArmChoice) => input.usability[arm.harness].usable;
+	const usable = (arm: ArmChoice) => usabilityOf(input.usability, arm.harness).usable;
 	const cell = input.table?.cells.find((each) => each.kind === profile.kind && each.difficulty === profile.difficulty);
 	const features = featuresOf(profile);
 	// Amended 25 Oct 2026 (round 3): the finest group of tasks like it that has results enough, by language and size.
@@ -135,7 +143,7 @@ export function planRoute(input: RouteInput): RoutePlan {
 				if (usable(arm)) return { harness: arm.harness, strategy: arm.strategy };
 				const instead = arm.otherwise && usable(arm.otherwise) ? arm.otherwise : RELAY_DIRECT;
 				replaced.push(
-					`${capital(input.usability[arm.harness].why)}, so ${harnessName(instead.harness)} ${doingWords(instead.strategy)} takes its place.`,
+					`${capital(usabilityOf(input.usability, arm.harness).why)}, so ${harnessName(instead.harness)} ${doingWords(instead.strategy)} takes its place.`,
 				);
 				return instead;
 			}),
@@ -160,6 +168,8 @@ export function planRoute(input: RouteInput): RoutePlan {
 		...(cell ? { cell } : {}),
 		armsUsd,
 		usable,
+		// Round 3: a harness the person declared may be explored too, once it can be used here.
+		harnesses: Object.keys(input.usability) as HarnessId[],
 		...(input.oneAtATime ? { oneAtATime: true } : {}),
 	});
 	if (explored) {
@@ -264,9 +274,9 @@ function passedOverWords(
 ): string | undefined {
 	const best = cell?.best ? cell.sets.find((set) => set.key === cell.best) : undefined;
 	if (!best || best.key === chosen.key) return undefined;
-	const blocked = best.arms.find((arm) => !input.usability[arm.harness].usable);
+	const blocked = best.arms.find((arm) => !usabilityOf(input.usability, arm.harness).usable);
 	if (blocked)
-		return `${capital(shortSetWords(best.arms))} did better here, but ${input.usability[blocked.harness].why}.`;
+		return `${capital(shortSetWords(best.arms))} did better here, but ${usabilityOf(input.usability, blocked.harness).why}.`;
 	if (best.costUsd > armsUsd || armsUsd / best.arms.length < input.rules.minArmUsd) {
 		return `${capital(shortSetWords(best.arms))} did better here, but cost more than this task's budget allows.`;
 	}
@@ -288,7 +298,7 @@ function startingTableWords(
 	}
 	const blocked = enough.flatMap((set) => set.arms).find((arm) => !usable(arm));
 	if (blocked) {
-		return `This is Relay's starting table: what did best here needs ${harnessName(blocked.harness)}, and ${input.usability[blocked.harness].why}.`;
+		return `This is Relay's starting table: what did best here needs ${harnessName(blocked.harness)}, and ${usabilityOf(input.usability, blocked.harness).why}.`;
 	}
 	return `This is Relay's starting table: what did best here costs more than the ${usd(armsUsd)} this task has for its attempts.`;
 }
@@ -307,6 +317,9 @@ export interface RouterOptions {
 	/** Relay's arms may work in E2B (D-89). */
 	e2b?: boolean;
 	env?: NodeJS.ProcessEnv;
+	/** Added 25 Oct 2026 (round 3). The harnesses the person declared (`arms/declared.ts`). */
+	harnesses?: readonly DeclaredHarness[];
+	now?: () => number;
 }
 
 /** What the queue tells the router about a task beyond the task itself (amended 25 Oct 2026). */
@@ -320,7 +333,16 @@ export type RouteWithOptions = (task: MetaTask, profile: TaskProfile, options?: 
 
 /** The meta-harness's Route part (D-101), reading the repository's router table and this machine's harnesses. */
 export function createRoute(options: RouterOptions): RouteWithOptions {
-	const probe = cachedProbe(options.probe ?? defaultHarnessProbe({ agentDir: options.agentDir, env: options.env }));
+	const watching = harnessWatchEnabled(options.env);
+	const probe = cachedProbe(
+		options.probe ??
+			defaultHarnessProbe({
+				agentDir: options.agentDir,
+				...(options.env ? { env: options.env } : {}),
+				...(options.harnesses ? { harnesses: options.harnesses } : {}),
+				...(watching ? { versions: true } : {}),
+			}),
+	);
 	return async (task, profile, routeOptions = {}) => {
 		const arch = options.arch ?? relayArch();
 		const rules = routerRules(arch);
@@ -331,15 +353,27 @@ export function createRoute(options: RouterOptions): RouteWithOptions {
 		} catch {
 			table = undefined;
 		}
+		const shared = readSharedOutcomes(options.agentDir);
 		const proven = new Set<HarnessId>([
 			...rules.provenHarnesses.map((each) => each.harness),
-			...examWinners(readSharedOutcomes(options.agentDir), minSamples),
+			...examWinners(shared, minSamples),
 		]);
 		const usability = await harnessUsability({
 			probe,
 			proven,
 			allowed: readAllowedHarnesses(options.agentDir),
 			allowCommand: `${APP_NAME} router allow`,
+			...(options.harnesses ? { declared: options.harnesses.map((each) => each.id) } : {}),
+			...(watching
+				? {
+						versions: versionGate({
+							watch: HarnessWatch.forAgentDir(options.agentDir),
+							shared,
+							minSamples,
+							...(options.now ? { now: options.now } : {}),
+						}),
+					}
+				: {}),
 		});
 		return planRoute({
 			task,

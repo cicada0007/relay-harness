@@ -3,10 +3,15 @@
  *
  *   relay router [--json]                 this repository's router table, the starting table and the harnesses here
  *   relay router learn [--import <file>]  import benchmark results (JSONL of arm outcomes), then rebuild the table now
- *   relay router allow <harness>          let Relay start Claude Code or Codex on this machine
+ *   relay router allow <harness>          let Relay start Claude Code, Codex or a harness you declared on this machine
  *   relay router disallow <harness>       take that back
  *
  * Only while the router is switched on (`RELAY_META_ROUTER`); with it off there is no `relay router`.
+ *
+ * Amended 25 Oct 2026 (round 3): it lists the harnesses the person declared (`core/meta/arms/declared.ts`) beside
+ * Claude Code and Codex, and why any declaration is not used; `allow` takes a declared harness's name; and while
+ * harness watch is on (`core/meta/router/harness-watch.ts`) it says which versions of each harness are known, proven
+ * on Relay's exam, or waiting for it.
  */
 
 import { readFileSync } from "node:fs";
@@ -15,7 +20,16 @@ import { parseArgs } from "node:util";
 import { queueDirFor, type RepoIdentity, resolveRepoIdentity } from "@relay/supervisor";
 import { APP_NAME, getAgentDir } from "../config.js";
 import { relayArch } from "../core/arch/arch.js";
+import { type DeclaredHarnesses, readDeclaredHarnesses } from "../core/meta/arms/declared.js";
+import { harnessCommandName, harnessFromWord, isDeclaredHarnessId } from "../core/meta/harness-ids.js";
 import { repositoryWords } from "../core/meta/router/features.js";
+import {
+	HARNESS_WATCH_ENV,
+	HarnessWatch,
+	harnessWatchEnabled,
+	versionGate,
+	versionStandings,
+} from "../core/meta/router/harness-watch.js";
 import {
 	cachedProbe,
 	defaultHarnessProbe,
@@ -26,6 +40,7 @@ import {
 	type OtherHarness,
 	readAllowedHarnesses,
 	setHarnessAllowed,
+	usabilityOf,
 } from "../core/meta/router/harnesses.js";
 import { type ArmSetStats, learnRepository, readRouterTable, type TableChange } from "../core/meta/router/learn.js";
 import { importSharedOutcomes, QUEUES_DIR, readSharedOutcomes } from "../core/meta/router/store.js";
@@ -40,6 +55,7 @@ import {
 	usd,
 } from "../core/meta/router/table.js";
 import type { HarnessId } from "../core/meta/types.js";
+import { SettingsManager } from "../core/settings-manager.js";
 
 type Print = (...lines: string[]) => void;
 
@@ -53,7 +69,7 @@ export interface RouterCommandOptions {
 	env?: NodeJS.ProcessEnv;
 }
 
-export const ROUTER_USAGE = `${APP_NAME} router [--json] | ${APP_NAME} router learn [--import <file>]... | ${APP_NAME} router allow <claude-code|codex> | ${APP_NAME} router disallow <claude-code|codex>`;
+export const ROUTER_USAGE = `${APP_NAME} router [--json] | ${APP_NAME} router learn [--import <file>]... | ${APP_NAME} router allow <claude-code|codex|a harness you declared> | ${APP_NAME} router disallow <claude-code|codex|a harness you declared>`;
 
 export async function runRouterCommand(args: string[], options: RouterCommandOptions = {}): Promise<number> {
 	const printLine = options.print ?? ((line: string) => console.log(line));
@@ -71,7 +87,7 @@ export async function runRouterCommand(args: string[], options: RouterCommandOpt
 			return learnRouter(rest, agentDir, options, print);
 		case "allow":
 		case "disallow":
-			return allowHarness(verb, rest, agentDir, print);
+			return allowHarness(verb, rest, agentDir, options.cwd ?? process.cwd(), print);
 		case "help":
 		case "--help":
 		case "-h":
@@ -113,22 +129,76 @@ async function showRouter(
 		options: { json: { type: "boolean" } },
 	});
 	if (positionals.length > 0) throw new Error(`Usage: ${ROUTER_USAGE}`);
-	const repository = await repositoryOf(options.cwd ?? process.cwd(), agentDir);
+	const cwd = options.cwd ?? process.cwd();
+	const repository = await repositoryOf(cwd, agentDir);
 	const arch = relayArch();
 	const rules = routerRules(arch);
 	const minSamples = arch.selfModel.minSamples;
 	const table = readRouterTable(repository.queueDir);
+	const declared = declaredHarnesses(agentDir, cwd);
+	const shared = readSharedOutcomes(agentDir);
+	const allowed: ReadonlySet<HarnessId> = readAllowedHarnesses(agentDir);
+	const allowCommand = `${APP_NAME} router allow`;
+	// Round 3: harness watch, while it is on, reads each harness's version and holds a new one until the exam has it.
+	const watch = harnessWatchEnabled(options.env) ? HarnessWatch.forAgentDir(agentDir) : undefined;
 	const usability = await harnessUsability({
-		probe: cachedProbe(options.probe ?? defaultHarnessProbe({ agentDir, env: options.env })),
+		probe: cachedProbe(
+			options.probe ??
+				defaultHarnessProbe({
+					agentDir,
+					...(options.env ? { env: options.env } : {}),
+					harnesses: declared.harnesses,
+					...(watch ? { versions: true } : {}),
+				}),
+		),
 		proven: new Set<HarnessId>([
 			...rules.provenHarnesses.map((each) => each.harness),
-			...examWinners(readSharedOutcomes(agentDir), minSamples),
+			...examWinners(shared, minSamples),
 		]),
-		allowed: readAllowedHarnesses(agentDir),
-		allowCommand: `${APP_NAME} router allow`,
+		allowed,
+		allowCommand,
+		declared: declared.harnesses.map((each) => each.id),
+		...(watch
+			? {
+					versions: versionGate({
+						watch,
+						shared,
+						minSamples,
+						...(options.now === undefined ? {} : { now: () => options.now ?? Date.now() }),
+					}),
+				}
+			: {}),
 	});
+	const others: OtherHarness[] = [...OTHER_HARNESSES, ...declared.harnesses.map((each) => each.id)];
+	const versions = watch
+		? Object.fromEntries(
+				[...new Set<HarnessId>([...others, ...watch.harnesses()])].map((harness) => [
+					harness,
+					versionStandings({ harness, watch, shared, minSamples, allowed: allowed.has(harness), allowCommand }),
+				]),
+			)
+		: undefined;
 	if (values.json) {
-		print(JSON.stringify({ projectKey: repository.projectKey, table: table ?? null, usability }, null, 2));
+		print(
+			JSON.stringify(
+				{
+					projectKey: repository.projectKey,
+					table: table ?? null,
+					usability,
+					declared: declared.harnesses.map(({ id, name, label, command, source }) => ({
+						id,
+						name,
+						label,
+						command,
+						source,
+					})),
+					...(declared.problems.length > 0 ? { problems: declared.problems } : {}),
+					...(versions ? { versions } : {}),
+				},
+				null,
+				2,
+			),
+		);
 		return 0;
 	}
 	print(`How Relay starts tasks in ${repository.projectKey}`);
@@ -185,9 +255,41 @@ async function showRouter(
 		`A task keeps ${Math.round(rules.verifierShare * 100)} percent of its budget for checking the results; its attempts split the rest, at least ${usd(rules.minArmUsd)} each.`,
 		"",
 		"Harnesses here:",
-		...OTHER_HARNESSES.map((harness) => `  ${usability[harness].why}.`),
+		...others.map((harness) => `  ${usabilityOf(usability, harness).why}.`),
 	);
+	if (declared.harnesses.length > 0) {
+		print(
+			"",
+			"Harnesses you declared:",
+			...declared.harnesses.map(
+				(each) =>
+					`  ${each.name}: ${each.label}, the command \`${each.command}\`, from ${each.source === "settings" ? "your settings (meta.harnesses)" : each.source}`,
+			),
+		);
+	}
+	if (declared.problems.length > 0) {
+		print("", "Declarations not used:", ...declared.problems.map((problem) => `  ${problem}.`));
+	}
+	if (versions) {
+		const lines = Object.values(versions).flatMap((standings) => standings.map((each) => `  ${each.words}.`));
+		print(
+			"",
+			`Harness versions (${HARNESS_WATCH_ENV}): a version found after the first one here waits for Relay's exam.`,
+			...(lines.length > 0 ? lines : ["  None found yet: they are read the next time a task is routed, or now."]),
+		);
+	}
 	return 0;
+}
+
+/** The harnesses the person declared: their own settings' `meta.harnesses`, and `<agentDir>/meta/harnesses.json`. */
+function declaredHarnesses(agentDir: string, cwd: string): DeclaredHarnesses {
+	let settings: unknown[] = [];
+	try {
+		settings = SettingsManager.create(cwd, agentDir).getMetaHarnesses();
+	} catch {
+		settings = [];
+	}
+	return readDeclaredHarnesses({ agentDir, settings });
 }
 
 function statsWords(set: ArmSetStats): string {
@@ -268,16 +370,29 @@ function changeWords(change: TableChange): string {
 		: `  ${cell} are back on the starting table`;
 }
 
-function allowHarness(verb: "allow" | "disallow", args: string[], agentDir: string, print: Print): number {
-	const harness = args[0];
-	if (!harness || args.length > 1 || !OTHER_HARNESSES.includes(harness as OtherHarness)) {
-		throw new Error(`Usage: ${APP_NAME} router ${verb} <${OTHER_HARNESSES.join("|")}>`);
+function allowHarness(verb: "allow" | "disallow", args: string[], agentDir: string, cwd: string, print: Print): number {
+	const word = args[0];
+	const declared = declaredHarnesses(agentDir, cwd);
+	const usage = `Usage: ${APP_NAME} router ${verb} <${[...OTHER_HARNESSES, ...declared.harnesses.map((each) => each.name)].join("|")}>`;
+	const named = word && args.length === 1 ? harnessFromWord(word) : undefined;
+	if (!named || named === "relay") throw new Error(usage);
+	// Round 3: a declared harness is allowed by its name, once it is declared, so a typo is not allowed by mistake. One
+	// that is no longer declared can still be disallowed.
+	if (
+		isDeclaredHarnessId(named) &&
+		!declared.harnesses.some((each) => each.id === named) &&
+		!(verb === "disallow" && readAllowedHarnesses(agentDir).has(named))
+	) {
+		throw new Error(
+			`There is no harness ${harnessCommandName(named)} declared on this machine. Declare it in your settings (meta.harnesses) or in ${join(agentDir, "meta", "harnesses.json")}.\n\n${usage}`,
+		);
 	}
-	setHarnessAllowed(agentDir, harness as OtherHarness, verb === "allow");
-	const name = harnessName(harness as OtherHarness);
+	const harness: OtherHarness = named;
+	setHarnessAllowed(agentDir, harness, verb === "allow");
+	const name = harnessName(harness);
 	print(
 		verb === "allow"
-			? `Relay may start ${name} on this machine when it is installed and signed in. ${APP_NAME} router disallow ${harness} takes it back.`
+			? `Relay may start ${name} on this machine when it is installed and signed in. ${APP_NAME} router disallow ${harnessCommandName(harness)} takes it back.`
 			: `Relay starts ${name} on this machine only once it has won on Relay's exam.`,
 	);
 	return 0;

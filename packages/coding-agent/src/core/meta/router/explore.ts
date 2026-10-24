@@ -21,8 +21,9 @@
 
 import { createHash } from "node:crypto";
 import type { RelayArchRouter } from "../../arch/schema.js";
+import { compareHarnesses } from "../harness-ids.js";
 import { MAX_META_ATTEMPTS } from "../parts.js";
-import type { TaskDifficulty, TaskKind } from "../types.js";
+import type { HarnessId, TaskDifficulty, TaskKind } from "../types.js";
 import type { ArmSetStats, RouterCell } from "./learn.js";
 import { HARNESS_IDS, STRATEGIES } from "./store.js";
 import { type ArmChoice, armSetKey, cellWords, doingWords, harnessName, sortArms } from "./table.js";
@@ -66,6 +67,11 @@ export interface ExploreInput {
 	usable: (arm: ArmChoice) => boolean;
 	/** The task is worked one attempt at a time (D-103). */
 	oneAtATime?: boolean;
+	/**
+	 * Added 25 Oct 2026 (round 3). Every harness that may be tried, those the person declared included. Default: Relay's
+	 * own. Only those `usable` allows are.
+	 */
+	harnesses?: readonly HarnessId[];
 }
 
 /** The set a task tries instead of the chosen one, to learn, or undefined when it does not explore. Pure. */
@@ -78,7 +84,7 @@ export function explorationFor(input: ExploreInput): Exploration | undefined {
 		!Number.isFinite(input.armsUsd) || input.armsUsd / count >= input.rules.minArmUsd;
 	if (!fitsOneMore(chosen.length + 1)) return undefined;
 	const chosenKey = armSetKey(chosen);
-	const others = armChoices(input.kind).filter(input.usable);
+	const others = armChoices(input.kind, input.harnesses ?? HARNESS_IDS).filter(input.usable);
 	const candidates = new Map<string, Omit<Exploration, "sample" | "words">>();
 	const consider = (arms: ArmChoice[], change: Pick<Exploration, "added" | "swapped">) => {
 		const key = armSetKey(arms);
@@ -114,9 +120,9 @@ export function explorationFor(input: ExploreInput): Exploration | undefined {
 }
 
 /** Every arm the router may try on a kind of task: reproducing the problem first only for bug fixes and tests. */
-function armChoices(kind: TaskKind): ArmChoice[] {
+function armChoices(kind: TaskKind, harnesses: readonly HarnessId[]): ArmChoice[] {
 	const reproduces = kind === "bug" || kind === "test";
-	return HARNESS_IDS.flatMap((harness) =>
+	return [...harnesses].sort(compareHarnesses).flatMap((harness) =>
 		STRATEGIES.filter((strategy) => strategy !== "reproduce-first" || reproduces).map((strategy) => ({
 			harness,
 			strategy,

@@ -10,9 +10,10 @@
 
 import { relayArch } from "../../arch/arch.js";
 import type { RelayArch, RelayArchRouter, RelayArchRouterRow } from "../../arch/schema.js";
+import { compareHarnesses, harnessLabel } from "../harness-ids.js";
 import type { ArmStrategy, HarnessId, TaskDifficulty, TaskKind, TaskProfile } from "../types.js";
 import { featuresOf, sameLanguage } from "./features.js";
-import { HARNESS_IDS, STRATEGIES } from "./store.js";
+import { STRATEGIES } from "./store.js";
 
 /** The router's rules, from relay.arch. Every relay.arch this Relay is built with has them. */
 export function routerRules(arch: RelayArch = relayArch()): RelayArchRouter {
@@ -53,10 +54,11 @@ export function armSetKey(arms: readonly ArmChoice[]): string {
 		.join(",");
 }
 
+/** Relay's harnesses first, then any the person declared by name (round 3); then each harness's ways in order. */
 export function sortArms(arms: readonly ArmChoice[]): ArmChoice[] {
 	return [...arms].sort(
 		(left, right) =>
-			HARNESS_IDS.indexOf(left.harness) - HARNESS_IDS.indexOf(right.harness) ||
+			compareHarnesses(left.harness, right.harness) ||
 			STRATEGIES.indexOf(left.strategy) - STRATEGIES.indexOf(right.strategy),
 	);
 }
@@ -67,10 +69,9 @@ export function cellKey(kind: TaskKind, difficulty: TaskDifficulty): string {
 
 // ── Words ──
 
-const HARNESS_NAMES: Record<HarnessId, string> = { relay: "Relay", "claude-code": "Claude Code", codex: "Codex" };
-
+/** "Relay", "Claude Code", "Codex", or a harness the person declared, by its label (round 3). */
 export function harnessName(harness: HarnessId): string {
-	return HARNESS_NAMES[harness];
+	return harnessLabel(harness);
 }
 
 const KIND_NOUNS: Record<TaskKind, [one: string, many: string]> = {

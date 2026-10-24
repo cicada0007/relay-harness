@@ -14,6 +14,7 @@ import { queueDirFor, resolveRepoIdentity } from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COMMAND_SPECS, PUBLIC_COMMAND_NAMES, ROUTER_COMMAND_SPECS } from "../src/cli/command-registry.js";
 import { runRouterCommand } from "../src/cli/router-command.js";
+import { VERSION } from "../src/config.js";
 import { relayArch } from "../src/core/arch/arch.js";
 import { RELAY_ARCH } from "../src/core/arch/relay-arch.generated.js";
 import type { RelayArch } from "../src/core/arch/schema.js";
@@ -333,6 +334,11 @@ describe("the arm outcome store (D-101)", () => {
 				costUsd: 1.2,
 				durationMs: 1000,
 				armId: "a1",
+				// Round 3: Relay's own version, the requirements it met and the verifier's proven rule.
+				version: `relay@${VERSION}`,
+				requirementsMet: 0,
+				requirements: 0,
+				proven: false,
 			},
 			{
 				at: new Date(NOW).toISOString(),
@@ -347,6 +353,9 @@ describe("the arm outcome store (D-101)", () => {
 				costUsd: 2.5,
 				durationMs: 1000,
 				armId: "a2",
+				requirementsMet: 0,
+				requirements: 0,
+				proven: true,
 			},
 		]);
 		// An arm with no checks is not verified.
@@ -433,7 +442,7 @@ describe("the arm outcome store (D-101)", () => {
 			"kind is not one of bug, feature, refactor, test, docs, chore, other",
 		);
 		expect(parseArmOutcome({ ...good, arm: { ...good?.arm, harness: "aider" } })).toBe(
-			"arm.harness is not one of relay, claude-code, codex",
+			"arm.harness is not one of relay, claude-code, codex, or cli: and the name of a harness you declared",
 		);
 		expect(parseArmOutcome({ ...good, costUsd: -1 })).toBe("costUsd is not an amount");
 		expect(parseArmOutcome("text")).toBe("it is not an object");

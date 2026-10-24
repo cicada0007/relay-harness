@@ -100,6 +100,7 @@ import { aboutThePerson, budgetHabitUsd, runClientWords } from "../core/client/v
 import { environmentFor } from "../core/connections/environment.js";
 import { countBlocked, countQueueRunStart } from "../core/counts/sender.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
+import { readDeclaredHarnesses } from "../core/meta/arms/declared.js";
 import { metaEnabled } from "../core/meta/parts.js";
 import { queueRunnerFor } from "../core/meta/queue-runner.js";
 import { fillPullOutcomes } from "../core/meta/router/pulls.js";
@@ -1914,6 +1915,14 @@ async function runForeground(
 				// The person's environment for checks (relay env), as the supervisor gives its own: the verifier's checks
 				// and Understand's checks on this machine get it (D-103, D-100).
 				const commandEnv = environmentFor(getAgentDir(), identity.github);
+				// Round 3 (D-98, D-101): the harnesses the person declared, read only while the router may start them.
+				const declared = metaRouterEnabled()
+					? readDeclaredHarnesses({
+							agentDir: getAgentDir(),
+							settings: services.settingsManager.getMetaHarnesses(),
+						})
+					: { harnesses: [], problems: [] };
+				for (const problem of declared.problems) log(`a harness you declared is not used: ${problem}`);
 				return {
 					repo: identity.path,
 					projectKey: `${identity.owner}/${identity.name}`,
@@ -1948,6 +1957,7 @@ async function runForeground(
 					e2b: e2bTasks !== undefined,
 					ceilingUsd: () => policy.maxUsdPerTask?.value,
 					commandEnv,
+					...(declared.harnesses.length > 0 ? { harnesses: declared.harnesses } : {}),
 					// The Claude plan route works its tasks one at a time, so such a task gets one attempt at a time too.
 					singleArm: (task) => isClaudePlanModel(task.route?.model ?? defaultModel),
 					// D-103: the real parts, each while its switch is on (RELAY_META=1 turns on every one its own variable
@@ -1959,6 +1969,7 @@ async function runForeground(
 						plan,
 						commandEnv,
 						e2b: e2bTasks !== undefined,
+						...(declared.harnesses.length > 0 ? { harnesses: declared.harnesses } : {}),
 						verifierCall: () => ({
 							model: resolveModel(routing.registry, verifierModel(routing.policy.tiers)),
 							registry: routing.registry,
