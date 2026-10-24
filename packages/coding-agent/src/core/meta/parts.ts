@@ -1,9 +1,10 @@
 /**
- * THE META-HARNESS'S PARTS, AND ITS SWITCH (D-98).
+ * THE META-HARNESS'S PARTS, AND ITS SWITCH (D-98, D-103).
  *
  * A queue task the meta-harness works goes through five parts (`types.ts`): understand, route, run arms, verify and
- * record. Each part is built and switched on by its own decision, so this registry holds, for each, the part a builder
- * set (`setMetaPart`) or else its plain stand-in:
+ * record. Each part is built and switched on by its own decision. For each, `metaParts` gives the part a builder set
+ * (`setMetaPart`), else the real part while it is on (`MetaContext.real`, made by `wire.ts` from what the queue run
+ * has, D-103), else its plain stand-in:
  *
  * - **Understand**: kind `other`, the queue's own difficulty for the task when it has one (its profile's size), and
  *   the queue's own checks as the runnable checks.
@@ -17,11 +18,12 @@
  * With every part a stand-in and `meta.attempts` unset, a task is worked by one Relay arm checked by the queue's own
  * checks, which is what the queue does without the meta-harness, in a worktree of its own.
  *
- * THE SWITCH: `RELAY_META=1` turns the meta-harness on for `relay queue run` and `=0` off; unset takes META_DEFAULT,
- * which is false. Off, the queue runs every task exactly as it did, and nothing here is used.
+ * THE SWITCH (`switch.ts`): `RELAY_META=1` turns the meta-harness on for `relay queue run` and `=0` off; unset takes
+ * META_DEFAULT, which is false. On, every part is on unless its own variable says off. Off, the queue runs every task
+ * exactly as it did, and nothing here is used.
  */
 
-import { BLOCKED_NOTE } from "@relay/supervisor";
+import { BLOCKED_NOTE, type CheckRunner, type QueueCommands } from "@relay/supervisor";
 import type {
 	FinishedAttempt,
 	MetaParts,
@@ -36,21 +38,10 @@ import type {
 	Verify,
 } from "./types.js";
 
-/** What the switch is when RELAY_META does not say. Off until the founders turn it on. */
-export const META_DEFAULT = false;
-
-export const META_ENV = "RELAY_META";
+export { META_DEFAULT, META_ENV, metaEnabled } from "./switch.js";
 
 /** The most Relay arms `meta.attempts` may ask for one task. */
 export const MAX_META_ATTEMPTS = 5;
-
-/** Whether queue tasks are worked by the meta-harness: RELAY_META, else META_DEFAULT. */
-export function metaEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-	const value = env[META_ENV]?.trim().toLowerCase();
-	if (value === "1" || value === "true" || value === "yes" || value === "on") return true;
-	if (value === "0" || value === "false" || value === "no" || value === "off") return false;
-	return META_DEFAULT;
-}
 
 /** What the queue knows about one task's attempt, for the parts to use. */
 export interface MetaContext {
@@ -70,6 +61,35 @@ export interface MetaContext {
 	/** The run-arms part the queue made for this attempt. */
 	runArms: RunArms;
 	log?: (line: string) => void;
+	/** Added by D-103. The environment the switches and the parts read. Default: this process's. */
+	env?: NodeJS.ProcessEnv;
+	/** Added by D-103. Stops the attempt: a person's cancel or pause for the task, or the run's own stop. */
+	signal?: AbortSignal;
+	/** Added by D-103. The queue's commands for this attempt (its gates included), as the verifier prepares a copy. */
+	commands?: QueueCommands;
+	/** Added by D-103. The queue's check machine, when the run has one other than a clean checkout here. */
+	checkRunner?: CheckRunner;
+	/** Added by D-103. Where clean checkouts of attempts go. */
+	worktreesDir?: string;
+	/**
+	 * Added by D-103. The one repair try (D-99): the arm that made a close attempt gets one more round in its own copy,
+	 * told what failed. Its result's cost is the attempt's whole cost, the first run and the repair together.
+	 */
+	repair?: (
+		attempt: FinishedAttempt,
+		failures: VerifierCheck[],
+		options: { budgetUsd: number; signal?: AbortSignal },
+	) => Promise<FinishedAttempt>;
+	/** Added by D-103. The real parts of this queue run, for the parts that are on (`wire.ts`). Without it, stand-ins. */
+	real?: RealMetaParts;
+}
+
+/**
+ * The real parts of one queue run (D-103): each part that is on, made for one task's attempt from what the queue
+ * knows; a part that is off is left out, so its stand-in works in its place.
+ */
+export interface RealMetaParts {
+	forAttempt(context: MetaContext, standIns: MetaParts): Partial<MetaParts>;
 }
 
 /** Makes one part for one task's attempt, from what the queue knows. */
@@ -91,15 +111,16 @@ export function setMetaPart<K extends keyof MetaParts>(name: K, factory: MetaPar
 	}
 }
 
-/** The parts for one task's attempt: each one set, else its stand-in. */
+/** The parts for one task's attempt: each one a builder set, else the real one while it is on, else its stand-in. */
 export function metaParts(context: MetaContext): MetaParts {
 	const stand = standInParts(context);
+	const real = context.real?.forAttempt(context, stand) ?? {};
 	return {
-		understand: registered.understand?.(context) ?? stand.understand,
-		route: registered.route?.(context) ?? stand.route,
-		runArms: registered.runArms?.(context) ?? stand.runArms,
-		verify: registered.verify?.(context) ?? stand.verify,
-		record: registered.record?.(context) ?? stand.record,
+		understand: registered.understand?.(context) ?? real.understand ?? stand.understand,
+		route: registered.route?.(context) ?? real.route ?? stand.route,
+		runArms: registered.runArms?.(context) ?? real.runArms ?? stand.runArms,
+		verify: registered.verify?.(context) ?? real.verify ?? stand.verify,
+		record: registered.record?.(context) ?? real.record ?? stand.record,
 	};
 }
 

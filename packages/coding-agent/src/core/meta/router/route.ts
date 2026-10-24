@@ -66,9 +66,16 @@ export interface RouteInput {
 /** The plan for one task. Pure: everything it reads is passed in. */
 export function planRoute(input: RouteInput): RoutePlan {
 	const { task, profile, rules } = input;
-	const total = Number.isFinite(task.budgetUsd) && task.budgetUsd > 0 ? task.budgetUsd : 0;
-	const reserve = cents(total * rules.verifierShare);
-	const armsUsd = cents(total - reserve);
+	// A task with no spend limit (the queue gives it an infinite budget, D-98) has none to split: every arm has no
+	// limit either, as the task would have had none, and nothing is kept back (D-103).
+	const unlimited = task.budgetUsd === Number.POSITIVE_INFINITY;
+	const total = unlimited
+		? task.budgetUsd
+		: Number.isFinite(task.budgetUsd) && task.budgetUsd > 0
+			? task.budgetUsd
+			: 0;
+	const reserve = unlimited ? 0 : cents(total * rules.verifierShare);
+	const armsUsd = unlimited ? total : cents(total - reserve);
 	const named = capital(cellWords(profile.kind, profile.difficulty, "article"));
 	if (total === 0) {
 		return {
@@ -124,11 +131,13 @@ export function planRoute(input: RouteInput): RoutePlan {
 		}
 		why.push(startingTableWords(cell, input, armsUsd, usable));
 	}
-	const each = cents(armsUsd / arms.length);
+	const each = unlimited ? total : cents(armsUsd / arms.length);
 	why.push(
-		arms.length === 1
-			? `It may spend up to ${usd(each)}${reserve > 0 ? `, with ${usd(reserve)} kept for checking the result` : ""}.`
-			: `Each may spend up to ${usd(each)}${reserve > 0 ? `, with ${usd(reserve)} kept for checking the results` : ""}.`,
+		unlimited
+			? `The task has no spend limit, so ${arms.length === 1 ? "its attempt has" : "its attempts have"} none either.`
+			: arms.length === 1
+				? `It may spend up to ${usd(each)}${reserve > 0 ? `, with ${usd(reserve)} kept for checking the result` : ""}.`
+				: `Each may spend up to ${usd(each)}${reserve > 0 ? `, with ${usd(reserve)} kept for checking the results` : ""}.`,
 	);
 	return { arms: specs(arms, each, input), budgetUsd: total, reason: why.join(" ") };
 }

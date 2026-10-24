@@ -52,6 +52,13 @@ export interface ArmRunOutput {
 /** Works one arm with one harness. Never throws for the arm's own failure: it ends `failed` with a reason. */
 export interface ArmDriver {
 	run(input: ArmRunInput): Promise<ArmRunOutput>;
+	/**
+	 * One more round for an arm that already worked the task, in the same worktree, told `sendBack` (the verifier's one
+	 * repair try, D-99, D-103). Its steps are the arm's whole steps after it, the first round's included. A driver
+	 * without it is run again with a follow-up prompt (`armPrompt` with `sendBack`), and its new steps follow the first
+	 * round's.
+	 */
+	followUp?(input: ArmRunInput, sendBack: string): Promise<ArmRunOutput>;
 }
 
 export interface RunArmsOptions {
@@ -145,6 +152,70 @@ async function runArms(
 	);
 }
 
+/**
+ * The verifier's one repair try for one arm (D-99, D-103): the arm that made `attempt` works one more round in its own
+ * copy of the repository, told `sendBack`, held to `budgetUsd` and stopped by `signal`. A Relay arm goes on through its
+ * runner, its session told what failed; Claude Code and Codex get a follow-up prompt in the same copy. The result is
+ * the attempt as the arm left it then: its whole change, its steps, and its cost and time with the first round's.
+ * Never throws for the arm's own failure, only when `signal` stops it.
+ */
+export async function repairArm(
+	options: Pick<RunArmsOptions, "drivers" | "now" | "log">,
+	input: {
+		task: MetaTask;
+		profile: TaskProfile;
+		attempt: FinishedAttempt;
+		sendBack: string;
+		budgetUsd: number;
+		signal: AbortSignal;
+	},
+): Promise<FinishedAttempt> {
+	const { task, profile, attempt, sendBack, signal } = input;
+	const now = options.now ?? Date.now;
+	const startedAt = now();
+	const arm: ArmSpec = { ...attempt.arm, budgetUsd: Math.max(0, input.budgetUsd) };
+	const driver = options.drivers[arm.harness];
+	const finish = async (output: ArmRunOutput, steps: ArmStep[]): Promise<FinishedAttempt> => {
+		const diff = await attemptDiff(attempt.worktree, attempt.baseCommit).catch(() => attempt.diff);
+		return {
+			...attempt,
+			diff,
+			steps,
+			costUsd: finiteUsd(attempt.costUsd) + finiteUsd(output.costUsd),
+			durationMs: attempt.durationMs + Math.max(0, now() - startedAt),
+			ending: output.ending,
+			...(output.error ? { error: output.error } : {}),
+		};
+	};
+	if (!driver) {
+		// Not run again: the attempt stands as it was, and the verifier says the try failed.
+		throw new Error(`${HARNESS_NAMES[arm.harness]} arms cannot run in this queue run`);
+	}
+	const prompt = armPrompt(task, profile, arm, arm.where === "e2b" ? SANDBOX_REPO_DIR : attempt.worktree, sendBack);
+	const runInput: ArmRunInput = { task, profile, arm, worktree: attempt.worktree, prompt, signal };
+	let output: ArmRunOutput;
+	let steps: ArmStep[];
+	try {
+		if (driver.followUp) {
+			output = await driver.followUp(runInput, sendBack);
+			steps = output.steps;
+		} else {
+			output = await driver.run(runInput);
+			steps = [...attempt.steps, ...output.steps];
+		}
+	} catch (error) {
+		signal.throwIfAborted();
+		output = { steps: [], costUsd: 0, ending: "failed", error: messageOf(error) };
+		steps = attempt.steps;
+	}
+	options.log?.(`${task.id} arm ${arm.id} (${describeArm(arm)}) had one more try: ${endingWords(output)}`);
+	return finish(output, steps);
+}
+
+function finiteUsd(value: number): number {
+	return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
 /** `<dir>/<task>/<arm>`, with only safe characters in the names. */
 export function armWorktreeDir(dir: string, taskId: string, armId: string): string {
 	return join(armTaskDir(dir, taskId), safeName(armId));
@@ -196,8 +267,16 @@ export function strategyText(strategy: ArmStrategy): string {
 /**
  * What a Claude Code or Codex arm is asked. It always begins with words, so no request is ever read as a command-line
  * option. Relay's own arm is asked the way the queue asks its worker (`buildAttemptPrompt`), with the strategy added.
+ * With `sendBack` it is the follow-up of the verifier's one repair try (D-103): the arm's work is already in its copy,
+ * and it is told what failed instead of how to begin.
  */
-export function armPrompt(task: MetaTask, profile: TaskProfile, arm: ArmSpec, folder: string): string {
+export function armPrompt(
+	task: MetaTask,
+	profile: TaskProfile,
+	arm: ArmSpec,
+	folder: string,
+	sendBack?: string,
+): string {
 	const checks = profile.runnable.checks;
 	const lines = [
 		"Here is a task for this repository.",
@@ -207,7 +286,14 @@ export function armPrompt(task: MetaTask, profile: TaskProfile, arm: ArmSpec, fo
 		`You are working unattended, in a copy of the repository at ${folder}. Work only there. No one will answer questions: make reasonable assumptions and check them.`,
 	];
 	const strategy = strategyText(arm.strategy);
-	if (strategy) lines.push("", strategy);
+	if (sendBack) {
+		lines.push(
+			"",
+			"You have already worked on this task in this copy, and your change is in its working tree. Carry on from it.",
+			"",
+			sendBack.trim(),
+		);
+	} else if (strategy) lines.push("", strategy);
 	if (checks.length > 0) {
 		lines.push(
 			"",
