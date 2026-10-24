@@ -178,7 +178,7 @@ export const ROUTER_COMMAND_SPECS: readonly CommandSpec[] = [
 		usage: "router learn [--import <file>]...",
 		summary: "Rebuild this repository's router table now, after importing benchmark results",
 		options: [
-			"--import <file>  A JSONL of arm outcomes from Relay's benchmark runs, kept for every repository here and counted for less than this repository's own (repeatable)",
+			"--import <file>  A JSONL file of results from Relay's benchmark runs, kept for every repository here and counted for less than this repository's own (repeatable)",
 		],
 	},
 	{

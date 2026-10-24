@@ -218,7 +218,14 @@ async function learnRouter(
 			);
 		}
 	}
-	const repository = await repositoryOf(cwd, agentDir);
+	let repository: Repository;
+	try {
+		repository = await repositoryOf(cwd, agentDir);
+	} catch (error) {
+		if (!values.import?.length) throw error;
+		print("The weekly rebuild uses them in every repository; run this inside one to rebuild its table now.");
+		return 0;
+	}
 	const learned = learnRepository({
 		agentDir,
 		projectKey: repository.projectKey,

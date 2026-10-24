@@ -9,13 +9,15 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { queueDirFor, resolveRepoIdentity } from "@relay/supervisor";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COMMAND_SPECS, PUBLIC_COMMAND_NAMES, ROUTER_COMMAND_SPECS } from "../src/cli/command-registry.js";
 import { runRouterCommand } from "../src/cli/router-command.js";
 import { relayArch } from "../src/core/arch/arch.js";
 import { RELAY_ARCH } from "../src/core/arch/relay-arch.generated.js";
 import type { RelayArch } from "../src/core/arch/schema.js";
+import { describeArch } from "../src/core/arch/words.js";
 import type { ClientPullOutcome } from "../src/core/client/model.js";
 import {
 	examWinners,
@@ -229,6 +231,43 @@ describe("the switch (D-101)", () => {
 		]);
 	});
 
+	it("has relay router, with its help, while it is on", async () => {
+		const before = process.env.RELAY_META_ROUTER;
+		process.env.RELAY_META_ROUTER = "1";
+		try {
+			vi.resetModules();
+			const registry = await import("../src/cli/command-registry.js");
+			expect(registry.PUBLIC_COMMAND_NAMES.has("router")).toBe(true);
+			expect(registry.formatTopLevelHelp()).toContain("router");
+			expect(registry.formatCommandHelp(["router", "learn"])).toContain("--import <file>");
+		} finally {
+			if (before === undefined) delete process.env.RELAY_META_ROUTER;
+			else process.env.RELAY_META_ROUTER = before;
+			vi.resetModules();
+		}
+	});
+
+	it("is wired into the queue run, the background service and the chat only behind the switch", () => {
+		const source = (file: string) => readFileSync(fileURLToPath(new URL(`../src/${file}`, import.meta.url)), "utf8");
+		expect(source("cli/queue-command.ts")).toMatch(
+			/if \(metaRouterEnabled\(\)\) \{\s+try \{\s+fillFromClientModel\(/u,
+		);
+		expect(source("modes/interactive/interactive-mode.ts")).toMatch(
+			/if \(metaRouterEnabled\(\)\) \{\s+void takeLearnedNote\(/u,
+		);
+		expect(source("modes/daemon/daemon-supervisor.ts")).toContain(
+			"this.routerLearning = startRouterLearning({ agentDir",
+		);
+		expect(source("cli/public-command.ts")).toContain('case "router":');
+	});
+
+	it("says its help in plain words", () => {
+		const words = ROUTER_COMMAND_SPECS.map((spec) =>
+			[spec.summary, spec.description ?? "", ...(spec.options ?? [])].join(" "),
+		).join(" ");
+		expect(words).not.toMatch(/\b(deciders?|worktrees?|parked|gates?|tiers?|meta-harness|arms?)\b/iu);
+	});
+
 	it("starts no weekly job in the background service while it is off", () => {
 		expect(startRouterLearning({ agentDir, log: () => {}, env: {} })).toBeUndefined();
 		expect(existsSync(join(agentDir, "meta"))).toBe(false);
@@ -415,6 +454,17 @@ describe("the starting table (D-101)", () => {
 		expect(RULES).toBe(RELAY_ARCH.router);
 		expect(RULES.table.map((row) => row.id)).toEqual(["easy", "medium", "hard-bug", "hard"]);
 		expect(RULES.provenHarnesses.map((each) => each.harness)).toEqual(["claude-code"]);
+	});
+
+	it("is in relay arch's words", () => {
+		const lines = describeArch(ARCH, "test");
+		expect(lines).toContain("Router (D-101)");
+		expect(lines).toContain(
+			"    hard-bug: hard bug and test tasks get Relay (reproduce-first) and Claude Code, else Relay. On hard tasks a second attempt and a good pick did better than one attempt in Relay's tests.",
+		);
+		expect(lines.some((line) => line.includes("D-101 A set of arms the outcomes of tasks like it here choose"))).toBe(
+			true,
+		);
 	});
 
 	it("gives an easy task and a medium one one Relay arm, with the checks' share kept back", () => {
@@ -1106,6 +1156,12 @@ describe("relay router (D-101)", () => {
 			"Usage: relay router allow <claude-code|codex>",
 		);
 		await expect(runRouterCommand(["learn"], { ...options, cwd: join(root) })).rejects.toThrow("is not inside one");
+		out.length = 0;
+		expect(await runRouterCommand(["learn", "--import", bench], { ...options, cwd: root })).toBe(0);
+		expect(out).toEqual([
+			`Imported 0 benchmark results from ${bench} (40 lines this machine had already).`,
+			"The weekly rebuild uses them in every repository; run this inside one to rebuild its table now.",
+		]);
 	});
 });
 
