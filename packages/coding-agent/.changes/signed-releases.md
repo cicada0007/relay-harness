@@ -1,1 +1,0 @@
-- Added release signature checks to `relay update` and the installer: once Relay's release keys are pinned, a release signed by both founders shows "✓ Verified: signed by Relay", and `RELAY_REQUIRE_SIGNATURE=1` refuses one that is not. No key is pinned yet, so nothing changes until then.

@@ -1,1 +1,0 @@
-- Added the Relay window, behind `RELAY_WINDOW` (off by default): typed alone at a desktop terminal, `relay` opens a window in the browser in relayevals.com's look, and Enter in the terminal stays there instead.

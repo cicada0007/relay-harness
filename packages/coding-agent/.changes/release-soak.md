@@ -1,1 +1,0 @@
-- Added a two-step release path: a version can go to the beta channel first and reach stable only after a set number of days there, or with a written reason. Off until turned on.

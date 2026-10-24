@@ -1,1 +1,0 @@
-- Added a new project's set-up task (`setsUp`, D-84): with `setUp` given, it runs with no gate on a project with nothing to build or test, is verified when Relay's setup finds a passing test command on its commit, and the tasks built on it are checked with what setup found there; failed twice, it is parked in plain words and the tasks built on it wait for it.

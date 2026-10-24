@@ -1,1 +1,0 @@
-- Added sign in first, off unless `RELAY_SIGN_IN_FIRST=1`: a new person signs in to Relay as the first step of first run, then connects a model, and a machine that already uses Relay gets seven days with a daily reminder; offline, with nobody at the terminal and in CI it only warns. Off, nothing changes.

@@ -1,1 +1,0 @@
-- Added the Relay window's first run, behind `RELAY_WINDOW`: welcome, sign in to Relay, connect your AI, about you and your idea, kept in a small About you record of your own that the window shows and lets you change.
