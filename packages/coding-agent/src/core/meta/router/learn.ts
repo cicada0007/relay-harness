@@ -12,7 +12,9 @@
  *
  * A run a person cancelled or paused (an arm of it ended `cancelled` or `paused`, D-98's amendment of 25 Oct 2026) is
  * left out: its arms were stopped before anything was checked, so it neither wins nor loses. A paused task's run that
- * resumes it is a run of its own.
+ * resumes it is a run of its own. An arm stopped because another attempt of its run was proven first (`superseded`,
+ * round 3 of 25 Oct 2026) is not a person's stop: it stays in its run's set of arms, which counts by whether an attempt
+ * was verified and picked, so the arm itself counts neither for nor against it.
  *
  * `chooseArmSet` takes, among the sets with at least `selfModel.minSamples` runs, that fit the budget and whose
  * harnesses can be used now, the one that proved the most; a dearer set has to have done `router.minGain` better than a

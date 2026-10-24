@@ -55,6 +55,11 @@
  *   the verifier's E2B checks start from it, and an arm's copy here is set up with its setup commands instead of the
  *   blueprint's `initialize` and `maintenance`. Otherwise, or with no snapshot, the arms start as before, and the run's
  *   log says why.
+ * - **An arm still working when another attempt is proven is stopped.** Each attempt is checked as soon as its arm ends
+ *   (`Verify.start`: its tests, project checks and requirements), and once one is proven (no failed project check or
+ *   reproducing test, every requirement met) the arms still working stop, end `superseded` for the router, and the
+ *   pick goes on with what finished. While arms work, what they may yet spend (their budgets, and an hour of E2B for one
+ *   in E2B) is held back from what the checks may spend, and every early check's cost is the attempt's, picked or not.
  */
 
 import { mkdir, writeFile } from "node:fs/promises";
@@ -79,13 +84,14 @@ import {
 	withoutAttemptsTable,
 } from "@relay/supervisor";
 import { taskText } from "../queue/task-text.js";
+import { sandboxUsd } from "../sandbox/e2b-pricing.js";
 import type { FetchLike } from "../sandbox/envd.js";
 import { type CliArmOptions, cliArmDriver, type OpenArmSandbox } from "./arms/cli-arm.js";
 import { ArmSteering } from "./arms/control.js";
 import { CLAUDE_CODE, type CliHarness, CODEX } from "./arms/harnesses.js";
 import { RelayArmDriver } from "./arms/relay-arm.js";
 import { ArmResumeStore, removeTaskArms, tasksWithArms } from "./arms/resume.js";
-import { type ArmDriver, armTaskDir, createRunArms, describeArm, repairArm } from "./arms/run-arms.js";
+import { type ArmDriver, type ArmWatch, armTaskDir, createRunArms, describeArm, repairArm } from "./arms/run-arms.js";
 import { type ArmStart, armStartFor, armStartLine } from "./arms/start.js";
 import { armRows, armTable, endingText } from "./arms/table.js";
 import { applyAttempt, armBaseCommit, attemptCommit, removeArmWorktree } from "./arms/worktrees.js";
@@ -102,6 +108,7 @@ import type {
 	TaskDifficulty,
 	TaskProfile,
 	VerifierCheck,
+	VerifySession,
 } from "./types.js";
 import {
 	ACTIONS_NOTE,
@@ -117,6 +124,11 @@ const DEFAULT_GATE_TIMEOUT_MS = 20 * 60_000;
 /** How often a running task looks for a person's cancel or pause, while its arms work. */
 const CONTROL_POLL_MS = 2_000;
 const MAX_CHECK_DETAIL_CHARS = 600;
+/**
+ * How long an arm in E2B is held to have its sandbox, for what checks made while it works may not spend: E2B's Hobby
+ * plan ends a sandbox after an hour (D-89).
+ */
+const E2B_ARM_HELD_SECONDS = 60 * 60;
 
 export interface MetaTaskRunnerOptions {
 	/** The main checkout. */
@@ -213,7 +225,14 @@ export class MetaTaskRunner implements TaskRunner {
 		const steering = new ArmSteering();
 		const control = this.followControl(request.task.id, since, () => stopArms.abort(), steering);
 		const resume = new ArmResumeStore(this.armsDir, request.attempt);
-		const spend: AttemptSpend = { usd: 0, attempts: [], keep: false, copies: [] };
+		const spend: AttemptSpend = {
+			usd: 0,
+			attempts: [],
+			keep: false,
+			copies: [],
+			repairUsd: 0,
+			verifierCounted: false,
+		};
 		try {
 			return await this.work(
 				request,
@@ -226,6 +245,10 @@ export class MetaTaskRunner implements TaskRunner {
 			);
 		} finally {
 			control.close();
+			// Round 3: what checks made while the arms worked spent is the attempt's, also when no pick followed (a stop).
+			if (spend.session && !spend.verifierCounted) {
+				spend.usd += Math.max(0, finite(spend.session.spentUsd) - spend.repairUsd);
+			}
 			request.onCost?.(spend.usd);
 			const keep = request.signal.aborted || spend.keep;
 			if (keep) {
@@ -335,6 +358,15 @@ export class MetaTaskRunner implements TaskRunner {
 		const onEvent = (event: TaskEvent) => request.onEvent?.(event);
 		const prepare = (worktree: string, prepareSignal: AbortSignal) =>
 			this.prepare(commands, worktree, prepareSignal, start);
+		// Round 3: each attempt is checked as soon as its arm ends; once one is proven, the arms still working stop.
+		const proven = new AbortController();
+		let provenBy: string | undefined;
+		let onArmEnded: ((attempt: FinishedAttempt) => void) | undefined;
+		const watch: ArmWatch = {
+			stop: proven.signal,
+			stopReason: () => `another attempt, ${provenBy ?? "one of them"}, was proven first`,
+			finished: (attempt) => onArmEnded?.(attempt),
+		};
 		const runArms = createRunArms({
 			dir: this.armsDir,
 			drivers,
@@ -343,11 +375,10 @@ export class MetaTaskRunner implements TaskRunner {
 			steering,
 			resume,
 			onEvent,
+			watch,
 		});
 		// The profile and the budget the arms were given, for the one repair try, which the verifier asks for later.
 		let worked: { task: MetaTask; profile: TaskProfile } | undefined;
-		// What the one repair try spent, counted as it is spent.
-		let repairUsd = 0;
 		const machine = this.verifierMachine();
 		const context: MetaContext = {
 			checks: [...request.gates],
@@ -391,7 +422,7 @@ export class MetaTaskRunner implements TaskRunner {
 				if (next.worktree !== attempt.worktree) spend.copies.push(next.worktree);
 				const spent = Math.max(0, finite(next.costUsd) - finite(attempt.costUsd));
 				spend.usd += spent;
-				repairUsd += spent;
+				spend.repairUsd += spent;
 				return next;
 			},
 			...(options.real ? { real: options.real } : {}),
@@ -456,7 +487,43 @@ export class MetaTaskRunner implements TaskRunner {
 			profile: profile.reason,
 			...(earlier ? { resumed: true } : {}),
 		});
+		const running = new Set(plan.arms.map((arm) => arm.id));
+		const session = verify.start?.(budgeted, profile, {
+			armsHeldUsd: () =>
+				plan.arms.filter((arm) => running.has(arm.id)).reduce((sum, arm) => sum + heldForArm(arm), 0),
+			signal: armSignal,
+		});
+		if (session) spend.session = session;
+		const early: Promise<void>[] = [];
+		onArmEnded = (attempt) => {
+			running.delete(attempt.arm.id);
+			if (!session) return;
+			early.push(
+				session.check(attempt).then(
+					(verdict) => {
+						if (!verdict.proven || proven.signal.aborted) return;
+						provenBy = verdict.armId;
+						const still = plan.arms.filter((arm) => running.has(arm.id)).map((arm) => arm.id);
+						log?.(
+							`${task.id} ${verdict.armId} is proven as soon as its arm ended (${verdict.reason})${still.length > 0 ? `, so the attempts still working are stopped: ${still.join(", ")}` : ""}`,
+						);
+						request.onEvent?.({
+							type: "meta.proven",
+							arm: verdict.armId,
+							stopped: still,
+							reason: verdict.reason,
+						});
+						proven.abort();
+					},
+					(error: unknown) => {
+						log?.(`${task.id} ${attempt.arm.id} could not be checked as its arm ended: ${messageOf(error)}`);
+					},
+				),
+			);
+		};
 		const attempts = await parts.runArms(budgeted, profile, plan, armSignal);
+		// The checks made as each arm ended are done before anything reads them.
+		await Promise.allSettled(early);
 		spend.attempts = attempts;
 		// An arm an earlier run finished was counted in that run's spend, unless that run was killed before it could say.
 		spend.usd += attempts
@@ -469,6 +536,10 @@ export class MetaTaskRunner implements TaskRunner {
 			// Either way what the arms did is written down, each arm it stopped ending so, for the router.
 			const how: ArmEnding = stopped.cancelled !== undefined ? "cancelled" : "paused";
 			spend.keep = how === "paused";
+			if (session) {
+				spend.usd += finite(session.spentUsd);
+				spend.verifierCounted = true;
+			}
 			const ended = attempts.map((attempt) => stoppedBy(attempt, how));
 			await parts
 				.record(budgeted, profile, ended, {
@@ -483,9 +554,11 @@ export class MetaTaskRunner implements TaskRunner {
 				});
 			return stopped;
 		}
-		const pick = await verify(budgeted, profile, attempts, signal);
+		const pick = session ? await session.pick(attempts, signal) : await verify(budgeted, profile, attempts, signal);
 		// The repair try is counted above as it was spent; the pick's cost holds it too, unless its attempt is handed over.
-		spend.usd += Math.max(0, finite(pick.costUsd) - (pick.repairedAttempt ? 0 : repairUsd));
+		// With early checks, the pick's cost holds what they spent as well.
+		spend.usd += Math.max(0, finite(pick.costUsd) - (pick.repairedAttempt ? 0 : spend.repairUsd));
+		spend.verifierCounted = true;
 		signal.throwIfAborted();
 		// The attempts as the verifier last checked them: the one repair try's result in place of the attempt it repaired,
 		// when it stands; the copy that lost is removed now.
@@ -768,6 +841,21 @@ interface AttemptSpend {
 	copies: string[];
 	/** A person paused the task: the finished arms are kept for the run that resumes it. */
 	keep: boolean;
+	/** What the one repair try spent, counted as it was spent. */
+	repairUsd: number;
+	/** Round 3: the verification begun as the arms ended, whose spend is counted once, with the pick or without one. */
+	session?: VerifySession;
+	/** What verifying spent is in `usd` already. */
+	verifierCounted: boolean;
+}
+
+/**
+ * What an arm still working may yet spend (round 3): its budget, and an arm in E2B its sandbox for an hour, as E2B's
+ * Hobby plan lets one live (D-89). Held back from what checks made meanwhile may spend.
+ */
+export function heldForArm(arm: ArmSpec): number {
+	const budget = Number.isFinite(arm.budgetUsd) ? Math.max(0, arm.budgetUsd) : Number.POSITIVE_INFINITY;
+	return budget + (arm.where === "e2b" ? sandboxUsd(E2B_ARM_HELD_SECONDS) : 0);
 }
 
 /**
@@ -777,7 +865,10 @@ interface AttemptSpend {
  */
 export function stoppedBy(attempt: FinishedAttempt, how: "cancelled" | "paused"): FinishedAttempt {
 	const before =
-		attempt.ending === "timed-out" || attempt.ending === "cancelled" || attempt.ending === "paused"
+		attempt.ending === "timed-out" ||
+		attempt.ending === "cancelled" ||
+		attempt.ending === "paused" ||
+		attempt.ending === "superseded"
 			? "before this arm finished"
 			: `before it was checked (it had ${endingText(attempt.ending, attempt.error)})`;
 	return { ...attempt, ending: how, error: `a person ${how} the task ${before}` };

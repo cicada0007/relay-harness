@@ -90,6 +90,21 @@ export async function prepareReproduction(
 	ctx: VerifyContext,
 	attempts: readonly FinishedAttempt[],
 ): Promise<Reproduction> {
+	const reproduction = await verifierReproduction(ctx);
+	for (const attempt of attempts) {
+		const own = await armReproduction(ctx, attempt, reproduction.tests.length + reproduction.notes.length);
+		reproduction.tests.push(...own.tests);
+		reproduction.notes.push(...own.notes);
+	}
+	return reproduction;
+}
+
+/**
+ * The verifier's own reproducing test for a bug, written from the request before any attempt is read and checked on
+ * the base commit; or why there is none. Round 3 (25 Oct 2026): made apart from the arms' own tests, so it can be made
+ * while the arms still work.
+ */
+export async function verifierReproduction(ctx: VerifyContext): Promise<Reproduction> {
 	const reproduction: Reproduction = { tests: [], notes: [] };
 	if (ctx.profile.kind !== "bug") return reproduction;
 	if (!ctx.profile.runnable.ok) {
@@ -98,16 +113,24 @@ export async function prepareReproduction(
 		);
 		return reproduction;
 	}
-	// First, before any attempt is read.
 	const written = await writeTest(ctx);
 	if (written.ok) await tryOnBase(ctx, written.value, reproduction);
 	else reproduction.notes.push(`No test was written from the request: ${written.why}.`);
-	for (const attempt of attempts) {
-		if (attempt.arm.strategy !== "reproduce-first" || !attempt.diff.trim()) continue;
-		const found = await armTest(ctx, attempt);
-		if (found.ok) await tryOnBase(ctx, found.value, reproduction);
-		else reproduction.notes.push(`${attempt.arm.id} worked test first, but ${found.why}.`);
-	}
+	return reproduction;
+}
+
+/**
+ * The test an arm that works test first wrote, checked on the base commit as the verifier's own is; or why it is not
+ * used. Nothing for any other arm, or any other kind of task. `before` is how many tests and notes came before it, so
+ * each base run's clean copy has a name of its own. Round 3 (25 Oct 2026): taken as soon as the arm ends.
+ */
+export async function armReproduction(ctx: VerifyContext, attempt: FinishedAttempt, before = 0): Promise<Reproduction> {
+	const reproduction: Reproduction = { tests: [], notes: [] };
+	if (ctx.profile.kind !== "bug" || !ctx.profile.runnable.ok) return reproduction;
+	if (attempt.arm.strategy !== "reproduce-first" || !attempt.diff.trim()) return reproduction;
+	const found = await armTest(ctx, attempt);
+	if (found.ok) await tryOnBase(ctx, found.value, reproduction, before);
+	else reproduction.notes.push(`${attempt.arm.id} worked test first, but ${found.why}.`);
 	return reproduction;
 }
 
@@ -160,7 +183,12 @@ interface Candidate {
 	command: string;
 }
 
-async function tryOnBase(ctx: VerifyContext, candidate: Candidate, reproduction: Reproduction): Promise<void> {
+async function tryOnBase(
+	ctx: VerifyContext,
+	candidate: Candidate,
+	reproduction: Reproduction,
+	before = 0,
+): Promise<void> {
 	const who = reproducingTestName(candidate);
 	const Who = `${who.charAt(0).toUpperCase()}${who.slice(1)}`;
 	const guard = guardProposal(candidate.command);
@@ -168,7 +196,7 @@ async function tryOnBase(ctx: VerifyContext, candidate: Candidate, reproduction:
 		reproduction.notes.push(`${Who} is not used: its command \`${candidate.command}\` may not run, as ${guard}.`);
 		return;
 	}
-	const index = reproduction.tests.length + reproduction.notes.length + 1;
+	const index = before + reproduction.tests.length + reproduction.notes.length + 1;
 	let commit: string;
 	try {
 		commit = await overlayCommit(

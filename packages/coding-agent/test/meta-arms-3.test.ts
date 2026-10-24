@@ -4,6 +4,8 @@
  * 1. Every arm and every check starts from the same runnable snapshot (D-100): an arm in E2B and the verifier's E2B
  *    checks from the snapshot, an arm's copy here with its setup, and the queue's own way, saying why, when the
  *    snapshot is missing or out of date.
+ * 2. An arm still working when another attempt is proven is stopped: each attempt checked as its arm ends, the others
+ *    ended `superseded` for the router, what they spent counted.
  *
  * Against the fake E2B (`fixtures/fake-e2b.ts`), scripted Relay workers and the real supervisor. Nothing here reaches
  * a model, E2B or GitHub.
@@ -26,10 +28,13 @@ import {
 } from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { RelayArmDriver } from "../src/core/meta/arms/relay-arm.js";
+import { type ArmDriver, createRunArms } from "../src/core/meta/arms/run-arms.js";
 import { armStartFor, armStartLine } from "../src/core/meta/arms/start.js";
-import { setMetaPart } from "../src/core/meta/parts.js";
+import { armRows } from "../src/core/meta/arms/table.js";
+import { setMetaPart, standInVerify } from "../src/core/meta/parts.js";
 import { type MetaTaskRunnerOptions, queueRunnerFor } from "../src/core/meta/queue-runner.js";
-import type { ArmSpec, MetaTask, TaskProfile } from "../src/core/meta/types.js";
+import { runsOf } from "../src/core/meta/router/learn.js";
+import type { ArmOutcome, ArmSpec, FinishedAttempt, MetaTask, TaskProfile } from "../src/core/meta/types.js";
 import { setupFingerprint } from "../src/core/meta/understand/recipe.js";
 import { SNAPSHOT_RECIPE, type SnapshotRecord, writeSnapshotRecord } from "../src/core/meta/understand/snapshot.js";
 import { checkTask } from "../src/core/meta/verify/machine.js";
@@ -502,5 +507,262 @@ describe("a queue run whose repository has a runnable snapshot (round 3)", () =>
 		expect(starts).toEqual([undefined]);
 		expect(lines.some((line) => line.startsWith("t0001's attempts start as the queue readies a task:"))).toBe(true);
 		expect(readFileSync(join(stateDir, "queue.json"), "utf8")).toContain('"verified"');
+	});
+});
+
+describe("an arm still working when another attempt is proven is stopped (round 3)", () => {
+	let root: string;
+	let repo: string;
+	let commit: string;
+
+	beforeEach(() => {
+		root = mkdtempSync(join(tmpdir(), "meta-early-"));
+		repo = join(root, "repo");
+		initRepo(repo);
+		commit = git(repo, "rev-parse", "HEAD");
+	});
+
+	afterEach(() => {
+		rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+	});
+
+	function armSpec(id: string, extra: Partial<ArmSpec> = {}): ArmSpec {
+		return { id, harness: "relay", model: "default", strategy: "direct", budgetUsd: 1, where: "local", ...extra };
+	}
+
+	it("tells the watch each attempt as its arm ends, and ends an arm the proof stopped superseded", async () => {
+		const stop = new AbortController();
+		const ended: string[] = [];
+		const driver: ArmDriver = {
+			run: async (input) => {
+				if (input.arm.id === "a1") {
+					writeFileSync(join(input.worktree, "a1.txt"), "done\n");
+					return { steps: [], costUsd: 0.2, ending: "finished" };
+				}
+				writeFileSync(join(input.worktree, "a2.txt"), "half\n");
+				// A harness that stops when it is told to, as Claude Code, Codex and Relay's worker do.
+				await new Promise<void>((resolve) =>
+					input.signal.addEventListener("abort", () => resolve(), { once: true }),
+				);
+				return {
+					steps: [],
+					costUsd: 0.05,
+					ending: "timed-out",
+					error: "the task was stopped before this arm finished",
+				};
+			},
+		};
+		const lines: string[] = [];
+		const task: MetaTask = {
+			id: "t0001",
+			repoDir: repo,
+			projectKey: "local/repo",
+			request: "Do it",
+			baseCommit: commit,
+			budgetUsd: 2,
+		};
+		const attempts = await createRunArms({
+			dir: join(root, "arms"),
+			drivers: { relay: driver },
+			log: (line) => lines.push(line),
+			watch: {
+				stop: stop.signal,
+				stopReason: () => "another attempt, a1, was proven first",
+				finished: (attempt) => {
+					ended.push(`${attempt.arm.id} ${attempt.ending}`);
+					if (attempt.arm.id === "a1") stop.abort();
+				},
+			},
+		})(task, profileWith({ ok: true, checks: [] }), {
+			arms: [armSpec("a1"), armSpec("a2")],
+			budgetUsd: 2,
+			reason: "a test",
+		});
+		expect(ended).toEqual(["a1 finished", "a2 superseded"]);
+		const [first, second] = attempts;
+		expect(first?.ending).toBe("finished");
+		expect(second).toMatchObject({
+			ending: "superseded",
+			error: "it was stopped before it finished: another attempt, a1, was proven first",
+			costUsd: 0.05,
+		});
+		// What it did so far is still there, and said how it ended.
+		expect(second?.diff).toContain("a2.txt");
+		expect(lines).toContain("t0001 arm a2 (Relay, its own model) was stopped: another attempt, a1, was proven first");
+		expect(armRows(attempts, "a1")[1]?.words.ending).toBe("stopped: another attempt was proven first");
+	});
+
+	it("checks the stand-in's attempts as they end, and picks with those checks", async () => {
+		const checked: string[] = [];
+		const verify = standInVerify({
+			checks: ["npm test"],
+			e2b: false,
+			runArms: async () => [],
+			queueChecks: async (_task, each) => {
+				checked.push(each.arm.id);
+				return [{ name: "npm test", kind: "project", passed: each.arm.id === "a2", detail: "" }];
+			},
+		});
+		const session = verify.start?.(
+			{ id: "t0001", repoDir: repo, projectKey: "local/repo", request: "Do it", baseCommit: commit, budgetUsd: 1 },
+			profileWith({ ok: true, checks: ["npm test"] }),
+			{ armsHeldUsd: () => 0 },
+		);
+		if (!session) throw new Error("the stand-in checks attempts as they end");
+		const attempt = (id: string, extra: Partial<FinishedAttempt> = {}): FinishedAttempt => ({
+			arm: armSpec(id),
+			worktree: `/w/${id}`,
+			baseCommit: commit,
+			diff: `diff --git a/${id}.txt b/${id}.txt\n+++ b/${id}.txt\n`,
+			steps: [],
+			costUsd: 0.1,
+			durationMs: 1000,
+			ending: "finished",
+			...extra,
+		});
+		expect(await session.check(attempt("a2"))).toMatchObject({ armId: "a2", proven: true });
+		expect(await session.check(attempt("a3"))).toMatchObject({ armId: "a3", proven: false });
+		const pick = await session.pick([
+			attempt("a1", { ending: "superseded", error: "it was stopped before it finished" }),
+			attempt("a2"),
+			attempt("a3"),
+		]);
+		expect(pick.picked).toBe("a2");
+		expect(checked).toEqual(["a2", "a3"]);
+		expect(pick.reason).toContain("a1 was stopped before it finished, as another attempt was proven first");
+	});
+
+	it("counts a run with a superseded arm for its whole set of arms, neither for nor against that arm", () => {
+		const line = (armId: string, extra: Partial<ArmOutcome>): ArmOutcome => ({
+			at: "2026-10-25T00:00:00.000Z",
+			projectKey: "local/repo",
+			taskId: "t0001",
+			kind: "bug",
+			difficulty: "hard",
+			arm: { harness: "relay", model: "default", strategy: "direct", budgetUsd: 1, where: "local" },
+			ending: "finished",
+			verified: false,
+			picked: false,
+			costUsd: 0.1,
+			durationMs: 1000,
+			armId,
+			...extra,
+		});
+		const runs = runsOf([
+			line("a1", { verified: true, picked: true }),
+			line("a2", {
+				arm: { harness: "claude-code", model: "default", strategy: "direct", budgetUsd: 1, where: "local" },
+				ending: "superseded",
+			}),
+		]);
+		expect(runs).toHaveLength(1);
+		expect(runs[0]).toMatchObject({ proven: true, costUsd: 0.2 });
+		expect(runs[0]?.arms.map((each) => each.harness).sort()).toEqual(["claude-code", "relay"]);
+		// A person's cancel still leaves its run out.
+		expect(runsOf([line("a1", { ending: "cancelled" })])).toEqual([]);
+	});
+});
+
+describe("a queue run that stops the other arms once one is proven (round 3)", () => {
+	let root: string;
+	let repo: string;
+	let stateDir: string;
+	let worktreesDir: string;
+	let store: QueueStore;
+	let events: RunEventLog;
+	const gate = 'test "$(cat answer.txt)" = 42';
+	const commands: QueueCommands = { initialize: [], maintenance: [], gates: [gate] };
+
+	beforeEach(async () => {
+		root = mkdtempSync(join(tmpdir(), "meta-early-q-"));
+		repo = join(root, "repo");
+		stateDir = join(root, "state");
+		worktreesDir = join(stateDir, "worktrees");
+		initRepo(repo);
+		store = await QueueStore.init(stateDir, {
+			repo: { owner: "local", name: "repo", path: repo },
+			baseBranch: "main",
+		});
+		events = new RunEventLog(join(root, "run"), "run-1");
+	});
+
+	afterEach(() => {
+		setMetaPart("record", undefined);
+		rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+	});
+
+	it("keeps the first proven attempt, stops the one still working, records it so, and counts what it spent", async () => {
+		await store.addTask({ title: "Answer", brief: "Write 42 to answer.txt", budgets: { turns: 3, usd: 2 } });
+		const recorded: FinishedAttempt[][] = [];
+		setMetaPart("record", () => async (_task, _profile, attempts) => {
+			recorded.push(attempts);
+		});
+		let slowStopped = false;
+		const workers: Record<string, TaskRunner> = {
+			a1: {
+				run: async (request) => {
+					writeFileSync(join(request.cwd, "answer.txt"), "42\n");
+					request.onCost?.(0.2);
+					return {};
+				},
+			},
+			a2: {
+				run: async (request) => {
+					request.onCost?.(0.05);
+					await new Promise<void>((resolve) =>
+						request.signal.addEventListener("abort", () => resolve(), { once: true }),
+					);
+					slowStopped = true;
+					return { error: "the attempt was stopped" };
+				},
+			},
+		};
+		const lines: string[] = [];
+		const worked = queueRunnerFor({
+			enabled: true,
+			runner: workers.a1 as TaskRunner,
+			meta: () => ({
+				repo,
+				projectKey: "local/repo",
+				queueDir: stateDir,
+				commands,
+				relayRunner: (arm) => workers[arm.id],
+				worktreesDir,
+				e2b: false,
+				attempts: 2,
+				log: (line) => lines.push(line),
+			}),
+		});
+		const summary = await runSupervisor({ repo, store, runner: worked.runner, commands, worktreesDir, events });
+		expect(summary.verified).toBe(1);
+		expect(slowStopped).toBe(true);
+		const [task] = (await store.read()).tasks;
+		expect(git(repo, "show", `${task?.commit}:answer.txt`)).toBe("42");
+		// Both arms' spend is the attempt's: a1's $0.20 and what a2 spent before it was stopped.
+		expect(task?.history[0]?.costUsd).toBeCloseTo(0.25, 9);
+		expect(
+			lines.some((line) =>
+				line.startsWith("t0001 a1 is proven as soon as its arm ended (its change passed the project's checks"),
+			),
+		).toBe(true);
+		expect(lines.some((line) => line.endsWith("so the attempts still working are stopped: a2"))).toBe(true);
+		// The router's record has a2 stopped for that reason; the report's table says so.
+		expect(recorded[0]?.map((attempt) => [attempt.arm.id, attempt.ending])).toEqual([
+			["a1", "finished"],
+			["a2", "superseded"],
+		]);
+		const logged = readFileSync(events.file, "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as { type: string; [key: string]: unknown });
+		expect(logged.find((event) => event.type === "meta.proven")).toMatchObject({ arm: "a1", stopped: ["a2"] });
+		const picked = logged.find((event) => event.type === "meta.pick") as
+			| { picked: string; attempts: Array<{ arm: string; words: { ending: string } }> }
+			| undefined;
+		expect(picked?.picked).toBe("a1");
+		expect(picked?.attempts.map((row) => [row.arm, row.words.ending])).toEqual([
+			["a1", "finished"],
+			["a2", "stopped: another attempt was proven first"],
+		]);
 	});
 });

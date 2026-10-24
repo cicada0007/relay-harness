@@ -34,6 +34,12 @@
  *   (`atLeastAsGood`), and `PickResult.repairTry` says which stands.
  * - **The repair's cost is counted once.** It is in `PickResult.costUsd`, unless the repaired attempt is the one handed
  *   over, when it is in `repairedAttempt.costUsd`.
+ *
+ * Amended in round 3 on 25 Oct 2026 (D-99): **each attempt is checked as soon as its arm ends** (`Verify.start`, a
+ * `VerifySession`): its reproducing tests known by then, its project checks and its requirements, all that one attempt
+ * can be checked on alone, so the queue can stop the arms still working once one attempt is proven. The pick then
+ * reads those checks rather than running them again, and the cross-review, the repair try and the blind tie-break, which
+ * need every attempt, come once every arm has ended. An arm stopped that way (`superseded`) is never checked.
  */
 
 import { mkdtemp, rm } from "node:fs/promises";
@@ -54,6 +60,7 @@ import type { RelayArchVerify } from "../../arch/schema.js";
 import type { DeciderCall } from "../../queue/decider.js";
 import { describeTaskDiff } from "../../queue/request-check.js";
 import type {
+	EarlyVerdict,
 	FinishedAttempt,
 	MetaTask,
 	PickResult,
@@ -61,6 +68,8 @@ import type {
 	TaskProfile,
 	VerifierCheck,
 	Verify,
+	VerifySession,
+	VerifyStart,
 } from "../types.js";
 import { VerifyBudget, worstCallUsd } from "./budget.js";
 import { ask, type CheckMachineInfo, cut, type VerifyContext } from "./context.js";
@@ -86,7 +95,13 @@ import {
 	showOrder,
 	workLog,
 } from "./pick.js";
-import { checkReproduction, prepareReproduction, type Reproduction, reproducingTestName } from "./reproduce.js";
+import {
+	armReproduction,
+	checkReproduction,
+	type Reproduction,
+	reproducingTestName,
+	verifierReproduction,
+} from "./reproduce.js";
 import { checkRequirements, listRequirements, type Requirements } from "./requirements.js";
 import { crossReview } from "./review.js";
 import { metaVerifyEnabled, verifyRules } from "./switch.js";
@@ -167,7 +182,14 @@ interface Standing {
 
 /** The verifier, switched on: what `Verify` is while RELAY_META_VERIFY is on. */
 export function createVerify(options: VerifyOptions): Verify {
-	return (task, profile, attempts, signal) => verifyAttempts(options, task, profile, attempts, signal);
+	const verify: Verify = (task, profile, attempts, signal) =>
+		new VerifyRun(options, task, profile, { armsHeldUsd: () => 0, ...(signal ? { signal } : {}) }).pick(
+			attempts,
+			signal,
+		);
+	// Round 3 (D-99, 25 Oct 2026): each attempt checked as soon as its arm ends, while the others still work.
+	verify.start = (task, profile, start) => new VerifyRun(options, task, profile, start);
+	return verify;
 }
 
 /**
@@ -182,39 +204,250 @@ export function verifyPart(
 	return metaVerifyEnabled(env) ? createVerify(options()) : standIn;
 }
 
-async function verifyAttempts(
-	options: VerifyOptions,
-	task: MetaTask,
-	profile: TaskProfile,
-	attempts: FinishedAttempt[],
-	signal?: AbortSignal,
-): Promise<PickResult> {
-	const rules = options.rules ?? verifyRules();
-	const armsSpent = attempts.reduce(
-		(sum, attempt) => sum + (Number.isFinite(attempt.costUsd) ? attempt.costUsd : 0),
-		0,
-	);
-	const budget = new VerifyBudget(task.budgetUsd - armsSpent);
-	const ownDir = options.runner || options.worktreesDir ? undefined : await mkdtemp(join(tmpdir(), "relay-verify-"));
-	const runner =
-		options.runner ??
-		new LocalCheckRunner({ repo: task.repoDir, worktreesDir: options.worktreesDir ?? (ownDir as string) });
-	const log = options.log ?? (() => {});
-	const ctx: VerifyContext = {
-		task,
-		profile,
-		call: { ...options.call, ...(signal ? { signal } : {}) },
-		runner,
-		machine: options.machine ?? {},
-		commands: options.commands ?? EMPTY_COMMANDS,
-		rules,
-		budget,
-		timeoutMs: options.timeoutMs ?? RELAY_ARCH.checks.gateTimeoutMinutes * 60_000,
-		...(signal ? { signal } : {}),
-		log,
-	};
-	try {
-		const candidates = attempts.filter(changesSomething);
+/** A part of the reproducing tests, or the requirements, as made: whether the budget cut it short. */
+interface Made<T> {
+	value: T;
+	/** Nothing in it was refused for want of money: it is not made again at the pick. */
+	whole: boolean;
+}
+
+/** An attempt checked as soon as its arm ended, and against which tests and requirements. */
+interface Early {
+	attempt: FinishedAttempt;
+	verified: Verified;
+	/** The reproducing tests it ran, by name. */
+	tests: Set<string>;
+	/** The requirements it was judged on. */
+	requirements: Made<Requirements>;
+}
+
+const NO_SUSPECTS: ReadonlyMap<string, string> = new Map();
+
+/**
+ * One verification of one attempt of a task (D-99; round 3, 25 Oct 2026). An attempt can be checked as soon as its arm
+ * ends (`check`): its reproducing tests known by then, its project checks and its requirements, all that one attempt
+ * can be checked on alone. The pick (`pick`) takes every attempt once the arms have all ended: one checked already is
+ * not checked again, only run against a reproducing test that came after it (and judged again on the requirements
+ * when they had to be written again); the others are checked then. The cross-review, the one repair try and the blind
+ * tie-break need every attempt, so they come at the pick, as before.
+ *
+ * Money: what the verifier may spend is the task's budget less what the ended arms spent, less what the arms still
+ * working may yet spend (`VerifyStart.armsHeldUsd`), so a check made while they work never spends what an arm may
+ * still claim. A check, a test or the requirements that the budget cut short while the arms worked are made again at
+ * the pick, when every arm's money is known; what they spent is counted either way. Without early checks, the pick is
+ * the verifier as it was.
+ */
+class VerifyRun implements VerifySession {
+	private readonly budget: VerifyBudget;
+	/** The attempts whose arms have ended, whose cost comes off the budget, by arm id. */
+	private readonly ended = new Map<string, FinishedAttempt>();
+	/** Every arm has ended: nothing is held back for arms still working. */
+	private final = false;
+	private ownDir?: Promise<string>;
+	/** The check machine: the queue's, or a clean checkout here made once. */
+	private runner?: CheckRunner;
+	/** The verifier's own reproducing test. */
+	private verifierTest?: Made<Reproduction>;
+	/** Each test-first arm's own test, in the order taken. */
+	private readonly armTests = new Map<string, Made<Reproduction>>();
+	private requirementsMade?: Promise<Made<Requirements>>;
+	/** One reproducing test is tried on the base commit at a time, so they are numbered in the order they came. */
+	private reproLine: Promise<unknown> = Promise.resolve();
+	private readonly early = new Map<string, Promise<Early | undefined>>();
+
+	constructor(
+		private readonly options: VerifyOptions,
+		private readonly task: MetaTask,
+		private readonly profile: TaskProfile,
+		private readonly start: VerifyStart,
+	) {
+		this.budget = new VerifyBudget(() => this.limit());
+		if (options.runner) this.runner = options.runner;
+	}
+
+	get spentUsd(): number {
+		return this.budget.spent;
+	}
+
+	/** The task's budget, less what the ended arms spent and, until the pick, what the others may yet spend. */
+	private limit(): number {
+		if (!Number.isFinite(this.task.budgetUsd)) return this.task.budgetUsd;
+		const spent = [...this.ended.values()].reduce((sum, attempt) => sum + finiteUsd(attempt.costUsd), 0);
+		const held = this.final ? 0 : this.start.armsHeldUsd();
+		return this.task.budgetUsd - spent - (Number.isNaN(held) ? Number.POSITIVE_INFINITY : Math.max(0, held));
+	}
+
+	private log(line: string): void {
+		(this.options.log ?? (() => {}))(line);
+	}
+
+	/** What every check works with, on this signal. */
+	private async context(signal: AbortSignal | undefined): Promise<VerifyContext> {
+		const { options } = this;
+		let runner = this.runner;
+		if (!runner) {
+			if (!options.worktreesDir) this.ownDir ??= mkdtemp(join(tmpdir(), "relay-verify-"));
+			const dir = options.worktreesDir ?? (await (this.ownDir as Promise<string>));
+			runner = new LocalCheckRunner({ repo: this.task.repoDir, worktreesDir: dir });
+			this.runner = runner;
+		}
+		return {
+			task: this.task,
+			profile: this.profile,
+			call: { ...options.call, ...(signal ? { signal } : {}) },
+			runner,
+			machine: options.machine ?? {},
+			commands: options.commands ?? EMPTY_COMMANDS,
+			rules: options.rules ?? verifyRules(),
+			budget: this.budget,
+			timeoutMs: options.timeoutMs ?? RELAY_ARCH.checks.gateTimeoutMinutes * 60_000,
+			...(signal ? { signal } : {}),
+			log: (line) => this.log(line),
+		};
+	}
+
+	async check(attempt: FinishedAttempt): Promise<EarlyVerdict> {
+		const id = attempt.arm.id;
+		this.ended.set(id, attempt);
+		if (this.final) return { armId: id, proven: false, reason: "the pick has begun" };
+		if (!isCandidate(attempt)) {
+			return {
+				armId: id,
+				proven: false,
+				reason: attempt.ending === "superseded" ? `${id} was stopped before it finished` : `${id} changed nothing`,
+			};
+		}
+		const made = this.checkEarly(attempt);
+		this.early.set(id, made);
+		const early = await made;
+		if (!early) return { armId: id, proven: false, reason: `${id} is checked once every arm has ended` };
+		const checks = early.verified.checks;
+		const standing = standingOf(checks);
+		const requirements = checks.filter((check) => check.kind === "requirement");
+		const met = early.requirements.value.ok && requirements.every((check) => check.passed === true);
+		const proven = standing.proven && met;
+		return {
+			armId: id,
+			proven,
+			reason: proven
+				? standingWords(checks)
+				: standing.failures.length > 0
+					? `${id} ${failurePhrases(standing.failures)}`
+					: `${id} could not be proven yet, as ${standing.proven ? "not every requirement written from the request is met" : unprovenWords(checks)}`,
+		};
+	}
+
+	/** One attempt checked while the arms work, or undefined when the budget had no room or cut it short. */
+	private async checkEarly(attempt: FinishedAttempt): Promise<Early | undefined> {
+		const signal = this.start.signal;
+		try {
+			const ctx = await this.context(signal);
+			if (ctx.budget.refusal()) return undefined;
+			const tests = await this.reproduction(ctx, [attempt]);
+			const requirements = await this.requirements(ctx);
+			const view = this.budget.view();
+			const verified = await checkAttempt(
+				{ ...ctx, budget: view },
+				attempt,
+				{ tests: [...tests.tests], notes: [] },
+				requirements.value,
+				NO_SUSPECTS,
+			);
+			if (view.refusals > 0) return undefined;
+			return {
+				attempt,
+				verified,
+				tests: new Set(tests.tests.map((test) => reproducingTestName(test))),
+				requirements,
+			};
+		} catch (error) {
+			if (!signal?.aborted) {
+				this.log(
+					`${this.task.id} ${attempt.arm.id} could not be checked as its arm ended (${error instanceof Error ? error.message : String(error)}); it is checked once every arm has ended`,
+				);
+			}
+			return undefined;
+		}
+	}
+
+	/**
+	 * The reproducing tests known now: the verifier's own, made once, then each test-first arm's among `attempts`, taken
+	 * once, one at a time so they are numbered in the order they came. A part the budget cut short is made again when
+	 * `again` (the pick).
+	 */
+	private reproduction(
+		ctx: VerifyContext,
+		attempts: readonly FinishedAttempt[],
+		again = false,
+	): Promise<Reproduction> {
+		const next = this.reproLine.then(async () => {
+			if (!this.verifierTest || (again && !this.verifierTest.whole)) {
+				this.verifierTest = await this.made((view) => verifierReproduction({ ...ctx, budget: view }));
+			}
+			for (const attempt of attempts) {
+				const id = attempt.arm.id;
+				const had = this.armTests.get(id);
+				if (had && (had.whole || !again)) continue;
+				if (had) this.armTests.delete(id);
+				const before = this.combined();
+				const made = await this.made((view) =>
+					armReproduction({ ...ctx, budget: view }, attempt, before.tests.length + before.notes.length),
+				);
+				this.armTests.set(id, made);
+			}
+			return this.combined();
+		});
+		this.reproLine = next.catch(() => undefined);
+		return next;
+	}
+
+	/** The verifier's test, then each arm's, in the order they were taken. */
+	private combined(): Reproduction {
+		const parts = [...(this.verifierTest ? [this.verifierTest] : []), ...this.armTests.values()];
+		return {
+			tests: parts.flatMap((part) => part.value.tests),
+			notes: parts.flatMap((part) => part.value.notes),
+		};
+	}
+
+	/** The requirements, written once from the request, one ask at a time; again at the pick when the budget cut them short. */
+	private requirements(ctx: VerifyContext, again = false): Promise<Made<Requirements>> {
+		const current = this.requirementsMade;
+		const next = (async () => {
+			const before = current ? await current.catch(() => undefined) : undefined;
+			if (before && (before.whole || !again)) return before;
+			return this.made((view) => listRequirements({ ...ctx, budget: view }));
+		})();
+		this.requirementsMade = next;
+		return next;
+	}
+
+	/** `make` on a view of the budget, and whether nothing was refused for want of money. */
+	private async made<T>(make: (view: VerifyBudget) => Promise<T>): Promise<Made<T>> {
+		const view = this.budget.view();
+		const value = await make(view);
+		return { value, whole: view.refusals === 0 };
+	}
+
+	async pick(attempts: FinishedAttempt[], signal?: AbortSignal): Promise<PickResult> {
+		for (const attempt of attempts) this.ended.set(attempt.arm.id, attempt);
+		this.final = true;
+		try {
+			// The checks made while the arms worked are finished before the pick reads them.
+			await Promise.allSettled([...this.early.values()]);
+			const ctx = await this.context(signal ?? this.start.signal);
+			return await this.pickWith(ctx, attempts);
+		} finally {
+			const dir = this.ownDir;
+			if (dir) await rm(await dir, { recursive: true, force: true });
+		}
+	}
+
+	private async pickWith(ctx: VerifyContext, attempts: FinishedAttempt[]): Promise<PickResult> {
+		const { options, task, profile, budget } = this;
+		const { rules, signal } = ctx;
+		const log = ctx.log;
+		const candidates = attempts.filter(isCandidate);
 		if (candidates.length === 0) {
 			const reason = reasonFor(attempts, [], { level: [], how: "none" }, []);
 			log(`${task.id} ${reason}`);
@@ -223,16 +456,18 @@ async function verifyAttempts(
 				checks: Object.fromEntries(attempts.map((attempt) => [attempt.arm.id, []])),
 				repaired: false,
 				reason,
-				costUsd: 0,
+				// What checks made while the arms worked spent, if any.
+				costUsd: budget.spent,
 			};
 		}
-		// The reproducing test and the requirements come from the request alone, before any attempt is read.
-		const reproduction = await prepareReproduction(ctx, attempts);
+		// The reproducing tests and the requirements come from the request alone, before any attempt is read (or, for an
+		// arm's own test, as its arm ended); made again here only when the budget cut them short while the arms worked.
+		const reproduction = await this.reproduction(ctx, attempts, true);
 		for (const note of reproduction.notes) log(`${task.id} ${note}`);
-		const requirements = await listRequirements(ctx);
+		const requirements = await this.requirements(ctx, true);
 		const suspect = new Map<string, string>();
 		const verified = await mapLimit(candidates, options.concurrency ?? DEFAULT_CONCURRENCY, (attempt) =>
-			checkAttempt(ctx, attempt, reproduction, requirements, suspect),
+			this.verifiedAt(ctx, attempt, reproduction, requirements, suspect),
 		);
 		await addReviews(ctx, verified);
 		findSuspects(verified, reproduction.tests, suspect);
@@ -271,7 +506,7 @@ async function verifyAttempts(
 					// What the repair spent counts against the task; it is the arm's when its result is handed over.
 					repairUsd = Math.max(0, finiteUsd(next.costUsd) - finiteUsd(close.attempt.costUsd));
 					budget.spend(repairUsd);
-					const again = await checkAttempt(ctx, next, reproduction, requirements, suspect);
+					const again = await checkAttempt(ctx, next, reproduction, requirements.value, suspect);
 					await addReviews(ctx, [again]);
 					// A repair in a copy leaves the first attempt as it was, so the better of the two stands.
 					const stands = next.worktree === close.attempt.worktree || atLeastAsGood(again, close);
@@ -335,9 +570,54 @@ async function verifyAttempts(
 		};
 		log(`${task.id} ${result.reason}`);
 		return result;
-	} finally {
-		if (ownDir) await rm(ownDir, { recursive: true, force: true });
 	}
+
+	/**
+	 * One attempt as the pick reads it: checked as its arm ended, then run against the reproducing tests that came after
+	 * and judged again on the requirements when they were written again; or checked now.
+	 */
+	private async verifiedAt(
+		ctx: VerifyContext,
+		attempt: FinishedAttempt,
+		reproduction: Reproduction,
+		requirements: Made<Requirements>,
+		suspect: ReadonlyMap<string, string>,
+	): Promise<Verified> {
+		const early = await this.early.get(attempt.arm.id);
+		if (!early || early.attempt.worktree !== attempt.worktree || early.attempt.diff !== attempt.diff) {
+			return checkAttempt(ctx, attempt, reproduction, requirements.value, suspect);
+		}
+		const { verified } = early;
+		const id = attempt.arm.id;
+		const before = verified.checks.filter((check) => check.kind === "reproduce");
+		const reproduce: VerifierCheck[] = [];
+		for (const [index, test] of reproduction.tests.entries()) {
+			const name = reproducingTestName(test);
+			const had = early.tests.has(name) ? before.find((check) => check.name === name) : undefined;
+			if (had) reproduce.push(had);
+			else if (verified.head) {
+				reproduce.push(await checkReproduction(ctx, test, verified.head, `${id}-repro${index + 1}`));
+			} else {
+				reproduce.push({
+					name,
+					kind: "reproduce",
+					passed: null,
+					detail: "not run: its change could not be made into a commit to check",
+				});
+			}
+		}
+		const project = verified.checks.filter((check) => check.kind === "project");
+		const judged =
+			early.requirements === requirements
+				? verified.checks.filter((check) => check.kind === "requirement")
+				: await checkRequirements(ctx, requirements.value, verified.diff, project);
+		return { ...verified, checks: [...reproduce, ...project, ...judged], suspect };
+	}
+}
+
+/** Whether an attempt is checked at all: it changed something, and was not stopped before it finished. */
+function isCandidate(attempt: FinishedAttempt): boolean {
+	return attempt.ending !== "superseded" && changesSomething(attempt);
 }
 
 /** Whether an attempt changed anything but a harness's own notes and lock files. */
@@ -764,6 +1044,13 @@ function reasonFor(
 	}
 	for (const attempt of attempts) {
 		if (verified.some((entry) => entry.attempt.arm.id === attempt.arm.id)) continue;
+		if (attempt.ending === "superseded") {
+			// Round 3: stopped while it worked, once another attempt was proven; never checked.
+			sentences.push(
+				`${attempt.arm.id} was ${cut((attempt.error ?? "stopped before it finished").replace(/^it was /u, "").replace(/\s+/gu, " "), 200)}.`,
+			);
+			continue;
+		}
 		sentences.push(
 			`${attempt.arm.id} changed nothing${attempt.error ? ` (${cut(attempt.error.replace(/\s+/gu, " "), 200)})` : ""}.`,
 		);

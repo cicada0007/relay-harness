@@ -20,6 +20,11 @@
  *   try uses, and a lowered budget reaches the arm while it works (`control.ts`).
  * - **E2B sandbox cost.** What an arm's sandbox cost is in its cost (`FinishedAttempt.sandboxUsd` shows it), and goes
  *   in the run's log as the queue's own attempts' sandboxes do (`attempt.sandbox`).
+ *
+ * Amended in round 3 on 25 Oct 2026:
+ * - **Each attempt as soon as its arm ends** goes to `watch.finished`, so the verifier checks it while the others work.
+ * - **An arm still working when another attempt is proven is stopped** (`watch.stop`): it ends `superseded`, with the
+ *   proven arm named, what it spent so far counted as its cost, and it is never kept for a later run or checked.
  */
 
 import { join } from "node:path";
@@ -130,6 +135,18 @@ export interface RunArmsOptions {
 	resume?: ArmResume;
 	/** Added 25 Oct 2026. Events for the run's log: each arm's E2B sandbox, a message given to an arm. */
 	onEvent?: (event: ArmEvent) => void;
+	/** Added in round 3 (25 Oct 2026). Told each attempt as its arm ends, and stops the arms still working. */
+	watch?: ArmWatch;
+}
+
+/** Added in round 3 (25 Oct 2026). Who watches the arms end, to check each attempt at once. */
+export interface ArmWatch {
+	/** An arm ended, or an earlier run of the attempt had finished it: its attempt, as the verifier will read it. */
+	finished(attempt: FinishedAttempt): void;
+	/** Aborts once an attempt is proven: the arms still working are stopped, and end `superseded`. */
+	readonly stop: AbortSignal;
+	/** Why they were stopped, in plain words: "another attempt, a1, was proven first". */
+	stopReason(): string;
 }
 
 /** The harnesses, as a person reads them. */
@@ -150,93 +167,122 @@ async function runArms(
 	task: MetaTask,
 	profile: TaskProfile,
 	plan: RoutePlan,
-	signal: AbortSignal,
+	taskSignal: AbortSignal,
 ): Promise<FinishedAttempt[]> {
-	const now = options.now ?? Date.now;
+	const watch = options.watch;
+	// Round 3: an arm stops with the task, and once another attempt is proven.
+	const signal = watch ? AbortSignal.any([taskSignal, watch.stop]) : taskSignal;
 	return Promise.all(
 		plan.arms.map(async (arm): Promise<FinishedAttempt> => {
-			const worktree = armWorktreeDir(options.dir, task.id, arm.id);
-			const driver = options.drivers[arm.harness];
-			const kept = await options.resume?.load(task, arm).catch(() => undefined);
-			if (kept) {
-				driver?.restore?.(arm, kept);
-				options.log?.(
-					`${task.id} arm ${arm.id} (${describeArm(arm)}) finished in an earlier run of this attempt, so what it left is used again`,
-				);
-				return kept.attempt;
+			const attempt = await runOneArm(options, task, profile, arm, signal);
+			const ended = watch ? supersededBy(attempt, taskSignal, watch) : undefined;
+			if (ended && watch) {
+				options.log?.(`${task.id} arm ${arm.id} (${describeArm(arm)}) was stopped: ${watch.stopReason()}`);
 			}
-			const startedAt = now();
-			const finish = async (output: ArmRunOutput): Promise<FinishedAttempt> => {
-				const diff = await attemptDiff(worktree, task.baseCommit).catch(() => "");
-				const sandboxUsd = finiteUsd(output.sandbox?.usd ?? 0);
-				return {
-					arm,
-					worktree,
-					baseCommit: task.baseCommit,
-					diff,
-					steps: output.steps,
-					costUsd: finiteUsd(output.costUsd) + sandboxUsd,
-					durationMs: Math.max(0, now() - startedAt),
-					ending: output.ending,
-					...(output.error ? { error: output.error } : {}),
-					...(sandboxUsd > 0 ? { sandboxUsd } : {}),
-				};
-			};
-			const failed = (error: string): Promise<FinishedAttempt> =>
-				finish({ steps: [], costUsd: 0, ending: signal.aborted ? "timed-out" : "failed", error });
-			try {
-				await addArmWorktree(task.repoDir, worktree, task.baseCommit);
-			} catch (error) {
-				return {
-					arm,
-					worktree,
-					baseCommit: task.baseCommit,
-					diff: "",
-					steps: [],
-					costUsd: 0,
-					durationMs: Math.max(0, now() - startedAt),
-					ending: "failed",
-					error: `its copy of the repository could not be made: ${messageOf(error)}`,
-				};
-			}
-			if (!driver) {
-				return failed(`${HARNESS_NAMES[arm.harness]} arms cannot run in this queue run`);
-			}
-			try {
-				if (arm.where === "local" && options.prepare) {
-					const failure = await options.prepare(worktree, signal);
-					if (failure) return failed(`readying its copy of the repository failed: ${failure}`);
-				}
-				signal.throwIfAborted();
-				const prompt = armPrompt(task, profile, arm, arm.where === "e2b" ? SANDBOX_REPO_DIR : worktree);
-				const control = driver.readsControl ? undefined : options.steering?.forArm();
-				const input: ArmRunInput = {
-					task,
-					profile,
-					arm,
-					worktree,
-					prompt,
-					signal,
-					...(control ? { control } : {}),
-				};
-				let output = await driver.run(input);
-				reportSandbox(options, arm, output.sandbox);
-				options.log?.(`${task.id} arm ${arm.id} (${describeArm(arm)}) ${endingWords(output)}`);
-				if (control) output = await steeredRounds(options, input, driver, control, output);
-				const attempt = await finish(output);
-				if (!signal.aborted && (attempt.ending === "finished" || attempt.ending === "stopped-at-budget")) {
-					await options.resume
-						?.save(task, { attempt, ...(output.sessionFile ? { sessionFile: output.sessionFile } : {}) })
-						.catch((error: unknown) => {
-							options.log?.(`${task.id} arm ${arm.id} could not be kept for a later run: ${messageOf(error)}`);
-						});
-				}
-				return attempt;
-			} catch (error) {
-				return failed(signal.aborted ? "the task was stopped before this arm finished" : messageOf(error));
-			}
+			const result = ended ?? attempt;
+			watch?.finished(result);
+			return result;
 		}),
 	);
+}
+
+/**
+ * The attempt as an arm stopped by `watch` ended (round 3): `superseded`, saying which attempt was proven, when the
+ * proof stopped it before it finished; undefined when it ended on its own, or with the task.
+ */
+function supersededBy(attempt: FinishedAttempt, taskSignal: AbortSignal, watch: ArmWatch): FinishedAttempt | undefined {
+	if (!watch.stop.aborted || taskSignal.aborted || attempt.ending !== "timed-out") return undefined;
+	return { ...attempt, ending: "superseded", error: `it was stopped before it finished: ${watch.stopReason()}` };
+}
+
+async function runOneArm(
+	options: RunArmsOptions,
+	task: MetaTask,
+	profile: TaskProfile,
+	arm: ArmSpec,
+	signal: AbortSignal,
+): Promise<FinishedAttempt> {
+	const now = options.now ?? Date.now;
+	const worktree = armWorktreeDir(options.dir, task.id, arm.id);
+	const driver = options.drivers[arm.harness];
+	const kept = await options.resume?.load(task, arm).catch(() => undefined);
+	if (kept) {
+		driver?.restore?.(arm, kept);
+		options.log?.(
+			`${task.id} arm ${arm.id} (${describeArm(arm)}) finished in an earlier run of this attempt, so what it left is used again`,
+		);
+		return kept.attempt;
+	}
+	const startedAt = now();
+	const finish = async (output: ArmRunOutput): Promise<FinishedAttempt> => {
+		const diff = await attemptDiff(worktree, task.baseCommit).catch(() => "");
+		const sandboxUsd = finiteUsd(output.sandbox?.usd ?? 0);
+		return {
+			arm,
+			worktree,
+			baseCommit: task.baseCommit,
+			diff,
+			steps: output.steps,
+			costUsd: finiteUsd(output.costUsd) + sandboxUsd,
+			durationMs: Math.max(0, now() - startedAt),
+			ending: output.ending,
+			...(output.error ? { error: output.error } : {}),
+			...(sandboxUsd > 0 ? { sandboxUsd } : {}),
+		};
+	};
+	const failed = (error: string): Promise<FinishedAttempt> =>
+		finish({ steps: [], costUsd: 0, ending: signal.aborted ? "timed-out" : "failed", error });
+	try {
+		await addArmWorktree(task.repoDir, worktree, task.baseCommit);
+	} catch (error) {
+		return {
+			arm,
+			worktree,
+			baseCommit: task.baseCommit,
+			diff: "",
+			steps: [],
+			costUsd: 0,
+			durationMs: Math.max(0, now() - startedAt),
+			ending: "failed",
+			error: `its copy of the repository could not be made: ${messageOf(error)}`,
+		};
+	}
+	if (!driver) {
+		return failed(`${HARNESS_NAMES[arm.harness]} arms cannot run in this queue run`);
+	}
+	try {
+		if (arm.where === "local" && options.prepare) {
+			const failure = await options.prepare(worktree, signal);
+			if (failure) return failed(`readying its copy of the repository failed: ${failure}`);
+		}
+		signal.throwIfAborted();
+		const prompt = armPrompt(task, profile, arm, arm.where === "e2b" ? SANDBOX_REPO_DIR : worktree);
+		const control = driver.readsControl ? undefined : options.steering?.forArm();
+		const input: ArmRunInput = {
+			task,
+			profile,
+			arm,
+			worktree,
+			prompt,
+			signal,
+			...(control ? { control } : {}),
+		};
+		let output = await driver.run(input);
+		reportSandbox(options, arm, output.sandbox);
+		options.log?.(`${task.id} arm ${arm.id} (${describeArm(arm)}) ${endingWords(output)}`);
+		if (control) output = await steeredRounds(options, input, driver, control, output);
+		const attempt = await finish(output);
+		if (!signal.aborted && (attempt.ending === "finished" || attempt.ending === "stopped-at-budget")) {
+			await options.resume
+				?.save(task, { attempt, ...(output.sessionFile ? { sessionFile: output.sessionFile } : {}) })
+				.catch((error: unknown) => {
+					options.log?.(`${task.id} arm ${arm.id} could not be kept for a later run: ${messageOf(error)}`);
+				});
+		}
+		return attempt;
+	} catch (error) {
+		return failed(signal.aborted ? "the task was stopped before this arm finished" : messageOf(error));
+	}
 }
 
 /**

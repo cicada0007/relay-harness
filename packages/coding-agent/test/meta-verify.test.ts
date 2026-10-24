@@ -1308,6 +1308,81 @@ describe("verify and pick (D-99)", () => {
 		);
 		expect(elsewhere.reason).toContain(OWN_COMMAND_NOTE);
 	});
+
+	// Round 3 (25 Oct 2026): each attempt checked as soon as its arm ends, while the others still work.
+	it("checks an attempt as its arm ends, proves it, and picks without checking it again", async () => {
+		const machine = new FakeMachine(repo);
+		const a2 = await attempt(arm("a2", "claude-code"), { "src/expiry.js": FIXED });
+		const verify = verifier(machine);
+		const session = verify.start?.(task(), PROFILE, { armsHeldUsd: () => 0 });
+		if (!session) throw new Error("the verifier checks attempts as they end");
+		const verdict = await session.check(a2);
+		expect(verdict).toMatchObject({ armId: "a2", proven: true });
+		expect(verdict.reason).toContain("on a clean copy it passes `npm test` and `npm run lint`");
+		// The test written from the request ran on the base, then a2's checks and that test on a2.
+		expect(machine.requests).toHaveLength(3);
+		const stopped: FinishedAttempt = {
+			...(await attempt(arm("a1", "relay"), { "src/expiry.js": `${BUGGY}// half way\n` })),
+			ending: "superseded",
+			error: "it was stopped before it finished: another attempt, a2, was proven first",
+		};
+		const pick = await session.pick([stopped, a2]);
+		expect(pick.picked).toBe("a2");
+		expect(pick.checks.a1).toEqual([]);
+		expect(pick.reason).toContain("a1 was stopped before it finished: another attempt, a2, was proven first.");
+		// Only the run with the verifier's test laid into a2's change came after: a2 was not checked again.
+		expect(machine.requests).toHaveLength(4);
+		expect(machine.requests.at(-1)?.task.id).toContain("a2-with-tests");
+		expect(pick.costUsd).toBeCloseTo(calls.length * CALL_USD, 6);
+		expect(session.spentUsd).toBeCloseTo(pick.costUsd, 9);
+	});
+
+	it("gives the same verdicts as checking every attempt at the end, a test-first arm's later test included", async () => {
+		const machine = new FakeMachine(repo);
+		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": `${BUGGY}// looked at it\n` });
+		const a2 = await attempt(arm("a2", "claude-code", "reproduce-first"), {
+			"src/expiry.js": FIXED,
+			"test/arm.test.js": 'import { expired } from "../src/expiry.js";\nif (!expired(10, 70)) process.exit(1);\n',
+		});
+		const session = verifier(machine).start?.(task(), PROFILE, { armsHeldUsd: () => 0 });
+		if (!session) throw new Error("the verifier checks attempts as they end");
+		expect((await session.check(a1)).proven).toBe(false);
+		expect((await session.check(a2)).proven).toBe(true);
+		const pick = await session.pick([a1, a2]);
+		expect(pick.picked).toBe("a2");
+		// a1 was run against a2's own test at the pick, which came after a1 was checked.
+		const outcome = (id: string) => (pick.checks[id] ?? []).map((check) => [check.kind, check.name, check.passed]);
+		expect(outcome("a1")).toEqual([
+			["reproduce", "the test written from the request", false],
+			["reproduce", "the test a2 wrote first", false],
+			["project", "`npm test`", true],
+			["project", "`npm run lint`", true],
+			["requirement", "`expired(0, 60)` is true", false],
+			["requirement", "`expired(at, now)` keeps its signature", true],
+			["review", "review", false],
+		]);
+		// As many clean copies as checking both at the end takes: nothing ran twice.
+		expect(machine.requests).toHaveLength(9);
+		expect(new Set(machine.requests.map((request) => request.task.id)).size).toBe(9);
+		expect(pick.reproducingTests?.map((test) => test.by)).toEqual(["verifier", "a2"]);
+	});
+
+	it("holds back what the arms still working may spend, and checks an attempt at the pick when that leaves no room", async () => {
+		const machine = new FakeMachine(repo);
+		const a2 = await attempt(arm("a2", "relay"), { "src/expiry.js": FIXED }, { costUsd: 0.5 });
+		let held = 9.5;
+		const session = verifier(machine).start?.(task(), PROFILE, { armsHeldUsd: () => held });
+		if (!session) throw new Error("the verifier checks attempts as they end");
+		// $10 less a2's $0.50 less the $9.50 a running arm may yet spend: nothing to check with yet.
+		const verdict = await session.check(a2);
+		expect(verdict).toEqual({ armId: "a2", proven: false, reason: "a2 is checked once every arm has ended" });
+		expect(calls).toHaveLength(0);
+		expect(machine.requests).toHaveLength(0);
+		held = 0;
+		const pick = await session.pick([a2]);
+		expect(pick.picked).toBe("a2");
+		expect(machine.requests.length).toBeGreaterThan(0);
+	});
 });
 
 describe("the proof on the pull request (D-99)", () => {

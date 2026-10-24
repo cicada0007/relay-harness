@@ -92,11 +92,11 @@ export async function runClean(
 ): Promise<CleanRun> {
 	const estimate = checkEstimateUsd(ctx);
 	const left = ctx.budget.remaining();
-	const refused =
-		ctx.budget.refusal() ??
-		(estimate > left
-			? `a check here is expected to cost about ${usdText(estimate)}, and the task's budget has ${usdText(left)} left`
-			: undefined);
+	let refused = ctx.budget.refusal();
+	if (!refused && estimate > left) {
+		ctx.budget.refused();
+		refused = `a check here is expected to cost about ${usdText(estimate)}, and the task's budget has ${usdText(left)} left`;
+	}
 	if (refused) return { ran: false, why: refused, preparationFailed: false };
 	// Held while it runs, so checks started at once cannot both spend it.
 	const release = ctx.budget.hold(estimate);
