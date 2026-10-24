@@ -2312,6 +2312,7 @@ Decided 24 Oct 2026, the meta-harness's first part (builder 3 of 6), coded again
 - Relay's broker (D-50, Relay's own E2B key for a signed-in machine) is not used: a machine without `E2B_API_KEY` is "not runnable" with that reason, and is tried again by the next task.
 - Nothing calls Understand yet outside its tests and the command: the meta-harness's run (D-98) wires it in. `relay queue runnable --rebuild` does not read the plan, so on Free it may ask the fast tier set in settings rather than the default model.
 - A check that needs the blueprint's secrets or services usually fails in a clean machine and is left out; the cost of a template build is estimated from its time at E2B's base size.
+
 ### D-101 The router that learns: which arms work a task, what each one did, and what Relay learned each week
 
 Decided 24 Oct 2026, the meta-harness's Route and Record parts (`core/meta/types.ts`), at the founder's direction to build the whole architecture. Built behind a switch that is off by default; nothing is merged, released or published.
