@@ -149,6 +149,29 @@ const RouterRow = Type.Object(
 	{ additionalProperties: false },
 );
 
+/** One part of the meta-harness, as `core/meta/switch.ts` lists it (D-103). */
+const MetaPart = Type.Object(
+	{
+		id: Type.Union([
+			Type.Literal("understand"),
+			Type.Literal("route"),
+			Type.Literal("run-arms"),
+			Type.Literal("verify"),
+			Type.Literal("record"),
+		]),
+		decision: Type.String({ pattern: "^D-\\d+$" }),
+		switch: Type.Optional(
+			Type.String({
+				description:
+					"The part's own variable, which can turn it off while the meta-harness is on. Absent: always on with it.",
+			}),
+		),
+		words: Type.String({ description: "What the part does, in plain words." }),
+		file: Type.String({ description: "Where the part is made, from the harness's root." }),
+	},
+	{ additionalProperties: false },
+);
+
 export const RelayArchSchema = Type.Object(
 	{
 		$schema: Type.Optional(Type.String()),
@@ -484,6 +507,24 @@ export const RelayArchSchema = Type.Object(
 				},
 			),
 		),
+		meta: Type.Optional(
+			Type.Object(
+				{
+					switch: Type.String({
+						description: `${FROM_CODE} The one variable a person turns the meta-harness on with (D-98, D-103).`,
+					}),
+					words: Type.String({ description: `${FROM_CODE} The one-switch rule, in plain words (D-103).` }),
+					parts: Type.Array(MetaPart, {
+						description: `${FROM_CODE} The meta-harness's parts in a task's order, each with the variable that can turn it off (D-103).`,
+					}),
+				},
+				{
+					additionalProperties: false,
+					description:
+						"The meta-harness's parts and its one switch (D-98 to D-103). Every relay.arch from the version that added it has it; an older one, read by relay arch diff, does not.",
+				},
+			),
+		),
 		topology: Type.Array(Role, { description: "Who does what, on which tier, with which prompts." }),
 		selfModel: Type.Object(
 			{
@@ -508,3 +549,4 @@ export type RelayArchWorkflows = NonNullable<RelayArch["workflows"]>;
 export type RelayArchVerify = NonNullable<RelayArch["verify"]>;
 export type RelayArchRouter = NonNullable<RelayArch["router"]>;
 export type RelayArchRouterRow = RelayArchRouter["table"][number];
+export type RelayArchMeta = NonNullable<RelayArch["meta"]>;

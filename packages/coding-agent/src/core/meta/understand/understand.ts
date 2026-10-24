@@ -49,8 +49,15 @@ export interface UnderstandOptions {
 	signal?: AbortSignal;
 }
 
+/**
+ * Understand, with the abort signal of the task it is asked about (D-103): one Understand serves a whole queue run, so
+ * tasks of one repository starting together make one snapshot, and each task's own stop stops its own question. A
+ * signal given here takes the place of `UnderstandOptions.signal`. It is an `Understand` too.
+ */
+export type UnderstandWithSignal = (task: MetaTask, signal?: AbortSignal) => Promise<TaskProfile>;
+
 /** Understand, as the meta-harness calls it. */
-export function createUnderstand(options: UnderstandOptions): Understand {
+export function createUnderstand(options: UnderstandOptions): UnderstandWithSignal {
 	// One maker per process, so two tasks of one repository starting together make one snapshot.
 	const snapshots = new RunnableSnapshots({
 		machines: options.machines,
@@ -58,7 +65,8 @@ export function createUnderstand(options: UnderstandOptions): Understand {
 		...(options.log ? { log: options.log } : {}),
 		...(options.now ? { now: options.now } : {}),
 	});
-	return async (task) => {
+	return async (task, taskSignal) => {
+		const signal = taskSignal ?? options.signal;
 		const queueDir = queueDirOf(options.supervisorHome, task.projectKey);
 		const queued = await (options.queueTask ?? readQueueTask)(task, queueDir).catch(() => undefined);
 		const hints: RuleHints = {
@@ -97,10 +105,10 @@ export function createUnderstand(options: UnderstandOptions): Understand {
 							difficulty,
 							...("area" in difficulty && difficulty.area ? { area: difficulty.area } : {}),
 						},
-						options.signal,
+						signal,
 					)
 					.catch((error: unknown): ModelReply<ClassifyAnswer> => {
-						options.signal?.throwIfAborted();
+						signal?.throwIfAborted();
 						return { error: error instanceof Error ? error.message : String(error), costUsd: 0 };
 					});
 				spent += reply.costUsd;
@@ -130,10 +138,10 @@ export function createUnderstand(options: UnderstandOptions): Understand {
 				commit: task.baseCommit,
 				queueDir,
 				budgetLeftUsd: task.budgetUsd - spent,
-				...(options.signal ? { signal: options.signal } : {}),
+				...(signal ? { signal } : {}),
 			});
 		} catch (error) {
-			options.signal?.throwIfAborted();
+			signal?.throwIfAborted();
 			snapshot = {
 				runnable: {
 					ok: false,
@@ -189,7 +197,7 @@ export interface DefaultUnderstandOptions {
  * Understand as Relay runs it: the fast tier, and E2B with the person's key. With the switch off, the stand-in, which
  * reads nothing and starts nothing.
  */
-export function understandFor(options: DefaultUnderstandOptions): Understand {
+export function understandFor(options: DefaultUnderstandOptions): UnderstandWithSignal {
 	const env = options.env ?? process.env;
 	if (!understandEnabled(env)) return understandStandIn;
 	return createUnderstand({

@@ -7,6 +7,10 @@
  * What each does is set by variables: FAKE_CLAUDE_MODE / FAKE_CODEX_MODE (work, spend, hang, fail, proxy),
  * FAKE_CLAUDE_LOGGED_IN / FAKE_CODEX_LOGGED_IN (0 for signed out). Each writes its arguments and environment to
  * `$HOME/<name>-call.json` for the test to read.
+ *
+ * Claude's "file" mode (D-103) writes FAKE_CLAUDE_TEXT to FAKE_CLAUDE_FILE in its working folder, or, when its prompt
+ * is the verifier's send-back ("these checks failed") and FAKE_CLAUDE_FOLLOW_UP_TEXT is set, that instead; every
+ * prompt it gets is appended to `$HOME/claude-prompts.jsonl`.
  */
 
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
@@ -53,6 +57,19 @@ ${COMMON}
 	}
 	if (mode === "hang") {
 		await sleep(600000);
+		return;
+	}
+	if (mode === "file") {
+		const prompt = args[args.indexOf("-p") + 1] || "";
+		fs.appendFileSync(path.join(process.env.HOME, "claude-prompts.jsonl"), JSON.stringify({ prompt, cwd: process.cwd() }) + "\n");
+		const followUp = prompt.includes("these checks failed") && process.env.FAKE_CLAUDE_FOLLOW_UP_TEXT !== undefined;
+		const file = process.env.FAKE_CLAUDE_FILE || "claude.txt";
+		const text = followUp ? process.env.FAKE_CLAUDE_FOLLOW_UP_TEXT : process.env.FAKE_CLAUDE_TEXT || "from claude\n";
+		fs.mkdirSync(path.dirname(path.join(process.cwd(), file)), { recursive: true });
+		fs.writeFileSync(path.join(process.cwd(), file), text);
+		print({ type: "assistant", message: { id: "msg_1", model: "claude-sonnet-5-5", content: [{ type: "tool_use", id: "toolu_1", name: "Write", input: { file_path: file, content: text } }], usage: { input_tokens: 1000, output_tokens: 100 } } });
+		print({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "File written" }] } });
+		print({ type: "result", subtype: "success", is_error: false, result: "Done.", num_turns: 1, total_cost_usd: 0.25 });
 		return;
 	}
 	if (mode === "proxy") {

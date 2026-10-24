@@ -7,14 +7,19 @@
  *
  * The arm's copy of the task starts a session of its own, with the arm's budget as its spend limit and its strategy
  * added to the brief. Its steps are read from that session's file: each tool call and what came back.
+ *
+ * The verifier's one repair try (D-99, D-103) is a follow-up: the arm's session goes on in its own worktree, as the
+ * queue's next try of a task goes on, told what failed (the queue's retry brief carries the verifier's send-back), with
+ * the repair's budget as its spend limit.
  */
 
 import { readFile } from "node:fs/promises";
-import type { RunRequest, RunResult, Task, TaskRunner } from "@relay/supervisor";
+import type { RetryBrief, RunRequest, RunResult, Task, TaskRunner } from "@relay/supervisor";
 import type { ArmSpec } from "../types.js";
 import type { ArmDriver, ArmRunInput, ArmRunOutput } from "./run-arms.js";
 import { strategyText } from "./run-arms.js";
 import { stepsFromRelaySession } from "./steps.js";
+import { attemptPaths } from "./worktrees.js";
 
 export interface RelayArmOptions {
 	/** The queue's request for this attempt: every Relay arm works it as its own, in its own worktree. */
@@ -33,6 +38,23 @@ export class RelayArmDriver implements ArmDriver {
 	constructor(private readonly options: RelayArmOptions) {}
 
 	async run(input: ArmRunInput): Promise<ArmRunOutput> {
+		return this.work(input);
+	}
+
+	/**
+	 * One more round for an arm that already worked (D-103): its session, when it left one, goes on in its worktree, as
+	 * the queue's next try of a task does, with `sendBack` as what the try before it was not accepted for.
+	 */
+	async followUp(input: ArmRunInput, sendBack: string): Promise<ArmRunOutput> {
+		const changedFiles = await attemptPaths(input.worktree, input.task.baseCommit).catch(() => []);
+		const sessionFile = this.results.get(input.arm.id)?.sessionFile;
+		return this.work(input, { retry: { failure: sendBack, changedFiles }, ...(sessionFile ? { sessionFile } : {}) });
+	}
+
+	private async work(
+		input: ArmRunInput,
+		followUp?: { retry: RetryBrief; sessionFile?: string },
+	): Promise<ArmRunOutput> {
 		const { arm, signal, worktree } = input;
 		const runner = this.options.runnerFor(arm);
 		if (!runner) {
@@ -48,16 +70,25 @@ export class RelayArmDriver implements ArmDriver {
 		}
 		const request = this.options.request;
 		let costUsd = 0;
+		const task = armTask(request.task, arm);
+		// A follow-up is the next try of the arm's own copy of the task: a try of its own, so nothing the first round
+		// used counts against the repair's budget, and its session is told what was not accepted.
+		const attempt = followUp ? request.attempt + 1 : request.attempt;
+		if (followUp) {
+			task.maxAttempts = Math.max(task.maxAttempts, attempt);
+			if (followUp.sessionFile) task.sessionFile = followUp.sessionFile;
+		}
+		const retry = followUp?.retry ?? request.retry;
 		const result = await runner.run({
-			task: armTask(request.task, arm),
+			task,
 			cwd: worktree,
-			attempt: request.attempt,
+			attempt,
 			gates: request.gates,
 			...(request.base ? { base: request.base } : {}),
 			...(request.planRequest ? { planRequest: request.planRequest } : {}),
 			...(request.passedOver ? { passedOver: request.passedOver } : {}),
 			...(request.plannedWith ? { plannedWith: request.plannedWith } : {}),
-			...(request.retry ? { retry: request.retry } : {}),
+			...(retry ? { retry } : {}),
 			signal,
 			onCost: (usd) => {
 				costUsd = usd;

@@ -33,6 +33,7 @@ import { FIRST_RUN_SPEND_CAP } from "../../modes/interactive/onboarding-steps.js
 import { DEFAULT_AUTONOMOUS_CONTINUATION_PROMPT } from "../autonomous.js";
 import { standInAboutThePerson } from "../client/block.js";
 import { SUMMARIZATION_SYSTEM_PROMPT } from "../compaction/utils.js";
+import { META_ENV, META_PARTS, META_SWITCH_WORDS } from "../meta/switch.js";
 import { CLASSIFY_SYSTEM_PROMPT, REPAIR_SYSTEM_PROMPT } from "../meta/understand/model.js";
 import { PICK_SYSTEM_PROMPT } from "../meta/verify/pick.js";
 import {
@@ -172,6 +173,11 @@ export function observeArchitecture(root: string = harnessRoot()): Observed {
 			path: ["workflows", "templates"],
 			value: templateEntries(),
 			from: `${CA}/workflows/templates.ts WORKFLOW_TEMPLATES`,
+		},
+		{
+			path: ["meta"],
+			value: { switch: META_ENV, words: META_SWITCH_WORDS, parts: META_PARTS.map((part) => ({ ...part })) },
+			from: `${CA}/meta/switch.ts META_ENV, META_SWITCH_WORDS and META_PARTS`,
 		},
 	];
 	return {

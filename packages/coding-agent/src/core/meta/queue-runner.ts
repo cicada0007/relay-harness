@@ -14,6 +14,14 @@
  * attempt does, and this runner stops the others. What every arm spent, and the verifier's checks, count as the
  * attempt's spend. A task the queue has no checks for (a new project's set-up task, D-84) is worked as before, by the
  * queue's own runner in the task's worktree: there is nothing to tell its attempts apart by.
+ *
+ * WIRED (D-103). The real parts come from `MetaTaskRunnerOptions.real` (`wire.ts`) while each is on, with what this
+ * runner knows of the attempt: its abort signal, the queue's commands and check machine, and the one repair try, which
+ * sends a close attempt back to the arm that made it (`repairArm`). What Understand spent counts against the task's
+ * budget before the router splits it. Where Understand found no checks that run in a clean machine, the queue's own
+ * checks stand in, since the queue checks every attempt on its check machine anyway. Record runs after every attempt
+ * the verifier looked at, picked or not; the verifier's proof goes out as `RunResult.proof`, and the pull request
+ * carries it in place of "How this change was chosen", which says less.
  */
 
 import { rm } from "node:fs/promises";
@@ -36,14 +44,21 @@ import type { FetchLike } from "../sandbox/envd.js";
 import { type CliArmOptions, cliArmDriver, type OpenArmSandbox } from "./arms/cli-arm.js";
 import { CLAUDE_CODE, type CliHarness, CODEX } from "./arms/harnesses.js";
 import { RelayArmDriver } from "./arms/relay-arm.js";
-import { armTaskDir, createRunArms, describeArm } from "./arms/run-arms.js";
+import { type ArmDriver, armTaskDir, createRunArms, describeArm, repairArm } from "./arms/run-arms.js";
 import { applyAttempt, armBaseCommit, attemptCommit, removeArmWorktree } from "./arms/worktrees.js";
-import { type MetaContext, metaParts, writesBlockedNote } from "./parts.js";
-import type { ArmSpec, FinishedAttempt, MetaTask, PickResult, TaskDifficulty, VerifierCheck } from "./types.js";
-
-/** The line a run logs once when the meta-harness is on. */
-export const META_NOTE =
-	"the meta-harness is on (RELAY_META): each task is worked by several attempts at once, each in its own copy of the repository, and the first whose change passes the checks is kept";
+import { type MetaContext, metaParts, type RealMetaParts, writesBlockedNote } from "./parts.js";
+import type {
+	ArmSpec,
+	FinishedAttempt,
+	HarnessId,
+	MetaTask,
+	PickResult,
+	RoutePlan,
+	TaskDifficulty,
+	TaskProfile,
+	VerifierCheck,
+} from "./types.js";
+import { proofForPullRequest, repairSendBackText } from "./verify/index.js";
 
 const DEFAULT_GATE_TIMEOUT_MS = 20 * 60_000;
 /** How often a running task looks for a person's cancel or pause, while its arms work. */
@@ -92,6 +107,10 @@ export interface MetaTaskRunnerOptions {
 	proxyPython?: string;
 	/** How often a task looks for a person's cancel or pause while its arms work. Tests shorten it. */
 	controlPollMs?: number;
+	/** The run's real parts, each while its switch is on (D-103, `wire.ts`). Without it, every part is its stand-in. */
+	real?: RealMetaParts;
+	/** The environment the switches read for the proof on the pull request. Default: this process's. */
+	switches?: NodeJS.ProcessEnv;
 	log?: (line: string) => void;
 }
 
@@ -99,6 +118,8 @@ export interface MetaTaskRunnerOptions {
 interface MetaPick {
 	pick: PickResult;
 	attempts: Array<Pick<FinishedAttempt, "arm" | "ending" | "costUsd" | "durationMs" | "error">>;
+	/** The verifier's proof, when it gave one: the pull request carries it, and "How this change was chosen" is left out. */
+	proof?: string;
 }
 
 export class MetaTaskRunner implements TaskRunner {
@@ -168,12 +189,20 @@ export class MetaTaskRunner implements TaskRunner {
 				...(e2b ? { e2b } : {}),
 				...(log ? { log } : {}),
 			});
+		const drivers: Partial<Record<HarnessId, ArmDriver>> = {
+			relay,
+			"claude-code": cli(CLAUDE_CODE),
+			codex: cli(CODEX),
+		};
 		const runArms = createRunArms({
 			dir: this.armsDir,
-			drivers: { relay, "claude-code": cli(CLAUDE_CODE), codex: cli(CODEX) },
+			drivers,
 			prepare: (worktree, prepareSignal) => this.prepare(commands, worktree, prepareSignal),
 			...(log ? { log } : {}),
 		});
+		// The profile and the budget the arms were given, for the one repair try, which the verifier asks for later.
+		let worked: { task: MetaTask; profile: TaskProfile } | undefined;
+		const repaired = new Map<string, FinishedAttempt>();
 		const context: MetaContext = {
 			checks: [...request.gates],
 			...(difficultyOf(queueTask) ? { difficulty: difficultyOf(queueTask) } : {}),
@@ -187,11 +216,44 @@ export class MetaTaskRunner implements TaskRunner {
 				this.queueChecks(request, commands, metaTask, attempt, checkSignal),
 			runArms,
 			...(log ? { log } : {}),
+			signal: armSignal,
+			commands,
+			checkRunner: this.checkMachine(),
+			worktreesDir: options.worktreesDir,
+			repair: async (attempt, failures, repairOptions) => {
+				if (!worked) throw new Error("the task's attempts have not been worked yet");
+				const next = await repairArm(
+					{ drivers, ...(log ? { log } : {}) },
+					{
+						task: worked.task,
+						profile: worked.profile,
+						attempt,
+						sendBack: repairSendBackText(failures),
+						budgetUsd: repairOptions.budgetUsd,
+						signal: repairOptions.signal ? AbortSignal.any([armSignal, repairOptions.signal]) : armSignal,
+					},
+				);
+				// What the one more try spent is the arm's, and the attempt's spend as soon as it is known.
+				spend.usd += Math.max(0, finite(next.costUsd) - finite(attempt.costUsd));
+				repaired.set(attempt.arm.id, next);
+				return next;
+			},
+			...(options.real ? { real: options.real } : {}),
 		};
 		const parts = metaParts(context);
-		const profile = await parts.understand(task);
+		const understood = await this.ask(() => parts.understand(task), control);
+		if ("stopped" in understood) return understood.stopped;
+		spend.usd += finite(understood.value.costUsd ?? 0);
 		signal.throwIfAborted();
-		const plan = await parts.route(task, profile);
+		// D-103: what Understand spent is the task's, so the router splits what is left; and where it found no checks that
+		// run in a clean machine, the queue's own stand in, since the queue checks every attempt on its machine anyway.
+		const budgeted: MetaTask = { ...task, budgetUsd: task.budgetUsd - finite(understood.value.costUsd ?? 0) };
+		const profile = withQueueChecks(understood.value, request.gates);
+		worked = { task: budgeted, profile };
+		const routed = await this.ask(() => parts.route(budgeted, profile), control);
+		if ("stopped" in routed) return routed.stopped;
+		// A task that must be worked one attempt at a time (the Claude plan route) gets the router's first arm alone.
+		const plan = options.singleArm?.(queueTask) ? oneAtATime(routed.value) : routed.value;
 		signal.throwIfAborted();
 		log?.(
 			`${task.id} works ${plan.arms.length === 1 ? "1 attempt" : `${plan.arms.length} attempts at once`}: ${plan.arms.map((arm) => `${arm.id} ${describeArm(arm)}`).join("; ")} (${plan.reason})`,
@@ -202,17 +264,20 @@ export class MetaTaskRunner implements TaskRunner {
 			difficulty: profile.difficulty,
 			arms: plan.arms,
 			reason: plan.reason,
+			profile: profile.reason,
 		});
-		const attempts = await parts.runArms(task, profile, plan, armSignal);
+		const attempts = await parts.runArms(budgeted, profile, plan, armSignal);
 		spend.attempts = attempts;
 		spend.usd += attempts.reduce((sum, attempt) => sum + finite(attempt.costUsd), 0);
 		signal.throwIfAborted();
 		const stopped = control.stopped() ?? queueStop(relay.results);
 		if (stopped) return stopped;
-		const pick = await parts.verify(task, profile, attempts, signal);
+		const pick = await parts.verify(budgeted, profile, attempts, signal);
 		spend.usd += finite(pick.costUsd);
 		signal.throwIfAborted();
-		await parts.record(task, profile, attempts, pick).catch((error: unknown) => {
+		// The attempts as the verifier last checked them: the one repair try's result in place of the attempt it repaired.
+		const final = attempts.map((attempt) => repaired.get(attempt.arm.id) ?? attempt);
+		await parts.record(budgeted, profile, final, pick).catch((error: unknown) => {
 			log?.(`${task.id} could not record what its attempts did: ${messageOf(error)}`);
 		});
 		request.onEvent?.({
@@ -220,7 +285,7 @@ export class MetaTaskRunner implements TaskRunner {
 			picked: pick.picked,
 			repaired: pick.repaired,
 			reason: pick.reason,
-			attempts: attempts.map((attempt) => ({
+			attempts: final.map((attempt) => ({
 				arm: attempt.arm.id,
 				harness: attempt.arm.harness,
 				ending: attempt.ending,
@@ -229,15 +294,19 @@ export class MetaTaskRunner implements TaskRunner {
 			})),
 		});
 		log?.(`${task.id} ${pick.picked ? `keeps ${pick.picked}` : "keeps no attempt"}: ${pick.reason}`);
-		const picked = pick.picked ? attempts.find((attempt) => attempt.arm.id === pick.picked) : undefined;
+		const picked = pick.picked
+			? ((pick.repaired && pick.repairedAttempt?.arm.id === pick.picked ? pick.repairedAttempt : undefined) ??
+				final.find((attempt) => attempt.arm.id === pick.picked))
+			: undefined;
 		if (picked) {
 			await this.bring(picked, task, cwd);
-			this.picks.set(queueTask.id, { pick, attempts: attempts.map(summaryOf) });
+			const proof = proofForPullRequest(pick, final, options.switches);
+			this.picks.set(queueTask.id, { pick, attempts: final.map(summaryOf), ...(proof ? { proof } : {}) });
 			const sessionFile = relay.results.get(picked.arm.id)?.sessionFile;
-			return sessionFile ? { sessionFile } : {};
+			return { ...(sessionFile ? { sessionFile } : {}), ...(proof ? { proof } : {}) };
 		}
 		this.picks.delete(queueTask.id);
-		const blocked = attempts.find(
+		const blocked = final.find(
 			(attempt) =>
 				(attempt.ending === "finished" || attempt.ending === "stopped-at-budget") &&
 				writesBlockedNote(attempt.diff),
@@ -254,14 +323,35 @@ export class MetaTaskRunner implements TaskRunner {
 		return { error: `no attempt was good enough to hand over: ${pick.reason}` };
 	}
 
-	/** The publisher, with how each picked change was chosen in its pull request. */
+	/**
+	 * A part asked before any arm starts (Understand, Route): its answer, or a person's cancel or pause that stopped it.
+	 * Anything else it throws is the attempt's failure, as before.
+	 */
+	private async ask<T>(part: () => Promise<T>, control: ControlWatch): Promise<{ value: T } | { stopped: RunResult }> {
+		try {
+			const value = await part();
+			const stopped = control.stopped();
+			return stopped ? { stopped } : { value };
+		} catch (error) {
+			const stopped = control.stopped();
+			if (stopped) return { stopped };
+			throw error;
+		}
+	}
+
+	/**
+	 * The publisher, with how each picked change was chosen in its pull request: the verifier's proof when it gave one
+	 * (the supervisor carries it as `PublishContext.proof`), else "How this change was chosen".
+	 */
 	publisher(inner: TaskPublisher): TaskPublisher {
 		return {
 			publish: (task, context) => {
 				const picked = this.picks.get(task.id);
+				if (!picked) return inner.publish(task, context);
+				const proof = context.proof ?? picked.proof;
 				return inner.publish(
 					task,
-					picked ? { ...context, report: withPick(context.report, task, picked) } : context,
+					proof ? { ...context, proof } : { ...context, report: withPick(context.report, task, picked) },
 				);
 			},
 		};
@@ -276,6 +366,19 @@ export class MetaTaskRunner implements TaskRunner {
 	private async bring(attempt: FinishedAttempt, task: MetaTask, cwd: string): Promise<void> {
 		const commit = await attemptCommit(attempt.worktree, task.baseCommit, `relay: ${attempt.arm.id}'s change`);
 		await applyAttempt(cwd, task.baseCommit, commit);
+	}
+
+	/**
+	 * The queue's check machine as the verifier uses it (D-103): the run's own, or a clean checkout beside the queue's
+	 * worktrees, given the person's environment for checks as the supervisor gives it to its own.
+	 */
+	private checkMachine(): CheckRunner {
+		const { options } = this;
+		const machine =
+			options.checkRunner ?? new LocalCheckRunner({ repo: options.repo, worktreesDir: options.worktreesDir });
+		const env = options.commandEnv;
+		if (!hasEntries(env)) return machine;
+		return { check: (request) => machine.check({ ...request, env: { ...env, ...request.env } }) };
 	}
 
 	/** Readies an arm's worktree here as the supervisor readies a task's: `initialize`, then `maintenance`. */
@@ -391,6 +494,34 @@ function queueStop(results: ReadonlyMap<string, RunResult>): RunResult | undefin
 		if (result.paused !== undefined) return { paused: result.paused };
 	}
 	return undefined;
+}
+
+/**
+ * The profile the arms and the verifier work with (D-103): Understand's, and where it found no checks that run in a
+ * clean machine, the queue's own checks in their place, which the queue runs on its check machine for every attempt
+ * anyway (a clean checkout here, or its E2B sandbox). Understand's kind and difficulty stand, and its reason says so.
+ */
+export function withQueueChecks(profile: TaskProfile, gates: readonly string[]): TaskProfile {
+	if (profile.runnable.ok || gates.length === 0) return profile;
+	return {
+		...profile,
+		runnable: { ok: true, checks: [...gates] },
+		reason: `${profile.reason} The queue's own checks still run on every attempt, where the queue checks its tasks: ${gates.map((gate) => `\`${gate}\``).join(", ")}.`,
+	};
+}
+
+/**
+ * A plan cut to its first arm, which may spend what every arm could, for a task that is worked one attempt at a time
+ * (D-103): the Claude plan route's tasks run one at a time, and so do their attempts.
+ */
+export function oneAtATime(plan: RoutePlan): RoutePlan {
+	const [first, ...rest] = plan.arms;
+	if (!first || rest.length === 0) return plan;
+	return {
+		...plan,
+		arms: [{ ...first, budgetUsd: plan.arms.reduce((sum, arm) => sum + arm.budgetUsd, 0) }],
+		reason: `${plan.reason} This task's model works one attempt at a time, so only the first is started, with what ${rest.length === 1 ? "both" : "all of them"} could spend.`,
+	};
 }
 
 /** The queue's difficulty for a task, from the size its profile gives it. */

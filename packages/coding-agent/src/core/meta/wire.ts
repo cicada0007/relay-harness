@@ -1,0 +1,104 @@
+/**
+ * THE META-HARNESS, WIRED (D-103): the real parts in a queue run.
+ *
+ * Each part was built alone behind its own switch (Understand D-100, Route and Record D-101, Verify D-99). Here they
+ * are made from what the queue run already has, through what each part's module exports, and handed to `metaParts`
+ * (`parts.ts`) for every task's attempt while the part is on (`switch.ts`: with `RELAY_META=1`, every part unless its
+ * own variable says off). A part that is off is left out, so the arm runner's plain stand-in (D-98) works in its place:
+ * the queue's own checks and difficulty, one Relay arm or `meta.attempts` of them, the first attempt that passes.
+ *
+ * - **Understand** is made once for the run (`understandFor`), so tasks of one repository starting together make one
+ *   runnable snapshot, and each task's question is stopped by that task's own signal.
+ * - **Route and Record** are made once for the run (`routerParts`), so a run of tasks asks the person's Claude Code and
+ *   Codex whether they are signed in once every ten minutes, not once a task.
+ * - **Verify** is made for each attempt (`verifyPart`), on the queue's check machine, with the queue's commands for that
+ *   attempt, the run's verifier model and the arm runner's one repair try. A verifier model this machine cannot use
+ *   leaves the stand-in in place, and the run's log says so.
+ */
+
+import type { ModelRegistry } from "../model-registry.js";
+import type { DeciderCall } from "../queue/decider.js";
+import type { SettingsManager } from "../settings-manager.js";
+import type { MetaContext, RealMetaParts } from "./parts.js";
+import type { HarnessProbe } from "./router/harnesses.js";
+import { routerParts } from "./router/route.js";
+import { metaRouterEnabled } from "./router/switch.js";
+import type { MetaParts } from "./types.js";
+import { understandEnabled } from "./understand/switch.js";
+import { type UnderstandWithSignal, understandFor } from "./understand/understand.js";
+import { metaVerifyEnabled, type VerifyOptions, verifyPart } from "./verify/index.js";
+
+export interface RealPartsOptions {
+	/** Relay's agent folder (`~/.relay/agent`): Understand's snapshots and the router's outcomes and tables are under it. */
+	agentDir: string;
+	/** The switches' environment, and the parts'. Default: this process's. */
+	env?: NodeJS.ProcessEnv;
+	/** Settings and the model registry, for Understand's fast model; read only when a call is needed. */
+	services: () => Promise<{ settingsManager: SettingsManager; modelRegistry: ModelRegistry }>;
+	/** Whether the plan includes the router (D-63), for Understand's fast tier. */
+	planRouter?: boolean;
+	/** Relay's arms may work in E2B (D-89): the router sends them there when the repository has a runnable snapshot. */
+	e2b?: boolean;
+	/** The verifier's model, on the tier relay.arch's `verify` section names. Resolved only while the verifier is on. */
+	verifierCall: () => DeciderCall;
+	/** Tests replace how the router looks for Claude Code and Codex on this machine. */
+	probe?: HarnessProbe;
+	now?: () => number;
+	log?: (line: string) => void;
+}
+
+/** The real parts of one queue run, each made only while its switch is on. */
+export function createRealParts(options: RealPartsOptions): RealMetaParts {
+	const env = options.env ?? process.env;
+	let understand: UnderstandWithSignal | undefined;
+	let router: Pick<MetaParts, "route" | "record"> | undefined;
+	return {
+		forAttempt(context: MetaContext, standIns: MetaParts): Partial<MetaParts> {
+			const parts: Partial<MetaParts> = {};
+			if (understandEnabled(env)) {
+				understand ??= understandFor({
+					agentDir: options.agentDir,
+					services: options.services,
+					...(options.planRouter === undefined ? {} : { router: options.planRouter }),
+					env,
+					...(options.log ? { log: options.log } : {}),
+				});
+				const made = understand;
+				parts.understand = (task) => made(task, context.signal);
+			}
+			if (metaRouterEnabled(env)) {
+				router ??= routerParts({
+					agentDir: options.agentDir,
+					env,
+					...(options.e2b ? { e2b: true } : {}),
+					...(options.probe ? { probe: options.probe } : {}),
+					...(options.now ? { now: options.now } : {}),
+				});
+				parts.route = router.route;
+				parts.record = router.record;
+			}
+			if (metaVerifyEnabled(env)) {
+				try {
+					parts.verify = verifyPart(standIns.verify, () => verifyOptionsFor(context, options.verifierCall()), env);
+				} catch (error) {
+					(context.log ?? options.log)?.(
+						`the verifier's model cannot be used here (${error instanceof Error ? error.message : String(error)}), so the first attempt whose change passes the checks is kept`,
+					);
+				}
+			}
+			return parts;
+		},
+	};
+}
+
+/** What the verifier works with for one attempt of a task: the queue's check machine and commands, and the repair. */
+function verifyOptionsFor(context: MetaContext, call: DeciderCall): VerifyOptions {
+	return {
+		call,
+		...(context.checkRunner ? { runner: context.checkRunner } : {}),
+		...(context.commands ? { commands: context.commands } : {}),
+		...(context.worktreesDir ? { worktreesDir: context.worktreesDir } : {}),
+		...(context.repair ? { repair: context.repair } : {}),
+		...(context.log ? { log: context.log } : {}),
+	};
+}

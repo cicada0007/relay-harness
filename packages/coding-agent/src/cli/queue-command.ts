@@ -101,10 +101,13 @@ import { environmentFor } from "../core/connections/environment.js";
 import { countBlocked, countQueueRunStart } from "../core/counts/sender.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
 import { metaEnabled } from "../core/meta/parts.js";
-import { META_NOTE, queueRunnerFor } from "../core/meta/queue-runner.js";
+import { queueRunnerFor } from "../core/meta/queue-runner.js";
 import { fillFromClientModel } from "../core/meta/router/store.js";
 import { metaRouterEnabled } from "../core/meta/router/switch.js";
+import { metaRunNote } from "../core/meta/switch.js";
 import { understandEnabled } from "../core/meta/understand/switch.js";
+import { verifierModel } from "../core/meta/verify/switch.js";
+import { createRealParts } from "../core/meta/wire.js";
 import { ModelHealth } from "../core/model-team.js";
 import { connectedIn, ModelWatch, modelWatchEnabled, newModelWords, waitingModels } from "../core/model-watch.js";
 import { formatUntrustedProjectNotice } from "../core/project-trust.js";
@@ -1936,6 +1939,19 @@ async function runForeground(
 				commandEnv: environmentFor(getAgentDir(), identity.github),
 				// The Claude plan route works its tasks one at a time, so such a task gets one attempt at a time too.
 				singleArm: (task) => isClaudePlanModel(task.route?.model ?? defaultModel),
+				// D-103: the real parts, each while its switch is on (RELAY_META=1 turns on every one its own variable
+				// does not turn off), made from what this run already has.
+				real: createRealParts({
+					agentDir: getAgentDir(),
+					services: sessionServices,
+					planRouter: plan.plan.limits.router,
+					e2b: e2bTasks !== undefined,
+					verifierCall: () => ({
+						model: resolveModel(routing.registry, verifierModel(routing.policy.tiers)),
+						registry: routing.registry,
+					}),
+					log,
+				}),
 				log,
 			}),
 		});
@@ -1944,7 +1960,7 @@ async function runForeground(
 			`run ${runId}: ${verbose ? `${describeTiers(routing)} (policy ${routing.version}), ` : ""}base ${queue.baseBranch}, checks ${gates.length > 0 ? gates.join(" && ") : "none verified on this machine"}`,
 		);
 		log(checks.note);
-		if (worked.meta) log(META_NOTE);
+		if (worked.meta) log(metaRunNote());
 		if (e2b.state === "unavailable") {
 			log(e2b.note);
 		} else if (e2bTasks) {
