@@ -11,7 +11,8 @@
  *   runnable snapshot, and each task's question is stopped by that task's own signal.
  * - **Route and Record** are made once for the run (`routerParts`), so a run of tasks asks the person's Claude Code and
  *   Codex whether they are signed in once every ten minutes, not once a task. The router is told when a task is worked
- *   one attempt at a time, so it never explores on one (D-101, amended 25 Oct 2026).
+ *   one attempt at a time, so it never explores on one (D-101, amended 25 Oct 2026), and since round 3 which harnesses
+ *   the person declared (`arms/declared.ts`), the same ones the run's arms can work.
  * - **Verify** is made for each attempt (`verifyPart`), on the queue's check machine, with the queue's commands for that
  *   attempt, the run's verifier model and the arm runner's one repair try. A verifier model this machine cannot use
  *   leaves the stand-in in place, and the run's log says so. Since D-99's amendment of 25 Oct 2026 it is also told what
@@ -23,6 +24,7 @@ import type { ModelRegistry } from "../model-registry.js";
 import type { DeciderCall } from "../queue/decider.js";
 import type { PlanState } from "../relay-account/plan.js";
 import type { SettingsManager } from "../settings-manager.js";
+import type { DeclaredHarness } from "./arms/declared.js";
 import type { MetaContext, RealMetaParts } from "./parts.js";
 import type { HarnessProbe } from "./router/harnesses.js";
 import { type RouteWithOptions, routerParts } from "./router/route.js";
@@ -53,6 +55,8 @@ export interface RealPartsOptions {
 	probe?: HarnessProbe;
 	/** Added in round 3 (D-98): the machine's E2B pool, which Understand's clean machines take slots from. */
 	machineSlots?: Slots;
+	/** Added 25 Oct 2026 (round 3). The harnesses the person declared, which the router may start. */
+	harnesses?: readonly DeclaredHarness[];
 	now?: () => number;
 	log?: (line: string) => void;
 }
@@ -85,6 +89,7 @@ export function createRealParts(options: RealPartsOptions): RealMetaParts {
 					env,
 					...(options.e2b ? { e2b: true } : {}),
 					...(options.probe ? { probe: options.probe } : {}),
+					...(options.harnesses ? { harnesses: options.harnesses } : {}),
 					...(options.now ? { now: options.now } : {}),
 				});
 				const route = router.route;

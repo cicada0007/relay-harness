@@ -200,12 +200,13 @@ export const ROUTER_COMMAND_SPECS: readonly CommandSpec[] = [
 	},
 	{
 		path: ["router", "allow"],
-		usage: "router allow <claude-code|codex>",
-		summary: "Let Relay start Claude Code or Codex on this machine before it has won on Relay's exam",
+		usage: "router allow <claude-code|codex|a harness you declared>",
+		summary:
+			"Let Relay start Claude Code, Codex or a harness you declared on this machine before it has won on Relay's exam",
 	},
 	{
 		path: ["router", "disallow"],
-		usage: "router disallow <claude-code|codex>",
+		usage: "router disallow <claude-code|codex|a harness you declared>",
 		summary: "Take back what router allow let Relay start",
 	},
 ];

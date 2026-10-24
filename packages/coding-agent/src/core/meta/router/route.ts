@@ -8,15 +8,22 @@
  *
  * - **Learned, first.** From this repository's router table (`learn.ts`, rebuilt weekly): for the task's kind and
  *   difficulty, the set of arms that proved the most here within the task's budget, once it has `selfModel.minSamples`
- *   results and its harnesses can be used now (`harnesses.ts`).
+ *   results and its harnesses can be used now (`harnesses.ts`). Amended 25 Oct 2026 (round 3): first among tasks of
+ *   that kind and difficulty in repositories of the same main language and size, then the same language, then the same
+ *   size, then all of them, as far down as it takes to have results enough (`chooseFromGroups`); the reason says which.
  * - **The starting table, otherwise.** relay.arch's `router.table`: easy and medium tasks one Relay arm; hard ones two,
  *   Relay and Claude Code when Claude Code is installed, signed in and allowed, else two Relay arms that go about it
- *   differently.
+ *   differently. A row may name the repository's languages and sizes it is for (amended 25 Oct 2026, round 3).
  * - **The budget.** Never more than the task's own. `router.verifierShare` of it is kept for checking the results, and
  *   the arms split the rest evenly; a share under `router.minArmUsd` drops the extra arm.
  * - **Exploring** (amended 25 Oct 2026, `explore.ts`). On `router.exploreShare` of tasks (one in ten), chosen by the
  *   task's id, one arm is added to the chosen set or swapped, for a set with too few results here, so the sets that do
  *   not lead still gather evidence. Never a task worked one attempt at a time, nor one too small for the extra arm.
+ *
+ * - **Declared harnesses and harness watch** (amended 25 Oct 2026, round 3). A command-line harness the person declared
+ *   (`arms/declared.ts`) is one more harness the router may start, under the same rule as Codex (`harnesses.ts`), and
+ *   may be explored once it can be used. While harness watch is on (`harness-watch.ts`), a version of a harness that
+ *   came after the first one found here waits for Relay's exam before the router starts it by itself.
  *
  * Every plan says why in plain words. `routerParts` gives the meta-harness the router and the outcome store while the
  * switch is on, and their plain stand-ins (one Relay arm with the whole budget, nothing recorded) while it is off.
@@ -25,8 +32,11 @@
 import { APP_NAME } from "../../../config.js";
 import { relayArch } from "../../arch/arch.js";
 import type { RelayArch, RelayArchRouter, RelayArchRouterRow } from "../../arch/schema.js";
+import type { DeclaredHarness } from "../arms/declared.js";
 import type { ArmSpec, HarnessId, MetaTask, RecordOutcomes, Route, RoutePlan, TaskProfile } from "../types.js";
 import { explorationFor } from "./explore.js";
+import { featuresOf, repositoryWords, type TaskFeatures } from "./features.js";
+import { HarnessWatch, harnessWatchEnabled, versionGate } from "./harness-watch.js";
 import {
 	cachedProbe,
 	defaultHarnessProbe,
@@ -35,8 +45,16 @@ import {
 	harnessUsability,
 	readAllowedHarnesses,
 	type Usability,
+	usabilityOf,
 } from "./harnesses.js";
-import { type ArmSetStats, chooseArmSet, type RouterCell, type RouterTable, readRouterTable } from "./learn.js";
+import {
+	type ArmSetStats,
+	chooseFromGroups,
+	type GroupChoice,
+	type RouterCell,
+	type RouterTable,
+	readRouterTable,
+} from "./learn.js";
 import { createRecordOutcomes, readSharedOutcomes, repositoryDir } from "./store.js";
 import { metaRouterEnabled } from "./switch.js";
 import {
@@ -53,7 +71,7 @@ import {
 	usd,
 } from "./table.js";
 
-const RELAY_DIRECT: ArmChoice = { harness: "relay", strategy: "direct" };
+const RELAY_DIRECT: { harness: "relay"; strategy: "direct" } = { harness: "relay", strategy: "direct" };
 
 export interface RouteInput {
 	task: MetaTask;
@@ -90,25 +108,27 @@ export function planRoute(input: RouteInput): RoutePlan {
 			reason: `${named}: one Relay attempt. The task has no budget to split, so it stops as soon as it would spend anything.`,
 		};
 	}
-	const usable = (arm: ArmChoice) => input.usability[arm.harness].usable;
+	const usable = (arm: ArmChoice) => usabilityOf(input.usability, arm.harness).usable;
 	const cell = input.table?.cells.find((each) => each.kind === profile.kind && each.difficulty === profile.difficulty);
-	const learned = cell
-		? chooseArmSet(cell.sets, {
-				minSamples: input.minSamples,
-				minGain: rules.minGain,
-				armsUsd,
-				minArmUsd: rules.minArmUsd,
-				usable,
-			})
-		: undefined;
+	const features = featuresOf(profile);
+	// Amended 25 Oct 2026 (round 3): the finest group of tasks like it that has results enough, by language and size.
+	const choice = chooseFromGroups(
+		input.table,
+		{ kind: profile.kind, difficulty: profile.difficulty, features },
+		{ minSamples: input.minSamples, minGain: rules.minGain, armsUsd, minArmUsd: rules.minArmUsd, usable },
+	);
+	const learned = choice.set;
 	let arms: ArmChoice[];
 	const why: string[] = [];
 	if (learned) {
 		arms = sortArms(learned.arms);
+		why.push(`${named}: ${setWords(arms)}.`);
+		const group = groupChoiceWords(choice, profile, input.minSamples);
+		if (group) why.push(group);
 		why.push(
-			`${named}: ${setWords(arms)}. ${evidenceWords(learned)}, for about ${usd(learned.costUsd)} a task: the best of what fits this task's budget.`,
+			`${evidenceWords(learned)}, for about ${usd(learned.costUsd)} a task: the best of what fits this task's budget.`,
 		);
-		const passedOver = passedOverWords(cell, learned, input, armsUsd);
+		const passedOver = passedOverWords(choice.from?.cell, learned, input, armsUsd);
 		if (passedOver) why.push(passedOver);
 	} else {
 		const row = matchingRow(rules, profile);
@@ -123,12 +143,12 @@ export function planRoute(input: RouteInput): RoutePlan {
 				if (usable(arm)) return { harness: arm.harness, strategy: arm.strategy };
 				const instead = arm.otherwise && usable(arm.otherwise) ? arm.otherwise : RELAY_DIRECT;
 				replaced.push(
-					`${capital(input.usability[arm.harness].why)}, so ${harnessName(instead.harness)} ${doingWords(instead.strategy)} takes its place.`,
+					`${capital(usabilityOf(input.usability, arm.harness).why)}, so ${harnessName(instead.harness)} ${doingWords(instead.strategy)} takes its place.`,
 				);
 				return instead;
 			}),
 		);
-		why.push(`${named}: ${setWords(arms)}.${row?.words ? ` ${row.words}` : ""}`);
+		why.push(`${rowNamed(named, row, features)}: ${setWords(arms)}.${row?.words ? ` ${row.words}` : ""}`);
 		why.push(...replaced);
 		if (cut.dropped > 0) {
 			why.push(
@@ -148,6 +168,8 @@ export function planRoute(input: RouteInput): RoutePlan {
 		...(cell ? { cell } : {}),
 		armsUsd,
 		usable,
+		// Round 3: a harness the person declared may be explored too, once it can be used here.
+		harnesses: Object.keys(input.usability) as HarnessId[],
 		...(input.oneAtATime ? { oneAtATime: true } : {}),
 	});
 	if (explored) {
@@ -176,6 +198,51 @@ function specs(arms: readonly ArmChoice[], each: number, input: RouteInput): Arm
 		// Claude Code and Codex run on the person's own install and login, so on this machine.
 		where: e2b && arm.harness === "relay" ? "e2b" : "local",
 	}));
+}
+
+/**
+ * "A hard bug fix in a large Python repository", when the row that matched names the repository's languages or sizes
+ * (amended 25 Oct 2026, round 3); the task's words alone otherwise.
+ */
+function rowNamed(named: string, row: RelayArchRouterRow | undefined, features: TaskFeatures): string {
+	const matched: TaskFeatures = {
+		...(row?.languages && features.language ? { language: features.language } : {}),
+		...(row?.sizes && features.size ? { size: features.size } : {}),
+	};
+	return matched.language || matched.size ? `${named} in ${repositoryWords(matched, "one")}` : named;
+}
+
+/**
+ * Which group of tasks the learned choice came from (amended 25 Oct 2026, round 3): "Learned from hard bug fixes in
+ * Python repositories (too few have run in medium-sized Python repositories to choose by: at most 3 of the 5 it takes)."
+ * Nothing when the repository's language and size are not known, as before.
+ */
+function groupChoiceWords(choice: GroupChoice, profile: TaskProfile, minSamples: number): string | undefined {
+	const from = choice.from;
+	if (!from) return undefined;
+	const few = choice.passed.filter((each) => each.why === "few");
+	const unfit = choice.passed.filter((each) => each.why === "unfit");
+	const where = (each: { features: TaskFeatures }) => `in ${repositoryWords(each.features)}`;
+	const passed = [
+		...(few.length > 0
+			? [
+					`too few have run ${orList(few.map(where))} to choose by: at most ${Math.floor(Math.max(...few.map((each) => each.most)))} of the ${minSamples} it takes`,
+				]
+			: []),
+		...(unfit.length > 0 ? [`what did best ${orList(unfit.map(where))} does not fit this task`] : []),
+	].join("; ");
+	if (from.group === "kind-and-difficulty") {
+		return passed
+			? `Learned from every ${cellWords(profile.kind, profile.difficulty, "one")} here (${passed}).`
+			: undefined;
+	}
+	return `Learned from ${cellWords(profile.kind, profile.difficulty)} ${where(from)}${passed ? ` (${passed})` : ""}.`;
+}
+
+/** "a", "a or b", "a, b or c". */
+function orList(items: readonly string[]): string {
+	if (items.length <= 1) return items[0] ?? "";
+	return `${items.slice(0, -1).join(", ")} or ${items.at(-1)}`;
 }
 
 /** Arms dropped from the end until each one's share is at least the least an arm is given. One always stays. */
@@ -207,9 +274,9 @@ function passedOverWords(
 ): string | undefined {
 	const best = cell?.best ? cell.sets.find((set) => set.key === cell.best) : undefined;
 	if (!best || best.key === chosen.key) return undefined;
-	const blocked = best.arms.find((arm) => !input.usability[arm.harness].usable);
+	const blocked = best.arms.find((arm) => !usabilityOf(input.usability, arm.harness).usable);
 	if (blocked)
-		return `${capital(shortSetWords(best.arms))} did better here, but ${input.usability[blocked.harness].why}.`;
+		return `${capital(shortSetWords(best.arms))} did better here, but ${usabilityOf(input.usability, blocked.harness).why}.`;
 	if (best.costUsd > armsUsd || armsUsd / best.arms.length < input.rules.minArmUsd) {
 		return `${capital(shortSetWords(best.arms))} did better here, but cost more than this task's budget allows.`;
 	}
@@ -231,7 +298,7 @@ function startingTableWords(
 	}
 	const blocked = enough.flatMap((set) => set.arms).find((arm) => !usable(arm));
 	if (blocked) {
-		return `This is Relay's starting table: what did best here needs ${harnessName(blocked.harness)}, and ${input.usability[blocked.harness].why}.`;
+		return `This is Relay's starting table: what did best here needs ${harnessName(blocked.harness)}, and ${usabilityOf(input.usability, blocked.harness).why}.`;
 	}
 	return `This is Relay's starting table: what did best here costs more than the ${usd(armsUsd)} this task has for its attempts.`;
 }
@@ -250,6 +317,9 @@ export interface RouterOptions {
 	/** Relay's arms may work in E2B (D-89). */
 	e2b?: boolean;
 	env?: NodeJS.ProcessEnv;
+	/** Added 25 Oct 2026 (round 3). The harnesses the person declared (`arms/declared.ts`). */
+	harnesses?: readonly DeclaredHarness[];
+	now?: () => number;
 }
 
 /** What the queue tells the router about a task beyond the task itself (amended 25 Oct 2026). */
@@ -263,7 +333,16 @@ export type RouteWithOptions = (task: MetaTask, profile: TaskProfile, options?: 
 
 /** The meta-harness's Route part (D-101), reading the repository's router table and this machine's harnesses. */
 export function createRoute(options: RouterOptions): RouteWithOptions {
-	const probe = cachedProbe(options.probe ?? defaultHarnessProbe({ agentDir: options.agentDir, env: options.env }));
+	const watching = harnessWatchEnabled(options.env);
+	const probe = cachedProbe(
+		options.probe ??
+			defaultHarnessProbe({
+				agentDir: options.agentDir,
+				...(options.env ? { env: options.env } : {}),
+				...(options.harnesses ? { harnesses: options.harnesses } : {}),
+				...(watching ? { versions: true } : {}),
+			}),
+	);
 	return async (task, profile, routeOptions = {}) => {
 		const arch = options.arch ?? relayArch();
 		const rules = routerRules(arch);
@@ -274,15 +353,27 @@ export function createRoute(options: RouterOptions): RouteWithOptions {
 		} catch {
 			table = undefined;
 		}
+		const shared = readSharedOutcomes(options.agentDir);
 		const proven = new Set<HarnessId>([
 			...rules.provenHarnesses.map((each) => each.harness),
-			...examWinners(readSharedOutcomes(options.agentDir), minSamples),
+			...examWinners(shared, minSamples),
 		]);
 		const usability = await harnessUsability({
 			probe,
 			proven,
 			allowed: readAllowedHarnesses(options.agentDir),
 			allowCommand: `${APP_NAME} router allow`,
+			...(options.harnesses ? { declared: options.harnesses.map((each) => each.id) } : {}),
+			...(watching
+				? {
+						versions: versionGate({
+							watch: HarnessWatch.forAgentDir(options.agentDir),
+							shared,
+							minSamples,
+							...(options.now ? { now: options.now } : {}),
+						}),
+					}
+				: {}),
 		});
 		return planRoute({
 			task,

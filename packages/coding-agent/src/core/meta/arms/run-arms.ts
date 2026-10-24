@@ -30,10 +30,12 @@
 import { join } from "node:path";
 import { SANDBOX_REPO_DIR } from "../../sandbox/check-runner.js";
 import { worktreeTree } from "../../sandbox/task-sandbox.js";
+import { harnessLabel } from "../harness-ids.js";
 import type {
 	ArmEnding,
 	ArmSpec,
 	ArmStep,
+	BuiltInHarnessId,
 	FinishedAttempt,
 	HarnessId,
 	MetaTask,
@@ -93,6 +95,8 @@ export interface ArmRunOutput {
 	sandbox?: ArmSandboxUse;
 	/** Added 25 Oct 2026. The session a Relay arm worked in, kept with the arm for a later run. */
 	sessionFile?: string;
+	/** Added 25 Oct 2026 (round 3). The harness and its version as it ran: `claude-code@2.1.300`. */
+	version?: string;
 }
 
 /** Works one arm with one harness. Never throws for the arm's own failure: it ends `failed` with a reason. */
@@ -149,8 +153,8 @@ export interface ArmWatch {
 	stopReason(): string;
 }
 
-/** The harnesses, as a person reads them. */
-export const HARNESS_NAMES: Readonly<Record<HarnessId, string>> = {
+/** Relay's harnesses, as a person reads them. A declared one's is its label (`harnessLabel`, round 3). */
+export const HARNESS_NAMES: Readonly<Record<BuiltInHarnessId, string>> = {
 	relay: "Relay",
 	"claude-code": "Claude Code",
 	codex: "Codex",
@@ -228,6 +232,7 @@ async function runOneArm(
 			ending: output.ending,
 			...(output.error ? { error: output.error } : {}),
 			...(sandboxUsd > 0 ? { sandboxUsd } : {}),
+			...(output.version ? { harnessVersion: output.version } : {}),
 		};
 	};
 	const failed = (error: string): Promise<FinishedAttempt> =>
@@ -248,7 +253,7 @@ async function runOneArm(
 		};
 	}
 	if (!driver) {
-		return failed(`${HARNESS_NAMES[arm.harness]} arms cannot run in this queue run`);
+		return failed(`${harnessLabel(arm.harness)} arms cannot run in this queue run`);
 	}
 	try {
 		if (arm.where === "local" && options.prepare) {
@@ -332,6 +337,7 @@ async function steeredRounds(
 			...(next.error ? { error: next.error } : {}),
 			...(output.sandbox || next.sandbox ? { sandbox: addSandbox(output.sandbox, next.sandbox) } : {}),
 			...((next.sessionFile ?? output.sessionFile) ? { sessionFile: next.sessionFile ?? output.sessionFile } : {}),
+			...((output.version ?? next.version) ? { version: output.version ?? next.version } : {}),
 		};
 	}
 	return output;
@@ -396,7 +402,7 @@ export async function repairArm(
 	const driver = options.drivers[arm.harness];
 	if (!driver) {
 		// Not run again: the attempt stands as it was, and the verifier says the try failed.
-		throw new Error(`${HARNESS_NAMES[arm.harness]} arms cannot run in this queue run`);
+		throw new Error(`${harnessLabel(arm.harness)} arms cannot run in this queue run`);
 	}
 	const copy = repairWorktreeDir(attempt.worktree);
 	let state: string;
@@ -494,7 +500,7 @@ function safeName(name: string): string {
 
 /** "Relay, default model, in E2B". */
 export function describeArm(arm: ArmSpec): string {
-	const parts = [HARNESS_NAMES[arm.harness], arm.model === "default" ? "its own model" : arm.model];
+	const parts = [harnessLabel(arm.harness), arm.model === "default" ? "its own model" : arm.model];
 	if (arm.strategy !== "direct") parts.push(arm.strategy);
 	if (arm.where === "e2b") parts.push("in E2B");
 	return parts.join(", ");

@@ -16,9 +16,19 @@
  * round 3 of 25 Oct 2026) is not a person's stop: it stays in its run's set of arms, which counts by whether an attempt
  * was verified and picked, so the arm itself counts neither for nor against it.
  *
+ * Amended 25 Oct 2026 (round 3): an arm counts as proven by the verifier's own rule where its line says it (`proven`:
+ * every project check and reproducing test ran and passed), and by `verified` (every check passed) on a line written
+ * before that (`armProvenIn`).
+ *
  * `chooseArmSet` takes, among the sets with at least `selfModel.minSamples` runs, that fit the budget and whose
  * harnesses can be used now, the one that proved the most; a dearer set has to have done `router.minGain` better than a
  * cheaper one first. Below the minimum, nothing is chosen and the starting table stands.
+ *
+ * **Finer groups** (amended 25 Oct 2026, round 3; `features.ts`). Beside each kind and difficulty of task, the table
+ * keeps the same measures for runs whose lines say the repository's main language and size: by both, by language and
+ * by size (`RouterTable.groups`). `chooseFromGroups` asks the finest group the task belongs to first, and a coarser one
+ * when that one cannot choose a set (below `selfModel.minSamples`, or nothing there fits the task), down to the kind
+ * and difficulty alone; it says which group the choice came from and why the finer ones were passed over.
  *
  * `learnRepository` rebuilds the repository's router table (`<queue>/meta/router.json`) from its outcomes and the
  * shared evidence, after filling in the pull requests whose outcome became final (`pulls.ts`: from the client model's
@@ -32,9 +42,19 @@ import type { QueueFile } from "@relay/supervisor";
 import { relayArch } from "../../arch/arch.js";
 import type { RelayArch, RelayArchRouter } from "../../arch/schema.js";
 import type { GitHubPullReaderOptions, PullReader } from "../../client/pulls.js";
-import type { ArmOutcome, PullRequestOutcome, TaskDifficulty, TaskKind } from "../types.js";
+import type { ArmOutcome, PullRequestOutcome, RepoSizeBucket, TaskDifficulty, TaskKind } from "../types.js";
+import {
+	FINER_GROUPS,
+	type FinerGroup,
+	groupFeatures,
+	groupKey,
+	languageKey,
+	REPO_SIZE_BUCKETS,
+	type TaskFeatures,
+} from "./features.js";
 import { fillPullOutcomes } from "./pulls.js";
 import {
+	armProvenIn,
 	DIFFICULTIES,
 	type FilledPull,
 	readOutcomes,
@@ -62,6 +82,10 @@ export interface ArmRun {
 	proven: boolean;
 	pullRequest?: PullRequestOutcome;
 	costUsd: number;
+	/** The repository's main language when the run's lines say it (amended 25 Oct 2026, round 3). */
+	language?: string;
+	/** The repository's size when the run's lines say it (amended 25 Oct 2026, round 3). */
+	size?: RepoSizeBucket;
 }
 
 /** The runs in a list of outcomes: every arm recorded together for one task. One a person stopped is left out. */
@@ -78,9 +102,11 @@ export function runsOf(outcomes: readonly ArmOutcome[]): ArmRun[] {
 				kind: first.kind,
 				difficulty: first.difficulty,
 				arms: sortArms(lines.map((line) => ({ harness: line.arm.harness, strategy: line.arm.strategy }))),
-				proven: lines.some((line) => line.verified && line.picked),
+				proven: lines.some((line) => armProvenIn(line) && line.picked),
 				...(pullRequest ? { pullRequest } : {}),
 				costUsd: lines.reduce((sum, line) => sum + line.costUsd, 0),
+				...(first.language ? { language: first.language } : {}),
+				...(first.repoSize ? { size: first.repoSize } : {}),
 			},
 		];
 	});
@@ -135,6 +161,10 @@ export interface ArmSetStats {
 export interface RouterCell {
 	kind: TaskKind;
 	difficulty: TaskDifficulty;
+	/** A finer group's repository language, as its first run named it (amended 25 Oct 2026, round 3). */
+	language?: string;
+	/** A finer group's repository size (amended 25 Oct 2026, round 3). */
+	size?: RepoSizeBucket;
 	sets: ArmSetStats[];
 	/** The set the router would choose with every harness usable and no budget limit; none below the minimum. */
 	best?: string;
@@ -151,7 +181,13 @@ export interface RouterTable {
 	sharedWeight: number;
 	/** How many runs it read: this repository's, and imported. */
 	runs: { local: number; shared: number };
+	/** Each kind and difficulty of task that ran. */
 	cells: RouterCell[];
+	/**
+	 * Amended 25 Oct 2026 (round 3): the finer groups, each kind and difficulty by the repository's main language and size,
+	 * by its language, and by its size, from the runs whose lines say them. A table from before has none.
+	 */
+	groups?: RouterCell[];
 }
 
 function side(runs: readonly ArmRun[]): SideStats {
@@ -166,15 +202,20 @@ function side(runs: readonly ArmRun[]): SideStats {
 	};
 }
 
-/** Every set of arms that ran on each kind and difficulty, with its evidence. */
+/**
+ * Every set of arms that ran on each kind and difficulty, with its evidence; or, given `groupOf`, on each group it
+ * names (a run it gives no group is left out).
+ */
 export function measureArmSets(
 	local: readonly ArmRun[],
 	shared: readonly ArmRun[],
 	rules: Pick<RelayArchRouter, "values" | "sharedWeight">,
+	groupOf: (run: ArmRun) => string | undefined = (run) => cellKey(run.kind, run.difficulty),
 ): Map<string, ArmSetStats[]> {
 	const groups = new Map<string, Map<string, { arms: ArmChoice[]; local: ArmRun[]; shared: ArmRun[] }>>();
 	const add = (run: ArmRun, where: "local" | "shared") => {
-		const cell = cellKey(run.kind, run.difficulty);
+		const cell = groupOf(run);
+		if (cell === undefined) return;
 		const sets = groups.get(cell) ?? new Map();
 		groups.set(cell, sets);
 		const key = armSetKey(run.arms);
@@ -275,6 +316,7 @@ export function buildRouterTable(input: {
 			cells.push({ kind, difficulty, sets, ...(best ? { best: best.key } : {}) });
 		}
 	}
+	const groups = finerGroups(local, shared, rules, minSamples);
 	return {
 		version: 1,
 		projectKey: input.projectKey,
@@ -284,7 +326,130 @@ export function buildRouterTable(input: {
 		sharedWeight: rules.sharedWeight,
 		runs: { local: local.length, shared: shared.length },
 		cells,
+		...(groups.length > 0 ? { groups } : {}),
 	};
+}
+
+/** The finer groups (amended 25 Oct 2026, round 3): every kind and difficulty by language and size, language, size. */
+function finerGroups(
+	local: readonly ArmRun[],
+	shared: readonly ArmRun[],
+	rules: Pick<RelayArchRouter, "values" | "sharedWeight" | "minGain">,
+	minSamples: number,
+): RouterCell[] {
+	const groups: RouterCell[] = [];
+	for (const group of FINER_GROUPS) {
+		// Each group's language as its first run named it, for the words; the key does not mind its case.
+		const described = new Map<string, Omit<RouterCell, "sets" | "best">>();
+		const keyOf = (run: ArmRun) => {
+			const features = groupFeatures(group, run);
+			if (!features) return undefined;
+			const key = groupKey(run.kind, run.difficulty, features);
+			if (!described.has(key)) described.set(key, { kind: run.kind, difficulty: run.difficulty, ...features });
+			return key;
+		};
+		for (const [key, sets] of measureArmSets(local, shared, rules, keyOf)) {
+			const cell = described.get(key);
+			if (!cell) continue;
+			const best = chooseArmSet(sets, { minSamples, minGain: rules.minGain });
+			groups.push({ ...cell, sets, ...(best ? { best: best.key } : {}) });
+		}
+	}
+	const order = (cell: RouterCell) => [
+		TASK_KINDS.indexOf(cell.kind),
+		DIFFICULTIES.indexOf(cell.difficulty),
+		cell.language === undefined ? 1 : 0,
+		cell.size === undefined ? 1 : 0,
+	];
+	return groups.sort((left, right) => {
+		const [a, b] = [order(left), order(right)];
+		for (let index = 0; index < a.length; index++) {
+			const difference = (a[index] ?? 0) - (b[index] ?? 0);
+			if (difference !== 0) return difference;
+		}
+		return (
+			languageKey(left.language ?? "").localeCompare(languageKey(right.language ?? "")) ||
+			REPO_SIZE_BUCKETS.indexOf(left.size ?? "small") - REPO_SIZE_BUCKETS.indexOf(right.size ?? "small")
+		);
+	});
+}
+
+/** The group a choice came from: a finer one, or the kind and difficulty alone. */
+export interface ChosenGroup {
+	/** Which group: the finest is language and size; `kind-and-difficulty` is the coarsest. */
+	group: FinerGroup | "kind-and-difficulty";
+	/** What it sorts by: nothing for the coarsest. */
+	features: TaskFeatures;
+	/** Its results, when the table has any. */
+	cell?: RouterCell;
+}
+
+/** A finer group passed over on the way to a coarser one, and why. */
+export interface PassedGroup extends ChosenGroup {
+	/** `few`: no set has `minSamples` results there; `unfit`: one has, but none fits this task (budget or harness). */
+	why: "few" | "unfit";
+	/** The most results one set has there. */
+	most: number;
+}
+
+/** The set chosen from the finer groups or the coarsest, and the groups passed over first, finest first. */
+export interface GroupChoice {
+	set?: ArmSetStats;
+	from?: ChosenGroup;
+	passed: PassedGroup[];
+}
+
+/** The group of the table for a kind and difficulty of task, sorted by these features (none: the coarsest). */
+export function groupCell(
+	table: RouterTable | undefined,
+	kind: TaskKind,
+	difficulty: TaskDifficulty,
+	features: TaskFeatures,
+): RouterCell | undefined {
+	if (!features.language && !features.size) {
+		return table?.cells.find((cell) => cell.kind === kind && cell.difficulty === difficulty);
+	}
+	const key = groupKey(kind, difficulty, features);
+	return table?.groups?.find(
+		(cell) =>
+			groupKey(cell.kind, cell.difficulty, {
+				...(cell.language ? { language: cell.language } : {}),
+				...(cell.size ? { size: cell.size } : {}),
+			}) === key,
+	);
+}
+
+/**
+ * The set of arms to start for a task of this kind and difficulty in a repository with these features (amended 25 Oct
+ * 2026, round 3): from the finest group the task belongs to whose results can choose one (`chooseArmSet`), else from a
+ * coarser one, down to the kind and difficulty alone. No set when none of them can choose; the starting table stands.
+ */
+export function chooseFromGroups(
+	table: RouterTable | undefined,
+	task: { kind: TaskKind; difficulty: TaskDifficulty; features: TaskFeatures },
+	options: ChooseOptions,
+): GroupChoice {
+	const passed: PassedGroup[] = [];
+	for (const group of FINER_GROUPS) {
+		const features = groupFeatures(group, task.features);
+		if (!features) continue;
+		const cell = groupCell(table, task.kind, task.difficulty, features);
+		const set = cell ? chooseArmSet(cell.sets, options) : undefined;
+		if (set) return { set, from: { group, features, ...(cell ? { cell } : {}) }, passed };
+		const most = Math.max(0, ...(cell?.sets.map((each) => each.sample) ?? []));
+		passed.push({
+			group,
+			features,
+			...(cell ? { cell } : {}),
+			why: most >= options.minSamples ? "unfit" : "few",
+			most,
+		});
+	}
+	const cell = groupCell(table, task.kind, task.difficulty, {});
+	const set = cell ? chooseArmSet(cell.sets, options) : undefined;
+	return set
+		? { set, from: { group: "kind-and-difficulty", features: {}, ...(cell ? { cell } : {}) }, passed }
+		: { passed };
 }
 
 /** The table, or undefined when there is none yet or it is not one this Relay can read. */

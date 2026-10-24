@@ -96,6 +96,7 @@ import { sandboxUsd } from "../sandbox/e2b-pricing.js";
 import type { FetchLike } from "../sandbox/envd.js";
 import { type CliArmOptions, cliArmDriver, type OpenArmSandbox } from "./arms/cli-arm.js";
 import { ArmSteering } from "./arms/control.js";
+import { type DeclaredHarness, declaredArmDrivers } from "./arms/declared.js";
 import { CLAUDE_CODE, type CliHarness, CODEX } from "./arms/harnesses.js";
 import { keepBestAttempt } from "./arms/kept.js";
 import type { PricedProvider } from "./arms/pricing.js";
@@ -186,6 +187,8 @@ export interface MetaTaskRunnerOptions {
 	commandEnv?: Record<string, string>;
 	/** The environment the person's Claude Code and Codex run with here. Default: this process's. */
 	env?: NodeJS.ProcessEnv;
+	/** Added 25 Oct 2026 (round 3, D-98). The harnesses the person declared: each arm of one is worked by its driver. */
+	harnesses?: readonly DeclaredHarness[];
 	/** How the model proxy of arms in E2B reaches the providers. Tests replace it. */
 	fetch?: FetchLike;
 	/** Tests replace the harnesses' E2B install. */
@@ -370,6 +373,10 @@ export class MetaTaskRunner implements TaskRunner {
 			relay,
 			"claude-code": cli(CLAUDE_CODE),
 			codex: cli(CODEX),
+			...declaredArmDrivers(options.harnesses ?? [], {
+				...(options.env ? { env: options.env } : {}),
+				...(log ? { log } : {}),
+			}),
 		};
 		const onEvent = (event: TaskEvent) => request.onEvent?.(event);
 		const prepare = (worktree: string, prepareSignal: AbortSignal) =>

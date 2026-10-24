@@ -1,6 +1,7 @@
 /**
- * What Understand's rules read of a repository (D-100): its tracked files at one commit with their sizes, and which of
- * them mention a name. Both come from git, so uncommitted files never count and nothing is checked out.
+ * What Understand's rules read of a repository (D-100): its tracked files at one commit with their sizes, which of them
+ * mention a name, and (amended 25 Oct 2026, round 3) each text file's lines, for the repository's size. All come from
+ * git, so uncommitted files never count and nothing is checked out.
  */
 
 import { execFile } from "node:child_process";
@@ -17,13 +18,47 @@ const MAX_BUFFER = 64 * 1024 * 1024;
 /** The repository at `commit`, as git has it. Each answer is read once. */
 export function gitRepoFacts(repo: string, commit: string): RepoFacts {
 	let listing: Promise<Map<string, number>> | undefined;
+	let counting: Promise<Map<string, number>> | undefined;
 	return {
 		files: () => {
 			listing ??= listFiles(repo, commit);
 			return listing;
 		},
 		mentioning: (word, limit) => filesMentioning(repo, commit, word, limit),
+		lines: () => {
+			counting ??= linesByFile(repo, commit);
+			return counting;
+		},
 	};
+}
+
+/**
+ * `git grep -c -z -I -e ''`: every text file at the commit with its number of lines (an empty pattern matches every line;
+ * binary files are passed over). Throws when git fails or takes longer than a listing may.
+ */
+async function linesByFile(repo: string, commit: string): Promise<Map<string, number>> {
+	const lines = new Map<string, number>();
+	let stdout: string;
+	try {
+		({ stdout } = await execFileAsync("git", ["grep", "-c", "-z", "-I", "--no-color", "-e", "", commit, "--"], {
+			cwd: repo,
+			maxBuffer: MAX_BUFFER,
+			timeout: LIST_TIMEOUT_MS,
+		}));
+	} catch (error) {
+		// git grep exits 1 when no file has a line, which is no lines at all; anything else is trouble.
+		if ((error as { code?: unknown }).code === 1 && !(error as { killed?: boolean }).killed) return lines;
+		throw error;
+	}
+	const prefix = `${commit}:`;
+	// With -z each file is `<commit>:<path>\0<lines>\n`, so a path may hold any character.
+	for (const line of stdout.split("\n")) {
+		const nul = line.indexOf("\0");
+		if (nul < 0) continue;
+		const path = line.slice(0, nul);
+		lines.set(path.startsWith(prefix) ? path.slice(prefix.length) : path, Number(line.slice(nul + 1)) || 0);
+	}
+	return lines;
 }
 
 /** `git ls-tree -r -l`: every blob at the commit, by path, with its size. */

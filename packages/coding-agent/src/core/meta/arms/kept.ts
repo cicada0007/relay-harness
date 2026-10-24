@@ -16,9 +16,9 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { andList } from "@relay/supervisor";
+import { harnessLabel } from "../harness-ids.js";
 import { diffPaths, writesBlockedNote } from "../parts.js";
 import type { FinishedAttempt, MetaTask, PickResult, VerifierCheck } from "../types.js";
-import { HARNESS_NAMES } from "./run-arms.js";
 import { attemptCommit, attemptPatch, keepBranch } from "./worktrees.js";
 
 /** Where the closest attempt's work went, and the sentence that says so. */
@@ -130,7 +130,7 @@ export async function keepBestAttempt(input: {
 
 /** "Relay made 2 attempts at once (Relay and Claude Code) and gave a1 one more try". */
 function triedWords(attempts: readonly FinishedAttempt[], pick: PickResult): string {
-	const harnesses = [...new Set(attempts.map((attempt) => HARNESS_NAMES[attempt.arm.harness]))];
+	const harnesses = [...new Set(attempts.map((attempt) => harnessLabel(attempt.arm.harness)))];
 	const made =
 		attempts.length === 1
 			? `Relay made one attempt${harnesses[0] && harnesses[0] !== "Relay" ? ` with ${harnesses[0]}` : ""}`

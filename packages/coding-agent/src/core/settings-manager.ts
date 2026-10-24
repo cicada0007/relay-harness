@@ -254,6 +254,12 @@ export interface MetaSettings {
 	 * 2026). Read from the global settings only. Default: relay.arch's `limits.providerCalls`.
 	 */
 	providerCalls?: { anthropic?: number; openai?: number };
+	/**
+	 * Command-line harnesses of the person's own the meta-harness may start, each a declaration (D-98's amendment of 25
+	 * Oct 2026, round 3; `core/meta/arms/declared.ts` reads them). Read from the global settings only: a repository's
+	 * settings cannot declare a command for this machine to run.
+	 */
+	harnesses?: unknown[];
 }
 
 /**
@@ -1003,6 +1009,15 @@ export class SettingsManager {
 		const openai = wholeAtLeastOne(calls.openai);
 		if (anthropic === undefined && openai === undefined) return undefined;
 		return { ...(anthropic === undefined ? {} : { anthropic }), ...(openai === undefined ? {} : { openai }) };
+	}
+
+	/**
+	 * `meta.harnesses` (D-98's amendment of 25 Oct 2026, round 3): the person's declared harnesses, from the global
+	 * settings alone, never the project's, since each is a command this machine runs. Empty when unset.
+	 */
+	getMetaHarnesses(): unknown[] {
+		const harnesses = this.globalSettings.meta?.harnesses;
+		return Array.isArray(harnesses) ? structuredClone(harnesses) : [];
 	}
 
 	getModelsSettings(): ModelsSettings {
