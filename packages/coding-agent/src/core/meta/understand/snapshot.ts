@@ -36,7 +36,7 @@ import {
 	type MachineTry,
 	systemPackagesCommand,
 } from "./machines.js";
-import { MAX_SYSTEM_PACKAGES, outcomeOf, type RepairAnswer, type UnderstandModel } from "./model.js";
+import { MAX_SYSTEM_PACKAGES, type ModelReply, outcomeOf, type RepairAnswer, type UnderstandModel } from "./model.js";
 import { blueprintRecipe, changedSetupFiles, detectedRecipe, type Recipe, setupFingerprint } from "./recipe.js";
 
 /** The record's file, in the queue's folder. */
@@ -307,10 +307,12 @@ async function repairOnce(
 	}
 	const passed = input.first.checks.filter(passedRun).map((run) => run.command);
 	const alsoFailed = input.first.checks.filter((run) => !passedRun(run) && run !== input.failure.run);
-	const reply = await deps.model.repair(
-		{ dir: input.contextDir, recipe: input.recipe, failed: input.failure, passed, alsoFailed },
-		input.signal,
-	);
+	const reply = await deps.model
+		.repair({ dir: input.contextDir, recipe: input.recipe, failed: input.failure, passed, alsoFailed }, input.signal)
+		.catch((error: unknown): ModelReply<RepairAnswer> => {
+			input.signal?.throwIfAborted();
+			return { error: error instanceof Error ? error.message : String(error), costUsd: 0 };
+		});
 	if (!reply.value) {
 		log?.(`the setup is not repaired: ${reply.error ?? "the model gave no answer"}`);
 		return { costUsd: reply.costUsd };

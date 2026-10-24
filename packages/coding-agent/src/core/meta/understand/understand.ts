@@ -24,7 +24,7 @@ import type { ModelRegistry } from "../../model-registry.js";
 import type { SettingsManager } from "../../settings-manager.js";
 import type { MetaTask, TaskDifficulty, TaskKind, TaskProfile, Understand } from "../types.js";
 import { type MachinesSetup, openE2BMachines } from "./machines.js";
-import { fastTierModel, type UnderstandModel } from "./model.js";
+import { type ClassifyAnswer, fastTierModel, type ModelReply, type UnderstandModel } from "./model.js";
 import { gitRepoFacts } from "./repo-facts.js";
 import { difficultyByRules, kindByRules, type RepoFacts, type RuleHints } from "./rules.js";
 import { type RunnableAnswer, RunnableSnapshots } from "./snapshot.js";
@@ -89,15 +89,20 @@ export function createUnderstand(options: UnderstandOptions): Understand {
 				if (!kind.sure) kindWhy = `${kindWhy} (${note})`;
 				if (!difficulty.sure) difficultyWhy = `${difficultyWhy} (${note})`;
 			} else if (options.model) {
-				const reply = await options.model.classify(
-					{
-						request: task.request,
-						kind,
-						difficulty,
-						...("area" in difficulty && difficulty.area ? { area: difficulty.area } : {}),
-					},
-					options.signal,
-				);
+				const reply = await options.model
+					.classify(
+						{
+							request: task.request,
+							kind,
+							difficulty,
+							...("area" in difficulty && difficulty.area ? { area: difficulty.area } : {}),
+						},
+						options.signal,
+					)
+					.catch((error: unknown): ModelReply<ClassifyAnswer> => {
+						options.signal?.throwIfAborted();
+						return { error: error instanceof Error ? error.message : String(error), costUsd: 0 };
+					});
 				spent += reply.costUsd;
 				const by = reply.model ? `the fast model (${reply.model})` : "the fast model";
 				if (reply.value) {

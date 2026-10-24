@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { E2BCleanMachines, openE2BMachines } from "../src/core/meta/understand/machines.js";
+import type { RepairRequest } from "../src/core/meta/understand/model.js";
 import type { Recipe } from "../src/core/meta/understand/recipe.js";
 import { RunnableSnapshots, readSnapshotRecord } from "../src/core/meta/understand/snapshot.js";
 import { E2BApi } from "../src/core/sandbox/e2b-api.js";
@@ -155,6 +156,54 @@ describe("clean machines in the person's E2B account (D-100)", () => {
 			kernel: KERNEL,
 		});
 		expect("machines" in opened).toBe(true);
+	});
+
+	it("repairs a setup that fails in the clean machine once, from the model's reply, and keeps the repaired snapshot", async () => {
+		writeFileSync(
+			join(repo, "Makefile"),
+			"install:\n\t@echo missing libfoo >&2 && exit 4\nprepare:\n\tprintf ready > .installed\ntest:\n\ttest -f .installed\n",
+		);
+		gitIn(repo, "add", "-A");
+		gitIn(repo, "commit", "-q", "-m", "prepare");
+		const asked: RepairRequest[] = [];
+		const snapshots = new RunnableSnapshots({
+			machines: async () => ({ machines: machines() }),
+			model: {
+				classify: async () => ({ error: "not asked", costUsd: 0 }),
+				repair: async (request) => {
+					asked.push(request);
+					return {
+						value: {
+							fix: true,
+							systemPackages: [],
+							setup: ["make prepare"],
+							checks: ["make test"],
+							because: "prepare installs it",
+						},
+						costUsd: 0.002,
+						model: "faux/light",
+					};
+				},
+			},
+			log: (line) => logs.push(line),
+		});
+		const answer = await snapshots.runnableFor({
+			repo,
+			projectKey: "local/repo",
+			commit: gitIn(repo, "rev-parse", "HEAD"),
+			queueDir,
+			budgetLeftUsd: 5,
+		});
+		expect(asked).toHaveLength(1);
+		expect(asked[0]?.failed).toMatchObject({ stage: "setup", run: { command: "make install" } });
+		expect(asked[0]?.failed.run.output).toContain("missing libfoo");
+		expect(answer.runnable).toMatchObject({ ok: true, setup: ["make prepare"], checks: ["make test"] });
+		expect(readSnapshotRecord(queueDir)).toMatchObject({
+			repaired: true,
+			tries: [{ setupFailed: { command: "make install" } }, {}],
+		});
+		expect([...cloud.sandboxes.values()].every((sandbox) => sandbox.killed)).toBe(true);
+		expect(liveList()).toEqual([]);
 	});
 
 	it("finds a repository runnable from its Makefile, and reuses the snapshot while its setup files are unchanged", async () => {
