@@ -222,10 +222,23 @@ export interface Task {
 	adaptation?: TaskAdaptation;
 	/** D-97: the saved workflow whose run made the task. Absent from every other task. */
 	workflow?: TaskWorkflow;
+	/**
+	 * D-102 (amended 25 Oct 2026): the pull request this task follows up on, which Relay opened. Its branch starts from
+	 * that pull request's branch as GitHub has it (`origin/<branch>`, fetched first), and its verified commit is pushed
+	 * to that branch, so the same pull request carries it; no other pull request is opened. Absent from every other task.
+	 */
+	followsUp?: TaskFollowUp;
 	createdAt: number;
 	updatedAt: number;
 	startedAt?: number;
 	finishedAt?: number;
+}
+
+/** D-102: the pull request a follow-up task adds to, and the branch that pull request is opened from. */
+export interface TaskFollowUp {
+	pullRequest: PullRequestRef;
+	/** The pull request's head branch, in the same repository. */
+	branch: string;
 }
 
 /** D-97: what a task keeps of the saved workflow whose run made it. */

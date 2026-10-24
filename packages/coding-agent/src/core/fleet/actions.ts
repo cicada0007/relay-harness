@@ -11,6 +11,7 @@ import {
 	type AddedTask,
 	type ControlCommand,
 	formatUsd,
+	type NewTask,
 	pausingAttempts,
 	type QueueFile,
 	type QueuePause,
@@ -48,7 +49,15 @@ import {
 	isConnectionAction,
 } from "../connections/actions.js";
 import { MAX_SCHEDULE_LABEL_LENGTH } from "../cron-jobs.js";
-import { applyGitHubIssueCommand, type GitHubCommandDeps, readGitHubIssueArgs } from "../meta/github/command.js";
+import {
+	applyGitHubIssueCommand,
+	applyGitHubPullRequestCommand,
+	applyGitHubStopCommand,
+	type GitHubCommandDeps,
+	readGitHubIssueArgs,
+	readGitHubPullRequestArgs,
+	readGitHubStopArgs,
+} from "../meta/github/command.js";
 import { type AttachedRuns, startUnattendedRun, stopQueueRun, type UnattendedStart } from "../queue/control.js";
 import { checkQueuePlan, PlanRefusal, type QueueDoor, type QueueWork } from "../queue/plan-gate.js";
 import {
@@ -167,7 +176,7 @@ export async function addQueueTask(
  * A first task the suggester offered (REPO-11), added as `relay queue suggest` adds it: past the plan's gate, with the
  * brief built from what was found. An issue already in the queue is left as it is, as an import leaves it (D-28).
  */
-export async function addSuggestedQueueTask(scope: QueueScope, task: SuggestedTask): Promise<AddedTask> {
+export async function addSuggestedQueueTask(scope: QueueScope, task: SuggestedTask | NewTask): Promise<AddedTask> {
 	await checkScopePlan(scope, { what: "add" });
 	return refusedAsync(() => scope.store.addTask(task));
 }
@@ -483,8 +492,8 @@ export interface FleetCommandDeps {
 	 */
 	connections?: ConnectionCommandDeps;
 	/**
-	 * D-102: what `github.issue` records a GitHub task through (`core/meta/github/command.ts`). Absent on a caller that
-	 * does not offer it, and then the command is refused by name.
+	 * D-102: what `github.issue`, `github.pull_request` and `github.stop` record a GitHub task through
+	 * (`core/meta/github/command.ts`). Absent on a caller that does not offer them, and then each is refused by name.
 	 */
 	github?: GitHubCommandDeps;
 }
@@ -537,8 +546,8 @@ export async function applyFleetCommand(command: FleetCommand, deps: FleetComman
 		? ""
 		: isConnectionAction(command.action)
 			? (connectionAuditTarget(command) ?? "")
-			: command.action === "github.issue"
-				? githubAuditTarget(command.args)
+			: isGitHubAction(command.action)
+				? githubAuditTarget(command.action, command.args)
 				: [command.queueKey, command.taskId].filter(Boolean).join(" ");
 	try {
 		await deps.audit.append(`remote.${known ? command.action : "unknown"}`, target || undefined, {
@@ -555,8 +564,25 @@ export async function applyFleetCommand(command: FleetCommand, deps: FleetComman
 	return result;
 }
 
-/** A GitHub task's line in the audit log names its issue, `owner/name#<n>`, and nothing it carries besides. */
-function githubAuditTarget(args: Readonly<Record<string, unknown>>): string {
+const GITHUB_ACTIONS = ["github.issue", "github.pull_request", "github.stop"] as const;
+
+function isGitHubAction(action: FleetAction): action is (typeof GITHUB_ACTIONS)[number] {
+	return (GITHUB_ACTIONS as readonly string[]).includes(action);
+}
+
+/**
+ * A GitHub task's line in the audit log names its issue or pull request, `owner/name#<n>`, and nothing it carries
+ * besides; a stop names the task's ref, the one id it carries.
+ */
+function githubAuditTarget(action: (typeof GITHUB_ACTIONS)[number], args: Readonly<Record<string, unknown>>): string {
+	if (action === "github.stop") {
+		const read = readGitHubStopArgs(args);
+		return typeof read === "string" ? "" : read.ref;
+	}
+	if (action === "github.pull_request") {
+		const read = readGitHubPullRequestArgs(args);
+		return typeof read === "string" ? "" : `${read.repo}#${read.pullRequest}`;
+	}
 	const read = readGitHubIssueArgs(args);
 	return typeof read === "string" ? "" : `${read.repo}#${read.issue}`;
 }
@@ -584,11 +610,14 @@ async function decide(command: FleetCommand, deps: FleetCommandDeps): Promise<Fl
 		}
 		return applyConnectionCommand(command, deps.connections);
 	}
-	/* D-102: an issue relayevals.com's GitHub App hands this machine. Recorded here; worked by the sync loop. */
-	if (command.action === "github.issue") {
+	/* D-102: an issue, or a follow-up on a pull request Relay opened, that relayevals.com's GitHub App hands this
+	   machine, or a task to stop. Recorded here; worked by the sync loop. */
+	if (isGitHubAction(command.action)) {
 		if (!deps.github) {
 			return refusal(`This ${APP_NAME} cannot take GitHub tasks from relayevals.com. Update it on this machine.`);
 		}
+		if (command.action === "github.pull_request") return applyGitHubPullRequestCommand(command.args, deps.github);
+		if (command.action === "github.stop") return applyGitHubStopCommand(command.args, deps.github);
 		return applyGitHubIssueCommand(command.args, deps.github);
 	}
 	const { args, createdBy } = command;

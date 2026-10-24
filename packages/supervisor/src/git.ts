@@ -383,6 +383,23 @@ export async function pushBranch(
 	await git(repo, [...config, "push", "--quiet", "origin", `${source}:refs/heads/${branch}`], credential?.env);
 }
 
+/**
+ * Fetches one branch of origin into its remote-tracking ref, `origin/<branch>`, and returns the commit it is at (D-102:
+ * a follow-up on a pull request starts there). With a credential, as `pushBranch` takes one, so a private repository
+ * cloned with a GitHub App's token can be fetched too; the token never lands in config, the remote URL or argv.
+ */
+export async function fetchRemoteBranch(repo: string, branch: string, credential?: PushCredential): Promise<string> {
+	const config = credential
+		? ["-c", `${GITHUB_CREDENTIAL_HELPER_KEY}=`, "-c", `${GITHUB_CREDENTIAL_HELPER_KEY}=${credential.helper}`]
+		: [];
+	await git(
+		repo,
+		[...config, "fetch", "--quiet", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`],
+		credential?.env,
+	);
+	return git(repo, ["rev-parse", "--verify", `refs/remotes/origin/${branch}^{commit}`]);
+}
+
 async function fetchRemoteBase(repo: string, base: string): Promise<void> {
 	const remoteBase = base.match(/^origin\/(.+)$/u)?.[1];
 	if (remoteBase) {

@@ -18,8 +18,21 @@
  *   queue, or verified with nothing changed, it stopped, and the reason is the queue's own words. A run that ended
  *   while the task still waits is started again, at most every five minutes.
  *
+ * A FOLLOW-UP ON A PULL REQUEST Relay opened (`github.pull_request`, 25 Oct 2026) goes the same way, with three
+ * differences. The pull request is read from GitHub (it must be open, and its branch in this repository), its branch is
+ * fetched with the App's token, and the task added is the queue's follow-up (`followsUp`): it starts from that branch
+ * as GitHub has it, and the publisher pushes its commit to that branch rather than opening another pull request
+ * (`publish.ts`). Its brief is the pull request's title and link, then what was asked: the comment, or the review and
+ * its comments on lines. Its answer is the same pull request.
+ *
+ * A TASK RELAYEVALS.COM TOLD THIS MACHINE TO STOP (`github.stop`: it had gone quiet, and another machine has it now) is
+ * already `stopped` with `cancel`; here its queue task is cancelled, if it is queued or running, as Cancel on the
+ * panel cancels one, and `cancel` is cleared once it is. A step under way when the stop came finishes without moving
+ * the task on.
+ *
  * What may pass (relayevals.com or GitHub out of reach) is tried again on later syncs, five times; what will not (the
- * site no longer has the task for this machine, a folder in the way, the plan's refusal) stops the task at once.
+ * site no longer has the task for this machine, a folder in the way, the plan's refusal, a closed pull request) stops
+ * the task at once.
  *
  * Every step goes through `GitHubWork`, so a test drives the whole of it with fakes; `defaultGitHubWork` is the real
  * one, built from the functions `relay queue` and the panel already use.
@@ -32,25 +45,33 @@ import {
 	CloneRefused,
 	cloneRepository,
 	defaultBaseBranch,
+	ENV_CREDENTIAL_HELPER,
+	fetchRemoteBranch,
 	GitHubError,
 	GitHubPublisher,
 	getIssue,
 	getIssueComment,
+	getPullRequest,
+	getPullRequestReview,
 	issueBrief,
+	listReviewComments,
+	type NewTask,
 	type PublishContext,
+	type PullRequestDetails,
+	PullRequestMovedError,
 	priorityFromLabels,
 	QueueStore,
 	queueDirFor,
 	readCloneSource,
 	resolveRepoIdentity,
 	runningSupervisor,
-	type SuggestedTask,
 	type Task,
 } from "@relay/supervisor";
 import { HttpError } from "../../../panel/http.js";
 import { PanelState } from "../../../panel/state.js";
 import {
 	addSuggestedQueueTask,
+	cancelQueueTask,
 	openQueueScope,
 	type QueueScope,
 	queueCeilings,
@@ -60,6 +81,7 @@ import {
 import type { startUnattendedRun } from "../../queue/control.js";
 import type { RelayAccount } from "../../relay-account/store.js";
 import { readProof } from "../verify/proof.js";
+import { taskWords } from "./command.js";
 import { type GitHubTaskRecord, readGitHubTasks, updateGitHubTask } from "./records.js";
 import { GitHubTaskRefused, type RepoTokenSource, siteTokens } from "./site.js";
 
@@ -76,6 +98,21 @@ type PullRequestRef = NonNullable<Task["pullRequest"]>;
 
 const PULL_REQUEST = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pull\/[0-9]{1,10}$/u;
 
+/**
+ * A branch name a follow-up may fetch and push: git's own characters for one, never a refspec or an option. GitHub
+ * refuses anything else as a branch name anyway.
+ */
+const BRANCH = /^(?!-)(?!.*\.\.)(?!.*\/\/)[A-Za-z0-9._/-]{1,200}(?<![./])$/u;
+
+/** A follow-up cannot be worked, and trying again will not change that: the pull request's own state says why. */
+export class FollowUpRefused extends Error {}
+
+/** What a follow-up asks, as its brief says it: the comment that asked, or the review and its comments on lines. */
+export interface FollowUpRequest {
+	title: string;
+	brief: string;
+}
+
 /** Each step of the work, so a test can play GitHub, relayevals.com and the queue. */
 export interface GitHubWork {
 	/** relayevals.com's token for the task's repository. */
@@ -85,15 +122,23 @@ export interface GitHubWork {
 	/** The repository's queue, made when it has none. */
 	queue(repoPath: string): Promise<QueueScope>;
 	/** The issue as a queue task: its title, its text with the comment that asked, its link, its priority. */
-	issue(record: GitHubTaskRecord, token: string): Promise<SuggestedTask>;
+	issue(record: GitHubTaskRecord, token: string): Promise<NewTask>;
+	/** The pull request a follow-up is on, as GitHub has it. */
+	pullRequest(record: GitHubTaskRecord, token: string): Promise<PullRequestDetails>;
+	/** Fetches the pull request's branch into `origin/<branch>`, with the App's token. */
+	fetchBranch(repoPath: string, branch: string, token: string): Promise<void>;
+	/** What the follow-up asks, from the comment or the review that asked. */
+	followUp(record: GitHubTaskRecord, pull: PullRequestDetails, token: string): Promise<FollowUpRequest>;
 	/** Adds the task past the plan's gate; an issue already in the queue is the task there. */
-	add(scope: QueueScope, task: SuggestedTask): Promise<Task>;
+	add(scope: QueueScope, task: NewTask): Promise<Task>;
 	/** Starts a run on the queue, as relayevals.com's Run does. */
 	run(scope: QueueScope): Promise<void>;
 	/** Whether a run is working the queue. */
 	running(scope: QueueScope): Promise<boolean>;
-	/** Opens a verified task's pull request with the App's token. */
+	/** Opens a verified task's pull request with the App's token, or pushes a follow-up to its own. */
 	publish(scope: QueueScope, task: Task, token: string, repo: string): Promise<PullRequestRef>;
+	/** Cancels a queue task relayevals.com told this machine to stop, as the panel's Cancel does. */
+	cancel(scope: QueueScope, task: Task, note: string): Promise<void>;
 	/** The last line the queue's unattended run wrote, to say why runs keep ending without the task. */
 	lastRunLine?(scope: QueueScope): Promise<string | undefined>;
 }
@@ -113,8 +158,8 @@ export interface AdvanceInput {
 const busy = new Map<string, Promise<void>>();
 
 /**
- * Moves every unfinished GitHub task on by one step, each in the background. Resolves at once (or, with `wait`, when
- * the steps are done). Never throws.
+ * Moves every unfinished GitHub task on by one step, and cancels the queue task of one relayevals.com told this
+ * machine to stop, each in the background. Resolves at once (or, with `wait`, when the steps are done). Never throws.
  */
 export async function advanceGitHubTasks(input: AdvanceInput): Promise<void> {
 	const now = input.now ?? Date.now;
@@ -126,10 +171,17 @@ export async function advanceGitHubTasks(input: AdvanceInput): Promise<void> {
 	}
 	const started: Promise<void>[] = [];
 	for (const record of records) {
-		if (record.state === "opened" || record.state === "stopped") continue;
+		const cancelling = record.state === "stopped" && record.cancel === true;
+		if ((record.state === "opened" || record.state === "stopped") && !cancelling) continue;
 		const key = `${input.agentDir}\u0000${record.ref}`;
 		if (busy.has(key)) continue;
-		const step = (record.state === "accepted" ? prepare(record, input, now) : watch(record, input, now))
+		const step = (
+			cancelling
+				? cancel(record, input, now)
+				: record.state === "accepted"
+					? prepare(record, input, now)
+					: watch(record, input, now)
+		)
 			.catch((error: unknown) => {
 				input.log?.(`GitHub task ${record.ref}: ${message(error)}`);
 			})
@@ -142,7 +194,15 @@ export async function advanceGitHubTasks(input: AdvanceInput): Promise<void> {
 
 /** Whether a failure will happen again however often it is tried. */
 function lasting(error: unknown): boolean {
-	if (error instanceof GitHubTaskRefused || error instanceof CloneRefused || error instanceof HttpError) return true;
+	if (
+		error instanceof GitHubTaskRefused ||
+		error instanceof CloneRefused ||
+		error instanceof HttpError ||
+		error instanceof FollowUpRefused ||
+		error instanceof PullRequestMovedError
+	) {
+		return true;
+	}
 	if (error instanceof GitHubError) return error.status !== undefined && error.status >= 400 && error.status < 500;
 	return false;
 }
@@ -151,13 +211,34 @@ function message(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
+/** Where the work is: kept on a record even when it was stopped while a step ran, so its queue task can be cancelled. */
+const WHERE = ["repoPath", "queueKey", "taskId"] as const;
+
+/**
+ * Moves a task on, unless relayevals.com stopped it while this step ran: then only where its work is is kept, so its
+ * queue task can be cancelled.
+ */
 async function finish(
 	input: AdvanceInput,
 	now: () => number,
 	ref: string,
 	change: Partial<GitHubTaskRecord>,
 ): Promise<void> {
-	await updateGitHubTask(input.agentDir, ref, (record) => Object.assign(record, change), now());
+	await updateGitHubTask(
+		input.agentDir,
+		ref,
+		(record) => {
+			if (record.state === "accepted" || record.state === "queued") {
+				Object.assign(record, change);
+				return;
+			}
+			for (const key of WHERE) {
+				const value = change[key];
+				if (value !== undefined && record[key] === undefined) record[key] = value;
+			}
+		},
+		now(),
+	);
 	input.nudge?.();
 }
 
@@ -171,7 +252,7 @@ async function failed(input: AdvanceInput, now: () => number, record: GitHubTask
 		return;
 	}
 	await updateGitHubTask(input.agentDir, record.ref, (current) => {
-		current.tries = tries;
+		if (current.state === "accepted" || current.state === "queued") current.tries = tries;
 	});
 }
 
@@ -186,18 +267,67 @@ function inQueue(tasks: readonly Task[], record: GitHubTaskRecord): Task | undef
 	);
 }
 
+/** A follow-up on this pull request already waiting or running in the queue: one asked again before it finished. */
+function followUpInQueue(tasks: readonly Task[], record: GitHubTaskRecord): Task | undefined {
+	return tasks.find(
+		(task) =>
+			task.followsUp?.pullRequest.number === record.issue && (task.status === "queued" || task.status === "running"),
+	);
+}
+
+/** The follow-up's queue task: the pull request read and checked, its branch fetched, and what was asked. */
+async function addFollowUp(
+	record: GitHubTaskRecord,
+	scope: QueueScope,
+	repoPath: string,
+	token: string,
+	work: GitHubWork,
+): Promise<Task> {
+	const pull = await work.pullRequest(record, token);
+	if (pull.state !== "open") {
+		throw new FollowUpRefused(
+			pull.merged
+				? `Pull request #${pull.number} was merged, so Relay did not change it.`
+				: `Pull request #${pull.number} is closed, so Relay did not change it.`,
+		);
+	}
+	if (!pull.sameRepository) {
+		throw new FollowUpRefused(
+			`Pull request #${pull.number}'s branch is in another repository, so Relay cannot push to it.`,
+		);
+	}
+	if (!BRANCH.test(pull.headRef)) {
+		throw new FollowUpRefused(`Pull request #${pull.number}'s branch has a name Relay does not push to.`);
+	}
+	await work.fetchBranch(repoPath, pull.headRef, token);
+	const waiting = followUpInQueue((await scope.store.read()).tasks, record);
+	if (waiting) return waiting;
+	const asked = await work.followUp(record, pull, token);
+	return work.add(scope, {
+		title: asked.title,
+		brief: asked.brief,
+		source: { kind: "text" },
+		followsUp: { pullRequest: { number: pull.number, url: pull.url }, branch: pull.headRef },
+	});
+}
+
 async function prepare(record: GitHubTaskRecord, input: AdvanceInput, now: () => number): Promise<void> {
 	const { work } = input;
 	try {
 		const { token } = await work.token(record.ref);
 		const repoPath = record.repoPath ?? (await work.repository(record.repo, token));
 		const scope = await work.queue(repoPath);
-		let task = inQueue((await scope.store.read()).tasks, record);
-		if (task?.status === "parked") {
-			// Asked again after it was set aside: one more attempt, as Retry gives one.
-			await retryQueueTask(scope, task.id, {});
+		let task: Task | undefined;
+		if (record.followUp) {
+			task = await addFollowUp(record, scope, repoPath, token, work);
+		} else {
+			task = inQueue((await scope.store.read()).tasks, record);
+			if (task?.status === "parked") {
+				// Asked again after it was set aside: one more attempt, as Retry gives one.
+				await retryQueueTask(scope, task.id, {});
+			}
+			if (!task) task = await work.add(scope, await work.issue(record, token));
 		}
-		if (!task) task = await work.add(scope, await work.issue(record, token));
 		await work.run(scope);
 		await finish(input, now, record.ref, {
 			state: "queued",
@@ -207,7 +337,7 @@ async function prepare(record: GitHubTaskRecord, input: AdvanceInput, now: () =>
 			runStartedAt: now(),
 			tries: 0,
 		});
-		input.log?.(`GitHub task ${record.ref}: issue #${record.issue} is ${task.id} in the queue of ${scope.key}`);
+		input.log?.(`GitHub task ${record.ref}: ${taskWords(record)} is ${task.id} in the queue of ${scope.key}`);
 	} catch (error) {
 		await failed(input, now, record, error, "Getting it ready");
 	}
@@ -249,7 +379,9 @@ async function watch(record: GitHubTaskRecord, input: AdvanceInput, now: () => n
 			if (!task.commit) {
 				await finish(input, now, record.ref, {
 					state: "stopped",
-					reason: "Relay finished without changing anything, so there is no pull request.",
+					reason: record.followUp
+						? "Relay finished without changing anything, so it pushed nothing to the pull request."
+						: "Relay finished without changing anything, so there is no pull request.",
 				});
 				return;
 			}
@@ -262,7 +394,13 @@ async function watch(record: GitHubTaskRecord, input: AdvanceInput, now: () => n
 				});
 				await finish(input, now, record.ref, { state: "opened", pullRequest: pullRequest.url });
 			} catch (error) {
-				await failed(input, now, record, error, "Opening the pull request");
+				await failed(
+					input,
+					now,
+					record,
+					error,
+					record.followUp ? "Pushing to the pull request" : "Opening the pull request",
+				);
 			}
 			return;
 		}
@@ -296,12 +434,58 @@ async function watch(record: GitHubTaskRecord, input: AdvanceInput, now: () => n
 	try {
 		await work.run(scope);
 		await updateGitHubTask(input.agentDir, record.ref, (current) => {
+			if (current.state !== "queued") return;
 			current.runStartedAt = now();
 			current.restarts = (current.restarts ?? 0) + 1;
 		});
 	} catch (error) {
 		await failed(input, now, record, error, "Starting a run");
 	}
+}
+
+/** The words a queue task cancelled from relayevals.com keeps, as its reason for leaving the queue. */
+export const CANCELLED_FROM_SITE = "relayevals.com gave this GitHub task to another machine";
+
+/**
+ * Cancels the queue task of a task relayevals.com told this machine to stop, once it is queued or running here; one
+ * that already finished is left as it is. `cancel` stays while a running task has no live run to receive the cancel
+ * (it is tried again on later turns), and is cleared once there is nothing more to do.
+ */
+async function cancel(record: GitHubTaskRecord, input: AdvanceInput, now: () => number): Promise<void> {
+	const done = () =>
+		updateGitHubTask(
+			input.agentDir,
+			record.ref,
+			(current) => {
+				current.cancel = undefined;
+			},
+			now(),
+		);
+	if (!record.repoPath || !record.taskId) {
+		await done();
+		return;
+	}
+	let scope: QueueScope;
+	try {
+		scope = await input.work.queue(record.repoPath);
+	} catch (error) {
+		input.log?.(`GitHub task ${record.ref}: its queue could not be opened to cancel it: ${message(error)}`);
+		await done();
+		return;
+	}
+	const task = (await scope.store.read()).tasks.find((candidate) => candidate.id === record.taskId);
+	if (task && (task.status === "queued" || task.status === "running" || task.status === "parked")) {
+		try {
+			await input.work.cancel(scope, task, CANCELLED_FROM_SITE);
+		} catch (error) {
+			// Most often a running task no run is working yet: the cancel is sent once a run picks it up.
+			input.log?.(`GitHub task ${record.ref}: ${task.id} is not cancelled yet: ${message(error)}`);
+			return;
+		}
+		input.log?.(`GitHub task ${record.ref}: cancelled ${task.id}, which relayevals.com gave to another machine`);
+	}
+	await done();
+	input.nudge?.();
 }
 
 /** The last line a queue's unattended run wrote: why it ended, when it ended early (a check it could not verify). */
@@ -313,6 +497,40 @@ async function lastRunLine(scope: QueueScope): Promise<string | undefined> {
 		.filter(Boolean)
 		.at(-1);
 	return line ? line.slice(0, 240) : undefined;
+}
+
+/** A follow-up's title and brief: the pull request, then what was asked of it, in the asker's words. */
+export function followUpRequest(
+	pull: Pick<PullRequestDetails, "number" | "title" | "url" | "headRef">,
+	asked:
+		| { kind: "comment"; author: string; body: string }
+		| {
+				kind: "review";
+				author: string;
+				body: string;
+				comments: ReadonlyArray<{ path: string; line?: number; body: string }>;
+		  },
+): FollowUpRequest {
+	const lines = [
+		`Follow up on pull request #${pull.number}: ${pull.title}`,
+		"",
+		`Pull request #${pull.number} (${pull.url}) is one Relay opened. Its branch, ${pull.headRef}, is checked out here as it is on GitHub, with everything on it so far. Make the change asked below on top of it; Relay pushes your commit to the same pull request.`,
+		"",
+	];
+	if (asked.kind === "comment") {
+		lines.push(`Asked on the pull request by @${asked.author}:`, "", asked.body.trim());
+	} else {
+		lines.push(`A review by @${asked.author} asked for changes:`);
+		if (asked.body.trim()) lines.push("", asked.body.trim());
+		for (const comment of asked.comments) {
+			lines.push(
+				"",
+				`On ${comment.path}${comment.line === undefined ? "" : ` line ${comment.line}`}:`,
+				comment.body.trim(),
+			);
+		}
+	}
+	return { title: `Follow up on pull request #${pull.number}: ${pull.title}`, brief: lines.join("\n") };
 }
 
 /**
@@ -340,8 +558,10 @@ export function defaultGitHubWork(input: {
 	fetch?: typeof globalThis.fetch;
 	/** Starts queue runs; tests replace it. */
 	startRun?: typeof startUnattendedRun;
+	/** GitHub's API, for tests. */
+	api?: string;
 }): GitHubWork {
-	const { agentDir, home } = input;
+	const { agentDir, home, api } = input;
 	const state = new PanelState(home);
 	return {
 		token: siteTokens(input.account, input.fetch ? { fetch: input.fetch } : {}),
@@ -367,9 +587,9 @@ export function defaultGitHubWork(input: {
 			return openQueueScope(state, agentDir, `${identity.owner}/${identity.name}`);
 		},
 		async issue(record, token) {
-			const issue = await getIssue(token, record.repo, record.issue);
+			const issue = await getIssue(token, record.repo, record.issue, api);
 			const comment =
-				record.comment === undefined ? undefined : await getIssueComment(token, record.repo, record.comment);
+				record.comment === undefined ? undefined : await getIssueComment(token, record.repo, record.comment, api);
 			const asked = comment?.body.trim();
 			return {
 				title: issue.title,
@@ -379,6 +599,34 @@ export function defaultGitHubWork(input: {
 				source: { kind: "issue", repo: record.repo, number: issue.number, url: issue.url },
 				priority: priorityFromLabels(issue.labels),
 			};
+		},
+		pullRequest(record, token) {
+			return getPullRequest(token, record.repo, record.issue, api);
+		},
+		async fetchBranch(repoPath, branch, token) {
+			await fetchRemoteBranch(repoPath, branch, {
+				helper: ENV_CREDENTIAL_HELPER,
+				env: { RELAY_GITHUB_TOKEN: token },
+			});
+		},
+		async followUp(record, pull, token) {
+			if (record.review !== undefined) {
+				const review = await getPullRequestReview(token, record.repo, pull.number, record.review, api);
+				const comments = await listReviewComments(token, record.repo, pull.number, record.review, api);
+				return followUpRequest(pull, {
+					kind: "review",
+					author: review.author || record.by,
+					body: review.body,
+					comments,
+				});
+			}
+			const comment =
+				record.comment === undefined ? undefined : await getIssueComment(token, record.repo, record.comment, api);
+			return followUpRequest(pull, {
+				kind: "comment",
+				author: comment?.author || record.by,
+				body: comment?.body ?? "Relay was asked to follow up on this pull request.",
+			});
 		},
 		async add(scope, task) {
 			return (await addSuggestedQueueTask(scope, task)).task;
@@ -398,9 +646,13 @@ export function defaultGitHubWork(input: {
 				fullName: repo,
 				token: async () => token,
 				...(draft ? { draft: true } : {}),
+				...(api ? { api } : {}),
 			}).publish(task, await publishContextFor(scope, task));
 			if (!ref) throw new Error("GitHub did not say which pull request it opened.");
 			return ref;
+		},
+		async cancel(scope, task, note) {
+			await cancelQueueTask(scope, task.id, { note });
 		},
 	};
 }

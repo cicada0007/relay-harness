@@ -154,6 +154,100 @@ export async function getIssueComment(
 	return { body: comment.body ?? "", author: comment.user?.login ?? "" };
 }
 
+/** A pull request as a follow-up on it needs it (D-102): where it stands, and the branch it is opened from. */
+export interface PullRequestDetails {
+	number: number;
+	title: string;
+	url: string;
+	state: "open" | "closed";
+	merged: boolean;
+	/** The branch it is opened from, and the commit that branch is at. */
+	headRef: string;
+	headSha: string;
+	/** The branch is in this same repository, not a fork. */
+	sameRepository: boolean;
+}
+
+export async function getPullRequest(
+	token: string,
+	fullName: string,
+	number: number,
+	api?: string,
+): Promise<PullRequestDetails> {
+	const pull = await request<{
+		number: number;
+		title: string;
+		html_url: string;
+		state: string;
+		merged?: boolean;
+		merged_at?: string | null;
+		head: { ref: string; sha: string; repo?: { full_name?: string } | null };
+		base: { repo?: { full_name?: string } | null };
+	}>(token, `/repos/${fullName}/pulls/${number}`, { api });
+	return {
+		number: pull.number,
+		title: pull.title,
+		url: pull.html_url,
+		state: pull.state === "open" ? "open" : "closed",
+		merged: pull.merged === true || (typeof pull.merged_at === "string" && pull.merged_at.length > 0),
+		headRef: pull.head.ref,
+		headSha: pull.head.sha,
+		sameRepository:
+			typeof pull.head.repo?.full_name === "string" &&
+			pull.head.repo.full_name.toLowerCase() === (pull.base.repo?.full_name ?? fullName).toLowerCase(),
+	};
+}
+
+/** One review on a pull request (D-102): its words, who wrote it, and what it asked. */
+export interface PullRequestReview {
+	body: string;
+	author: string;
+	/** As GitHub's REST API spells it: `CHANGES_REQUESTED`, `COMMENTED`, `APPROVED`... */
+	state: string;
+}
+
+export async function getPullRequestReview(
+	token: string,
+	fullName: string,
+	number: number,
+	id: number,
+	api?: string,
+): Promise<PullRequestReview> {
+	const review = await request<{ body?: string | null; user?: { login?: string } | null; state?: string }>(
+		token,
+		`/repos/${fullName}/pulls/${number}/reviews/${id}`,
+		{ api },
+	);
+	return { body: review.body ?? "", author: review.user?.login ?? "", state: review.state ?? "" };
+}
+
+/** A review's comments on lines of the change, in the order GitHub gives them (D-102). */
+export interface ReviewComment {
+	path: string;
+	/** The line it is on, when GitHub says. */
+	line?: number;
+	body: string;
+}
+
+export async function listReviewComments(
+	token: string,
+	fullName: string,
+	number: number,
+	reviewId: number,
+	api?: string,
+): Promise<ReviewComment[]> {
+	const comments = await request<Array<{ path?: string; line?: number | null; body?: string | null }>>(
+		token,
+		`/repos/${fullName}/pulls/${number}/reviews/${reviewId}/comments?per_page=100`,
+		{ api },
+	);
+	return comments.map((comment) => ({
+		path: comment.path ?? "",
+		...(typeof comment.line === "number" ? { line: comment.line } : {}),
+		body: comment.body ?? "",
+	}));
+}
+
 /** Open issues carrying a label, oldest first, so an import keeps the order they were filed in. Pull requests are left out. */
 export async function listOpenIssuesWithLabel(
 	token: string,
