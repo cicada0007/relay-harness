@@ -459,6 +459,42 @@ relay queue run
 - MCP servers that need a sign-in stored on this machine cannot sign in from the sandbox.
 - E2B's Hobby plan ends a sandbox after an hour; a longer attempt there ends when E2B ends it, and is tried again.
 
+## Several attempts at once
+
+Off unless you turn it on. With it on, `relay queue run` works each task with several attempts at the same time, each in its own copy of the repository, checks each finished attempt with the task's checks, and keeps one: the change on the task's branch and in its pull request is that attempt's, and the pull request says which attempts there were and why that one was kept. Nothing else about the queue changes: the kept change is committed, checked again in a clean checkout and published exactly as a single attempt's is.
+
+**Turn it on.**
+
+```bash
+export RELAY_META=1
+relay queue run
+```
+
+`RELAY_META=0`, or leaving it unset, keeps the queue as it was. On its own it works each task with one Relay attempt, as the queue does without it, in a copy of the repository of its own. To have several Relay attempts at each task, set `meta.attempts` (1 to 5) in your settings:
+
+```json
+{ "meta": { "attempts": 3 } }
+```
+
+Each attempt gets an equal share of the task's spend limit, so three attempts never cost more than one would have been allowed to. A task with no spend limit gives its attempts none, as it would have had none. A task on the Claude plan gets one attempt at a time, as the plan's tasks run one at a time.
+
+**Which attempt is kept.** The first attempt, in order, that finished (or used up its budget) with a change whose checks pass: the task's checks run on each attempt's change in a clean checkout, as the queue checks any attempt, in E2B when the queue's tasks run there. An attempt that failed, changed nothing or only wrote a BLOCKED.md is passed over. When none passes, the attempt ends with the reason ("no attempt was good enough to hand over: ...") and the task is tried again or parked like any failed attempt; when the attempts only reported they were blocked, the task's BLOCKED.md is theirs and the queue handles it as any blocked attempt.
+
+**Claude Code and Codex.** An attempt can also be worked by your own Claude Code or Codex, when the router chooses them (it is built separately; the one built in today chooses Relay). They run on your own install and your own login, on this machine: Relay finds `claude` or `codex` on your PATH, never ships, installs or signs in to either, and says plainly when one is not installed ("Claude Code is not installed on this machine: no `claude` command was found") or not signed in. That attempt then ends, and the others go on.
+- **Claude Code** runs as `claude -p ... --output-format stream-json --verbose` with `--permission-mode acceptEdits` and `--allowedTools Bash`: it may edit files in its copy of the repository and run commands, and anything else that would ask (a write outside its copy, a web fetch) is refused, since nobody is there to answer. `--max-budget-usd` holds it to its share of the budget.
+- **Codex** runs as `codex exec --json --cd <its copy> --sandbox workspace-write --ephemeral`, with network access for installs and tests. Codex says what it used only when it finishes, so on this machine its budget is checked then.
+
+**In E2B.** With [tasks in E2B](#tasks-in-e2b) on, the attempts work there too, each in a sandbox of its own, and their work comes back to their copy here. A Relay attempt works there exactly as a queue attempt does. Claude Code and Codex are installed in the sandbox from npm at the version you have here, and their model calls come back to this machine over the sandbox's connection: Relay makes each call with your key from this machine (`ANTHROPIC_API_KEY` for Claude Code, `OPENAI_API_KEY` for Codex), so no key ever enters the sandbox, and counts what each call cost against the attempt's budget. Once an attempt has spent its budget, its next call is refused and it is stopped. Without the key here, that attempt ends saying so.
+
+**Stopping.** A person's cancel or pause for the task stops every attempt. Each attempt stops at its own budget, and every attempt stops when the run is stopped or the task runs out of time.
+
+**Where things are.** The attempts work in `meta/arms/<task>/<attempt>` beside the queue's own worktrees, and those copies are removed when the task's attempt ends. The run's log has a `meta.route` event (the attempts and why) and a `meta.pick` event (which was kept and why) for each attempt of a task.
+
+**Not yet.**
+- The parts that understand a task, choose its attempts and learn from them, and the verifier that reads each attempt's work, are built separately. Until they are switched on, a task is understood only by the queue's own checks, worked by Relay attempts alone, and the first attempt that passes is kept.
+- Claude Code and Codex in E2B need an API key on this machine; a Claude or ChatGPT subscription login is used only on this machine.
+- What an attempt in E2B costs in sandbox time is in the log, not yet in the report.
+
 ## Does it run in a clean machine
 
 Off unless you turn it on with `RELAY_META_UNDERSTAND=1` (D-100). It is the meta-harness's first part, which works out each task before any attempt starts:

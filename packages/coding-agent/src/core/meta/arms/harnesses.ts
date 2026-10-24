@@ -1,0 +1,318 @@
+/**
+ * CLAUDE CODE AND CODEX AS ARMS (D-98): how each is started for an unattended run in an arm's own worktree, how its
+ * output is read into steps and a cost, and how Relay asks the person's install whether they are signed in. Both run on
+ * the person's own install and login; Relay never ships, signs in to or updates either.
+ *
+ * - **Claude Code**: `claude -p <prompt> --output-format stream-json --verbose`, with `--permission-mode acceptEdits`
+ *   and `--allowedTools Bash`: edits inside the worktree are accepted and commands run without asking, and anything
+ *   else that would ask (a write outside the worktree, a web fetch) is refused, since nobody is there to answer.
+ *   `--max-budget-usd` holds it to the arm's budget, and `--no-session-persistence` leaves no session behind. Its cost
+ *   is what its own stream says: each message's usage at Relay's prices as it comes, then its result's total.
+ * - **Codex**: `codex exec --json --cd <worktree> --sandbox workspace-write --ephemeral <prompt>`, with network access
+ *   for the workspace (installs and tests need it), read from the installed version's `exec --help` (0.146). Codex
+ *   says its tokens only when a turn ends, so on this machine its budget is checked then; its cost is those tokens at
+ *   Relay's price for its model (the arm's, else the one in the person's `~/.codex/config.toml`).
+ *
+ * In E2B (`cli-arm.ts`), each is installed from npm at the version installed here and runs behind the model proxy with
+ * a stand-in key; the sandbox is the run's isolation, so there it asks for no permission (`bypassPermissions`, and
+ * `--dangerously-bypass-approvals-and-sandbox` with a model provider of Relay's for Codex).
+ */
+
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { ArmStep, HarnessId } from "../types.js";
+import { runCliOnce } from "./cli-process.js";
+import { PROXY_ADDRESS, PROXY_PLACEHOLDER_KEY, type ProxyUpstream } from "./model-proxy.js";
+import { anthropicUsage, openaiUsage, type PricedProvider, usageCostUsd } from "./pricing.js";
+import { ClaudeStepReader, codexStep, isRecord, parseJsonLine } from "./steps.js";
+
+/** What an arm learns from a harness's output, line by line. */
+export interface HarnessStream {
+	add(line: string): void;
+	readonly steps: ArmStep[];
+	/** What its model calls cost so far, in US dollars. */
+	readonly costUsd: number;
+	/** The harness said it stopped at its own budget. */
+	readonly atBudget: boolean;
+	/** The harness said it failed, in its words. */
+	readonly failure: string | undefined;
+	/** The harness said it was done (its result, or the end of its turn). */
+	readonly ended: boolean;
+}
+
+export interface HarnessRun {
+	prompt: string;
+	cwd: string;
+	/** The model as the harness names it, or undefined for its own choice. */
+	model?: string;
+	budgetUsd: number;
+}
+
+export interface CliHarness {
+	id: Exclude<HarnessId, "relay">;
+	/** As a person reads it. */
+	name: string;
+	/** The command the person's install answers to. */
+	command: string;
+	provider: PricedProvider;
+	/** How to sign in, as one command. */
+	signIn: string;
+	/** Asks the install whether the person is signed in. Why not, in plain words; undefined when they are or it cannot tell. */
+	signedIn(path: string, env: NodeJS.ProcessEnv, cwd: string): Promise<string | undefined>;
+	/** The arguments of an unattended run on this machine. */
+	args(run: HarnessRun): string[];
+	/** Reads its output. */
+	stream(model: string | undefined, env: NodeJS.ProcessEnv): HarnessStream;
+	/** How it runs in an E2B sandbox, behind the model proxy (`model-proxy.ts`). */
+	sandbox: {
+		/** Its npm package, installed in the sandbox at the version the person has here. */
+		package: string;
+		/** The arguments there: the sandbox is the run's isolation, so the harness asks for no permission. */
+		args(run: HarnessRun): string[];
+		/** Variables set there: the proxy's address (`{proxy}`) and a stand-in key, never a real one. */
+		env: Record<string, string>;
+		/** Variables cleared there, so no other credential is used. */
+		unset: string[];
+		/** The variable on this machine whose key the proxy adds to each call. */
+		keyName: string;
+		/** The provider, with the person's key, as the proxy calls it. */
+		upstream(key: string): ProxyUpstream;
+	};
+}
+
+/** The model as a harness names it: `anthropic/claude-x` is `claude-x`; "default" is the harness's own choice. */
+export function harnessModel(model: string): string | undefined {
+	if (!model || model === "default") return undefined;
+	const slash = model.indexOf("/");
+	return slash >= 0 ? model.slice(slash + 1) : model;
+}
+
+/** A budget as a flag takes it: cents, never below one. */
+export function budgetFlag(budgetUsd: number): string {
+	return Math.max(0.01, Math.floor(budgetUsd * 100) / 100).toFixed(2);
+}
+
+export const CLAUDE_CODE: CliHarness = {
+	id: "claude-code",
+	name: "Claude Code",
+	command: "claude",
+	provider: "anthropic",
+	signIn: "claude auth login",
+	async signedIn(path, env, cwd) {
+		const status = await runCliOnce(path, ["auth", "status", "--json"], { cwd, env, timeoutMs: 20_000 });
+		const parsed = parseJsonLine(status.stdout.replace(/\s+/gu, " "));
+		if (parsed && parsed.loggedIn === false) {
+			return "Claude Code is installed but not signed in on this machine: run `claude auth login`";
+		}
+		return undefined;
+	},
+	args(run) {
+		return [
+			"-p",
+			run.prompt,
+			"--output-format",
+			"stream-json",
+			"--verbose",
+			"--permission-mode",
+			"acceptEdits",
+			"--allowedTools",
+			"Bash",
+			"--no-session-persistence",
+			...(run.model ? ["--model", run.model] : []),
+			...(Number.isFinite(run.budgetUsd) ? ["--max-budget-usd", budgetFlag(run.budgetUsd)] : []),
+		];
+	},
+	stream: () => new ClaudeStream(),
+	sandbox: {
+		package: "@anthropic-ai/claude-code",
+		args: (run) => [
+			"-p",
+			run.prompt,
+			"--output-format",
+			"stream-json",
+			"--verbose",
+			"--permission-mode",
+			"bypassPermissions",
+			"--no-session-persistence",
+			...(run.model ? ["--model", run.model] : []),
+			...(Number.isFinite(run.budgetUsd) ? ["--max-budget-usd", budgetFlag(run.budgetUsd)] : []),
+		],
+		env: {
+			ANTHROPIC_BASE_URL: PROXY_ADDRESS,
+			ANTHROPIC_API_KEY: PROXY_PLACEHOLDER_KEY,
+			CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+			DISABLE_AUTOUPDATER: "1",
+			IS_SANDBOX: "1",
+		},
+		unset: ["ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"],
+		keyName: "ANTHROPIC_API_KEY",
+		upstream: (key) => ({
+			provider: "anthropic",
+			baseUrl: "https://api.anthropic.com",
+			headers: { "x-api-key": key },
+		}),
+	},
+};
+
+export const CODEX: CliHarness = {
+	id: "codex",
+	name: "Codex",
+	command: "codex",
+	provider: "openai",
+	signIn: "codex login",
+	async signedIn(path, env, cwd) {
+		const status = await runCliOnce(path, ["login", "status"], { cwd, env, timeoutMs: 20_000 });
+		if (status.code !== 0 && /not logged in|not signed in/iu.test(`${status.stdout}\n${status.stderr}`)) {
+			return "Codex is installed but not signed in on this machine: run `codex login`";
+		}
+		return undefined;
+	},
+	args(run) {
+		return [
+			"exec",
+			"--json",
+			"--cd",
+			run.cwd,
+			"--sandbox",
+			"workspace-write",
+			"-c",
+			"sandbox_workspace_write.network_access=true",
+			"--ephemeral",
+			...(run.model ? ["-m", run.model] : []),
+			run.prompt,
+		];
+	},
+	stream: (model, env) => new CodexStream(model ?? codexConfiguredModel(env)),
+	sandbox: {
+		package: "@openai/codex",
+		args: (run) => [
+			"exec",
+			"--json",
+			"--cd",
+			run.cwd,
+			"--dangerously-bypass-approvals-and-sandbox",
+			"--ephemeral",
+			"-c",
+			'model_provider="relay"',
+			"-c",
+			'model_providers.relay.name="Relay"',
+			"-c",
+			`model_providers.relay.base_url="${PROXY_ADDRESS}/v1"`,
+			"-c",
+			'model_providers.relay.env_key="OPENAI_API_KEY"',
+			"-c",
+			'model_providers.relay.wire_api="responses"',
+			...(run.model ? ["-m", run.model] : []),
+			run.prompt,
+		],
+		env: { OPENAI_API_KEY: PROXY_PLACEHOLDER_KEY },
+		unset: ["OPENAI_BASE_URL", "CODEX_API_KEY"],
+		keyName: "OPENAI_API_KEY",
+		upstream: (key) => ({
+			provider: "openai",
+			baseUrl: "https://api.openai.com",
+			headers: { authorization: `Bearer ${key}` },
+		}),
+	},
+};
+
+export const CLI_HARNESSES: Readonly<Record<CliHarness["id"], CliHarness>> = {
+	"claude-code": CLAUDE_CODE,
+	codex: CODEX,
+};
+
+/** Claude Code's stream-json: steps from its tool calls, cost from its messages and then its result. */
+export class ClaudeStream implements HarnessStream {
+	private readonly reader = new ClaudeStepReader();
+	private readonly messageCosts = new Map<string, number>();
+	private reported: number | undefined;
+	atBudget = false;
+	failure: string | undefined;
+	ended = false;
+
+	get steps(): ArmStep[] {
+		return this.reader.steps;
+	}
+
+	get costUsd(): number {
+		if (this.reported !== undefined) return this.reported;
+		let total = 0;
+		for (const cost of this.messageCosts.values()) total += cost;
+		return total;
+	}
+
+	add(line: string): void {
+		const entry = parseJsonLine(line);
+		if (!entry) return;
+		this.reader.add(entry);
+		const message = entry.message;
+		if (entry.type === "assistant" && isRecord(message) && typeof message.id === "string") {
+			const usage = anthropicUsage(message.usage);
+			if (usage) {
+				const model = typeof message.model === "string" ? message.model : undefined;
+				const cost = usageCostUsd("anthropic", model, usage);
+				this.messageCosts.set(message.id, Math.max(cost, this.messageCosts.get(message.id) ?? 0));
+			}
+		}
+		if (entry.type === "result") {
+			this.ended = true;
+			if (typeof entry.total_cost_usd === "number" && Number.isFinite(entry.total_cost_usd)) {
+				this.reported = Math.max(0, entry.total_cost_usd);
+			}
+			const subtype = typeof entry.subtype === "string" ? entry.subtype : "";
+			if (/budget/iu.test(subtype)) {
+				this.atBudget = true;
+			} else if (entry.is_error === true || (subtype && subtype !== "success")) {
+				const said = typeof entry.result === "string" && entry.result.trim() ? entry.result.trim() : subtype;
+				this.failure = `Claude Code said: ${said || "it failed"}`;
+			}
+		}
+	}
+}
+
+/** Codex's `exec --json` events: steps from completed items, cost from each turn's usage. */
+export class CodexStream implements HarnessStream {
+	readonly steps: ArmStep[] = [];
+	costUsd = 0;
+	readonly atBudget = false;
+	ended = false;
+	private turnFailure: string | undefined;
+	private lastError: string | undefined;
+
+	constructor(private readonly model: string | undefined) {}
+
+	get failure(): string | undefined {
+		if (this.turnFailure) return `Codex said: ${this.turnFailure}`;
+		return this.ended || !this.lastError ? undefined : `Codex said: ${this.lastError}`;
+	}
+
+	add(line: string): void {
+		const entry = parseJsonLine(line);
+		if (!entry) return;
+		const step = codexStep(entry);
+		if (step) this.steps.push(step);
+		if (entry.type === "turn.completed") {
+			this.ended = true;
+			const usage = openaiUsage(entry.usage);
+			if (usage) this.costUsd += usageCostUsd("openai", this.model, usage);
+		} else if (entry.type === "turn.failed") {
+			const error = isRecord(entry.error) ? entry.error.message : entry.error;
+			this.turnFailure = typeof error === "string" && error ? error : "its turn failed";
+		} else if (entry.type === "error" && typeof entry.message === "string") {
+			this.lastError = entry.message;
+		}
+	}
+}
+
+/** The model the person's Codex uses by default: `model = "..."` at the top of its config, when there is one. */
+export function codexConfiguredModel(env: NodeJS.ProcessEnv): string | undefined {
+	const home = env.CODEX_HOME?.trim() || join(env.HOME?.trim() || homedir(), ".codex");
+	try {
+		const text = readFileSync(join(home, "config.toml"), "utf8");
+		const top = text.split(/^\s*\[/mu)[0] ?? "";
+		return /^\s*model\s*=\s*"([^"]+)"/mu.exec(top)?.[1];
+	} catch {
+		return undefined;
+	}
+}

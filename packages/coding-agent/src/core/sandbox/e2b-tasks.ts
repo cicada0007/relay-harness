@@ -86,22 +86,30 @@ export class E2BTasks {
 
 	/** Opens the attempt's sandbox. The task runner closes it when the attempt ends, however it ends. */
 	async open(request: RunRequest): Promise<QueueTaskSandbox> {
+		return this.openAt({ worktree: request.cwd, taskId: request.task.id, signal: request.signal });
+	}
+
+	/**
+	 * Opens a sandbox brought to `worktree`, whose work comes back there: an attempt's, or one arm's of a task the
+	 * meta-harness works (D-98). Whoever opens it closes it.
+	 */
+	async openAt(input: { worktree: string; taskId: string; signal?: AbortSignal }): Promise<E2BTaskSandbox> {
 		const options = this.options;
 		return E2BTaskSandbox.open({
 			repo: options.repo,
-			worktree: request.cwd,
-			taskId: request.task.id,
+			worktree: input.worktree,
+			taskId: input.taskId,
 			commands: options.commands,
 			template: (head) =>
 				this.checks.templateFor({
 					head,
 					commands: options.commands,
 					timeoutMs: 45 * 60_000,
-					signal: request.signal,
+					...(input.signal ? { signal: input.signal } : {}),
 				}),
 			start: (template) =>
-				this.control.startTask({ repo: options.repoKey, task: request.task.id, template: template.id }),
-			signal: request.signal,
+				this.control.startTask({ repo: options.repoKey, task: input.taskId, template: template.id }),
+			...(input.signal ? { signal: input.signal } : {}),
 			...(options.fetch ? { fetch: options.fetch } : {}),
 			...(options.log ? { log: options.log } : {}),
 		});
