@@ -136,6 +136,7 @@ export function createUnderstand(options: UnderstandOptions): Understand {
 					why: `Relay could not find out: ${error instanceof Error ? error.message : String(error)}`,
 				},
 				reused: false,
+				made: false,
 				costUsd: 0,
 			};
 		}

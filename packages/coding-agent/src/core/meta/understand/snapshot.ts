@@ -391,6 +391,8 @@ export interface RunnableAnswer {
 	record?: SnapshotRecord;
 	/** True when an earlier record was used as it was. */
 	reused: boolean;
+	/** True when a new record was made and kept now. */
+	made: boolean;
 	/** Why an earlier record was not used, when there was one. */
 	stale?: string;
 	/** What it cost now: nothing when reused. */
@@ -439,7 +441,7 @@ export class RunnableSnapshots {
 					setup = await this.options.machines({ repo, queueDir, projectKey });
 					stale = "machines" in setup ? staleReason(saved, files, setup.machines) : undefined;
 				}
-				if (!stale) return { runnable: runnableOf(saved), record: saved, reused: true, costUsd: 0 };
+				if (!stale) return { runnable: runnableOf(saved), record: saved, reused: true, made: false, costUsd: 0 };
 			}
 			log?.(`this repository's runnable snapshot is made again: ${stale}`);
 		}
@@ -449,6 +451,7 @@ export class RunnableSnapshots {
 				runnable: { ok: false, checks: [], why: setup.unavailable },
 				...(saved ? { record: saved } : {}),
 				reused: false,
+				made: false,
 				...(stale ? { stale } : {}),
 				costUsd: 0,
 			};
@@ -484,6 +487,7 @@ export class RunnableSnapshots {
 					runnable: { ok: false, checks: [], why: made.trouble },
 					...(saved ? { record: saved } : {}),
 					reused: false,
+					made: false,
 					...(stale ? { stale } : {}),
 					costUsd: made.costUsd,
 				};
@@ -493,6 +497,7 @@ export class RunnableSnapshots {
 				runnable: runnableOf(made.record),
 				record: made.record,
 				reused: false,
+				made: true,
 				...(stale ? { stale } : {}),
 				costUsd: made.record.costUsd,
 			};
