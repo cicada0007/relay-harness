@@ -1,0 +1,28 @@
+/**
+ * The meta-harness verifier (D-99): checks every finished attempt and picks the proven one, or none. Behind
+ * RELAY_META_VERIFY; see `verify.ts` for what it does and `switch.ts` for the switch.
+ */
+
+export { VerifyBudget, worstCallUsd } from "./budget.js";
+export {
+	ATTEMPT_BUDGET_CHARS,
+	PICK_SYSTEM_PROMPT,
+	patchEvidence,
+	showOrder,
+	stepsFromClaudeStream,
+	stepsFromRelaySession,
+	stepsFromTrajectory,
+	workLog,
+} from "./pick.js";
+export { proofForPullRequest, renderProof } from "./proof.js";
+export { repairSendBackText } from "./repair.js";
+export { reproducingTestName } from "./reproduce.js";
+export { META_VERIFY_DEFAULT, META_VERIFY_ENV, metaVerifyEnabled, verifierModel, verifyRules } from "./switch.js";
+export {
+	createVerify,
+	projectGates,
+	type RepairAttempt,
+	stripNoise,
+	type VerifyOptions,
+	verifyPart,
+} from "./verify.js";

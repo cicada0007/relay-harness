@@ -53,10 +53,14 @@ export function pullRequestTitle(task: Task): string {
 
 /**
  * The task's report as committed on its branch, so the pull request and the report say the same (D-35, D-44), then the
- * issue it closes, then who opened it. Without a report, the task's title stands in.
+ * meta-harness verifier's proof when there is one (D-99), then the issue it closes, then who opened it. Without a
+ * report, the task's title stands in.
  */
 export function pullRequestBody(task: Task, context: PublishContext, fullName?: string): string {
 	const lines = [context.report ?? `# ${task.title}\n`];
+	if (context.proof?.trim()) {
+		lines.push(context.proof.trimEnd(), "");
+	}
 	if (task.source.kind === "issue") {
 		const reference =
 			task.source.repo === fullName ? `#${task.source.number}` : `${task.source.repo}#${task.source.number}`;
