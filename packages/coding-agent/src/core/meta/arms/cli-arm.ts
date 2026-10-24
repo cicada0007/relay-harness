@@ -1,0 +1,396 @@
+/**
+ * A CLAUDE CODE OR CODEX ARM (D-98), on this machine or in E2B.
+ *
+ * On this machine: the person's own install, found on their PATH, signed in with their own login, run in the arm's
+ * worktree (`harnesses.ts` says how), read line by line, and stopped when it has spent the arm's budget or the task is
+ * stopped. A missing install or login ends the arm `failed`, in plain words, before anything runs.
+ *
+ * In E2B: a sandbox brought to the arm's worktree (D-89), the same version of the harness as the person's installed
+ * there from npm, and the harness run under the model proxy (`model-proxy.ts`): its calls come back to this machine
+ * over the sandbox's process stream and are made here with the person's key from this machine's environment, so no key
+ * enters the sandbox, and each call counts against the arm's budget. When the harness ends, its work comes back to the
+ * arm's worktree here and the sandbox is killed.
+ */
+
+import { SANDBOX_KERNEL_PYTHON, SANDBOX_REPO_DIR, shellQuote } from "../../sandbox/check-runner.js";
+import { usdText } from "../../sandbox/e2b-pricing.js";
+import type { EnvdProcess, FetchLike, SandboxCommandRun } from "../../sandbox/envd.js";
+import type { HarnessId } from "../types.js";
+import { findOnPath, runCliOnce, startCli } from "./cli-process.js";
+import { type CliHarness, type HarnessStream, harnessModel } from "./harnesses.js";
+import { ARM_PROXY_SCRIPT, ModelProxyHost, type ProxyUpstream } from "./model-proxy.js";
+import type { ArmDriver, ArmRunInput, ArmRunOutput } from "./run-arms.js";
+
+/** What an arm in E2B needs of its sandbox: what `E2BTaskSandbox` gives (D-89). */
+export interface ArmSandbox {
+	readonly id: string;
+	runCommand(
+		command: string,
+		options: { cwd?: string; timeoutMs: number; signal?: AbortSignal; outputLimit?: number },
+	): Promise<SandboxCommandRun>;
+	upload(path: string, content: Uint8Array, signal?: AbortSignal): Promise<void>;
+	startProcess(
+		command: string,
+		args: string[],
+		options: { cwd?: string; envs?: Record<string, string>; signal?: AbortSignal },
+		handlers: { onStdout: (chunk: Buffer) => void; onStderr: (chunk: Buffer) => void },
+	): Promise<EnvdProcess>;
+	/** Brings the work back once more and kills the sandbox. */
+	close(): Promise<{ seconds: number; usd: number; synced: boolean; failure?: string }>;
+}
+
+/** Opens a sandbox brought to an arm's worktree, whose work comes back there. */
+export type OpenArmSandbox = (input: { worktree: string; taskId: string; signal: AbortSignal }) => Promise<ArmSandbox>;
+
+/** How a harness gets into a sandbox: a command run there, and where the harness then is. */
+export interface HarnessInstall {
+	command: string;
+	binary: string;
+}
+
+export interface CliArmOptions {
+	harness: CliHarness;
+	/** The environment the person's harness runs with here: their PATH, HOME and login. Default: this process's. */
+	env?: NodeJS.ProcessEnv;
+	/** For arms in E2B. Without it, an arm the router sends to E2B ends `failed`, saying so. */
+	e2b?: {
+		open: OpenArmSandbox;
+		/** How the harness is installed there. Default: its npm package, at the version installed here. */
+		install?: (harness: CliHarness, version: string | undefined) => HarnessInstall;
+		/** The Python the proxy runs on there. Default: Relay's runtime in the template (D-89). */
+		python?: string;
+		/** How the proxy reaches the provider. Tests replace it. */
+		fetch?: FetchLike;
+	};
+	log?: (line: string) => void;
+}
+
+const SIGN_IN_CHECK_MS = 20_000;
+const INSTALL_TIMEOUT_MS = 10 * 60_000;
+/** Where the model proxy and its settings are written in the sandbox. */
+const PROXY_DIR = "/home/user/.relay-task/arm-proxy";
+const STDERR_LINES = 5;
+
+/** A driver for one CLI harness. */
+export function cliArmDriver(options: CliArmOptions): ArmDriver {
+	return {
+		run: (input) => (input.arm.where === "e2b" ? runInE2B(options, input) : runHere(options, input)),
+	};
+}
+
+async function runHere(options: CliArmOptions, input: ArmRunInput): Promise<ArmRunOutput> {
+	const { harness } = options;
+	const env = options.env ?? process.env;
+	const ready = await installed(harness, env, input.worktree);
+	if (typeof ready === "object") return ready;
+	const model = harnessModel(input.arm.model);
+	const stream = harness.stream(model, env);
+	const budget = input.arm.budgetUsd;
+	let atBudget = false;
+	const stderr: string[] = [];
+	let stop: (() => void) | undefined;
+	const run = startCli({
+		command: ready,
+		args: harness.args({ prompt: input.prompt, cwd: input.worktree, ...(model ? { model } : {}), budgetUsd: budget }),
+		cwd: input.worktree,
+		env,
+		onLine: (line) => {
+			stream.add(line);
+			if (!atBudget && stream.costUsd >= budget) {
+				atBudget = true;
+				stop?.();
+			}
+		},
+	});
+	stop = run.stop;
+	const onAbort = () => run.stop();
+	input.signal.addEventListener("abort", onAbort, { once: true });
+	if (input.signal.aborted) run.stop();
+	const exit = await run.done.finally(() => input.signal.removeEventListener("abort", onAbort));
+	stderr.push(...exit.stderr.split("\n"));
+	if (exit.error) {
+		return {
+			steps: stream.steps,
+			costUsd: stream.costUsd,
+			ending: "failed",
+			error: `${harness.name} could not be started: ${exit.error}`,
+		};
+	}
+	return ended(harness, stream, stream.costUsd, {
+		code: exit.code,
+		stderr,
+		atBudget,
+		aborted: input.signal.aborted,
+	});
+}
+
+async function runInE2B(options: CliArmOptions, input: ArmRunInput): Promise<ArmRunOutput> {
+	const { harness } = options;
+	const e2b = options.e2b;
+	if (!e2b) {
+		return failed(
+			`${harness.name} cannot work in E2B in this queue run: E2B is on for queue tasks only with RELAY_E2B_TASKS=1 and an E2B key in E2B_API_KEY`,
+		);
+	}
+	const env = options.env ?? process.env;
+	const key = env[harness.sandbox.keyName]?.trim();
+	if (!key) {
+		return failed(
+			`${harness.name} in E2B needs ${harness.sandbox.keyName} set on this machine: its model calls are made from here, so no key goes into the sandbox`,
+		);
+	}
+	const ready = await installed(harness, env, input.worktree);
+	if (typeof ready === "object") return ready;
+	const version = await installedVersion(ready, env, input.worktree);
+	const install = (e2b.install ?? npmInstall)(harness, version);
+	let sandbox: ArmSandbox;
+	try {
+		sandbox = await e2b.open({
+			worktree: input.worktree,
+			taskId: `${input.task.id}-${input.arm.id}`,
+			signal: input.signal,
+		});
+	} catch (error) {
+		input.signal.throwIfAborted();
+		return failed(`E2B could not start this arm's sandbox: ${messageOf(error)}`);
+	}
+	let output: ArmRunOutput;
+	try {
+		output = await runInSandbox(
+			options,
+			input,
+			sandbox,
+			install,
+			key,
+			e2b.python ?? SANDBOX_KERNEL_PYTHON,
+			e2b.fetch,
+		);
+	} catch (error) {
+		output = {
+			steps: [],
+			costUsd: 0,
+			ending: input.signal.aborted ? "timed-out" : "failed",
+			error: `${harness.name} could not run in its E2B sandbox: ${messageOf(error)}`,
+		};
+	}
+	const closed = await sandbox.close().catch((error: unknown) => ({
+		seconds: 0,
+		usd: 0,
+		synced: false,
+		failure: messageOf(error),
+	}));
+	const minutes = Math.max(1, Math.round(closed.seconds / 60));
+	options.log?.(
+		`${input.task.id} arm ${input.arm.id}'s E2B sandbox ${sandbox.id} ran ${minutes} min, about ${usdText(closed.usd)} at E2B's prices`,
+	);
+	if (!closed.synced) {
+		return {
+			...output,
+			ending: "failed",
+			error: `the work in its E2B sandbox could not all be brought back: ${closed.failure ?? "the last bring-back failed"}`,
+		};
+	}
+	return output;
+}
+
+async function runInSandbox(
+	options: CliArmOptions,
+	input: ArmRunInput,
+	sandbox: ArmSandbox,
+	install: HarnessInstall,
+	key: string,
+	python: string,
+	fetchImpl: FetchLike | undefined,
+): Promise<ArmRunOutput> {
+	const { harness } = options;
+	const { signal } = input;
+	const installedThere = await sandbox.runCommand(install.command, {
+		cwd: "/home/user",
+		timeoutMs: INSTALL_TIMEOUT_MS,
+		signal,
+	});
+	if (installedThere.exitCode !== 0) {
+		return failed(
+			`${harness.name} could not be installed in the sandbox: ${lastLines(installedThere.output) || `exit ${installedThere.exitCode ?? "without a code"}`}`,
+		);
+	}
+	const model = harnessModel(input.arm.model);
+	// The proxy starts in the arm's copy of the repository there, and the harness under it starts where the proxy did.
+	const settings = {
+		cmd: [
+			install.binary,
+			...harness.sandbox.args({
+				prompt: input.prompt,
+				cwd: ".",
+				...(model ? { model } : {}),
+				budgetUsd: input.arm.budgetUsd,
+			}),
+		],
+		env: harness.sandbox.env,
+		unset: harness.sandbox.unset,
+	};
+	const encoder = new TextEncoder();
+	await sandbox.upload(`${PROXY_DIR}/proxy.py`, encoder.encode(ARM_PROXY_SCRIPT), signal);
+	await sandbox.upload(`${PROXY_DIR}/settings.json`, encoder.encode(JSON.stringify(settings)), signal);
+	const stream = harness.stream(model, options.env ?? process.env);
+	const stderr: string[] = [];
+	let atBudget = false;
+	let child: EnvdProcess | undefined;
+	const stopHarness = () => {
+		void child?.kill("SIGNAL_SIGTERM").catch(() => undefined);
+	};
+	const upstream: ProxyUpstream = harness.sandbox.upstream(key);
+	const host = new ModelProxyHost({
+		upstream,
+		budgetUsd: input.arm.budgetUsd,
+		...(fetchImpl ? { fetch: fetchImpl } : {}),
+		signal,
+		onLine: (line) => stream.add(line),
+		onStderr: (line) => {
+			stderr.push(line);
+			if (stderr.length > 50) stderr.shift();
+		},
+		onOverBudget: () => {
+			atBudget = true;
+			stopHarness();
+		},
+	});
+	child = await sandbox.startProcess(
+		"/bin/bash",
+		[
+			"-l",
+			"-c",
+			`exec ${shellQuote(python)} ${shellQuote(`${PROXY_DIR}/proxy.py`)} ${shellQuote(`${PROXY_DIR}/settings.json`)}`,
+		],
+		{ cwd: SANDBOX_REPO_DIR },
+		{
+			onStdout: (chunk) => host.stdout(chunk),
+			onStderr: (chunk) => {
+				for (const line of chunk.toString("utf8").split("\n")) if (line.trim()) stderr.push(line);
+			},
+		},
+	);
+	host.attach(child);
+	void child.done.then((done) => host.ended(done.error));
+	signal.addEventListener("abort", stopHarness, { once: true });
+	if (signal.aborted) stopHarness();
+	const exit = await host.exited.finally(() => signal.removeEventListener("abort", stopHarness));
+	if (exit.error && exit.code === null && !signal.aborted && !atBudget) {
+		return {
+			steps: stream.steps,
+			costUsd: host.costUsd,
+			ending: "failed",
+			error: `${harness.name} in its E2B sandbox: ${exit.error}`,
+		};
+	}
+	if (exit.error && exit.code === 127) {
+		return {
+			steps: stream.steps,
+			costUsd: host.costUsd,
+			ending: "failed",
+			error: `${harness.name} could not be started in the sandbox: ${exit.error}`,
+		};
+	}
+	if (host.failure && !stream.ended) {
+		return { steps: stream.steps, costUsd: host.costUsd, ending: "failed", error: host.failure };
+	}
+	// What the arm spent is what passed through the proxy: every call it made, at Relay's prices.
+	return ended(harness, stream, host.costUsd, { code: exit.code, stderr, atBudget, aborted: signal.aborted });
+}
+
+/** Where the person's install is, or the arm's ending when it is not installed or they are not signed in. */
+async function installed(harness: CliHarness, env: NodeJS.ProcessEnv, cwd: string): Promise<string | ArmRunOutput> {
+	const path = findOnPath(harness.command, env);
+	if (!path) {
+		return failed(`${harness.name} is not installed on this machine: no \`${harness.command}\` command was found`);
+	}
+	const notSignedIn = await settleWithin(harness.signedIn(path, env, cwd), SIGN_IN_CHECK_MS);
+	return notSignedIn ? failed(notSignedIn) : path;
+}
+
+/** How the arm ended, from the harness's own words, its exit and why it was stopped. */
+function ended(
+	harness: CliHarness,
+	stream: HarnessStream,
+	costUsd: number,
+	exit: { code: number | null; stderr: string[]; atBudget: boolean; aborted: boolean },
+): ArmRunOutput {
+	const base = { steps: stream.steps, costUsd };
+	if (exit.aborted) {
+		return { ...base, ending: "timed-out", error: "the task was stopped before this arm finished" };
+	}
+	if (exit.atBudget || stream.atBudget) {
+		return { ...base, ending: "stopped-at-budget" };
+	}
+	if (stream.failure) {
+		return { ...base, ending: "failed", error: stream.failure };
+	}
+	if (exit.code !== 0) {
+		const said = lastLines(exit.stderr.join("\n"));
+		return {
+			...base,
+			ending: "failed",
+			error: `${harness.name} exited with ${exit.code === null ? "a signal" : `code ${exit.code}`}${said ? `: ${said}` : ""}`,
+		};
+	}
+	return { ...base, ending: "finished" };
+}
+
+/** The harness's npm package, at the version the person has here, in a folder of its own in the sandbox. */
+export function npmInstall(harness: CliHarness, version: string | undefined): HarnessInstall {
+	const dir = `/home/user/.relay-arms/${harness.id}`;
+	const spec = `${harness.sandbox.package}@${version ?? "latest"}`;
+	return {
+		command: [
+			`command -v npm >/dev/null 2>&1 || { echo "the sandbox has no npm to install ${harness.name} with" >&2; exit 3; }`,
+			`mkdir -p ${shellQuote(dir)}`,
+			`cd ${shellQuote(dir)}`,
+			`npm install --no-audit --no-fund --loglevel=error ${shellQuote(spec)}`,
+		].join(" && "),
+		binary: `${dir}/node_modules/.bin/${harness.command}`,
+	};
+}
+
+/** The version of the person's install: `2.1.303 (Claude Code)` is `2.1.303`. */
+export async function installedVersion(path: string, env: NodeJS.ProcessEnv, cwd: string): Promise<string | undefined> {
+	const run = await runCliOnce(path, ["--version"], { cwd, env, timeoutMs: SIGN_IN_CHECK_MS });
+	return /\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?/u.exec(run.stdout)?.[0];
+}
+
+/** The harnesses this module works, by id. */
+export function isCliHarness(id: HarnessId): id is CliHarness["id"] {
+	return id === "claude-code" || id === "codex";
+}
+
+function failed(error: string): ArmRunOutput {
+	return { steps: [], costUsd: 0, ending: "failed", error };
+}
+
+function lastLines(text: string): string {
+	return text
+		.split("\n")
+		.map((line) => line.trim())
+		.filter(Boolean)
+		.slice(-STDERR_LINES)
+		.join(" / ")
+		.slice(0, 1000);
+}
+
+/** The promise's value, or undefined when it takes longer than `ms` or fails: a check that cannot tell lets the run say. */
+async function settleWithin<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+	let timer: NodeJS.Timeout | undefined;
+	try {
+		return await Promise.race([
+			promise.catch(() => undefined),
+			new Promise<undefined>((resolve) => {
+				timer = setTimeout(() => resolve(undefined), ms);
+			}),
+		]);
+	} finally {
+		if (timer) clearTimeout(timer);
+	}
+}
+
+function messageOf(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}

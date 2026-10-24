@@ -33,7 +33,7 @@ import {
 	shellQuote,
 } from "./check-runner.js";
 import type { TaskLease } from "./e2b-control.js";
-import { EnvdClient, type EnvdProcess, type FetchLike, SandboxError } from "./envd.js";
+import { EnvdClient, type EnvdProcess, type FetchLike, type SandboxCommandRun, SandboxError } from "./envd.js";
 import { applySyncListing, parseSyncListing, SYNC_SCRIPT } from "./task-sync.js";
 
 const execFileAsync = promisify(execFile);
@@ -180,6 +180,37 @@ export class E2BTaskSandbox implements QueueTaskSandbox {
 
 	syncWorkspace(): Promise<void> {
 		return this.sync().then(() => undefined);
+	}
+
+	/** Runs one command there, in the task's folder unless told otherwise (D-98: an arm's harness install). */
+	runCommand(
+		command: string,
+		options: { cwd?: string; timeoutMs: number; signal?: AbortSignal; outputLimit?: number },
+	): Promise<SandboxCommandRun> {
+		return this.envd.run(command, {
+			cwd: options.cwd ?? SANDBOX_REPO_DIR,
+			timeoutMs: options.timeoutMs,
+			...(options.signal ? { signal: options.signal } : {}),
+			...(options.outputLimit ? { outputLimit: options.outputLimit } : {}),
+		});
+	}
+
+	/** Writes a file there (D-98: the model proxy and its settings). */
+	upload(path: string, content: Uint8Array, signal?: AbortSignal): Promise<void> {
+		return this.envd.upload(path, content, signal);
+	}
+
+	/**
+	 * Starts a long-lived process there with its stdin open, streaming its output here (D-98: a harness under the model
+	 * proxy, whose calls come back over this stream).
+	 */
+	startProcess(
+		command: string,
+		args: string[],
+		options: { cwd?: string; envs?: Record<string, string>; signal?: AbortSignal },
+		handlers: { onStdout: (chunk: Buffer) => void; onStderr: (chunk: Buffer) => void },
+	): Promise<EnvdProcess> {
+		return this.envd.start(command, args, { ...options, cwd: options.cwd ?? SANDBOX_REPO_DIR }, handlers);
 	}
 
 	/** One bring-back at a time: cells of a parent and its subagents can end together. */
