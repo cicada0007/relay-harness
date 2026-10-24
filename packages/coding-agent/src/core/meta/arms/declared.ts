@@ -31,6 +31,8 @@
  *   is enough.
  * - `timeoutMinutes`: the most one round may take (30 by default, 600 at most). The arm is then stopped, `timed-out`.
  *
+ * The prompt and the model's arguments come after `args`, in that order, when the arguments do not say where.
+ *
  * It always works on this machine, on the person's own install and login: Relay never installs it, signs in to it or
  * runs it in E2B. The router starts it only when it may (D-101): once it has won on Relay's exam (imported benchmark
  * results), or the person allowed it (`relay router allow aider`).
@@ -139,7 +141,7 @@ export function parseHarnessDeclaration(value: unknown, source: string): Declare
 	if (typeof signedIn === "string") return `${name}: ${signedIn}`;
 	const minutes = value.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES;
 	if (typeof minutes !== "number" || !Number.isFinite(minutes) || minutes <= 0 || minutes > MAX_TIMEOUT_MINUTES) {
-		return `${name}: timeoutMinutes is not a number of minutes from 1 to ${MAX_TIMEOUT_MINUTES}`;
+		return `${name}: timeoutMinutes is not a number of minutes, more than 0 and at most ${MAX_TIMEOUT_MINUTES}`;
 	}
 	const label = text("label") || name;
 	return {
@@ -487,10 +489,10 @@ async function runDeclared(options: DeclaredArmOptions, input: ArmRunInput): Pro
 			.replaceAll("{cwd}", cwd)
 			.replaceAll("{budgetUsd}", Number.isFinite(budget) ? budget.toFixed(2) : "")
 			.replaceAll("{model}", model ?? "");
-	const args = harness.args.map(fill);
+	const args = [...harness.args.map(fill), ...(model ? harness.modelArgs.map(fill) : [])];
+	// The prompt, or its file, goes last when the arguments do not say where.
 	if (harness.prompt === "argument" && !harness.args.some((arg) => arg.includes("{prompt}"))) args.push(input.prompt);
 	if (harness.prompt === "file" && !harness.args.some((arg) => arg.includes("{promptFile}"))) args.push(promptFile);
-	if (model) args.push(...harness.modelArgs.map(fill));
 	const stream = new DeclaredStream(harness);
 	let limit = input.control?.limitUsd(budget) ?? budget;
 	let atBudget = false;
@@ -515,7 +517,7 @@ async function runDeclared(options: DeclaredArmOptions, input: ArmRunInput): Pro
 	stop = run.stop;
 	if (!harness.cost) {
 		options.log?.(
-			`${input.task.id} arm ${input.arm.id}: ${harness.label} does not say what it spends, so it is held only by its time (${Math.round(harness.timeoutMs / 60_000)} min), and its cost is counted as its budget`,
+			`${input.task.id} arm ${input.arm.id}: ${harness.label} does not say what it spends, so it is held only by its time limit (${timeText(harness.timeoutMs)}), and its cost is counted as its budget`,
 		);
 	}
 	const timer = setTimeout(() => {
@@ -563,7 +565,7 @@ async function runDeclared(options: DeclaredArmOptions, input: ArmRunInput): Pro
 		return withVersion({
 			...base,
 			ending: "timed-out",
-			error: `${harness.label} was stopped after its ${Math.round(harness.timeoutMs / 60_000)} minutes`,
+			error: `${harness.label} was stopped at its time limit (${timeText(harness.timeoutMs)})`,
 		});
 	}
 	if (atBudget) return withVersion({ ...base, ending: "stopped-at-budget" });
@@ -576,6 +578,12 @@ async function runDeclared(options: DeclaredArmOptions, input: ArmRunInput): Pro
 		});
 	}
 	return withVersion({ ...base, ending: "finished" });
+}
+
+/** `30 min`, `45 s`. */
+function timeText(ms: number): string {
+	const seconds = Math.max(1, Math.round(ms / 1000));
+	return seconds < 60 ? `${seconds} s` : `${Math.round(seconds / 60)} min`;
 }
 
 function isFolder(path: string): boolean {
