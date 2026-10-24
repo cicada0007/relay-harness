@@ -90,6 +90,8 @@ export interface MetaTaskRunnerOptions {
 	install?: NonNullable<CliArmOptions["e2b"]>["install"];
 	/** Tests replace the Python the model proxy runs on in the sandbox. */
 	proxyPython?: string;
+	/** How often a task looks for a person's cancel or pause while its arms work. Tests shorten it. */
+	controlPollMs?: number;
 	log?: (line: string) => void;
 }
 
@@ -108,13 +110,36 @@ export class MetaTaskRunner implements TaskRunner {
 		if (request.gates.length === 0) {
 			return this.options.fallback.run(request);
 		}
+		const since = Date.now();
+		const stopArms = new AbortController();
+		const control = this.followControl(request.task.id, since, () => stopArms.abort());
+		const spend: AttemptSpend = { usd: 0, attempts: [] };
+		try {
+			return await this.work(request, since, AbortSignal.any([request.signal, stopArms.signal]), control, spend);
+		} finally {
+			control.close();
+			request.onCost?.(spend.usd);
+			for (const attempt of spend.attempts) await removeArmWorktree(this.options.repo, attempt.worktree);
+			await rm(armTaskDir(this.armsDir, request.task.id), { recursive: true, force: true }).catch(() => undefined);
+		}
+	}
+
+	/** Where the arms work: `<queueDir>/meta/arms`. */
+	private get armsDir(): string {
+		return join(this.options.queueDir, "meta", "arms");
+	}
+
+	/** One attempt of a task, through the parts. What the arms and the verifier spent goes in `spend` as it is known. */
+	private async work(
+		request: RunRequest,
+		since: number,
+		armSignal: AbortSignal,
+		control: ControlWatch,
+		spend: AttemptSpend,
+	): Promise<RunResult> {
 		const { options } = this;
 		const { task: queueTask, cwd, signal } = request;
 		const log = options.log;
-		const since = Date.now();
-		const stopArms = new AbortController();
-		const armSignal = AbortSignal.any([signal, stopArms.signal]);
-		const control = this.followControl(queueTask.id, since, () => stopArms.abort());
 		const baseCommit = await armBaseCommit(cwd);
 		const task: MetaTask = {
 			id: queueTask.id,
@@ -143,9 +168,8 @@ export class MetaTaskRunner implements TaskRunner {
 				...(e2b ? { e2b } : {}),
 				...(log ? { log } : {}),
 			});
-		const armsDir = join(options.queueDir, "meta", "arms");
 		const runArms = createRunArms({
-			dir: armsDir,
+			dir: this.armsDir,
 			drivers: { relay, "claude-code": cli(CLAUDE_CODE), codex: cli(CODEX) },
 			prepare: (worktree, prepareSignal) => this.prepare(commands, worktree, prepareSignal),
 			...(log ? { log } : {}),
@@ -165,77 +189,69 @@ export class MetaTaskRunner implements TaskRunner {
 			...(log ? { log } : {}),
 		};
 		const parts = metaParts(context);
-		let spent = 0;
-		let attempts: FinishedAttempt[] = [];
-		try {
-			const profile = await parts.understand(task);
-			signal.throwIfAborted();
-			const plan = await parts.route(task, profile);
-			signal.throwIfAborted();
-			log?.(
-				`${task.id} works ${plan.arms.length === 1 ? "1 attempt" : `${plan.arms.length} attempts at once`}: ${plan.arms.map((arm) => `${arm.id} ${describeArm(arm)}`).join("; ")} (${plan.reason})`,
-			);
-			request.onEvent?.({
-				type: "meta.route",
-				kind: profile.kind,
-				difficulty: profile.difficulty,
-				arms: plan.arms,
-				reason: plan.reason,
-			});
-			attempts = await parts.runArms(task, profile, plan, armSignal);
-			spent += attempts.reduce((sum, attempt) => sum + finite(attempt.costUsd), 0);
-			signal.throwIfAborted();
-			const stopped = control.stopped() ?? queueStop(relay.results);
-			if (stopped) return stopped;
-			const pick = await parts.verify(task, profile, attempts, signal);
-			spent += finite(pick.costUsd);
-			signal.throwIfAborted();
-			await parts.record(task, profile, attempts, pick).catch((error: unknown) => {
-				log?.(`${task.id} could not record what its attempts did: ${messageOf(error)}`);
-			});
-			request.onEvent?.({
-				type: "meta.pick",
-				picked: pick.picked,
-				repaired: pick.repaired,
-				reason: pick.reason,
-				attempts: attempts.map((attempt) => ({
-					arm: attempt.arm.id,
-					harness: attempt.arm.harness,
-					ending: attempt.ending,
-					costUsd: attempt.costUsd,
-					durationMs: attempt.durationMs,
-				})),
-			});
-			log?.(`${task.id} ${pick.picked ? `keeps ${pick.picked}` : "keeps no attempt"}: ${pick.reason}`);
-			const picked = pick.picked ? attempts.find((attempt) => attempt.arm.id === pick.picked) : undefined;
-			if (picked) {
-				await this.bring(picked, task, cwd);
-				this.picks.set(queueTask.id, { pick, attempts: attempts.map(summaryOf) });
-				const sessionFile = relay.results.get(picked.arm.id)?.sessionFile;
-				return sessionFile ? { sessionFile } : {};
-			}
-			this.picks.delete(queueTask.id);
-			const blocked = attempts.find(
-				(attempt) =>
-					(attempt.ending === "finished" || attempt.ending === "stopped-at-budget") &&
-					writesBlockedNote(attempt.diff),
-			);
-			if (blocked) {
-				// D-38: the queue reads BLOCKED.md in the task's branch, and parks or retries the task as it always has.
-				await this.bring(blocked, task, cwd);
-				return { blocked: true };
-			}
-			const limit = [...relay.results.values()].find((result) => result.providerLimit)?.providerLimit;
-			if (limit) {
-				return { providerLimit: limit, error: `the model provider's usage limit: ${limit.message}` };
-			}
-			return { error: `no attempt was good enough to hand over: ${pick.reason}` };
-		} finally {
-			control.close();
-			request.onCost?.(spent);
-			for (const attempt of attempts) await removeArmWorktree(options.repo, attempt.worktree);
-			await rm(armTaskDir(armsDir, queueTask.id), { recursive: true, force: true }).catch(() => undefined);
+		const profile = await parts.understand(task);
+		signal.throwIfAborted();
+		const plan = await parts.route(task, profile);
+		signal.throwIfAborted();
+		log?.(
+			`${task.id} works ${plan.arms.length === 1 ? "1 attempt" : `${plan.arms.length} attempts at once`}: ${plan.arms.map((arm) => `${arm.id} ${describeArm(arm)}`).join("; ")} (${plan.reason})`,
+		);
+		request.onEvent?.({
+			type: "meta.route",
+			kind: profile.kind,
+			difficulty: profile.difficulty,
+			arms: plan.arms,
+			reason: plan.reason,
+		});
+		const attempts = await parts.runArms(task, profile, plan, armSignal);
+		spend.attempts = attempts;
+		spend.usd += attempts.reduce((sum, attempt) => sum + finite(attempt.costUsd), 0);
+		signal.throwIfAborted();
+		const stopped = control.stopped() ?? queueStop(relay.results);
+		if (stopped) return stopped;
+		const pick = await parts.verify(task, profile, attempts, signal);
+		spend.usd += finite(pick.costUsd);
+		signal.throwIfAborted();
+		await parts.record(task, profile, attempts, pick).catch((error: unknown) => {
+			log?.(`${task.id} could not record what its attempts did: ${messageOf(error)}`);
+		});
+		request.onEvent?.({
+			type: "meta.pick",
+			picked: pick.picked,
+			repaired: pick.repaired,
+			reason: pick.reason,
+			attempts: attempts.map((attempt) => ({
+				arm: attempt.arm.id,
+				harness: attempt.arm.harness,
+				ending: attempt.ending,
+				costUsd: attempt.costUsd,
+				durationMs: attempt.durationMs,
+			})),
+		});
+		log?.(`${task.id} ${pick.picked ? `keeps ${pick.picked}` : "keeps no attempt"}: ${pick.reason}`);
+		const picked = pick.picked ? attempts.find((attempt) => attempt.arm.id === pick.picked) : undefined;
+		if (picked) {
+			await this.bring(picked, task, cwd);
+			this.picks.set(queueTask.id, { pick, attempts: attempts.map(summaryOf) });
+			const sessionFile = relay.results.get(picked.arm.id)?.sessionFile;
+			return sessionFile ? { sessionFile } : {};
 		}
+		this.picks.delete(queueTask.id);
+		const blocked = attempts.find(
+			(attempt) =>
+				(attempt.ending === "finished" || attempt.ending === "stopped-at-budget") &&
+				writesBlockedNote(attempt.diff),
+		);
+		if (blocked) {
+			// D-38: the queue reads BLOCKED.md in the task's branch, and parks or retries the task as it always has.
+			await this.bring(blocked, task, cwd);
+			return { blocked: true };
+		}
+		const limit = [...relay.results.values()].find((result) => result.providerLimit)?.providerLimit;
+		if (limit) {
+			return { providerLimit: limit, error: `the model provider's usage limit: ${limit.message}` };
+		}
+		return { error: `no attempt was good enough to hand over: ${pick.reason}` };
 	}
 
 	/** The publisher, with how each picked change was chosen in its pull request. */
@@ -341,7 +357,7 @@ export class MetaTaskRunner implements TaskRunner {
 			}
 			if (seen) stop();
 		};
-		const timer = setInterval(look, CONTROL_POLL_MS);
+		const timer = setInterval(look, this.options.controlPollMs ?? CONTROL_POLL_MS);
 		timer.unref?.();
 		return {
 			stopped: () => {
@@ -353,6 +369,12 @@ export class MetaTaskRunner implements TaskRunner {
 			close: () => clearInterval(timer),
 		};
 	}
+}
+
+/** What one attempt of a task spent, and the arms' attempts to clean up after it. */
+interface AttemptSpend {
+	usd: number;
+	attempts: FinishedAttempt[];
 }
 
 interface ControlWatch {

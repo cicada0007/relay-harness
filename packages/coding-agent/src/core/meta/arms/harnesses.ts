@@ -12,6 +12,10 @@
  *   for the workspace (installs and tests need it), read from the installed version's `exec --help` (0.146). Codex
  *   says its tokens only when a turn ends, so on this machine its budget is checked then; its cost is those tokens at
  *   Relay's price for its model (the arm's, else the one in the person's `~/.codex/config.toml`).
+ *
+ * In E2B (`cli-arm.ts`), each is installed from npm at the version installed here and runs behind the model proxy with
+ * a stand-in key; the sandbox is the run's isolation, so there it asks for no permission (`bypassPermissions`, and
+ * `--dangerously-bypass-approvals-and-sandbox` with a model provider of Relay's for Codex).
  */
 
 import { readFileSync } from "node:fs";
