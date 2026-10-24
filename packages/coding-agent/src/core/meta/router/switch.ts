@@ -9,7 +9,7 @@
  * `RELAY_META_ROUTER=1` turns it on and `=0` off; unset, it is on while the meta-harness is (`RELAY_META=1`, the one
  * switch, D-103), else `META_ROUTER_DEFAULT`, which is false. Off, the
  * meta-harness gets the plain stand-ins (one Relay arm, nothing recorded), nothing of it reads or writes a file, there
- * is no `relay router`, no weekly job in the background service and no note in the chat.
+ * is no `relay router`, no weekly job in the background service and no note in the chat, the Relay window or the panel.
  */
 
 import { metaPartEnabled } from "../switch.js";

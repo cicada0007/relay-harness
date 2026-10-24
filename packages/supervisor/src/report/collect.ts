@@ -32,6 +32,8 @@ import type {
 	DatedLine,
 	LearningEntry,
 	NotGate,
+	ReportArm,
+	ReportArms,
 	ReportArtifact,
 	ReportAttempt,
 	ReportCheck,
@@ -395,16 +397,27 @@ async function collectTask(task: Task, events: readonly LoggedEvent[], options: 
 			: [];
 	});
 	// D-89: what the task's E2B sandboxes cost, its attempts' own and its checks', when they ran in the person's account.
-	const e2b = events.reduce(
+	// D-98's amendment: an attempt worked at once with others has its sandbox in its spend already, and says so.
+	const e2bTotal = events.reduce(
 		(total, event) => {
 			const usd = number(event.usd);
 			if (usd === undefined || (event.type !== "attempt.sandbox" && event.type !== "check.sandbox")) return total;
 			const seconds =
 				event.type === "attempt.sandbox" ? (number(event.seconds) ?? 0) : (number(event.minutes) ?? 0) * 60;
-			return { seconds: total.seconds + seconds, usd: total.usd + usd };
+			return {
+				seconds: total.seconds + seconds,
+				usd: total.usd + usd,
+				inSpendUsd: total.inSpendUsd + (event.inSpend === true ? usd : 0),
+			};
 		},
-		{ seconds: 0, usd: 0 },
+		{ seconds: 0, usd: 0, inSpendUsd: 0 },
 	);
+	const e2b = {
+		seconds: e2bTotal.seconds,
+		usd: e2bTotal.usd,
+		...(e2bTotal.inSpendUsd > 0 ? { inSpendUsd: e2bTotal.inSpendUsd } : {}),
+	};
+	const arms = armsOf(latest("meta.pick"));
 	const fallbacks: ReportFallback[] = events.flatMap((event) =>
 		event.type === "check.fallback"
 			? [
@@ -463,6 +476,7 @@ async function collectTask(task: Task, events: readonly LoggedEvent[], options: 
 		...(sandboxes.length > 0 ? { sandboxes } : {}),
 		...(fallbacks.length > 0 ? { fallbacks } : {}),
 		...(e2b.usd > 0 || e2b.seconds > 0 ? { e2b } : {}),
+		...(arms ? { arms } : {}),
 		...(fix ? { fix } : {}),
 		state,
 		...(outcome ? { outcome } : {}),
@@ -538,6 +552,34 @@ function attemptOf(event: LoggedEvent): ReportAttempt[] {
 			gates: gatesOf(event.gates),
 		},
 	];
+}
+
+/** A `meta.pick` event's rows (D-98): each attempt worked at once, in the words the meta-harness gave it. */
+function armsOf(event: LoggedEvent | undefined): ReportArms | undefined {
+	if (!event || !Array.isArray(event.attempts)) return undefined;
+	const rows: ReportArm[] = [];
+	for (const entry of event.attempts as unknown[]) {
+		if (!entry || typeof entry !== "object") continue;
+		const row = entry as Record<string, unknown>;
+		const words = row.words && typeof row.words === "object" ? (row.words as Record<string, unknown>) : undefined;
+		const arm = text(row.arm);
+		if (!arm || !words) continue;
+		const word = (name: string) => text(words[name]) ?? "–";
+		rows.push({
+			arm,
+			picked: row.picked === true,
+			words: {
+				harness: word("harness"),
+				model: word("model"),
+				strategy: word("strategy"),
+				where: word("where"),
+				ending: word("ending"),
+				cost: word("cost"),
+				time: word("time"),
+			},
+		});
+	}
+	return rows.length > 0 ? { attempt: number(event.attempt) ?? 1, rows } : undefined;
 }
 
 function attemptFromRecord(record: AttemptRecord): ReportAttempt {

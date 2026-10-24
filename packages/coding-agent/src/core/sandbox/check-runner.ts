@@ -92,6 +92,11 @@ export interface FinishedSandboxCheck {
 	quota?: SandboxQuota;
 	/** What it cost, when the sandbox ran in the person's own E2B account (D-89). */
 	usd?: number;
+	/**
+	 * True when `usd` assumed E2B's base size because E2B did not say the sandbox's size; otherwise it is the size E2B
+	 * reported, for as long as the sandbox ran, at E2B's published prices (D-100).
+	 */
+	estimated?: boolean;
 }
 
 /**

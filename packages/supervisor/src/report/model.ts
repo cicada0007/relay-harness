@@ -120,8 +120,13 @@ export interface ReportTask {
 	sandboxes?: ReportSandbox[];
 	/** Checks that ran on this machine when a sandbox was wanted (D-50). */
 	fallbacks?: ReportFallback[];
-	/** What its E2B sandboxes ran and cost, its attempts' and its checks', in the person's own E2B account (D-89). */
-	e2b?: { seconds: number; usd: number };
+	/**
+	 * What its E2B sandboxes ran and cost, its attempts' and its checks', in the person's own E2B account (D-89).
+	 * `inSpendUsd` is the part already in its spend: the sandboxes of attempts worked at once (D-98, amended 25 Oct 2026).
+	 */
+	e2b?: { seconds: number; usd: number; inSpendUsd?: number };
+	/** The attempts the meta-harness worked at once on its latest try, one row each (D-98, amended 25 Oct 2026). */
+	arms?: ReportArms;
 	/** The failing setup command the task was chosen to fix, as it went on the task's branch (REPO-06). */
 	fix?: ReportFix;
 	state: TaskState;
@@ -146,6 +151,26 @@ export interface ReportTask {
 	adaptation?: string[];
 	/** The saved workflow whose run made the task (D-97). */
 	workflow?: { name: string; run: string };
+}
+
+/** A task's attempts at once (D-98): which try of the task, and each attempt, in the words the meta-harness wrote. */
+export interface ReportArms {
+	attempt: number;
+	rows: ReportArm[];
+}
+
+export interface ReportArm {
+	arm: string;
+	picked: boolean;
+	words: {
+		harness: string;
+		model: string;
+		strategy: string;
+		where: string;
+		ending: string;
+		cost: string;
+		time: string;
+	};
 }
 
 /** The release a task was pinned to (D-88), as the report's Release line names it. */

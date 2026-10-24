@@ -33,6 +33,8 @@ import { FIRST_RUN_SPEND_CAP } from "../../modes/interactive/onboarding-steps.js
 import { DEFAULT_AUTONOMOUS_CONTINUATION_PROMPT } from "../autonomous.js";
 import { standInAboutThePerson } from "../client/block.js";
 import { SUMMARIZATION_SYSTEM_PROMPT } from "../compaction/utils.js";
+import { armPrompt } from "../meta/arms/run-arms.js";
+import { PLAN_FIRST_INSTRUCTIONS, REPRODUCE_FIRST_INSTRUCTIONS } from "../meta/arms/strategy.js";
 import { META_ENV, META_PARTS, META_SWITCH_WORDS } from "../meta/switch.js";
 import { CLASSIFY_SYSTEM_PROMPT, REPAIR_SYSTEM_PROMPT } from "../meta/understand/model.js";
 import { PICK_SYSTEM_PROMPT } from "../meta/verify/pick.js";
@@ -552,6 +554,40 @@ function observePrompts(source: (file: string) => string, root: string): RelayAr
 			file: `${CA}/meta/verify/pick.ts`,
 			symbol: "PICK_SYSTEM_PROMPT",
 			text: () => PICK_SYSTEM_PROMPT,
+		},
+		{
+			id: "meta.arm",
+			words: "What the person's Claude Code or Codex is asked when it works an arm of a meta-harness task, unattended in its own copy of the repository; Relay's own arm is asked as a queue attempt is (D-98).",
+			file: `${CA}/meta/arms/run-arms.ts`,
+			symbol: "armPrompt",
+			text: () =>
+				armPrompt(
+					{
+						id: "t0001",
+						repoDir: STAND_IN.cwd,
+						projectKey: "<owner>/<name>",
+						request: "<the task's request>",
+						baseCommit: "<base commit>",
+						budgetUsd: 1,
+					},
+					{ kind: "other", difficulty: "medium", runnable: { ok: true, checks: ["<a check>"] }, reason: "" },
+					{ id: "a1", harness: "claude-code", model: "default", strategy: "direct", budgetUsd: 1, where: "local" },
+					STAND_IN.worktree,
+				),
+		},
+		{
+			id: "meta.reproduceFirst",
+			words: "What an arm that works test first is told, whichever harness it is: a failing test that shows the problem, confirmed failing, then the fix, with the test left in (D-98).",
+			file: `${CA}/meta/arms/strategy.ts`,
+			symbol: "REPRODUCE_FIRST_INSTRUCTIONS",
+			text: () => REPRODUCE_FIRST_INSTRUCTIONS,
+		},
+		{
+			id: "meta.planFirst",
+			words: "What an arm that plans first is told, whichever harness it is: a short plan of the change in its own notes, left out of its change, then the work, following it (D-98).",
+			file: `${CA}/meta/arms/strategy.ts`,
+			symbol: "PLAN_FIRST_INSTRUCTIONS",
+			text: () => PLAN_FIRST_INSTRUCTIONS,
 		},
 	];
 	return catalogue.map(({ text, ...entry }) => {

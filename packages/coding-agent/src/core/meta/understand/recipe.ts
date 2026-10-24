@@ -10,17 +10,21 @@
  *   package.json scripts and the lockfile's package manager, pyproject, requirements, uv and poetry, the Makefile,
  *   Cargo, go.mod, the Gemfile, .NET, task runners and CI workflows.
  *
- * The snapshot is made again only when one of the files that decide the recipe changes: a lockfile, a manifest, a
- * runtime pin, a task runner, a CI workflow or the blueprint. Their git ids at the task's commit are its fingerprint.
+ * The snapshot is made again only when what decides the recipe changes: a lockfile, a manifest, a runtime pin, a task
+ * runner, a lint, type or test configuration setup's detection reads, a compose file, a CI workflow, or the setup the
+ * blueprint gives (its setup, checks, services, secret names and folder: an edit of anything else in it, such as its
+ * scope, changes nothing). Their ids at the task's commit are its fingerprint.
  */
 
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import {
 	BLUEPRINT_PATH,
 	type Blueprint,
+	type BlueprintService,
 	describeDetection,
 	detectProject,
 	gateCommands,
@@ -47,6 +51,13 @@ export interface Recipe {
 	read: string;
 	/** The blueprint's secret names. Their values never go to a clean machine. */
 	secrets: string[];
+	/**
+	 * The services the test checks need (REPO-08), started with Docker when those checks run on this machine. A clean
+	 * machine has no Docker, so a test that needs them is tried here too (D-100).
+	 */
+	services?: BlueprintService[];
+	/** Which of the checks are test commands, the ones the services are for. */
+	tests?: string[];
 }
 
 /** The file names, at the root or in the working directory, that decide how a project installs and checks itself. */
@@ -84,11 +95,39 @@ const SETUP_FILE_NAMES: ReadonlySet<string> = new Set([
 	".justfile",
 	"Taskfile.yml",
 	"Taskfile.yaml",
+	"Taskfile.dist.yml",
+	"Taskfile.dist.yaml",
+	"taskfile.yml",
+	"taskfile.yaml",
+	"taskfile.dist.yml",
+	"taskfile.dist.yaml",
+	// The lint, type and test configurations setup's detection reads to choose the checks (D-64).
+	"mypy.ini",
+	".mypy.ini",
+	"ruff.toml",
+	".ruff.toml",
+	"pytest.ini",
+	"conftest.py",
+	"pyrightconfig.json",
+	".rubocop.yml",
+	"cypress.json",
+	// The services the tests need (REPO-08).
+	"compose.yaml",
+	"compose.yml",
+	"docker-compose.yaml",
+	"docker-compose.yml",
 ]);
 
-/** Whether a file at the root decides the recipe: a name above, or a pip requirements or constraints file. */
+/**
+ * Whether a file at the root decides the recipe: a name above, a pip requirements or constraints file, or a .NET
+ * project or solution.
+ */
 export function isSetupFile(name: string): boolean {
-	return SETUP_FILE_NAMES.has(name) || /^(?:requirements|constraints)[\w.-]*\.txt$/u.test(name);
+	return (
+		SETUP_FILE_NAMES.has(name) ||
+		/^(?:requirements|constraints)[\w.-]*\.txt$/u.test(name) ||
+		/\.(?:csproj|fsproj|vbproj|sln)$/u.test(name)
+	);
 }
 
 /** The recipe from a blueprint: setup is `initialize` then `maintenance`, and the checks are test, lint and build. */
@@ -101,6 +140,9 @@ export function recipeFromBlueprint(blueprint: Blueprint, read: string, from: Re
 		from,
 		read,
 		secrets: [...blueprint.secrets],
+		...(blueprint.services.length > 0
+			? { services: blueprint.services.map((service) => ({ ...service })), tests: [...blueprint.test] }
+			: {}),
 	};
 }
 
@@ -125,8 +167,8 @@ export async function detectedRecipe(dir: string): Promise<Recipe> {
 
 /**
  * The files that decide the recipe at `commit`, each with git's id for its contents: the setup files at the root and in
- * the working directory, the CI workflows folder, and the blueprint in the main checkout (`blueprint`), which is the one
- * the queue reads.
+ * the working directory, and the CI workflows folder; and the blueprint in the main checkout, the one the queue reads,
+ * by the setup it gives (`blueprintSetupId`).
  */
 export async function setupFingerprint(
 	repo: string,
@@ -145,7 +187,7 @@ export async function setupFingerprint(
 	for (const entry of await lsTree(repo, commit, [".github/workflows"])) {
 		found[entry.path] = entry.id;
 	}
-	const blueprint = await blueprintId(repo);
+	const blueprint = await blueprintSetupId(repo);
 	if (blueprint) found[BLUEPRINT_PATH] = blueprint;
 	return Object.fromEntries(Object.entries(found).sort(([left], [right]) => left.localeCompare(right)));
 }
@@ -156,9 +198,21 @@ export function changedSetupFiles(before: Record<string, string>, now: Record<st
 	return [...paths].filter((path) => before[path] !== now[path]).sort();
 }
 
-/** The blueprint file in the main checkout, by git's id for its contents, committed or not. */
-async function blueprintId(repo: string): Promise<string | undefined> {
+/**
+ * The main checkout's blueprint, committed or not, by the setup it gives: a hash of the recipe it makes (setup, checks,
+ * folder, services, the test commands and the secret names), so an edit of its setup or checks makes the snapshot again
+ * and an edit of anything else does not. A blueprint that does not load is named by git's id for its contents.
+ */
+export async function blueprintSetupId(repo: string): Promise<string | undefined> {
 	if (!existsSync(join(repo, BLUEPRINT_PATH))) return undefined;
+	const { recipe } = await blueprintRecipe(repo);
+	if (recipe) {
+		const { setup, checks, workingDirectory, services, tests, secrets } = recipe;
+		const hash = createHash("sha256").update(
+			JSON.stringify({ setup, checks, workingDirectory: workingDirectory ?? "", services, tests, secrets }),
+		);
+		return `setup:${hash.digest("hex").slice(0, 40)}`;
+	}
 	try {
 		const { stdout } = await execFileAsync("git", ["hash-object", "--", BLUEPRINT_PATH], { cwd: repo });
 		return stdout.trim() || undefined;

@@ -3,7 +3,13 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { writePlanRecord } from "../src/plans.js";
 import { collectReport, type LoggedEvent, parseEventLog } from "../src/report/collect.js";
-import { needsYou, renderReport } from "../src/report/render.js";
+import {
+	ATTEMPTS_HEADING,
+	hasAttemptsTable,
+	needsYou,
+	renderReport,
+	withoutAttemptsTable,
+} from "../src/report/render.js";
 import { emptySetupRecord, writeSetupRecord } from "../src/setup.js";
 import type { Task } from "../src/types.js";
 import { git, initRepo, scratch } from "./helpers.js";
@@ -1151,5 +1157,143 @@ describe("what a task's E2B sandboxes cost (D-89)", () => {
 		const plain = renderReport(without, "r1").text;
 		expect(plain).toContain("| # | Task | Model | Outcome | Turns | Spend | PR |");
 		expect(plain).not.toContain("E2B");
+	});
+});
+
+describe("a task's attempts at once (D-98, amended 25 Oct 2026)", () => {
+	let root: string;
+	let repo: string;
+
+	beforeEach(() => {
+		root = scratch("report-arms-");
+		repo = join(root, "repo");
+		initRepo(repo);
+	});
+
+	afterEach(() => {
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	const row = (arm: string, picked: boolean, words: Partial<Record<string, string>> = {}) => ({
+		arm,
+		harness: "relay",
+		picked,
+		costUsd: 0.3,
+		words: {
+			harness: "Relay",
+			model: "its own default",
+			strategy: "straight to the change",
+			where: "this machine",
+			ending: "finished",
+			cost: "$0.30",
+			time: "4 min",
+			...words,
+		},
+	});
+
+	it("shows each attempt in a table on the task's report, its E2B sandbox in its spend, and says so", async () => {
+		const runDir = join(root, "run");
+		mkdirSync(runDir, { recursive: true });
+		const events: LoggedEvent[] = [
+			{ ts: at(0), run: "r1", type: "run.started", model: "faux/m", base: "main" },
+			{ ts: at(1), run: "r1", type: "attempt.started", taskId: "t0001", attempt: 1, branch: "relay/add-a-helper" },
+			{
+				ts: at(10),
+				run: "r1",
+				type: "attempt.sandbox",
+				taskId: "t0001",
+				attempt: 1,
+				arm: "a2",
+				inSpend: true,
+				sandboxId: "sbx-9",
+				seconds: 600,
+				usd: 0.0182,
+			},
+			{
+				ts: at(20),
+				run: "r1",
+				type: "meta.pick",
+				taskId: "t0001",
+				attempt: 1,
+				picked: "a2",
+				reason: "a2 is the first attempt whose change passed the project's checks",
+				attempts: [
+					row("a1", false, { ending: "failed: Codex is not installed on this machine", harness: "Codex" }),
+					row("a2", true, {
+						harness: "Claude Code",
+						strategy: "test first",
+						where: "E2B",
+						cost: "$1.20, $0.02 of it E2B",
+					}),
+				],
+			},
+			{
+				ts: at(23),
+				run: "r1",
+				type: "attempt.finished",
+				taskId: "t0001",
+				attempt: 1,
+				outcome: "verified",
+				startedAt: 1,
+				finishedAt: 2,
+				costUsd: 1.5,
+			},
+		];
+		const data = await collectReport({
+			events,
+			runDir,
+			repo,
+			repoName: "acme/lib",
+			runId: "r1",
+			baseBranch: "main",
+			tasks: [task()],
+			startedAt: Date.parse(at(0)),
+			finishedAt: Date.parse(at(23)),
+		});
+		expect(data.tasks[0]?.arms?.rows.map((each) => [each.arm, each.picked])).toEqual([
+			["a1", false],
+			["a2", true],
+		]);
+		expect(data.tasks[0]?.e2b?.inSpendUsd).toBeCloseTo(0.0182, 6);
+		const { text } = renderReport(data, "r1");
+		expect(text).toContain(
+			`${ATTEMPTS_HEADING}\n\nt0001 was worked by 2 attempts at once, each in its own copy of the repository, and a2's change was kept.\n\n| Attempt | Harness | Model | How it worked | Where | Ended | Cost | Time |`,
+		);
+		expect(text).toContain(
+			"| a1 | Codex | its own default | straight to the change | this machine | failed: Codex is not installed on this machine | $0.30 | 4 min |",
+		);
+		expect(text).toContain(
+			"| a2 (kept) | Claude Code | its own default | test first | E2B | finished | $1.20, $0.02 of it E2B | 4 min |",
+		);
+		// The table ends the Tasks section, before Tests.
+		expect(text.indexOf(ATTEMPTS_HEADING)).toBeLessThan(text.indexOf("## Tests"));
+		expect(text).toContain(
+			"E2B: the tasks' sandboxes and their checks ran 10 min in your E2B account, about $0.02 at E2B's published prices, of which $0.02, for attempts worked at once, is in the spend above and the rest beside it.",
+		);
+
+		// A pull request whose proof shows the same rows leaves the table out, and nothing else.
+		expect(hasAttemptsTable(text)).toBe(true);
+		const without = withoutAttemptsTable(text);
+		expect(hasAttemptsTable(without)).toBe(false);
+		expect(without).not.toContain("| a2 (kept) |");
+		expect(without).toContain("\n\n## Tests\n");
+		expect(without.replace(/\n+/gu, "\n")).toBe(
+			text.replace(/### Attempts at once[\s\S]*?(?=\n## Tests)/u, "").replace(/\n+/gu, "\n"),
+		);
+
+		// Without the meta-harness there is no table.
+		const plain = await collectReport({
+			events: events.filter((event) => event.type !== "meta.pick"),
+			runDir,
+			repo,
+			repoName: "acme/lib",
+			runId: "r1",
+			baseBranch: "main",
+			tasks: [task()],
+			startedAt: Date.parse(at(0)),
+			finishedAt: Date.parse(at(23)),
+		});
+		expect(plain.tasks[0]?.arms).toBeUndefined();
+		expect(renderReport(plain, "r1").text).not.toContain(ATTEMPTS_HEADING);
 	});
 });

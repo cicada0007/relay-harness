@@ -10,7 +10,8 @@
  * - **Understand** is made once for the run (`understandFor`), so tasks of one repository starting together make one
  *   runnable snapshot, and each task's question is stopped by that task's own signal.
  * - **Route and Record** are made once for the run (`routerParts`), so a run of tasks asks the person's Claude Code and
- *   Codex whether they are signed in once every ten minutes, not once a task.
+ *   Codex whether they are signed in once every ten minutes, not once a task. The router is told when a task is worked
+ *   one attempt at a time, so it never explores on one (D-101, amended 25 Oct 2026).
  * - **Verify** is made for each attempt (`verifyPart`), on the queue's check machine, with the queue's commands for that
  *   attempt, the run's verifier model and the arm runner's one repair try. A verifier model this machine cannot use
  *   leaves the stand-in in place, and the run's log says so. Since D-99's amendment of 25 Oct 2026 it is also told what
@@ -19,10 +20,11 @@
 
 import type { ModelRegistry } from "../model-registry.js";
 import type { DeciderCall } from "../queue/decider.js";
+import type { PlanState } from "../relay-account/plan.js";
 import type { SettingsManager } from "../settings-manager.js";
 import type { MetaContext, RealMetaParts } from "./parts.js";
 import type { HarnessProbe } from "./router/harnesses.js";
-import { routerParts } from "./router/route.js";
+import { type RouteWithOptions, routerParts } from "./router/route.js";
 import { metaRouterEnabled } from "./router/switch.js";
 import type { MetaParts } from "./types.js";
 import { understandEnabled } from "./understand/switch.js";
@@ -38,6 +40,10 @@ export interface RealPartsOptions {
 	services: () => Promise<{ settingsManager: SettingsManager; modelRegistry: ModelRegistry }>;
 	/** Whether the plan includes the router (D-63), for Understand's fast tier. */
 	planRouter?: boolean;
+	/** The plan this machine is on (D-63): Understand uses Relay's sandboxes without an E2B key only when it includes them. */
+	plan?: PlanState;
+	/** The person's environment for the repository's checks (`relay env`), as the queue gives its own (D-103). */
+	commandEnv?: Record<string, string>;
 	/** Relay's arms may work in E2B (D-89): the router sends them there when the repository has a runnable snapshot. */
 	e2b?: boolean;
 	/** The verifier's model, on the tier relay.arch's `verify` section names. Resolved only while the verifier is on. */
@@ -52,7 +58,7 @@ export interface RealPartsOptions {
 export function createRealParts(options: RealPartsOptions): RealMetaParts {
 	const env = options.env ?? process.env;
 	let understand: UnderstandWithSignal | undefined;
-	let router: Pick<MetaParts, "route" | "record"> | undefined;
+	let router: { route: RouteWithOptions; record: MetaParts["record"] } | undefined;
 	return {
 		forAttempt(context: MetaContext, standIns: MetaParts): Partial<MetaParts> {
 			const parts: Partial<MetaParts> = {};
@@ -61,6 +67,8 @@ export function createRealParts(options: RealPartsOptions): RealMetaParts {
 					agentDir: options.agentDir,
 					services: options.services,
 					...(options.planRouter === undefined ? {} : { router: options.planRouter }),
+					...(options.plan ? { plan: options.plan } : {}),
+					...(options.commandEnv ? { commandEnv: options.commandEnv } : {}),
 					env,
 					...(options.log ? { log: options.log } : {}),
 				});
@@ -75,7 +83,8 @@ export function createRealParts(options: RealPartsOptions): RealMetaParts {
 					...(options.probe ? { probe: options.probe } : {}),
 					...(options.now ? { now: options.now } : {}),
 				});
-				parts.route = router.route;
+				const route = router.route;
+				parts.route = (task, profile) => route(task, profile, context.oneAtATime ? { oneAtATime: true } : {});
 				parts.record = router.record;
 			}
 			if (metaVerifyEnabled(env)) {

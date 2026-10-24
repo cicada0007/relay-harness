@@ -268,6 +268,15 @@ export interface PanelNeedsMark {
 	open: number;
 }
 
+/**
+ * The week's "what Relay learned" notes not shown yet (D-101, amended 25 Oct 2026), each marked shown as it is given:
+ * `POST /api/learned-notes`, from the Relay window's Home (one project's, by `path`) or the Overview (every
+ * repository's). Empty, with nothing read, while the router is off.
+ */
+export interface PanelLearnedNotes {
+	notes: Array<{ project: string; text: string }>;
+}
+
 export interface PanelOverview {
 	queues: PanelQueue[];
 	running: Array<{ queueKey: string; task: PanelTask }>;

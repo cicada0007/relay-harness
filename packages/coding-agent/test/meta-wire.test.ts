@@ -46,6 +46,7 @@ import { describeArch } from "../src/core/arch/words.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { RelayArmDriver } from "../src/core/meta/arms/relay-arm.js";
 import { armPrompt, repairArm, repairWorktreeDir } from "../src/core/meta/arms/run-arms.js";
+import { REPRODUCE_FIRST_INSTRUCTIONS } from "../src/core/meta/arms/strategy.js";
 import { metaParts, setMetaPart, standInParts } from "../src/core/meta/parts.js";
 import {
 	type MetaTaskRunnerOptions,
@@ -265,7 +266,7 @@ describe("the parts' wiring (D-103)", () => {
 	it("is what relay queue run uses: the real parts, and the pull requests' outcomes filled in while the router is on", () => {
 		const source = readFileSync(join(harnessRoot(), "packages/coding-agent/src/cli/queue-command.ts"), "utf8");
 		expect(source).toMatch(/real: createRealParts\(\{\s+agentDir: getAgentDir\(\),\s+services: sessionServices,/u);
-		expect(source).toMatch(/if \(metaRouterEnabled\(\)\) \{\s+try \{\s+fillFromClientModel\(/u);
+		expect(source).toMatch(/if \(metaRouterEnabled\(\)\) \{\s+try \{\s+await settleWithin\(\s+fillPullOutcomes\(/u);
 		expect(source).toContain("if (worked.meta) log(metaRunNote());");
 		// With the one switch on and the router's own variable unset, that fill-in runs.
 		expect(metaRouterEnabled({ RELAY_META: "1" })).toBe(true);
@@ -877,7 +878,7 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 			["a2", "claude-code", "direct", "local", 4],
 		]);
 		expect(String(route?.reason)).toMatch(/^A hard bug fix: two attempts at once/u);
-		expect(worker.requests[0]?.task.brief).toContain("First write a test that shows the problem");
+		expect(worker.requests[0]?.task.brief).toContain(REPRODUCE_FIRST_INSTRUCTIONS);
 		expect(prompts()).toHaveLength(1);
 		// The verifier picks the proven one: Claude Code's fix, which passes the queue's checks and the test it wrote.
 		const pick = result.logged.find((event) => event.type === "meta.pick");
@@ -903,6 +904,15 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 		expect(body).toContain("It is added to the change handed over, beside the picked attempt's work.");
 		expect(body).not.toContain("How this change was chosen");
 		expect(body.indexOf("## Proof")).toBeLessThan(body.indexOf("Opened by `relay queue`"));
+		// D-98's amendment: each arm in a row, said once on the pull request (the proof's), and on the task's report.
+		expect(body).toContain("| Attempt | Harness | Model | How it worked | Where | Ended | Cost | Time |");
+		expect(body).toMatch(
+			/\| a2 \(picked\) \| Claude Code \| its own default \| straight to the change \| this machine \| finished \|/u,
+		);
+		expect(body).not.toContain("### Attempts at once");
+		const committed = git(repo, "show", `${result.task?.branch}:${result.task?.reportPath}`);
+		expect(committed).toContain("### Attempts at once");
+		expect(committed).toMatch(/\| a1 \| Relay \| .+ \| test first \| this machine \|/u);
 		// The verifier checked each attempt on the queue's check machine, with the person's environment for checks.
 		const verifierChecks = result.machine.requests.filter((request) => request.task.id !== "t0001");
 		expect(verifierChecks.length).toBeGreaterThanOrEqual(3);
@@ -1022,6 +1032,44 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 		expect(result.summary.verified).toBe(1);
 		expect(actions.requests).toEqual([]);
 		expect(result.logged.find((event) => event.type === "meta.pick")).toMatchObject({ picked: "a1" });
+	});
+
+	it("keeps the arm as it first finished for a later run while its repair works in a copy, and forgets it once the repair stands", async () => {
+		const kept = () => join(queueDir, "meta", "arms", "t0001", "a1.json");
+		const seen: { duringRepair?: string; afterPick?: boolean } = {};
+		setMetaPart("verify", (context) => async (_task, _profile, attempts) => {
+			const first = attempts.find((attempt) => attempt.arm.id === "a1") as FinishedAttempt;
+			const failed = { name: "`npm test`", kind: "project" as const, passed: false, detail: "exit 1" };
+			const next = await context.repair?.(first, [failed], { budgetUsd: 1 });
+			if (!next) throw new Error("no repair");
+			// D-98's resume: what was kept of a1 is still a1 as it first finished, in its first copy.
+			seen.duringRepair = (
+				JSON.parse(readFileSync(kept(), "utf8")) as { saved: { attempt: FinishedAttempt } }
+			).saved.attempt.worktree;
+			const spent = next.costUsd - first.costUsd;
+			return {
+				picked: "a2",
+				checks: {},
+				repaired: false,
+				reason: "a2 is kept; a1's one more try stands but is not picked",
+				costUsd: 0.05 + spent,
+				repairTry: { armId: "a1", attempt: next, stands: true, costUsd: spent },
+			};
+		});
+		setMetaPart("record", () => async () => {
+			seen.afterPick = existsSync(kept());
+		});
+		try {
+			const result = await run(environment({ FAKE_CLAUDE_TEXT: FIXED }), relayWorker(BROKEN));
+			expect(result.summary.verified).toBe(1);
+			expect(seen.duringRepair).toBe(join(queueDir, "meta", "arms", "t0001", "a1"));
+			// The repair stood, so the first copy is gone and a later run would not go on with it.
+			expect(seen.afterPick).toBe(false);
+			expect(existsSync(join(queueDir, "meta", "arms", "t0001"))).toBe(false);
+		} finally {
+			setMetaPart("verify", undefined);
+			setMetaPart("record", undefined);
+		}
 	});
 
 	it("counts the one repair try once when its attempt is not handed over, and removes the copy that lost at once", async () => {

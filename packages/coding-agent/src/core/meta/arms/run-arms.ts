@@ -10,6 +10,16 @@
  * change against the base (new files included), the steps it took, what it cost, how long it ran and how it ended. An
  * arm that cannot run (its harness is not installed, its person is not signed in, its sandbox cannot be had) ends
  * `failed` with the reason in plain words. One arm failing never fails the others, or the task.
+ *
+ * Amended 25 Oct 2026:
+ * - **Strategies** are words every harness is told (`strategy.ts`), the same for each.
+ * - **Resume.** An arm an earlier run of the same attempt finished is used again rather than worked again (`resume.ts`),
+ *   and an arm that finishes, or stops at its budget, is kept for a later run.
+ * - **Steer and budget.** For a harness that does not read the queue's control channel itself (Claude Code, Codex), a
+ *   person's message is given as one more round once the current one ends, the same follow-up the verifier's repair
+ *   try uses, and a lowered budget reaches the arm while it works (`control.ts`).
+ * - **E2B sandbox cost.** What an arm's sandbox cost is in its cost (`FinishedAttempt.sandboxUsd` shows it), and goes
+ *   in the run's log as the queue's own attempts' sandboxes do (`attempt.sandbox`).
  */
 
 import { join } from "node:path";
@@ -19,7 +29,6 @@ import type {
 	ArmEnding,
 	ArmSpec,
 	ArmStep,
-	ArmStrategy,
 	FinishedAttempt,
 	HarnessId,
 	MetaTask,
@@ -27,6 +36,9 @@ import type {
 	RunArms,
 	TaskProfile,
 } from "../types.js";
+import { type ArmControl, type ArmSteering, steerText } from "./control.js";
+import type { ArmResume, SavedArm } from "./resume.js";
+import { strategyText } from "./strategy.js";
 import {
 	addArmWorktree,
 	attemptDiff,
@@ -35,6 +47,8 @@ import {
 	restoreArmFiles,
 	treeOf,
 } from "./worktrees.js";
+
+export { strategyText } from "./strategy.js";
 
 /** What a harness is given to work one arm. */
 export interface ArmRunInput {
@@ -47,14 +61,33 @@ export interface ArmRunInput {
 	prompt: string;
 	/** The task's abort signal: the arm stops when it aborts. */
 	signal: AbortSignal;
+	/**
+	 * Added 25 Oct 2026. A person's budget changes for the task, for a harness that does not read the control channel
+	 * itself: the arm stops once it has spent what `limitUsd` allows.
+	 */
+	control?: ArmControl;
+}
+
+/** An arm's E2B sandbox, once it was killed: how long it ran and what that cost at E2B's prices. */
+export interface ArmSandboxUse {
+	id: string;
+	seconds: number;
+	usd: number;
+	/** The driver already put it in the run's log (a Relay arm's worker does). */
+	reported?: boolean;
 }
 
 /** What a harness says about the arm it worked. Its change is read from the worktree afterwards. */
 export interface ArmRunOutput {
 	steps: ArmStep[];
+	/** What its model calls cost. Its E2B sandbox's cost is `sandbox.usd`, added to it by the arm runner. */
 	costUsd: number;
 	ending: ArmEnding;
 	error?: string;
+	/** Added 25 Oct 2026. Its E2B sandbox, when it worked in one. */
+	sandbox?: ArmSandboxUse;
+	/** Added 25 Oct 2026. The session a Relay arm worked in, kept with the arm for a later run. */
+	sessionFile?: string;
 }
 
 /** Works one arm with one harness. Never throws for the arm's own failure: it ends `failed` with a reason. */
@@ -67,7 +100,17 @@ export interface ArmDriver {
 	 * round's.
 	 */
 	followUp?(input: ArmRunInput, sendBack: string): Promise<ArmRunOutput>;
+	/**
+	 * Added 25 Oct 2026. Whether the harness reads a person's messages and budget changes from the queue's control
+	 * channel itself, as Relay's worker does. Otherwise the arm runner gives it each message as one more round.
+	 */
+	readonly readsControl?: boolean;
+	/** Added 25 Oct 2026. An arm an earlier run finished is used again: what the driver needs of it (Relay: its session). */
+	restore?(arm: ArmSpec, saved: SavedArm): void;
 }
+
+/** An event for the run's log, as the queue's runners send them. */
+export type ArmEvent = { type: string; [key: string]: unknown };
 
 export interface RunArmsOptions {
 	/** Where the arms' worktrees go: `<dir>/<task>/<arm>`. */
@@ -81,6 +124,12 @@ export interface RunArmsOptions {
 	prepare?: (worktree: string, signal: AbortSignal) => Promise<string | undefined>;
 	now?: () => number;
 	log?: (line: string) => void;
+	/** Added 25 Oct 2026. A person's messages and budget changes for arms that do not read the control channel. */
+	steering?: ArmSteering;
+	/** Added 25 Oct 2026. Finished arms kept for, and taken from, other runs of the same attempt. */
+	resume?: ArmResume;
+	/** Added 25 Oct 2026. Events for the run's log: each arm's E2B sandbox, a message given to an arm. */
+	onEvent?: (event: ArmEvent) => void;
 }
 
 /** The harnesses, as a person reads them. */
@@ -107,19 +156,30 @@ async function runArms(
 	return Promise.all(
 		plan.arms.map(async (arm): Promise<FinishedAttempt> => {
 			const worktree = armWorktreeDir(options.dir, task.id, arm.id);
+			const driver = options.drivers[arm.harness];
+			const kept = await options.resume?.load(task, arm).catch(() => undefined);
+			if (kept) {
+				driver?.restore?.(arm, kept);
+				options.log?.(
+					`${task.id} arm ${arm.id} (${describeArm(arm)}) finished in an earlier run of this attempt, so what it left is used again`,
+				);
+				return kept.attempt;
+			}
 			const startedAt = now();
 			const finish = async (output: ArmRunOutput): Promise<FinishedAttempt> => {
 				const diff = await attemptDiff(worktree, task.baseCommit).catch(() => "");
+				const sandboxUsd = finiteUsd(output.sandbox?.usd ?? 0);
 				return {
 					arm,
 					worktree,
 					baseCommit: task.baseCommit,
 					diff,
 					steps: output.steps,
-					costUsd: output.costUsd,
+					costUsd: finiteUsd(output.costUsd) + sandboxUsd,
 					durationMs: Math.max(0, now() - startedAt),
 					ending: output.ending,
 					...(output.error ? { error: output.error } : {}),
+					...(sandboxUsd > 0 ? { sandboxUsd } : {}),
 				};
 			};
 			const failed = (error: string): Promise<FinishedAttempt> =>
@@ -139,7 +199,6 @@ async function runArms(
 					error: `its copy of the repository could not be made: ${messageOf(error)}`,
 				};
 			}
-			const driver = options.drivers[arm.harness];
 			if (!driver) {
 				return failed(`${HARNESS_NAMES[arm.harness]} arms cannot run in this queue run`);
 			}
@@ -150,14 +209,113 @@ async function runArms(
 				}
 				signal.throwIfAborted();
 				const prompt = armPrompt(task, profile, arm, arm.where === "e2b" ? SANDBOX_REPO_DIR : worktree);
-				const output = await driver.run({ task, profile, arm, worktree, prompt, signal });
+				const control = driver.readsControl ? undefined : options.steering?.forArm();
+				const input: ArmRunInput = {
+					task,
+					profile,
+					arm,
+					worktree,
+					prompt,
+					signal,
+					...(control ? { control } : {}),
+				};
+				let output = await driver.run(input);
+				reportSandbox(options, arm, output.sandbox);
 				options.log?.(`${task.id} arm ${arm.id} (${describeArm(arm)}) ${endingWords(output)}`);
-				return finish(output);
+				if (control) output = await steeredRounds(options, input, driver, control, output);
+				const attempt = await finish(output);
+				if (!signal.aborted && (attempt.ending === "finished" || attempt.ending === "stopped-at-budget")) {
+					await options.resume
+						?.save(task, { attempt, ...(output.sessionFile ? { sessionFile: output.sessionFile } : {}) })
+						.catch((error: unknown) => {
+							options.log?.(`${task.id} arm ${arm.id} could not be kept for a later run: ${messageOf(error)}`);
+						});
+				}
+				return attempt;
 			} catch (error) {
 				return failed(signal.aborted ? "the task was stopped before this arm finished" : messageOf(error));
 			}
 		}),
 	);
+}
+
+/**
+ * The rounds a person's messages give an arm that does not read the control channel itself: once its current round
+ * ends, each message sent meanwhile is given as one more round in the same copy, as the verifier's repair try is, held
+ * to what is left of its budget. Returns the arm's whole output, every round's steps and cost included.
+ */
+async function steeredRounds(
+	options: RunArmsOptions,
+	input: ArmRunInput,
+	driver: ArmDriver,
+	control: ArmControl,
+	first: ArmRunOutput,
+): Promise<ArmRunOutput> {
+	const { task, profile, arm, worktree, signal } = input;
+	let output = first;
+	while (output.ending === "finished" && !signal.aborted) {
+		const messages = control.takeMessages();
+		if (messages.length === 0) break;
+		const left = control.limitUsd(arm.budgetUsd) - finiteUsd(output.costUsd) - finiteUsd(output.sandbox?.usd ?? 0);
+		if (!(left > 0)) {
+			options.log?.(
+				`${task.id} arm ${arm.id} has no budget left for a person's message, so it was not given one more round`,
+			);
+			break;
+		}
+		const sendBack = steerText(messages);
+		const roundArm: ArmSpec = { ...arm, budgetUsd: left };
+		const prompt = armPrompt(task, profile, roundArm, arm.where === "e2b" ? SANDBOX_REPO_DIR : worktree, sendBack);
+		const round: ArmRunInput = { ...input, arm: roundArm, prompt };
+		for (const text of messages) options.onEvent?.({ type: "control.applied", action: "message", text, arm: arm.id });
+		let next: ArmRunOutput;
+		try {
+			next = driver.followUp ? await driver.followUp(round, sendBack) : await driver.run(round);
+		} catch (error) {
+			signal.throwIfAborted();
+			next = { steps: [], costUsd: 0, ending: "failed", error: messageOf(error) };
+		}
+		reportSandbox(options, arm, next.sandbox);
+		options.log?.(
+			`${task.id} arm ${arm.id} (${describeArm(arm)}) had a round for a person's message: ${endingWords(next)}`,
+		);
+		output = {
+			steps: driver.followUp ? next.steps : [...output.steps, ...next.steps],
+			costUsd: finiteUsd(output.costUsd) + finiteUsd(next.costUsd),
+			ending: next.ending,
+			...(next.error ? { error: next.error } : {}),
+			...(output.sandbox || next.sandbox ? { sandbox: addSandbox(output.sandbox, next.sandbox) } : {}),
+			...((next.sessionFile ?? output.sessionFile) ? { sessionFile: next.sessionFile ?? output.sessionFile } : {}),
+		};
+	}
+	return output;
+}
+
+/** An arm's E2B sandbox in the run's log, as `attempt.sandbox` is for the queue's own attempts (D-89). */
+function reportSandbox(
+	options: Pick<RunArmsOptions, "onEvent">,
+	arm: ArmSpec,
+	sandbox: ArmSandboxUse | undefined,
+): void {
+	if (!sandbox || sandbox.reported) return;
+	options.onEvent?.({
+		type: "attempt.sandbox",
+		arm: arm.id,
+		sandboxId: sandbox.id,
+		seconds: Math.round(sandbox.seconds),
+		usd: sandbox.usd,
+		// D-98's amendment: an arm's sandbox is in the attempt's spend, not beside it.
+		inSpend: true,
+	});
+}
+
+function addSandbox(left: ArmSandboxUse | undefined, right: ArmSandboxUse | undefined): ArmSandboxUse {
+	return {
+		id: right?.id ?? left?.id ?? "",
+		seconds: (left?.seconds ?? 0) + (right?.seconds ?? 0),
+		usd: finiteUsd(left?.usd ?? 0) + finiteUsd(right?.usd ?? 0),
+		reported: true,
+	};
 }
 
 /**
@@ -175,7 +333,7 @@ async function runArms(
  * the copy is removed first.
  */
 export async function repairArm(
-	options: Pick<RunArmsOptions, "drivers" | "prepare" | "now" | "log">,
+	options: Pick<RunArmsOptions, "drivers" | "prepare" | "now" | "log" | "onEvent">,
 	input: {
 		task: MetaTask;
 		profile: TaskProfile;
@@ -240,17 +398,23 @@ export async function repairArm(
 			`${task.id} arm ${arm.id}'s one more try changed its first copy too, which is put back as it first finished`,
 		);
 	}
+	reportSandbox(options, arm, output.sandbox);
 	options.log?.(`${task.id} arm ${arm.id} (${describeArm(arm)}) had one more try: ${endingWords(output)}`);
 	const diff = await attemptDiff(copy, attempt.baseCommit).catch(() => attempt.diff);
+	// D-98's amendment: the round's E2B sandbox is in the arm's cost, as the first round's is.
+	const roundSandboxUsd = finiteUsd(output.sandbox?.usd ?? 0);
+	const sandboxUsd = finiteUsd(attempt.sandboxUsd ?? 0) + roundSandboxUsd;
+	const { error: _first, ...before } = attempt;
 	return {
-		...attempt,
+		...before,
 		worktree: copy,
 		diff,
 		steps,
-		costUsd: finiteUsd(attempt.costUsd) + finiteUsd(output.costUsd),
+		costUsd: finiteUsd(attempt.costUsd) + finiteUsd(output.costUsd) + roundSandboxUsd,
 		durationMs: attempt.durationMs + Math.max(0, now() - startedAt),
 		ending: output.ending,
 		...(output.error ? { error: output.error } : {}),
+		...(sandboxUsd > 0 ? { sandboxUsd } : {}),
 	};
 }
 
@@ -299,20 +463,12 @@ function endingWords(output: ArmRunOutput): string {
 			return `stopped at its budget, ${cost}`;
 		case "timed-out":
 			return `was stopped with the task, ${cost}`;
+		case "cancelled":
+			return `was stopped: a person cancelled the task, ${cost}`;
+		case "paused":
+			return `was stopped: a person paused the task, ${cost}`;
 		default:
 			return `failed: ${output.error ?? "it gave no reason"}`;
-	}
-}
-
-/** What an arm is told to do first, by its strategy. */
-export function strategyText(strategy: ArmStrategy): string {
-	switch (strategy) {
-		case "reproduce-first":
-			return "First write a test that shows the problem, and run it to see it fail. Then make the change, and run it again to see it pass.";
-		case "plan-first":
-			return "First write down your plan in a few short lines: what you will change and how you will check it. Then carry it out.";
-		default:
-			return "";
 	}
 }
 

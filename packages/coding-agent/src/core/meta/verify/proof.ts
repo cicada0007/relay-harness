@@ -1,7 +1,8 @@
 /**
  * THE PROOF ON THE PULL REQUEST (D-99). The verifier's choice in plain words, as a section of the pull request's body
  * after the task's report: which arm won and why, the reproducing test and what it printed on the base commit, which
- * checks ran on a clean copy of each attempt and how each came out, and what each attempt cost and how long it took.
+ * checks ran on a clean copy of each attempt and how each came out, and what each attempt cost and how long it took
+ * (the arms' own rows, `arms/table.ts`, where each worked and its E2B sandbox's cost included).
  * The supervisor puts it in the body (`PublishContext.proof`, `pullRequestBody`); `proofForPullRequest` gives it only
  * while RELAY_META_VERIFY is on, so with the switch off no pull request changes.
  *
@@ -14,10 +15,11 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { usdText } from "../../sandbox/e2b-pricing.js";
+import { armRows, armTable } from "../arms/table.js";
 import type { FinishedAttempt, PickResult, ReproducingTest, VerifierCheck } from "../types.js";
 import { reproducingTestName } from "./reproduce.js";
 import { metaVerifyEnabled } from "./switch.js";
-import { checkWord, durationText, harnessName, modelWords, strategyWords } from "./words.js";
+import { checkWord, harnessName } from "./words.js";
 
 const MAX_TEST_SHOWN_CHARS = 20_000;
 const MAX_DETAIL_SHOWN_CHARS = 1_200;
@@ -141,6 +143,7 @@ function inChangeWords(test: ReproducingTest, pick: PickResult): string | undefi
 function costTable(pick: PickResult, attempts: readonly FinishedAttempt[]): string[] {
 	if (attempts.length === 0) return [];
 	const spent = attempts.reduce((sum, attempt) => sum + attempt.costUsd, 0);
+	// D-98's amendment: the same rows the task's report shows (`arms/table.ts`), each E2B sandbox's cost included.
 	const repair = pick.repairTry;
 	// A repair that stands is in its attempt's row; one that did not is part of what checking cost. Never both.
 	const inRows = repair?.stands === true;
@@ -148,29 +151,11 @@ function costTable(pick: PickResult, attempts: readonly FinishedAttempt[]): stri
 	return [
 		"### What each attempt cost",
 		"",
-		"| Attempt | Harness | Model | How it worked | Ended | Cost | Time |",
-		"|---|---|---|---|---|---|---|",
-		...attempts.map(
-			(attempt) =>
-				`| ${cell(`${attempt.arm.id}${attempt.arm.id === pick.picked ? " (picked)" : ""}`)} | ${cell(harnessName(attempt.arm.harness))} | ${cell(modelWords(attempt.arm.model))} | ${cell(strategyWords(attempt.arm.strategy))} | ${cell(endingWords(attempt))} | ${usdText(attempt.costUsd)} | ${durationText(attempt.durationMs)} |`,
-		),
+		...armTable(armRows(attempts, pick.picked), "picked"),
 		"",
 		`The attempts cost ${usdText(spent)}${pick.repaired || inRows ? ", with the repair try" : ""}; checking them cost ${usdText(Math.max(0, checking))}${repair && !inRows ? `, with a repair try that did not stand (${usdText(repair.costUsd)})` : ""}.`,
 		"",
 	];
-}
-
-function endingWords(attempt: FinishedAttempt): string {
-	switch (attempt.ending) {
-		case "finished":
-			return "finished";
-		case "stopped-at-budget":
-			return "stopped at its budget";
-		case "timed-out":
-			return "ran out of time";
-		default:
-			return "failed";
-	}
 }
 
 function checkDetails(pick: PickResult, attempts: readonly FinishedAttempt[]): string[] {

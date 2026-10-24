@@ -11,14 +11,19 @@
  * The verifier's one repair try (D-99, D-103) is a follow-up: the arm's session goes on in its own worktree, as the
  * queue's next try of a task goes on, told what failed (the queue's retry brief carries the verifier's send-back), with
  * the repair's budget as its spend limit.
+ *
+ * Amended 25 Oct 2026: its strategy's words are relay.arch's (`strategy.ts`); a person's cancel or pause ends it
+ * `cancelled` or `paused`, for the router's record; its E2B sandbox's cost is counted in its cost; and an arm an
+ * earlier run finished goes on with the session it left (`restore`).
  */
 
 import { readFile } from "node:fs/promises";
 import type { RetryBrief, RunRequest, RunResult, Task, TaskRunner } from "@relay/supervisor";
 import type { ArmSpec } from "../types.js";
-import type { ArmDriver, ArmRunInput, ArmRunOutput } from "./run-arms.js";
-import { strategyText } from "./run-arms.js";
+import type { SavedArm } from "./resume.js";
+import type { ArmDriver, ArmRunInput, ArmRunOutput, ArmSandboxUse } from "./run-arms.js";
 import { stepsFromRelaySession } from "./steps.js";
+import { strategyText } from "./strategy.js";
 import { attemptPaths } from "./worktrees.js";
 
 export interface RelayArmOptions {
@@ -34,8 +39,15 @@ export interface RelayArmOptions {
 export class RelayArmDriver implements ArmDriver {
 	/** Each arm's own result, by arm id: what the queue acts on, a person's cancel or a provider's limit among it. */
 	readonly results = new Map<string, RunResult>();
+	/** Relay's worker reads a person's messages and budget changes from the queue's control channel itself. */
+	readonly readsControl = true;
 
 	constructor(private readonly options: RelayArmOptions) {}
+
+	/** An arm an earlier run finished: its session, for its repair try and the task's own record. */
+	restore(arm: ArmSpec, saved: SavedArm): void {
+		this.results.set(arm.id, saved.sessionFile ? { sessionFile: saved.sessionFile } : {});
+	}
 
 	async run(input: ArmRunInput): Promise<ArmRunOutput> {
 		return this.work(input);
@@ -79,6 +91,7 @@ export class RelayArmDriver implements ArmDriver {
 			if (followUp.sessionFile) task.sessionFile = followUp.sessionFile;
 		}
 		const retry = followUp?.retry ?? request.retry;
+		let sandbox: ArmSandboxUse | undefined;
 		const result = await runner.run({
 			task,
 			cwd: worktree,
@@ -93,14 +106,33 @@ export class RelayArmDriver implements ArmDriver {
 			onCost: (usd) => {
 				costUsd = usd;
 			},
-			onEvent: (event) => request.onEvent?.({ ...event, arm: arm.id }),
+			onEvent: (event) => {
+				// D-98's amendment: the arm's E2B sandbox is in its cost, so in the attempt's spend, not beside it.
+				if (event.type === "attempt.sandbox") {
+					sandbox = {
+						id: typeof event.sandboxId === "string" ? event.sandboxId : "",
+						seconds: (sandbox?.seconds ?? 0) + (typeof event.seconds === "number" ? event.seconds : 0),
+						usd: (sandbox?.usd ?? 0) + (typeof event.usd === "number" && event.usd > 0 ? event.usd : 0),
+						reported: true,
+					};
+					request.onEvent?.({ ...event, arm: arm.id, inSpend: true });
+					return;
+				}
+				request.onEvent?.({ ...event, arm: arm.id });
+			},
 			...(request.onDeciderCost ? { onDeciderCost: request.onDeciderCost } : {}),
 		});
 		this.results.set(arm.id, result);
 		const steps = result.sessionFile
 			? stepsFromRelaySession(await readFile(result.sessionFile, "utf8").catch(() => ""))
 			: [];
-		return { steps, costUsd, ...ending(result, signal) };
+		return {
+			steps,
+			costUsd,
+			...ending(result, signal),
+			...(sandbox ? { sandbox } : {}),
+			...(result.sessionFile ? { sessionFile: result.sessionFile } : {}),
+		};
 	}
 }
 
@@ -120,12 +152,12 @@ export function armTask(task: Task, arm: ArmSpec): Task {
 function ending(result: RunResult, signal: AbortSignal): Pick<ArmRunOutput, "ending" | "error"> {
 	if (result.cancelled !== undefined) {
 		return {
-			ending: "failed",
+			ending: "cancelled",
 			error: `a person cancelled the task${result.cancelled ? `: ${result.cancelled}` : ""}`,
 		};
 	}
 	if (result.paused !== undefined) {
-		return { ending: "failed", error: `a person paused the task${result.paused ? `: ${result.paused}` : ""}` };
+		return { ending: "paused", error: `a person paused the task${result.paused ? `: ${result.paused}` : ""}` };
 	}
 	if (result.providerLimit) {
 		return { ending: "failed", error: `the model provider's usage limit: ${result.providerLimit.message}` };
