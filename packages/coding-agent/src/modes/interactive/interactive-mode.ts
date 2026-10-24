@@ -1651,9 +1651,9 @@ export class InteractiveMode {
 				filterVerbCompletions(RESUME_VERB_COMPLETIONS, prefix);
 		}
 
-		// The verbs /connect carried live here so "/connect " answers exactly as
-		// it always has: the older name resolves to /login and reads its tier.
-		const loginCommand = slashCommands.find((command) => command.name === "login");
+		// Connect AI's verbs: /connect is the name shown (D-81, amended 24 Oct 2026), and /login, its older name,
+		// resolves to it and reads the same tier.
+		const loginCommand = slashCommands.find((command) => command.name === "connect");
 		if (loginCommand) {
 			loginCommand.getArgumentCompletions = (prefix: string): AutocompleteItem[] | null =>
 				filterVerbCompletions(CONNECT_VERB_COMPLETIONS, prefix);
@@ -2072,6 +2072,8 @@ export class InteractiveMode {
 		await this.runStartupOnboarding();
 		if (countsNotice && !this.countsNoticeUnderWelcome) this.showCountsNotice(countsNotice);
 		void this.refreshSpendCapLabel();
+		// A sign-in during first run changes what the footer says: read the gate again rather than wait out its cache.
+		this.spendGate?.state(true);
 		// D-81 (amended 24 Oct 2026): first run ends in the chat, on a first task.
 		if (this.firstRunCompleted && isOnboardingModelReady(this.getOnboardingState())) this.offerFirstTask();
 		// D-101: the week's "what Relay learned" note for this repository, once, while the router is switched on.

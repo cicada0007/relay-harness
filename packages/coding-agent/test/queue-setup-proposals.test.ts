@@ -418,7 +418,7 @@ describe("setup's model pass (REPO-05)", () => {
 		expect(faux.state.callCount).toBe(0);
 		const skipped = lines.filter((line) => line.startsWith("model proposals"));
 		expect(skipped).toEqual([
-			"model proposals skipped: no model is signed in. Connect one with /login. Setup goes on with the commands the repository's files name",
+			"model proposals skipped: no model is signed in. Connect one with /connect. Setup goes on with the commands the repository's files name",
 		]);
 		expect(prepared.blueprint.initialize).toEqual(["make install"]);
 	});

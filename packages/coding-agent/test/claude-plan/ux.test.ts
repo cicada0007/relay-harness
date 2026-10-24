@@ -301,7 +301,7 @@ describe("/login", () => {
 		await expect(result).resolves.toEqual({ status: "failed" });
 		expect(openSignInPage).not.toHaveBeenCalled();
 		expect(authStorage.get(CLAUDE_PLAN_PROVIDER)).toBeUndefined();
-		expect(errorMessages).toEqual(["Claude isn't signed in. /login, then Claude Pro/Max, opens the sign-in page."]);
+		expect(errorMessages).toEqual(["Claude isn't signed in. /connect, then Claude Pro/Max, opens the sign-in page."]);
 	});
 
 	it("says a failed sign-in in the dialog, where it is seen, and connects nothing", async () => {

@@ -87,7 +87,7 @@ describe("on a machine that used the removed Claude sign-in", () => {
 
 	it("says what to use instead of the sign-in, in one line: `relay login claude` first", () => {
 		expect(ANTHROPIC_SIGN_IN_REMOVED).toBe(
-			"Relay's old Claude Pro/Max sign-in has been replaced. Run `relay login claude` once to keep using your Claude plan. An Anthropic API key (/login), Bedrock or OpenRouter also work.",
+			"Relay's old Claude Pro/Max sign-in has been replaced. Run `relay login claude` once to keep using your Claude plan. An Anthropic API key (/connect), Bedrock or OpenRouter also work.",
 		);
 		expect(ANTHROPIC_SIGN_IN_REMOVED).not.toContain("\n");
 		expect(anthropicSignInRemovedMessage({ env: {} })).toBe(ANTHROPIC_SIGN_IN_REMOVED);
@@ -98,7 +98,7 @@ describe("on a machine that used the removed Claude sign-in", () => {
 		const off = { RELAY_CLAUDE_PLAN: "0" };
 		expect(anthropicSignInRemovedMessage({ env: off })).toBe(ANTHROPIC_SIGN_IN_REMOVED_WITHOUT_PLAN);
 		expect(ANTHROPIC_SIGN_IN_REMOVED_WITHOUT_PLAN).toBe(
-			"Relay's Claude Pro/Max sign-in has been removed. Use an Anthropic API key (/login), Bedrock or OpenRouter.",
+			"Relay's Claude Pro/Max sign-in has been removed. Use an Anthropic API key (/connect), Bedrock or OpenRouter.",
 		);
 		expect(anthropicSignInRemovedReason({ env: off })).toBe(ANTHROPIC_SIGN_IN_REMOVED_REASON_WITHOUT_PLAN);
 		const catalogPath = join(agentDir, "catalog.json");
@@ -137,7 +137,7 @@ describe("on a machine that used the removed Claude sign-in", () => {
 		expect(
 			describeUnavailableModel({ provider: "anthropic", id: "claude-opus-5" }, ANTHROPIC_SIGN_IN_REMOVED_REASON),
 		).toBe(
-			"anthropic/claude-opus-5 has no credential since Relay's old Claude Pro/Max sign-in was replaced: run `relay login claude` once to keep using your Claude plan, or add an Anthropic API key (/login), Bedrock or OpenRouter.",
+			"anthropic/claude-opus-5 has no credential since Relay's old Claude Pro/Max sign-in was replaced: run `relay login claude` once to keep using your Claude plan, or add an Anthropic API key (/connect), Bedrock or OpenRouter.",
 		);
 		// Other providers, and an Anthropic model with a key, are not the removed sign-in's to refuse.
 		expect(registry.getUnavailableReason({ provider: "openrouter", id: "anthropic/claude-opus-5" })).toBeUndefined();

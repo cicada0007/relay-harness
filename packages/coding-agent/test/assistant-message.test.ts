@@ -116,13 +116,13 @@ describe("AssistantMessageComponent", () => {
 		const message = {
 			...createAssistantMessage([]),
 			stopReason: "error" as const,
-			errorMessage: "401 status code (no body)\n\nRun /login to update credentials.",
+			errorMessage: "401 status code (no body)\n\nRun /connect to update credentials.",
 		};
 		const component = new AssistantMessageComponent(message);
 		const raw = component.render(120).join("\n");
 		const rendered = stripAnsi(raw);
 
-		expect(rendered).toContain("Error: 401 status code (no body) · Run /login to update credentials.");
+		expect(rendered).toContain("Error: 401 status code (no body) · Run /connect to update credentials.");
 		expect(rendered).not.toContain("Ctrl+O to expand");
 		expect(raw).toContain(theme.getFgAnsi("error"));
 	});

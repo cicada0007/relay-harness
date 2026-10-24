@@ -171,8 +171,8 @@ const SURFACE_ROWS: Array<[string, string]> = [
 	["rewind", "Go back to an earlier message"],
 	["compact", "Shorten this chat to free up room"],
 	["usage", "Tokens, cost, and how full this chat is"],
-	["login", "Sign in: Anthropic, ChatGPT, Copilot, or an API key"],
-	["account", "Sign in to Relay with GitHub and report what chats cost"],
+	["connect", "Connect AI: Claude, ChatGPT, Copilot, or an API key"],
+	["account", "Your Relay account: sign in, and see who you are"],
 	["logout", "Sign out of a provider or a connected service"],
 	["model", "Pick the model and how hard it thinks"],
 	["mcp", "Connect and manage MCP tools"],
@@ -203,7 +203,7 @@ describe("the thirteen rows a bare slash answers with", () => {
 		expect(byName.get("rewind")?.aliases).toContain("fork");
 		expect(byName.get("usage")?.aliases).toContain("context");
 		expect(byName.get("resume")?.aliases).toContain("chats");
-		expect(byName.get("login")?.aliases).toContain("connect");
+		expect(byName.get("connect")?.aliases).toContain("login");
 		// Names that carry a verb stay as match keys and argument plumbing, with
 		// no description of their own: nothing renders them as rows.
 		expect(byName.get("fast")).toMatchObject({ completion: "model priority", aliasFor: "model" });
@@ -598,13 +598,13 @@ describe("/help", () => {
 		const output = renderHelp();
 
 		expect(output).toContain("Commands");
-		for (const group of ["chat", "connect", "model", "more"]) {
+		for (const group of ["chat", "AI and account", "model", "more"]) {
 			expect(output).toMatch(new RegExp(`^\\s+${group}\\s*$`, "m"));
 		}
 		expect(output).toMatch(/\/new\s+Start a new chat/);
 		expect(output).toMatch(/\/resume\s+Open a previous chat/);
-		expect(output).toMatch(/\/login\s+Sign in: Anthropic/);
-		expect(output).toMatch(/\/account\s+Sign in to Relay with GitHub/);
+		expect(output).toMatch(/\/connect\s+Connect AI: Claude/);
+		expect(output).toMatch(/\/account\s+Your Relay account/);
 		expect(output).toMatch(/\/mcp\s+Connect and manage MCP tools/);
 		// The off-surface names are named, not described: descriptions live in
 		// "/help all".
@@ -672,7 +672,7 @@ describe("/help", () => {
 			["export", "runs /resume export"],
 			["import", "runs /resume import"],
 			["share", "runs /resume share"],
-			["connect", "runs /login"],
+			["login", "runs /connect"],
 			["autonomous", "runs /unattended"],
 			["effort", "runs /model thinking"],
 			["thinking", "runs /model thinking"],

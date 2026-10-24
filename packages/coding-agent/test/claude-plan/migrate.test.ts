@@ -144,7 +144,7 @@ describe("the removal notice and the Claude plan route", () => {
 		try {
 			const noCatalog = join(scratch, "missing.json");
 			expect(anthropicSignInRemovedNotice({}, noCatalog)).toBe(
-				"Relay's old Claude Pro/Max sign-in has been replaced. Sign in again with your Claude account: /login, then Claude Pro/Max (or `relay login claude`). An Anthropic API key, Bedrock or OpenRouter also work.",
+				"Relay's old Claude Pro/Max sign-in has been replaced. Sign in again with your Claude account: /connect, then Claude Pro/Max (or `relay login claude`). An Anthropic API key, Bedrock or OpenRouter also work.",
 			);
 			expect(anthropicSignInRemovedNotice(ON, noCatalog)).toBe(ANTHROPIC_SIGN_IN_REPLACED_NOTICE);
 			expect(ANTHROPIC_SIGN_IN_REPLACED_NOTICE).not.toContain("\n");
