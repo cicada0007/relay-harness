@@ -6,7 +6,16 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import {
@@ -267,7 +276,7 @@ describe("arms on this machine (D-98)", () => {
 	let task: MetaTask;
 
 	beforeEach(async () => {
-		root = mkdtempSync(join(tmpdir(), "meta-arms-"));
+		root = realpathSync(mkdtempSync(join(tmpdir(), "meta-arms-")));
 		repo = join(root, "repo");
 		home = join(root, "home");
 		bin = join(root, "bin");

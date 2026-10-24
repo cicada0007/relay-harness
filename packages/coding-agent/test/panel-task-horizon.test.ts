@@ -36,7 +36,8 @@ import { openPanel } from "./panel-headless.js";
 import { getJson, startPanel, type TestPanel } from "./panel-test-server.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const NOW = Date.UTC(2026, 8, 19, 12, 0, 0);
+// The Overview page sizes the last 30 days from the real clock, so the tasks finish relative to it.
+const NOW = Date.now();
 
 interface CalibrationFile {
 	version: number;
