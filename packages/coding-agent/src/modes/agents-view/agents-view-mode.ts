@@ -15,6 +15,7 @@ import {
 } from "@relay/tui";
 import { APP_TITLE, appendRotatingLog, getAgentDir, getClientErrorLogPath, VERSION } from "../../config.js";
 import type { AgentSessionRuntimeConfig } from "../../core/agent-session-config.js";
+import { BACKGROUND_SERVICE_RECONNECTED, BACKGROUND_SERVICE_RECONNECTING } from "../../core/friendly-errors.js";
 import { KeybindingsManager } from "../../core/keybindings.js";
 import type { ModelCatalogUpdater } from "../../core/model-catalog-cache.js";
 import { SessionManager } from "../../core/session-manager.js";
@@ -2434,7 +2435,7 @@ export class AgentsViewMode implements Component, Focusable {
 			return;
 		}
 		if (!this.reconnectTimedOut) {
-			this.setStatusMessage("Daemon connection lost; reconnecting…", { tone: "warning", sticky: true });
+			this.setStatusMessage(BACKGROUND_SERVICE_RECONNECTING, { tone: "warning", sticky: true });
 		}
 		const reconnectPromise = this.reconnectClient(client, error).finally(() => {
 			if (this.reconnectPromise === reconnectPromise) {
@@ -2459,7 +2460,7 @@ export class AgentsViewMode implements Component, Focusable {
 				const sessions = this.rosterStore.summaries();
 				this.daemonShutdownReceived = false;
 				this.reconnectTimedOut = false;
-				this.setStatusMessage("Daemon reconnected", { render: false });
+				this.setStatusMessage(BACKGROUND_SERVICE_RECONNECTED, { render: false });
 				this.applySessionList(sessions, true);
 				this.armSavedSearchFetch({ duringReconnect: true });
 				return;

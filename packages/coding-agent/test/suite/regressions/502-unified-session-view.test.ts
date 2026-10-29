@@ -264,7 +264,9 @@ describe("#502 unified session view regressions", () => {
 
 			expect(harness.reconnectPromise).toBeDefined();
 			expect(harness.applySessionList).not.toHaveBeenCalled();
-			expect(harness.setStatusMessage).not.toHaveBeenCalledWith("Daemon reconnected", { render: false });
+			expect(harness.setStatusMessage).not.toHaveBeenCalledWith("Reconnected to Relay's background service", {
+				render: false,
+			});
 			expect(client.reconnect).toHaveBeenCalledOnce();
 
 			await vi.advanceTimersByTimeAsync(1_000);

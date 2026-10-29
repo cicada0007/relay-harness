@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 
 import {
+	checkLegalFiles,
 	checkPackageFiles,
 	gitBlobSha,
 	IMPERSONATION_NEEDLES,
@@ -30,6 +31,10 @@ const claudeCodeClientId = IMPERSONATION_NEEDLES.find(
 /** The commit being released: repository path -> contents. */
 const SOURCE: Record<string, string> = {
 	"packages/ai/README.md": "# ai\n",
+	"packages/ai/LICENSE": "Copyright 2026 Relay. All rights reserved.\n",
+	"packages/ai/THIRD_PARTY_NOTICES": "Third-party notices\n",
+	"packages/coding-agent/LICENSE": "Copyright 2026 Relay. All rights reserved.\n",
+	"packages/coding-agent/THIRD_PARTY_NOTICES": "Third-party notices\n",
 	"packages/ai/src/index.ts": "export const ai = 1;\n",
 	"packages/ai/src/utils/oauth/index.ts": "export const oauth = 1;\n",
 	"packages/coding-agent/README.md": "# relay\n",
@@ -49,6 +54,8 @@ const files = (entries: Record<string, string>) =>
 const CLEAN_WORKER: Record<string, string> = {
 	"package.json": '{"name":"relay-worker","bin":{"relay":"dist/bundle/cli.js"}}\n',
 	"README.md": SOURCE["packages/coding-agent/README.md"],
+	LICENSE: SOURCE["packages/coding-agent/LICENSE"],
+	THIRD_PARTY_NOTICES: SOURCE["packages/coding-agent/THIRD_PARTY_NOTICES"],
 	"dist/cli.js": "console.log(1);\n//# sourceMappingURL=cli.js.map\n",
 	"dist/cli.js.map": "{}",
 	"dist/cli.d.ts": "export {};\n",
@@ -64,6 +71,8 @@ const CLEAN_WORKER: Record<string, string> = {
 		SOURCE["packages/coding-agent/examples/extensions/custom-provider-anthropic/index.ts"],
 	"node_modules/@relay/ai/package.json": '{"name":"@relay/ai"}\n',
 	"node_modules/@relay/ai/README.md": SOURCE["packages/ai/README.md"],
+	"node_modules/@relay/ai/LICENSE": SOURCE["packages/ai/LICENSE"],
+	"node_modules/@relay/ai/THIRD_PARTY_NOTICES": SOURCE["packages/ai/THIRD_PARTY_NOTICES"],
 	"node_modules/@relay/ai/dist/index.js": "export const ai = 1;\n",
 	"node_modules/@relay/ai/dist/index.d.ts": "export declare const ai = 1;\n",
 	"node_modules/@relay/ai/dist/utils/oauth/index.js": "export const oauth = 1;\n",
@@ -159,6 +168,32 @@ describe("files left by an older build", () => {
 	it("fails on a node_modules package that is not one of Relay's own", () => {
 		expect(worker({ "node_modules/left-pad/index.js": "x\n" })).toEqual([
 			"node_modules/left-pad/index.js: node_modules/left-pad is not one of Relay's own bundled packages",
+		]);
+	});
+});
+
+describe("the license files (rule 3)", () => {
+	const legal = (without: string[] = []) => {
+		const entries = { ...CLEAN_WORKER };
+		for (const path of without) delete entries[path];
+		return checkLegalFiles({ files: files(entries), bundled });
+	};
+
+	it("accept a package and its bundled packages that carry LICENSE and THIRD_PARTY_NOTICES", () => {
+		expect(legal()).toEqual([]);
+		expect(worker()).toEqual([]);
+	});
+
+	it("fail when the package or a bundled package lacks either file", () => {
+		expect(legal(["THIRD_PARTY_NOTICES", "node_modules/@relay/ai/LICENSE"])).toEqual([
+			"THIRD_PARTY_NOTICES: missing from the package",
+			"node_modules/@relay/ai/LICENSE: missing from the package",
+		]);
+	});
+
+	it("fail on a notices file that differs from the commit's, like any other file", () => {
+		expect(worker({ THIRD_PARTY_NOTICES: "edited\n" })).toEqual([
+			"THIRD_PARTY_NOTICES: differs from packages/coding-agent/THIRD_PARTY_NOTICES on this commit",
 		]);
 	});
 });

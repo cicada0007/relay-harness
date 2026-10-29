@@ -875,13 +875,21 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		usage: "config",
 		summary: "Configure package resources",
 	},
+	{
+		path: ["uninstall"],
+		usage: "uninstall [--yes] [--export|--no-export] [--keep-data|--remove-data]",
+		summary: "Remove Relay from this computer: the app, its background service, its Python runtime and PATH lines",
+		description:
+			"Lists exactly what it will remove, then asks once whether to export your local history first and once whether to keep ~/.relay (your settings, history and sign-ins). It stops only Relay's own background service, removes uv and Python only when Relay installed them, and never touches your repositories or their relay/* branches. --yes takes the defaults (no export, keep ~/.relay) without asking.",
+		examples: ["uninstall", "uninstall --export --remove-data", "uninstall --yes"],
+	},
 ];
 
 export const PUBLIC_COMMAND_NAMES = new Set(
 	COMMAND_SPECS.filter((spec) => spec.path.length === 1).map((spec) => spec.path[0]!),
 );
 
-export const REMOVED_COMMAND_NAMES = new Set(["app", "daemon", "install", "manage", "remove", "uninstall"]);
+export const REMOVED_COMMAND_NAMES = new Set(["app", "daemon", "install", "manage", "remove"]);
 
 type TopLevelOption = readonly [option: string, summary: string];
 

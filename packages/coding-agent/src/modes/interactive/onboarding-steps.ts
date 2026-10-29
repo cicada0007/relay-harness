@@ -1,4 +1,5 @@
 import type { Api, KnownProvider, Model } from "@relay/ai";
+import { formatNoModelsAvailableMessage } from "../../core/auth-guidance.js";
 import { catalogUnavailableReason } from "../../core/model-registry.js";
 import { defaultModelPerProvider } from "../../core/model-resolver.js";
 import type { OrgPolicy } from "../../core/queue/policy.js";
@@ -113,9 +114,7 @@ export const API_KEY_ROW = { label: "API key", detail: "bills your platform acco
  * the chat is ready.
  */
 export function firstRunPutOffLine(modelReady: boolean): string {
-	return modelReady
-		? "Setup closed. Your AI is connected, so start typing."
-		: "No AI connected yet. Connect one with /connect.";
+	return modelReady ? "Setup closed. Your AI is connected, so start typing." : formatNoModelsAvailableMessage();
 }
 
 /** The Skip row: first run is put off, not failed, and says where to pick it up. */

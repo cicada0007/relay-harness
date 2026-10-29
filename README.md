@@ -62,6 +62,7 @@ relay logout                   # Sign this machine out of Relay and revoke its t
 relay doctor [--fix]           # Inspect or repair background services
 relay update [--force]         # Update Relay
 relay shutdown [--all] [--force]  # Stop this Relay's agents and background service
+relay uninstall                # Remove Relay from this computer, and say what was removed
 ```
 
 The agent is free, and no plan changes what it does in a session. Working several repositories' queues at once, keeping a queue run going after the terminal closes, choosing a model for each task, and running a task's checks in Relay's sandboxes are part of a paid plan — see [Plans](packages/coding-agent/docs/plans.md).
@@ -101,4 +102,4 @@ Relay is built and maintained by Relay, an independent company. Its source code 
 
 ## License
 
-Relay is released under the [MIT License](LICENSE). The LICENSE file also carries the copyright notices of the open-source code Relay includes.
+Relay is closed source. Copyright 2026 Relay. All rights reserved. Use is subject to the [Relay Terms](https://relayevals.com/terms); see [LICENSE](LICENSE). The notices for third-party code it includes are in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).

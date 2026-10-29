@@ -20,6 +20,10 @@
  *      package folders. Only package.json is exempt: the packer writes it.
  *   2. No file contains anything that presents Relay as Claude Code
  *      (packages/coding-agent/test/no-impersonation.test.ts uses this list).
+ *   3. Every package, and every package bundled inside the worker, carries
+ *      LICENSE (Relay's terms) and THIRD_PARTY_NOTICES (the notices the MIT
+ *      licence of included code requires in every copy). Rule 1 already holds
+ *      them byte-identical to the commit's copies (D-76, amended 24 Oct 2026).
  */
 
 import { execFileSync } from "node:child_process";
@@ -210,6 +214,24 @@ export function checkPackageFiles({ files, packageDir, tree, bundled = new Map()
 	return problems;
 }
 
+/** The files every Relay package must ship (scripts/check-licenses.mjs keeps the repository's copies right). */
+export const LEGAL_FILES = Object.freeze(["LICENSE", "THIRD_PARTY_NOTICES"]);
+
+/** Rule 3: LICENSE and THIRD_PARTY_NOTICES are in the package and in each package bundled in it. */
+export function checkLegalFiles({ files, bundled = new Map() }) {
+	const problems = [];
+	for (const file of LEGAL_FILES) {
+		if (!files.has(file)) problems.push(`${file}: missing from the package`);
+	}
+	for (const name of bundled.keys()) {
+		if (![...files.keys()].some((file) => file.startsWith(`node_modules/${name}/`))) continue;
+		for (const file of LEGAL_FILES) {
+			if (!files.has(`node_modules/${name}/${file}`)) problems.push(`node_modules/${name}/${file}: missing from the package`);
+		}
+	}
+	return problems;
+}
+
 /** Every file in a directory tree, as relative path -> bytes. */
 function readFilesUnder(dir) {
 	const files = new Map();
@@ -272,6 +294,7 @@ export function checkTarballs(tarballs, { ref, cwd }) {
 	return tarballs.map((tarball) => {
 		const files = readTarball(tarball);
 		const packageDir = packageDirForTarball(tarball);
-		return { tarball, packageDir, files: files.size, problems: checkPackageFiles({ files, packageDir, tree, bundled }) };
+		const problems = [...checkPackageFiles({ files, packageDir, tree, bundled }), ...checkLegalFiles({ files, bundled })];
+		return { tarball, packageDir, files: files.size, problems };
 	});
 }

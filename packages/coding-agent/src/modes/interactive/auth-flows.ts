@@ -1,8 +1,7 @@
-import * as path from "node:path";
 import { getProviders, type OAuthProviderId, type OAuthSelectPrompt } from "@relay/ai";
 import { type DeviceCodeEnded, scrubSecrets } from "@relay/ai/oauth";
 import type { OverlayHandle, SelectItem, TUI } from "@relay/tui";
-import { getAuthPath, getDocsPath } from "../../config.js";
+import { getAuthPath } from "../../config.js";
 import {
 	anthropicSignInRemovedMessage,
 	isAnthropicSubscriptionToken,
@@ -661,9 +660,8 @@ export class ProviderAuthFlows {
 		try {
 			await dialog.showContinueInfo([
 				theme.fg("text", "Amazon Bedrock uses AWS credentials instead of a single API key."),
-				theme.fg("text", "Configure an AWS profile, IAM keys, bearer token, or role-based credentials."),
-				theme.fg("muted", "See:"),
-				theme.fg("accent", `  ${path.join(getDocsPath(), "providers.md")}`),
+				theme.fg("text", "Set up an AWS profile, access keys, a bearer token or a role the way the AWS CLI does,"),
+				theme.fg("text", "then press Enter and Relay looks for them."),
 			]);
 			closeDialog();
 			if (!(await this.hasAvailableProviderModels(providerId))) {

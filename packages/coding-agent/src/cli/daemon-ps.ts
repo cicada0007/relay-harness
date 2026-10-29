@@ -552,7 +552,8 @@ export function createShutdownScope(all: boolean): ShutdownScope {
 		tracked.add(normalizeSocketPath(worker.descriptor.socketPath));
 	}
 	const defaultSocket = normalizeSocketPath(defaultDaemonSocketPath());
-	const tempRoots = new Set([resolve(tmpdir())]);
+	// The socket folder itself, which is outside the temp folder when that one is too deep for a socket path.
+	const tempRoots = new Set([resolve(tmpdir()), resolve(defaultDaemonSocketDir())]);
 	try {
 		tempRoots.add(realpathSync(tmpdir()));
 	} catch {
@@ -662,12 +663,60 @@ export async function runShutdownAll(json: boolean, force: boolean, all = false)
 	}
 }
 
+/**
+ * Stops this Relay's own background services cleanly, never with a force kill, for `relay uninstall`: the same scope
+ * as `relay shutdown` (this account's services for this setup), and nothing is printed.
+ */
+export async function stopOwnBackgroundServices(): Promise<{
+	stopped: Array<{ socketPath: string; action: string }>;
+	failed: Array<{ socketPath: string; reason: string }>;
+}> {
+	const scope = createShutdownScope(false);
+	const admission = await acquireDaemonShutdownAdmission();
+	try {
+		return await convergeShutdown(false, scope, () => admission.assertOrRenew());
+	} finally {
+		await admission.release();
+	}
+}
+
 async function runShutdownAllConverging(
 	json: boolean,
 	force: boolean,
 	scope: ShutdownScope,
 	assertAdmission: () => Promise<void>,
 ): Promise<void> {
+	const { stopped, failed } = await convergeShutdown(force, scope, assertAdmission);
+	if (json) {
+		if (failed.length > 0) {
+			process.exitCode = 1;
+		}
+		console.log(JSON.stringify({ stopped, failed }, null, 2));
+		return;
+	}
+	if (stopped.length === 0 && failed.length === 0) {
+		console.log("No background services found.");
+		return;
+	}
+	for (const entry of stopped) {
+		console.log(chalk.green(`stopped ${entry.socketPath}: ${entry.action}`));
+	}
+	for (const entry of failed) {
+		console.log(chalk.red(`failed  ${entry.socketPath}: ${entry.reason}`));
+	}
+	if (failed.length > 0) {
+		process.exitCode = 1;
+	}
+}
+
+async function convergeShutdown(
+	force: boolean,
+	scope: ShutdownScope,
+	assertAdmission: () => Promise<void>,
+): Promise<{
+	stopped: Array<{ socketPath: string; action: string }>;
+	failed: Array<{ socketPath: string; reason: string }>;
+}> {
 	const stopped: Array<{ socketPath: string; action: string }> = [];
 	const failed: Array<{ socketPath: string; reason: string }> = [];
 	const handledPids = new Set<number>();
@@ -763,27 +812,7 @@ async function runShutdownAllConverging(
 	if (force) {
 		await terminateVerifiedResiduals(stopped, failed, handledPids, reportedFailures, scope, assertAdmission);
 	}
-
-	if (json) {
-		if (failed.length > 0) {
-			process.exitCode = 1;
-		}
-		console.log(JSON.stringify({ stopped, failed }, null, 2));
-		return;
-	}
-	if (stopped.length === 0 && failed.length === 0) {
-		console.log("No background services found.");
-		return;
-	}
-	for (const entry of stopped) {
-		console.log(chalk.green(`stopped ${entry.socketPath}: ${entry.action}`));
-	}
-	for (const entry of failed) {
-		console.log(chalk.red(`failed  ${entry.socketPath}: ${entry.reason}`));
-	}
-	if (failed.length > 0) {
-		process.exitCode = 1;
-	}
+	return { stopped, failed };
 }
 
 async function stopHiddenSupervisors(

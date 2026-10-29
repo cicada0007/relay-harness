@@ -79,6 +79,22 @@ relay_screen_status=
 relay_screen_detail=
 relay_screen_question=
 relay_animation_frame=0
+# The installer asks nothing (24 Oct 2026): one line per step with its time, ending with the version, the total time
+# and what to type. The one question it cannot avoid, a sudo password to install Node.js, is asked once, only in a
+# terminal. RELAY_INSTALL_INTERACTIVE=1 brings back the full-screen installer and its questions.
+relay_interactive=0
+case "$(printf '%s' "${RELAY_INSTALL_INTERACTIVE:-}" | tr '[:upper:]' '[:lower:]')" in
+	1|true|yes|on) relay_interactive=1 ;;
+esac
+relay_install_started=$(date +%s)
+relay_step_started=
+relay_step_label=
+relay_step_open=0
+relay_step_tty=0
+relay_finish_hint=
+relay_uv_profile_note=
+relay_node_install_attempted=0
+relay_count_sent=0
 # The one anonymous count sent at the end (D-72): the step the installer is on, so a failing exit names it; how it
 # ended when that was not a failure exit; whether relay was here before; and the version, once it is known.
 relay_count_step=INSTALL_NODE_MISSING
@@ -97,9 +113,19 @@ main() {
 
 	relay_install_traps
 	relay_count_note_prior_install
+	# npm's own notices (a newer npm, funding, audit) are npm's business, not the person's.
+	npm_config_update_notifier=false
+	npm_config_fund=false
+	npm_config_audit=false
+	export npm_config_update_notifier npm_config_fund npm_config_audit
+	if [ -t 1 ] && [ "${TERM:-}" != dumb ]; then
+		relay_step_tty=1
+	fi
 	relay_init_screen
 	if [ "$relay_screen_enabled" = 1 ]; then
 		relay_screen "Installing Relay" "" "" ""
+	elif relay_quiet; then
+		printf 'Installing Relay\n'
 	else
 		printf '\n\033[1m  Installing Relay\033[0m\n\033[2m  npm global install\033[0m\n\n'
 	fi
@@ -133,6 +159,7 @@ main() {
 	choose_npm_prefix
 
 	relay_count_step=INSTALL_DOWNLOAD
+	relay_step_start "Downloading Relay"
 	version="$(resolve_relay_version "$@")"
 	relay_count_version="$version"
 	tarball_name="$relay_package-$version.tgz"
@@ -160,7 +187,7 @@ main() {
 		relay_screen "Relay installed" "" "Checking your shell PATH." ""
 		configure_relay_path "$RELAY_STANDALONE_NODE_BIN" "standalone Node.js" "Relay standalone Node.js"
 	elif [ -n "$relay_user_npm_prefix" ]; then
-		if [ "$relay_screen_enabled" != 1 ]; then
+		if [ "$relay_screen_enabled" != 1 ] && ! relay_quiet; then
 			print_user_npm_prefix_note
 		fi
 		relay_screen "Relay installed" "" "Checking your shell PATH." ""
@@ -186,8 +213,24 @@ main() {
 		printf '\nThe %s command was installed, but it is not on your PATH yet.\n' "$relay_cmd"
 		printf 'Add the bin folder inside the path printed by "npm prefix -g" to your shell PATH.\n'
 		relay_count_outcome=INSTALL_NOT_ON_PATH
+		relay_finish_hint="add that folder to your PATH, then run: $relay_cmd"
 	fi
 	print_retired_alias_note
+	if [ -n "$relay_uv_profile_note" ]; then
+		if [ "$relay_screen_enabled" = 1 ]; then
+			printf '\n'
+		fi
+		printf '%s\n' "$relay_uv_profile_note"
+	fi
+	if relay_quiet; then
+		# The count is sent now, before the last line, so the last line is the one that says what to type (D-72).
+		relay_count_finished=1
+		relay_send_count 0 || :
+		relay_count_sent=1
+		printf '✓ Relay %s installed · %s%s\n' "$version" "$(relay_elapsed "$relay_install_started")" \
+			"${relay_finish_hint:+ · $relay_finish_hint}"
+		return 0
+	fi
 	# The screen redraws over anything printed while it is up, so the signature's one line comes once it is down.
 	if [ "$relay_screen_enabled" = 1 ] && [ -n "$relay_signature_note" ]; then
 		printf '\n%s\n' "$relay_signature_note"
@@ -222,7 +265,7 @@ choose_npm_prefix() {
 
 	relay_system_npm_prefix="$npm_global_prefix"
 	relay_user_npm_prefix="$HOME/.relay/npm-global"
-	if [ "$relay_screen_enabled" != 1 ]; then
+	if [ "$relay_screen_enabled" != 1 ] && ! relay_quiet; then
 		printf 'npm installs global packages into %s, which this account cannot write to.\n' "$relay_system_npm_prefix"
 		printf 'Relay will install into %s instead. It does not use sudo\n' "$(relay_display_path "$relay_user_npm_prefix")"
 		printf 'and does not change npm'"'"'s settings.\n\n'
@@ -277,6 +320,15 @@ relay_npm_bin_dir() {
 # account is optional, and `login` is the terminal's way to it. The two are named
 # apart, because both are called signing in.
 print_relay_welcome() {
+	if relay_quiet; then
+		# The last line says it: "✓ Relay <version> installed · 41 s · run: relay".
+		print_retired_alias_note
+		print_relay_claude_plan_reminder
+		if [ -z "$relay_finish_hint" ]; then
+			relay_finish_hint="run: $relay_cmd"
+		fi
+		return 0
+	fi
 	if [ "$relay_screen_enabled" = 1 ]; then
 		relay_screen "Welcome to Relay" "" "Relay is installed. What to do next is below." ""
 		relay_restore_terminal
@@ -339,7 +391,9 @@ relay_cleanup() {
 		rm -rf "$relay_download_dir"
 	fi
 	relay_restore_terminal
-	relay_send_count "$status" || :
+	if [ "$relay_count_sent" != 1 ]; then
+		relay_send_count "$status" || :
+	fi
 	return "$status"
 }
 
@@ -543,7 +597,55 @@ relay_send_count() {
 	return 0
 }
 
+# ── One line per step ────────────────────────────────────────────────────────
+# A step prints "  Downloading Relay..." while it runs (in a terminal), then "✓ Downloaded Relay 0.6.122 · 3 s" in its
+# place. What a step's commands print is kept back and shown only when the step fails.
+
+relay_quiet() {
+	[ "$relay_interactive" != 1 ]
+}
+
+relay_elapsed() {
+	relay_elapsed_now=$(date +%s)
+	printf '%s s' "$((relay_elapsed_now - $1))"
+}
+
+relay_step_start() {
+	relay_step_label="$1"
+	relay_step_started=$(date +%s)
+	relay_quiet || return 0
+	# On stderr, so a step started around a $(...) never ends up inside its value.
+	if [ "$relay_step_tty" = 1 ] && [ -t 2 ]; then
+		printf '  %s...' "$1" >&2
+		relay_step_open=1
+	fi
+}
+
+# Clears the running step's line, so whatever comes next starts on a clean line.
+relay_step_break() {
+	if [ "$relay_step_open" = 1 ]; then
+		printf '\r%s' "$relay_clear_line" >&2
+		relay_step_open=0
+	fi
+}
+
+relay_step_done() {
+	relay_quiet || return 0
+	relay_step_break
+	printf '✓ %s · %s\n' "$1" "$(relay_elapsed "${relay_step_started:-$relay_install_started}")"
+	relay_step_label=
+}
+
+relay_step_fail() {
+	relay_quiet || return 0
+	relay_step_break
+	[ -n "$relay_step_label" ] || return 0
+	printf '✗ %s did not finish:\n' "$relay_step_label" >&2
+	relay_step_label=
+}
+
 relay_restore_terminal() {
+	relay_step_break
 	if [ "${relay_screen_enabled:-0}" = 1 ]; then
 		if ( : <>/dev/tty ) 2>/dev/null; then
 			printf '%s%s' "$relay_reset" "$relay_show_cursor" >/dev/tty
@@ -554,6 +656,9 @@ relay_restore_terminal() {
 }
 
 relay_init_screen() {
+	if [ "$relay_interactive" != 1 ]; then
+		return
+	fi
 	if [ "${RELAY_INSTALLER_PLAIN:-0}" = 1 ]; then
 		return
 	fi
@@ -1134,6 +1239,26 @@ relay_run_quiet_with_animation_command() {
 	shift 4
 
 	if [ "$relay_screen_enabled" != 1 ]; then
+		if relay_quiet; then
+			# Run apart (as the screen does), so set -e still holds inside, and keep the output for a failure.
+			output_dir=$(create_temp_dir)
+			output_file="$output_dir/output"
+			"$@" >"$output_file" 2>&1 </dev/null &
+			command_pid=$!
+			if wait "$command_pid"; then
+				command_status=0
+			else
+				command_status=$?
+			fi
+			if [ "$command_status" -ne 0 ]; then
+				relay_step_fail
+				if [ -s "$output_file" ]; then
+					cat "$output_file" >&2
+				fi
+			fi
+			rm -rf "$output_dir"
+			return "$command_status"
+		fi
 		printf '%s\n' "$status" >&2
 		"$@"
 		return
@@ -1213,6 +1338,7 @@ relay_prompt_yes_no() {
 }
 
 start_preflight_checks() {
+	relay_step_start "Checking Node.js"
 	preflight_dir=$(create_temp_dir)
 	preflight_file="$preflight_dir/preflight"
 	run_preflight_checks >"$preflight_file" &
@@ -1242,6 +1368,17 @@ finish_preflight_checks() {
 			preflight_summary="Existing $relay_cmd command found on PATH."
 			relay_screen "Environment ready" "" "$preflight_summary" ""
 			sleep 0.4
+		fi
+	elif relay_quiet; then
+		if [ "$preflight_status" -eq 0 ]; then
+			relay_step_done "Node.js $(node --version 2>/dev/null | sed 's/^v//') is ready"
+		else
+			relay_step_break
+			relay_step_label=
+			# The first time, installing Node.js says it in one line; after an install that did not work, say why.
+			if [ "$relay_node_install_attempted" = 1 ]; then
+				cat "$preflight_file"
+			fi
 		fi
 	else
 		cat "$preflight_file"
@@ -1362,6 +1499,27 @@ install_node_npm_interactive() {
 			;;
 	esac
 
+	if relay_quiet; then
+		printf 'Relay needs Node.js %s or newer, so it is installing it with %s.\n' "$relay_min_node" "$label"
+		if node_install_needs_sudo "$method"; then
+			if relay_prompt_yes_no \
+				"Install Node.js with $label?" \
+				"Installing Node.js with $label needs your password (sudo). Nothing else will ask." \
+				"Continue? [Y/n]"; then
+				:
+			else
+				prompt_status=$?
+				if [ "$prompt_status" -eq 2 ]; then
+					printf 'Installing it needs sudo, and there is no terminal to ask for your password.\n'
+				fi
+				printf 'Install Node.js %s or newer, then run this installer again.\n' "$relay_min_node"
+				return 1
+			fi
+		fi
+		install_node_npm "$method" "$label"
+		return
+	fi
+
 	if relay_prompt_yes_no \
 		"Install Node.js and npm with $label?" \
 		"Required before Relay can be installed." \
@@ -1442,6 +1600,26 @@ node_version_string_is_new_enough() {
 install_node_npm() {
 	method="$1"
 	label="$2"
+	relay_node_install_attempted=1
+
+	if relay_quiet; then
+		if node_install_needs_sudo "$method"; then
+			sudo -v
+		fi
+		relay_step_start "Installing Node.js with $label"
+		relay_run_quiet_with_animation_steps \
+			"Installing Node.js and npm" \
+			"Installing Node.js and npm" \
+			"Using $label." \
+			run_node_install_method "$method"
+		if [ "$method" = standalone ]; then
+			load_standalone_node
+			RELAY_NODE_INSTALLED_STANDALONE=1
+		fi
+		hash -r
+		relay_step_done "Installed Node.js $(node --version 2>/dev/null | sed 's/^v//') with $label"
+		return 0
+	fi
 
 	if [ "$relay_screen_enabled" != 1 ]; then
 		printf '\nInstalling Node.js and npm with %s...\n\n' "$label"
@@ -1680,6 +1858,10 @@ configure_relay_path() {
 	relay_path_bin="$1"
 	relay_path_label="$2"
 	relay_path_comment="$3"
+	if relay_quiet; then
+		configure_relay_path_quietly
+		return 0
+	fi
 	if original_relay_path=$(resolve_relay_with_original_path); then
 		case "$original_relay_path" in
 			"$relay_path_bin/"*)
@@ -1721,6 +1903,39 @@ configure_relay_path() {
 	fi
 
 	prompt_add_relay_path "$profile"
+}
+
+# Without questions: a shell that already finds this install is left alone; otherwise one line goes into the shell
+# profile, and the installer says which file. With no profile to write (no HOME), it prints the line to add.
+configure_relay_path_quietly() {
+	if original_relay_path=$(resolve_relay_with_original_path); then
+		case "$original_relay_path" in
+			"$relay_path_bin/"*)
+				print_relay_welcome
+				return 0
+				;;
+		esac
+	fi
+	relay_step_start "Adding Relay to your PATH"
+	profile=$(detect_shell_profile) || {
+		relay_step_break
+		relay_step_label=
+		print_relay_path_manual_instructions
+		return 0
+	}
+	if shell_profile_has_relay_path "$profile"; then
+		relay_step_done "Your PATH line for Relay is already in $(relay_display_path "$profile")"
+	else
+		mkdir -p "$(dirname "$profile")"
+		{
+			printf '\n# %s\n' "$relay_path_comment"
+			printf '%s\n' "$(relay_path_line)"
+		} >>"$profile"
+		relay_step_done "Added Relay to your PATH in $(relay_display_path "$profile")"
+	fi
+	print_retired_alias_note
+	print_relay_claude_plan_reminder
+	relay_finish_hint="open a new terminal, then run: $relay_cmd"
 }
 
 resolve_relay_with_original_path() {
@@ -1801,6 +2016,7 @@ prompt_add_relay_path() {
 
 print_relay_path_manual_instructions() {
 	relay_count_outcome=INSTALL_NOT_ON_PATH
+	relay_finish_hint="add that line, then run: $relay_cmd"
 	printf 'Add this to your shell profile to use %s from new shells:\n\n' "$relay_cmd"
 	printf '  %s\n' "$(relay_path_line)"
 	printf '\nThen restart your shell and run: %s\n' "$relay_cmd"
@@ -1852,8 +2068,11 @@ download_relay_package() {
 		"Downloading Relay v$version" \
 		"Fetching the verified package." \
 		curl -fsSL "$tarball_url" -o "$tarball_path"
+	relay_step_done "Downloaded Relay $version"
 
+	relay_step_start "Checking the download"
 	verify_relay_package_checksum "$checksums_path" "$tarball_path"
+	relay_step_done "Checked the download (SHA-256)"
 	verify_relay_release_signature "$version" "$checksums_path" "$signature_path"
 }
 
@@ -2296,6 +2515,9 @@ RELAY_SIGNATURE_VERIFIER
 confirm_install() {
 	version="$1"
 	tarball_url="$2"
+	if relay_quiet; then
+		return 0
+	fi
 
 	install_question="Install Relay v$version globally with npm?"
 	install_detail="Downloads the verified release and runs npm install -g."
@@ -2339,6 +2561,11 @@ confirm_kernel_runtime_setup() {
 			return
 			;;
 	esac
+	# Not asked: Relay prepares its Python runtime the first time a task needs it.
+	if relay_quiet; then
+		relay_bootstrap_kernel_on_install=0
+		return
+	fi
 
 	if relay_prompt_yes_no \
 		"Prepare Python runtime now?" \
@@ -2424,6 +2651,7 @@ clear_retired_gate_alias() {
 # may still start the old program (bash remembers where a command was found).
 print_retired_alias_note() {
 	[ -n "$relay_retired_alias_removed" ] || return 0
+	relay_finish_hint="open a new terminal, then run: $relay_cmd"
 	printf '\nRemoved %s. It started the retired relayevals CLI instead of this install.\n' "$(relay_display_path "$relay_retired_alias_removed")"
 	printf 'Open a new terminal window before you type %s.\n' "$relay_cmd"
 	relay_retired_alias_removed=
@@ -2455,6 +2683,7 @@ print_relay_shadowed() {
 	printf '  %s\n' "$1"
 	printf '\nRemove that one, or put %s earlier in your PATH, then open a new terminal window.\n' "$(dirname "$relay_installed_at")"
 	printf 'Until then, %s starts this install.\n' "$relay_installed_at"
+	relay_finish_hint="run: $relay_installed_at"
 }
 
 # THE CHECK 0.6.86 DID NOT HAVE.
@@ -2510,7 +2739,13 @@ verify_relay_runs() {
 
 install_relay_package() {
 	tarball_path="$1"
+	relay_install_label="Installed the app"
+	if [ -n "$relay_user_npm_prefix" ]; then
+		relay_install_label="Installed the app in $(relay_display_path "$relay_user_npm_prefix") (npm's own folder needs sudo)"
+	fi
 	if [ "$relay_bootstrap_kernel_on_install" = 1 ]; then
+		relay_step_start "Installing the app and its Python runtime"
+		relay_profiles_before=$(relay_profile_snapshot)
 		npm_install_details="Preparing global install.
 Linking command binaries.
 Installing runtime packages.
@@ -2522,7 +2757,10 @@ Finalizing npm install."
 			"Installing Relay" \
 			"$npm_install_details" \
 			run_relay_npm_install "$tarball_path" RELAY_BOOTSTRAP_TOOLS_ON_INSTALL=1 RELAY_BOOTSTRAP_KERNEL_ON_INSTALL=1 RELAY_INSTALL_UV=1
+		relay_step_done "$relay_install_label, with its Python runtime"
+		relay_note_uv_profile_edits "$relay_profiles_before" "$(relay_profile_snapshot)"
 	else
+		relay_step_start "Installing the app"
 		npm_install_details="Preparing global install.
 Linking command binaries.
 Installing runtime packages.
@@ -2533,6 +2771,63 @@ Finalizing npm install."
 			"Installing Relay" \
 			"$npm_install_details" \
 			run_relay_npm_install "$tarball_path" RELAY_BOOTSTRAP_TOOLS_ON_INSTALL=1
+		relay_step_done "$relay_install_label"
+	fi
+}
+
+# The shell profiles uv's own installer may edit (it adds a line that puts ~/.local/bin on PATH), so the installer can
+# say which ones it changed. One line each: "<cksum>\t<path>", or "-\t<path>" when the file is not there.
+relay_profile_snapshot() {
+	[ -n "${HOME:-}" ] || return 0
+	for relay_profile_name in .profile .bashrc .bash_profile .bash_login .zshrc .zshenv .config/fish/conf.d/uv.env.fish; do
+		relay_profile_snapshot_one "$HOME/$relay_profile_name"
+	done
+	if [ -n "${ZDOTDIR:-}" ] && [ "$ZDOTDIR" != "$HOME" ]; then
+		relay_profile_snapshot_one "$ZDOTDIR/.zshrc"
+		relay_profile_snapshot_one "$ZDOTDIR/.zshenv"
+	fi
+}
+
+relay_profile_snapshot_one() {
+	if [ -f "$1" ]; then
+		printf '%s\t%s\n' "$(cksum <"$1" | tr -d ' \t')" "$1"
+	else
+		printf -- '-\t%s\n' "$1"
+	fi
+}
+
+#   $1 the snapshot before the Python step, $2 the one after
+relay_note_uv_profile_edits() {
+	relay_uv_changed=
+	relay_uv_count=0
+	relay_uv_saved_ifs=$IFS
+	IFS='
+'
+	for relay_uv_line in $2; do
+		case "
+$1
+" in
+			*"
+$relay_uv_line
+"*) continue ;;
+		esac
+		relay_uv_file=$(relay_display_path "${relay_uv_line#*	}")
+		relay_uv_count=$((relay_uv_count + 1))
+		if [ -z "$relay_uv_changed" ]; then
+			relay_uv_changed="$relay_uv_file"
+		else
+			relay_uv_changed="$relay_uv_changed, $relay_uv_file"
+		fi
+	done
+	IFS=$relay_uv_saved_ifs
+	[ "$relay_uv_count" -gt 0 ] || return 0
+	if [ "$relay_uv_count" -gt 1 ]; then
+		relay_uv_changed="${relay_uv_changed%, *} and ${relay_uv_changed##*, }"
+	fi
+	relay_uv_profile_note="uv, the Python tool Relay set up, added a line to $relay_uv_changed so new terminals find it. \"$relay_cmd uninstall\" takes it out again."
+	if relay_quiet; then
+		printf '%s\n' "$relay_uv_profile_note"
+		relay_uv_profile_note=
 	fi
 }
 
@@ -2541,9 +2836,9 @@ run_relay_npm_install() {
 	npm_tarball_path="$1"
 	shift
 	if [ -n "$relay_user_npm_prefix" ]; then
-		env "$@" npm install -g --prefix "$relay_user_npm_prefix" --no-fund --no-audit --loglevel=error --progress=false "$npm_tarball_path"
+		env "$@" npm install -g --prefix "$relay_user_npm_prefix" --no-fund --no-audit --loglevel=error --progress=false --update-notifier=false "$npm_tarball_path"
 	else
-		env "$@" npm install -g --no-fund --no-audit --loglevel=error --progress=false "$npm_tarball_path"
+		env "$@" npm install -g --no-fund --no-audit --loglevel=error --progress=false --update-notifier=false "$npm_tarball_path"
 	fi
 }
 

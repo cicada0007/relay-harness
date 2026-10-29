@@ -131,6 +131,11 @@ import {
 	findExistingAi,
 	foundAiName,
 } from "../../core/found-ai.js";
+import {
+	BACKGROUND_SERVICE_RECONNECTED,
+	BACKGROUND_SERVICE_RECONNECTING,
+	chatConnectionClosedMessage,
+} from "../../core/friendly-errors.js";
 import { emptyGoalState, formatGoalUsage, GOAL_CONTEXT_PREVIEW_LABEL, type GoalState } from "../../core/goals.js";
 import type { KernelSentAgentMessage } from "../../core/kernel/index.js";
 import { type AppKeybinding, KeybindingsManager } from "../../core/keybindings.js";
@@ -6284,7 +6289,7 @@ export class InteractiveMode {
 					await this.handleConnectionExtensionUiRequest(event.request);
 				} else if (event.type === "connection_status") {
 					this.showStatus(
-						event.status === "connected" ? "Daemon reconnected" : "Daemon connection lost; reconnecting…",
+						event.status === "connected" ? BACKGROUND_SERVICE_RECONNECTED : BACKGROUND_SERVICE_RECONNECTING,
 						event.status === "reconnecting" ? "warning" : "dim",
 					);
 					if (event.status === "connected") {
@@ -6293,7 +6298,7 @@ export class InteractiveMode {
 				} else if (event.type === "heartbeats_changed") {
 					await this.refreshHeartbeatCatalog();
 				} else if (event.type === "closed") {
-					this.showError(event.error ?? "Agent connection closed");
+					this.showError(event.error ?? chatConnectionClosedMessage());
 				}
 			} catch (error) {
 				this.showError(error instanceof Error ? error.message : String(error));
