@@ -183,6 +183,9 @@ export class RelaySignInComponent extends Container implements Focusable {
 	private readonly idleChoices: { signIn: string; skip: string } | undefined;
 	private readonly ways: readonly SignInWay[] | undefined;
 	private readonly compactWaiting: boolean;
+	/** The keys under the screen: the list's, or, while the email way asks for something, Enter and Esc. */
+	private readonly hint: Text;
+	private readonly listHint: string;
 	/** The email way's one line of typing: the address, then the code. */
 	private readonly emailInput = new Input();
 	private listLayout = getMenuListLayout({
@@ -221,13 +224,9 @@ export class RelaySignInComponent extends Container implements Focusable {
 		this.listContainer = new MenuList({ compact: true });
 		this.panel.addChild(this.listContainer);
 		this.panel.addChild(new Spacer(1));
-		this.panel.addChild(
-			new Text(
-				`${rawKeyHint("↑↓", "navigate")}  ${keyHint("tui.select.confirm", "select")}  ${keyHint("tui.select.cancel", options.ways ? "not now" : "skip", { primaryOnly: options.escapeOnlyHint === true })}`,
-				1,
-				0,
-			),
-		);
+		this.listHint = `${rawKeyHint("↑↓", "navigate")}  ${keyHint("tui.select.confirm", "select")}  ${keyHint("tui.select.cancel", options.ways ? "not now" : "skip", { primaryOnly: options.escapeOnlyHint === true })}`;
+		this.hint = new Text(this.listHint, 1, 0);
+		this.panel.addChild(this.hint);
 
 		this.setState(initial);
 	}
@@ -256,6 +255,12 @@ export class RelaySignInComponent extends Container implements Focusable {
 	private rebuild(): void {
 		this.bodyContainer.clear();
 		const state = this.state;
+		// The constructor builds the hint after the first state; a rebuild before it has nothing to change.
+		this.hint?.setText(
+			state.phase === "email"
+				? `${keyHint("tui.select.confirm", state.step === "address" ? "send" : "check the code")}  ${keyHint("tui.select.cancel", "back", { primaryOnly: true })}`
+				: this.listHint,
+		);
 		if (state.phase === "email") {
 			for (const line of this.emailLines(state, "before")) this.bodyContainer.addChild(new Text(line, 1, 0));
 			if (this.emailTyping(state)) this.bodyContainer.addChild(this.emailInput);
