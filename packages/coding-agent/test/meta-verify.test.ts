@@ -293,7 +293,8 @@ describe("the verifier's switch (D-99)", () => {
 		expect(RELAY_ARCH.verify).toEqual({
 			tier: "strong",
 			maxRequirements: 8,
-			repairMaxFailures: 2,
+			// Decision 7 (30 Oct 2026): one repair, for an attempt with one failed check at most.
+			repairMaxFailures: 1,
 			diffChars: 60_000,
 			sandboxCheckUsd: 0.05,
 		});
@@ -696,6 +697,8 @@ describe("verify and pick (D-99)", () => {
 	});
 
 	it("gives a close attempt one repair try with its failures, and picks the repaired attempt", async () => {
+		// Close: it fails `npm test` alone, one failed check, the most relay.arch's repairMaxFailures allows.
+		script({ merge: () => true });
 		const machine = new FakeMachine(repo);
 		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": BROKEN });
 		const seen: { failures: string[]; budget: number }[] = [];
@@ -713,7 +716,7 @@ describe("verify and pick (D-99)", () => {
 		const pick = await verifier(machine, { repair })(task(), { ...PROFILE, kind: "feature" }, [a1]);
 
 		expect(seen).toHaveLength(1);
-		expect(seen[0]?.failures).toEqual(["`npm test`", "review"]);
+		expect(seen[0]?.failures).toEqual(["`npm test`"]);
 		// It may spend what is left, less what checking it again could cost.
 		expect(seen[0]?.budget).toBeGreaterThan(8);
 		expect(seen[0]?.budget).toBeLessThan(9.6);
@@ -726,11 +729,35 @@ describe("verify and pick (D-99)", () => {
 		expect(pick.repairedAttempt?.costUsd).toBeCloseTo(0.9, 6);
 		expect(pick.costUsd).toBeCloseTo(calls.length * CALL_USD, 6);
 		expect(pick.reason).toContain(
-			"a1 fails `npm test` and would not be merged by the reviewer as it is, so it was given the failures and one more try, after which it fails no check.",
+			"a1 fails `npm test`, so it was given the failures and one more try, after which it fails no check.",
 		);
 		expect(renderProof(pick, [a1])).toContain(
 			"| a1 (picked) | Relay | Sonnet 5.5 | straight to the change | this machine | finished | $0.90 | 7 min |",
 		);
+	});
+
+	it("gives no repair try to an attempt with more than one failed check (decision 7: one repair)", async () => {
+		// Fails `npm test` and the review: two failed checks, more than relay.arch's repairMaxFailures of 1.
+		expect(RELAY_ARCH.verify?.repairMaxFailures).toBe(1);
+		const machine = new FakeMachine(repo);
+		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": BROKEN });
+		const sent: string[] = [];
+		const repair: RepairAttempt = async (before) => {
+			sent.push(before.arm.id);
+			return before;
+		};
+
+		const pick = await verifier(machine, { repair })(task(), { ...PROFILE, kind: "feature" }, [a1]);
+
+		expect(sent).toEqual([]);
+		expect(pick.picked).toBeNull();
+		expect(pick.repairTry).toBeUndefined();
+		expect(pick.reason).not.toContain("one more try");
+		// With one failed check it would have had its try: the limit is the only thing that kept it from one.
+		script({ merge: () => true });
+		const close = await verifier(machine, { repair })(task(), { ...PROFILE, kind: "feature" }, [a1]);
+		expect(sent).toEqual(["a1"]);
+		expect(close.repairTry).toMatchObject({ armId: "a1" });
 	});
 
 	it("picks none when every attempt fails a project check, and says why", async () => {
@@ -1137,8 +1164,9 @@ describe("verify and pick (D-99)", () => {
 	});
 
 	it("never lets a worse repair stand, even when neither attempt may be handed over", async () => {
+		script({ merge: () => true });
 		const machine = new FakeMachine(repo);
-		// Fails `npm test` and the review: close, with both requirements met.
+		// Fails `npm test` alone: close, with both requirements met and the review passed.
 		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": BROKEN });
 		const copy = join(root, "wt-a1-repair");
 		const repair: RepairAttempt = async (before) => {

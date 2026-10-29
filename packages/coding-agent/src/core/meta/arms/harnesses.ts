@@ -9,13 +9,19 @@
  *   `--max-budget-usd` holds it to the arm's budget, and `--no-session-persistence` leaves no session behind. Its cost
  *   is what its own stream says: each message's usage at Relay's prices as it comes, then its result's total.
  * - **Codex**: `codex exec --json --cd <worktree> --sandbox workspace-write --ephemeral <prompt>`, with network access
- *   for the workspace (installs and tests need it), read from the installed version's `exec --help` (0.146). Its cost
+ *   for the workspace off unless the person turned it on (amended 30 Oct 2026, E8), read from the installed version's `exec --help` (0.146). Its cost
  *   is its tokens at Relay's price for its model (the arm's, else the one in the person's `~/.codex/config.toml`).
  *   Codex says its tokens only when a turn ends: the events 0.146's `exec --json` writes are `thread.started`,
  *   `turn.started`, `turn.completed` (the only one with `usage`), `turn.failed`, `item.started`, `item.updated`,
  *   `item.completed` and `error`, as read from the installed binary's own names for them. So on this machine a turn
  *   is stopped on time instead (amended 25 Oct 2026): after as long as its budget lasts at `CODEX_MINUTE`'s tokens a
  *   minute at its model's price, and its cost is then counted as that budget.
+ *
+ * Amended 30 Oct 2026 (E8, `sandbox.ts`): Claude Code also gets `--disallowedTools WebFetch WebSearch` and
+ * `--settings` with its own sandbox on (its commands write only in its copy, reach no domain, may listen on their own
+ * port) and the person's credential files and any `.env` refused to read; Codex's
+ * `sandbox_workspace_write.network_access` is `false` unless the person's `meta.armNetwork` says otherwise
+ * (`HarnessRun.network`).
  *
  * In E2B (`cli-arm.ts`), each is installed from npm at the version installed here and runs behind the model proxy with
  * a stand-in key; the sandbox is the run's isolation, so there it asks for no permission (`bypassPermissions`, and
@@ -29,6 +35,7 @@ import type { ArmStep, HarnessId } from "../types.js";
 import { runCliOnce } from "./cli-process.js";
 import { PROXY_ADDRESS, PROXY_PLACEHOLDER_KEY, type ProxyUpstream } from "./model-proxy.js";
 import { anthropicUsage, openaiUsage, type PricedProvider, type TokenUsage, usageCostUsd } from "./pricing.js";
+import { CLAUDE_DENIED_TOOLS, claudeSandboxSettings } from "./sandbox.js";
 import { ClaudeStepReader, codexStep, isRecord, parseJsonLine } from "./steps.js";
 
 /** What an arm learns from a harness's output, line by line. */
@@ -55,6 +62,8 @@ export interface HarnessRun {
 	/** The model as the harness names it, or undefined for its own choice. */
 	model?: string;
 	budgetUsd: number;
+	/** Added 30 Oct 2026 (E8). The person let arms here reach the network (`meta.armNetwork`). Default: no network. */
+	network?: boolean;
 }
 
 export interface CliHarness {
@@ -132,6 +141,11 @@ export const CLAUDE_CODE: CliHarness = {
 			"acceptEdits",
 			"--allowedTools",
 			"Bash",
+			// E8: nothing of the web, and its commands in its own sandbox (`sandbox.ts`).
+			"--disallowedTools",
+			...CLAUDE_DENIED_TOOLS,
+			"--settings",
+			JSON.stringify(claudeSandboxSettings()),
 			"--no-session-persistence",
 			...(run.model ? ["--model", run.model] : []),
 			...(Number.isFinite(run.budgetUsd) ? ["--max-budget-usd", budgetFlag(run.budgetUsd)] : []),
@@ -191,7 +205,8 @@ export const CODEX: CliHarness = {
 			"--sandbox",
 			"workspace-write",
 			"-c",
-			"sandbox_workspace_write.network_access=true",
+			// E8: no network unless the person's own setting says so.
+			`sandbox_workspace_write.network_access=${run.network === true}`,
 			"--ephemeral",
 			...(run.model ? ["-m", run.model] : []),
 			run.prompt,

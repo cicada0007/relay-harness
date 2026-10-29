@@ -260,6 +260,17 @@ export interface MetaSettings {
 	 * settings cannot declare a command for this machine to run.
 	 */
 	harnesses?: unknown[];
+	/**
+	 * Added 30 Oct 2026 (E8). More names a Claude Code, Codex or declared arm may take from this machine's environment,
+	 * beside the allow-list every arm gets (`core/meta/arms/sandbox.ts`): a name, or a prefix ending in `*`. Read from
+	 * the global settings only.
+	 */
+	armEnv?: string[];
+	/**
+	 * Added 30 Oct 2026 (E8). Lets Codex arms here reach the network (installs, fetches). Off by default; read from the
+	 * global settings only, so a repository cannot turn it on.
+	 */
+	armNetwork?: boolean;
 }
 
 /**
@@ -1018,6 +1029,27 @@ export class SettingsManager {
 	getMetaHarnesses(): unknown[] {
 		const harnesses = this.globalSettings.meta?.harnesses;
 		return Array.isArray(harnesses) ? structuredClone(harnesses) : [];
+	}
+
+	/**
+	 * `meta.armEnv` (E8, 30 Oct 2026): more names an arm may take from this machine's environment, each a variable's
+	 * name or a prefix ending in `*`. From the global settings only, never a repository's. Empty when unset.
+	 */
+	getMetaArmEnv(): string[] {
+		const names = this.globalSettings.meta?.armEnv;
+		return Array.isArray(names)
+			? names.filter(
+					(each): each is string => typeof each === "string" && /^[A-Za-z_][A-Za-z0-9_()]*\*?$/u.test(each),
+				)
+			: [];
+	}
+
+	/**
+	 * `meta.armNetwork` (E8, 30 Oct 2026): whether Codex arms here may reach the network. From the global settings only,
+	 * so a repository cannot turn it on. False when unset.
+	 */
+	getMetaArmNetwork(): boolean {
+		return this.globalSettings.meta?.armNetwork === true;
 	}
 
 	getModelsSettings(): ModelsSettings {

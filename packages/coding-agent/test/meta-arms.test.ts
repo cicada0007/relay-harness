@@ -36,6 +36,7 @@ import { pricedModel, usageCostUsd } from "../src/core/meta/arms/pricing.js";
 import { armTask, RelayArmDriver } from "../src/core/meta/arms/relay-arm.js";
 import { ArmResumeStore } from "../src/core/meta/arms/resume.js";
 import { armPrompt, createRunArms } from "../src/core/meta/arms/run-arms.js";
+import { claudeSandboxSettings } from "../src/core/meta/arms/sandbox.js";
 import { stepsFromClaudeStream, stepsFromCodexEvents, stepsFromRelaySession } from "../src/core/meta/arms/steps.js";
 import {
 	ARM_NOTES_FILE,
@@ -333,8 +334,9 @@ describe("arms on this machine (D-98)", () => {
 			dir: join(root, "queue", "meta", "arms"),
 			drivers: {
 				...(relay ? { relay: new RelayArmDriver({ request: request(), runnerFor: () => relay }) } : {}),
-				"claude-code": cliArmDriver({ harness: CLAUDE_CODE, env, ...extra }),
-				codex: cliArmDriver({ harness: CODEX, env, ...extra }),
+				// E8: the fakes read what to do from FAKE_* variables, which the person's allow-list lets through.
+				"claude-code": cliArmDriver({ harness: CLAUDE_CODE, env, allowEnv: ["FAKE_*"], ...extra }),
+				codex: cliArmDriver({ harness: CODEX, env, allowEnv: ["FAKE_*"], ...extra }),
 			},
 			prepare: async (dir) => {
 				prepared.push(dir);
@@ -414,11 +416,16 @@ describe("arms on this machine (D-98)", () => {
 			"acceptEdits",
 			"--allowedTools",
 			"Bash",
+			"--disallowedTools",
+			"WebFetch",
+			"WebSearch",
+			"--settings",
+			JSON.stringify(claudeSandboxSettings()),
 			"--no-session-persistence",
 			"--max-budget-usd",
 			"1.00",
 		]);
-		// Codex: in its worktree, writing only there, with network for installs and tests.
+		// Codex: in its worktree, writing only there, with no network (E8: the person's meta.armNetwork turns it on).
 		const codexCall = JSON.parse(readFileSync(join(home, "codex-call.json"), "utf8")) as { args: string[] };
 		expect(codexCall.args.slice(0, -1)).toEqual([
 			"exec",
@@ -428,7 +435,7 @@ describe("arms on this machine (D-98)", () => {
 			"--sandbox",
 			"workspace-write",
 			"-c",
-			"sandbox_workspace_write.network_access=true",
+			"sandbox_workspace_write.network_access=false",
 			"--ephemeral",
 			"-m",
 			"gpt-5.6-sol",
@@ -584,7 +591,11 @@ describe("arms on this machine (D-98)", () => {
 			dir,
 			drivers: {
 				relay: new RelayArmDriver({ request: request(), runnerFor: () => relay }),
-				"claude-code": cliArmDriver({ harness: CLAUDE_CODE, env: personEnv({ FAKE_CLAUDE_MODE: "hang" }) }),
+				"claude-code": cliArmDriver({
+					harness: CLAUDE_CODE,
+					env: personEnv({ FAKE_CLAUDE_MODE: "hang" }),
+					allowEnv: ["FAKE_*"],
+				}),
 			},
 			resume: new ArmResumeStore(dir, 1),
 		})(task, PROFILE, plan([arm("a1", "relay"), arm("a2", "claude-code")]), controller.signal);
@@ -655,6 +666,7 @@ describe("arms on this machine (D-98)", () => {
 			drivers: {
 				"claude-code": cliArmDriver({
 					harness: CLAUDE_CODE,
+					allowEnv: ["FAKE_*"],
 					env: personEnv({ FAKE_CLAUDE_MODE: "file", FAKE_CLAUDE_DELAY_MS: "1500" }),
 				}),
 			},
@@ -714,6 +726,7 @@ describe("arms on this machine (D-98)", () => {
 			drivers: {
 				"claude-code": cliArmDriver({
 					harness: CLAUDE_CODE,
+					allowEnv: ["FAKE_*"],
 					env: personEnv({ FAKE_CLAUDE_MODE: "spend" }),
 					log: (line) => lines.push(line),
 				}),
@@ -747,6 +760,7 @@ describe("arms on this machine (D-98)", () => {
 			drivers: {
 				codex: cliArmDriver({
 					harness: CODEX,
+					allowEnv: ["FAKE_*"],
 					env: personEnv({ FAKE_CODEX_MODE: "hang" }),
 					log: (line) => lines.push(line),
 				}),

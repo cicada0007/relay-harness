@@ -650,6 +650,8 @@ describe("queue tasks with the meta-harness on and off (D-98)", () => {
 			meta: () =>
 				metaOptions(() => undefined, {
 					controlPollMs: 25,
+					// E8: the fake reads what to do from FAKE_* variables, which the person's allow-list lets through.
+					armEnv: ["FAKE_*"],
 					env: {
 						PATH: `${bin}${delimiter}${dirname(process.execPath)}${delimiter}/usr/bin${delimiter}/bin`,
 						HOME: home,

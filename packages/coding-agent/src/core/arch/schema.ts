@@ -145,6 +145,12 @@ const RouterArm = Type.Object(
 				},
 			),
 		),
+		optional: Type.Optional(
+			Type.Boolean({
+				description:
+					"Left out, not replaced, when its harness cannot be used here: the row's other arms work the task without it (D-101, amended 30 Oct 2026).",
+			}),
+		),
 	},
 	{ additionalProperties: false },
 );
@@ -542,6 +548,11 @@ export const RelayArchSchema = Type.Object(
 						{
 							description: `${SET_HERE} Harnesses beside Relay that have won on Relay's exam, with the evidence; any other is used only once the person allows it or imported benchmark results show it winning (D-101).`,
 						},
+					),
+					startingHarnesses: Type.Optional(
+						Type.Array(Type.Object({ harness: Harness, why: Type.String() }, { additionalProperties: false }), {
+							description: `${SET_HERE} Harnesses beside Relay the starting table starts by itself once they are installed and signed in here, without the person allowing them or a win on Relay's exam, with why (D-101, amended 30 Oct 2026).`,
+						}),
 					),
 					learnSchedule: Type.String({
 						description: `${SET_HERE} When the background service rebuilds each repository's router table and writes the week's note, as relay schedule reads a cron (D-101).`,

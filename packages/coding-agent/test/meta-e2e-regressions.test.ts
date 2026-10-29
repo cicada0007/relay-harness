@@ -406,6 +406,8 @@ describe("the meta-harness on the real path, against the end-to-end run's six bu
 				worktreesDir: join(queueDir, "worktrees"),
 				e2b: false,
 				env,
+				// E8: the fakes read what to do from FAKE_* variables, which the person's allow-list lets through.
+				armEnv: ["FAKE_*"],
 				switches: env,
 				real: createRealParts({
 					agentDir,

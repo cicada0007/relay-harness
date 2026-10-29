@@ -5,8 +5,8 @@ import type { RelayArch } from "./schema.js";
 export const RELAY_ARCH: RelayArch = {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 17,
-	"hash": "4899b9be99a75516727991fa9c9d855f0ca2c625a63701064d4d21ffb4246f20",
+	"version": 18,
+	"hash": "0c426a4b3e6a17a191b414dc723e4a165b8ab9a59fef96bc8acc2ea6ed80e012",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -769,7 +769,7 @@ export const RELAY_ARCH: RelayArch = {
 	"verify": {
 		"tier": "strong",
 		"maxRequirements": 8,
-		"repairMaxFailures": 2,
+		"repairMaxFailures": 1,
 		"diffChars": 60000,
 		"sandboxCheckUsd": 0.05
 	},
@@ -822,9 +822,14 @@ export const RELAY_ARCH: RelayArch = {
 							"harness": "relay",
 							"strategy": "direct"
 						}
+					},
+					{
+						"harness": "codex",
+						"strategy": "direct",
+						"optional": true
 					}
 				],
-				"words": "On hard tasks a second attempt and a good pick did better than one attempt in Relay's tests."
+				"words": "On hard tasks a second attempt and a good pick did better than one attempt in Relay's tests; Codex joins as a third once it is installed and signed in here."
 			},
 			{
 				"id": "hard",
@@ -843,9 +848,14 @@ export const RELAY_ARCH: RelayArch = {
 							"harness": "relay",
 							"strategy": "plan-first"
 						}
+					},
+					{
+						"harness": "codex",
+						"strategy": "direct",
+						"optional": true
 					}
 				],
-				"words": "On hard tasks a second attempt and a good pick did better than one attempt in Relay's tests."
+				"words": "On hard tasks a second attempt and a good pick did better than one attempt in Relay's tests; Codex joins as a third once it is installed and signed in here."
 			}
 		],
 		"verifierShare": 0.2,
@@ -874,6 +884,12 @@ export const RELAY_ARCH: RelayArch = {
 			{
 				"harness": "claude-code",
 				"evidence": "Round 1 of Relay's benchmark (October 2026), Terminal-Bench: Relay plus Claude Code with a good pick solved 86 to 87 percent, Claude Code alone 83 percent."
+			}
+		],
+		"startingHarnesses": [
+			{
+				"harness": "codex",
+				"why": "Relay's start rule since 30 Oct 2026: a hard task starts Claude Code and Codex beside Relay, each signed in as you."
 			}
 		],
 		"learnSchedule": "0 6 * * 1"
