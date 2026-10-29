@@ -1887,7 +1887,8 @@ export class InteractiveMode {
 		if (hub) {
 			hub.setTitle(place, counts);
 		} else {
-			this.ui.terminal.setTitle(formatWindowTitle(place, counts));
+			// Before init (and in a bare test double) there is no terminal yet.
+			this.ui?.terminal?.setTitle(formatWindowTitle(place, counts));
 		}
 	}
 
@@ -7984,7 +7985,7 @@ export class InteractiveMode {
 		// esc is rung 1 of the ladder, and is absorbed within a second of an interrupt.
 		const step = this.getCtrlCLadder().press("escape", {
 			working: this.hasInterruptibleWork(),
-			hasText: this.editor.getText().length > 0,
+			hasText: (this.editor?.getText().length ?? 0) > 0,
 		});
 		if (step === "absorb") return;
 		if (this.sideQuestionEvent) {
