@@ -101,6 +101,8 @@ export async function runClean(
 	// Held while it runs, so checks started at once cannot both spend it.
 	const release = ctx.budget.hold(estimate);
 	let result: CheckResult;
+	// E6: a reproducing test is never let off by the blueprint's allowed failures; only the project's own checks are.
+	const { allowedFailures, ...own } = ctx.commands;
 	try {
 		result = await ctx.runner.check({
 			task: checkTask(ctx.task.id, label),
@@ -108,9 +110,10 @@ export async function runClean(
 			head,
 			base: ctx.task.baseCommit,
 			commands: {
-				...ctx.commands,
+				...own,
 				gates: [...commands],
 				...(asTests && ctx.commands.tests ? { tests: [...ctx.commands.tests, ...commands] } : {}),
+				...(!asTests && allowedFailures ? { allowedFailures } : {}),
 			},
 			timeoutMs: ctx.timeoutMs,
 			...(ctx.signal ? { signal: ctx.signal } : {}),

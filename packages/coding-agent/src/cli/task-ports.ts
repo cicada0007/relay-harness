@@ -148,6 +148,9 @@ export function queueTaskPorts(
 			return "end-of-turn";
 		},
 		async snapshot(args) {
+			// E6: `--add <pkg>` and `--allow-failing` change the blueprint the snapshot is made from.
+			const { isSnapshotEdit, runSnapshotEdit } = await import("./snapshot-edit.js");
+			if (isSnapshotEdit(args)) return runSnapshotEdit(args, cwd, { print });
 			if (!understandEnabled()) {
 				print(
 					`The snapshot comes with Understand, which is off on this machine. Try it once with RELAY_META_UNDERSTAND=1 ${APP_NAME} snapshot.`,

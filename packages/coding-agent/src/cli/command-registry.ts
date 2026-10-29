@@ -273,9 +273,10 @@ export const TASK_VERB_SPECS: readonly CommandSpec[] = [
 	},
 	{
 		path: ["snapshot"],
-		usage: "snapshot [--rebuild] [--json]",
+		usage: "snapshot [--rebuild | --add <package> | --allow-failing [test ...]] [--json]",
 		summary: "Build or check the clean machine this repository's checks run in",
-		description: `The same as ${APP_NAME} queue runnable: whether the repository's own checks run in a clean machine, and --rebuild to try again now.`,
+		description: `The same as ${APP_NAME} queue runnable: whether the repository's own checks run in a clean machine, and --rebuild to try again now. --add puts a package in it (an apt-get package, or webkit, chromium or firefox); --allow-failing lets the tests that fail on main fail, or the ones named. Both are written into .relay/blueprint.yaml.`,
+		examples: ["snapshot", "snapshot --add webkit", "snapshot --allow-failing"],
 	},
 	{
 		path: ["lessons"],

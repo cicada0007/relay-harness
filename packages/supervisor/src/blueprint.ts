@@ -196,6 +196,19 @@ export interface Blueprint {
 	/** The JUnit output of a gate command: a file, or a folder of files, relative to the working directory (D-45). */
 	junit: Record<string, string>;
 	/**
+	 * E6 (D-100's amendment of 30 Oct 2026): system packages the runnable snapshot installs before the setup, each an
+	 * apt-get package name, or a Playwright browser (`webkit`, `chromium`, `firefox`), which the snapshot installs with
+	 * its system libraries. Written by `relay snapshot --add <pkg>`. Absent when the file lists none.
+	 */
+	systemPackages?: string[];
+	/**
+	 * E6 (D-99's amendment of 30 Oct 2026): tests that fail on main and a task is allowed to leave failing, each a test's
+	 * name as its runner prints it, or a part of it. A gate whose every failed test is one of these passes, and the
+	 * proof of every pull request that relies on them lists them. Written by `relay snapshot --allow-failing`. Absent
+	 * when the file lists none.
+	 */
+	allowedFailures?: string[];
+	/**
 	 * The person's own runner for the checks (D-69). Read from the main checkout's file at the start of a run, as every
 	 * other field is, never from a task's commit.
 	 */
@@ -266,6 +279,9 @@ const KNOWN_FIELDS = new Set<string>([
 	"scope",
 	"junit",
 	"runner",
+	// E6: named far from every field above, as the rule below asks.
+	"system_packages",
+	"allowed_failures",
 ]);
 
 /**
@@ -521,6 +537,14 @@ export function parseBlueprintWithWarnings(text: string, source = BLUEPRINT_PATH
 	};
 	if (version !== undefined) {
 		blueprint.version = version;
+	}
+	const systemPackages = strings("system_packages");
+	if (systemPackages.length > 0) {
+		blueprint.systemPackages = [...new Set(systemPackages)];
+	}
+	const allowedFailures = strings("allowed_failures");
+	if (allowedFailures.length > 0) {
+		blueprint.allowedFailures = [...new Set(allowedFailures)];
 	}
 	const runtime = optionalString("runtime");
 	if (runtime) {
@@ -1008,6 +1032,40 @@ function leftOutNote(field: SetupField, command: string): string {
 /** The start of the header line that says the ten-minute guard put a command off. */
 function deferredNote(field: SetupField, command: string): string {
 	return `# Not yet verified: ${field} \`${command}\``;
+}
+
+/** The blueprint's two lists `relay snapshot` adds to (E6). */
+export type BlueprintListField = "system_packages" | "allowed_failures";
+
+/**
+ * The blueprint's text with `values` added to the end of `field`'s list, each once, and everything else, comments and
+ * fields this version does not know included, as it was (E6: `relay snapshot --add`, `--allow-failing`). The text
+ * comes back unchanged when every value is already there.
+ */
+export function addBlueprintEntries(text: string, field: BlueprintListField, values: readonly string[]): string {
+	const current = parseBlueprint(text);
+	const have = (field === "system_packages" ? current.systemPackages : current.allowedFailures) ?? [];
+	const fresh = [...new Set(values.map((value) => value.trim()).filter(Boolean))].filter(
+		(value) => !have.includes(value),
+	);
+	if (fresh.length === 0) {
+		return text;
+	}
+	const document = parseDocument(text);
+	const node = document.get(field, true);
+	if (isSeq(node)) {
+		if (node.flow) {
+			node.flow = false;
+		}
+		for (const value of fresh) {
+			node.add(document.createNode(value));
+		}
+	} else {
+		document.set(field, document.createNode([...have, ...fresh]));
+	}
+	const updated = String(document);
+	parseBlueprint(updated);
+	return updated;
 }
 
 export async function writeBlueprint(repoPath: string, text: string): Promise<string> {

@@ -69,7 +69,13 @@ export function applyTaskEvent(view: TaskView, event: TaskEvent): TaskView {
 		}
 		case "task.stopped": {
 			const stopped = withState(next, "stopped", undefined, event.at);
-			return { ...stopped, stop: { ...event.stop } };
+			// E6: every agent's kept branch goes on its row too (C10 "What each agent tried").
+			const branches = event.stop.branches ?? [];
+			const arms = stopped.arms.map((arm) => {
+				const kept = branches.find((each) => each.arm === arm.name)?.branch;
+				return kept ? { ...arm, branch: kept } : arm;
+			});
+			return { ...stopped, arms, stop: structuredClone(event.stop) };
 		}
 		case "task.waiting": {
 			const waiting = withState(next, "waiting", undefined, event.at);

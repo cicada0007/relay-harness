@@ -263,6 +263,8 @@ relay merge <task>           # Squash-merge a proven task's pull request, with y
 relay retry <task>           # Run a stopped task again
 relay stop <task>            # Stop it at the end of its agents' turns; its branch is kept
 relay snapshot [--rebuild]   # The clean machine its checks run in (relay queue runnable)
+relay snapshot --add webkit  # Put a package in it (apt-get, or webkit/chromium/firefox), in .relay/blueprint.yaml
+relay snapshot --allow-failing [test ...]  # Let the tests that fail on main fail (or the ones named)
 relay lessons [accept|remove <n>]  # What Relay learned: proposed lessons first, then the active ones
 ```
 
