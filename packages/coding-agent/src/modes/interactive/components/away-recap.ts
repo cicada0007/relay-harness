@@ -86,7 +86,7 @@ export function recapOf(input: {
 }): RecapData | undefined {
 	const { summary } = input;
 	const views = input.board?.views ?? [];
-	const changedSince = (view: TaskView) => (view.times.finishedAt ?? view.times.updatedAt) >= summary.since;
+	const changedSince = (view: TaskView) => Math.max(view.times.updatedAt, view.times.finishedAt ?? 0) >= summary.since;
 	const rows = boardOrder(
 		views.filter(
 			(view) =>
