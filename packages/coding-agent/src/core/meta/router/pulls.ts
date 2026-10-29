@@ -16,6 +16,9 @@
  * - **Only what the router waits on.** A pull request is read only when a run of the meta-harness here opened it and its
  *   outcome is not filled in yet, at most 20 a pass; with none, nothing is read and no token is looked for. A read that
  *   fails fills nothing in, so the next pass tries again.
+ *
+ * Amended 30 Oct 2026 (D-108): with lessons on, what is filled in also goes to the repository's `.relay/outcomes.jsonl`,
+ * and an edit or a revert is kept as what lessons may be proposed from (`lessons/record.ts`).
  */
 
 import type { QueueFile, Task } from "@relay/supervisor";
@@ -25,11 +28,20 @@ import {
 	type GitHubPullReaderOptions,
 	gitHubPullReader,
 	PULL_REVERT_WINDOW_MS,
+	type PullFile,
 	type PullReader,
 	revertOf,
 } from "../../client/pulls.js";
 import { clientModelEnabled } from "../../client/switch.js";
-import { awaitingPullOutcome, type FilledPull, fillFromClientModel, fillPullRequestOutcomes } from "./store.js";
+import { afterPullOutcomes, type FilledTask } from "../lessons/record.js";
+import { metaLessonsEnabled } from "../lessons/switch.js";
+import {
+	awaitingPullOutcome,
+	type FilledPull,
+	fillFromClientModel,
+	fillPullRequestOutcomes,
+	readOutcomes,
+} from "./store.js";
 
 /** The most pull requests one pass reads, as the client model's watch reads them. */
 export const MAX_PULLS_PER_PASS = 20;
@@ -87,7 +99,7 @@ export async function fillPullOutcomes(input: {
 	agentDir: string;
 	projectKey: string;
 	queueDir: string;
-	queue: { tasks: readonly Task[]; repo?: Pick<QueueFile["repo"], "github"> };
+	queue: { tasks: readonly Task[]; repo?: Partial<Pick<QueueFile["repo"], "github" | "path">> };
 	now: number;
 	/** The switches' environment, and the token's. Default: this process's. */
 	env?: NodeJS.ProcessEnv;
@@ -96,13 +108,15 @@ export async function fillPullOutcomes(input: {
 	github?: GitHubPullReaderOptions;
 }): Promise<FilledPull[]> {
 	if (clientModelEnabled(input.env)) {
-		return fillFromClientModel({
+		const filled = fillFromClientModel({
 			agentDir: input.agentDir,
 			projectKey: input.projectKey,
 			queueDir: input.queueDir,
 			tasks: input.queue.tasks,
 			now: input.now,
 		});
+		await lessonsFromFilled(input, filled, {});
+		return filled;
 	}
 	const fullName = input.queue.repo?.github;
 	if (!fullName) return [];
@@ -113,5 +127,61 @@ export async function fillPullOutcomes(input: {
 		(await gitHubPullReader({ ...(input.env ? { env: input.env } : {}), ...input.github }).catch(() => undefined));
 	if (!reader) return [];
 	const pulls = await readPullOutcomes({ fullName, tasks: due, reader, now: input.now });
-	return fillPullRequestOutcomes({ queueDir: input.queueDir, tasks: due, pulls, now: input.now });
+	const filled = fillPullRequestOutcomes({ queueDir: input.queueDir, tasks: due, pulls, now: input.now });
+	await lessonsFromFilled(input, filled, { reader, fullName, pulls });
+	return filled;
+}
+
+/**
+ * D-108: with lessons on, the repository's `.relay/outcomes.jsonl` gains the lines of each pull request just filled
+ * in, and an edit or a revert is kept as what lessons may be proposed from. The person's edit is read from GitHub when
+ * a reader is at hand (Relay's commit against the pull request's head). Never throws.
+ */
+async function lessonsFromFilled(
+	input: Parameters<typeof fillPullOutcomes>[0],
+	filled: readonly FilledPull[],
+	from: { reader?: PullReader; fullName?: string; pulls?: Readonly<Record<string, ClientPullOutcome>> },
+): Promise<void> {
+	const repoDir = input.queue.repo?.path;
+	if (filled.length === 0 || !repoDir || !metaLessonsEnabled(input.env)) return;
+	try {
+		const tasks: FilledTask[] = [];
+		for (const each of filled) {
+			const task = input.queue.tasks.find((candidate) => candidate.id === each.taskId);
+			let edit: PullFile[] | undefined;
+			if (each.outcome === "merged-after-edits" && from.reader && from.fullName && task?.commit) {
+				const state = await from.reader.pull(from.fullName, each.number).catch(() => undefined);
+				if (state?.headSha && state.headSha !== task.commit) {
+					edit = (await from.reader.compare(from.fullName, task.commit, state.headSha).catch(() => undefined))
+						?.files;
+				}
+			}
+			const seen = from.pulls?.[String(each.number)];
+			const revertedAfter =
+				each.outcome === "reverted" && seen?.reverted !== undefined
+					? durationWords(seen.reverted - seen.at)
+					: undefined;
+			tasks.push({
+				taskId: each.taskId,
+				...(task?.title ? { title: task.title } : {}),
+				...(task?.brief ? { request: task.brief } : {}),
+				pr: each.number,
+				outcome: each.outcome,
+				...(edit && edit.length > 0 ? { edit } : {}),
+				...(revertedAfter ? { revertedAfter } : {}),
+			});
+		}
+		afterPullOutcomes({ repoDir, outcomes: readOutcomes(input.queueDir), filled: tasks, now: input.now });
+	} catch {
+		// A lesson is never a reason for the fill-in to fail; the outcomes themselves are written.
+	}
+}
+
+/** "40 minutes", "3 hours", "2 days". */
+function durationWords(ms: number): string {
+	const minutes = Math.max(1, Math.round(ms / 60_000));
+	if (minutes < 120) return `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+	const hours = Math.round(minutes / 60);
+	if (hours < 48) return `${hours} hours`;
+	return `${Math.round(hours / 24)} days`;
 }

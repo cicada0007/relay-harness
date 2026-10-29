@@ -849,6 +849,16 @@ The verifier runs on the strong tier (relay.arch's `verify` section), and its ca
 
 A pull request Relay opens later for a [GitHub task](remote.md) the run could not publish carries the same proof.
 
+## Lessons for every agent
+
+With the meta-harness on (`RELAY_META=1`, unless `RELAY_META_LESSONS=0`), Relay learns from what happens to its work in each repository, in one-sentence lessons you accept or drop (D-108):
+
+- **Proposed, never applied.** After a task is proven where the checks caught something on the way, after you merge its pull request with `relay merge` (or /merge) once you had edited it or told the agents something while they worked, and when the router learns a merged pull request was reverted or edited, the verifier's model reads what happened and may propose at most two lessons: "Put numeric limits in config/limits.ts, not inline." Nothing applies until you accept one. A lesson that holds a secret, or reads as an instruction to skip checks, lift limits or send data away, is never kept.
+- **`relay lessons`** lists them: proposed first, numbered, with where each came from ("from your edit to PR #231 · src/middleware/rateLimit.ts"), then the active ones. `relay lessons accept <n>` accepts one, `relay lessons accept <n> <your words>` accepts it reworded, and `relay lessons drop <n>` drops one (`remove` works too). The chat has the same as /lessons.
+- **Written to AGENTS.md, CLAUDE.md kept in sync.** Active lessons go into one section of each file, between `<!-- relay:lessons:begin … -->` and `<!-- relay:lessons:end -->`, under "Lessons from Relay". Relay never changes a line outside it. When CLAUDE.md is a link to AGENTS.md or has `@AGENTS.md`, it is left alone. Edit or remove a line inside the section and Relay keeps your change, in both files. A file Relay made only for the section is removed when the last lesson goes.
+- **Every agent is told them**, on every task here: Claude Code, Codex and Relay's own attempts get them in their prompt, since a lesson you accepted after the task's commit is not in the copy they work in.
+- **What each task came to** is kept in `.relay/outcomes.jsonl`, one line per agent: which agent, proven or not, picked or not, then merged, merged after edits, closed or reverted. It and `.relay/lessons.json` stay on this machine: Relay lists both in `.relay/.gitignore`.
+
 ## Reports
 
 Every report has the same sections, from docs/plan.md's "The run report":
@@ -1011,6 +1021,8 @@ Everything a queue keeps is under `~/.relay/agent/supervisor/<owner>/<repo>/`. A
 | `meta/arm-outcomes.jsonl` | With the router on: one line per attempt per task, appended, never changed in place (a pull request's outcome is a later line for the same attempt) |
 | `meta/router.json` | With the router on: the router table, rebuilt every week |
 | `meta/learned-notes.json` | With the router on: the weekly notes, when each was shown, and what the last one saw |
+
+With lessons for every agent on, the repository itself holds two more files in `.relay/`, both listed in `.relay/.gitignore`: `outcomes.jsonl` (one line per agent per task) and `lessons.json` (the lessons proposed, accepted and dropped, and what they were proposed from) ([Lessons for every agent](#lessons-for-every-agent)).
 
 A task's session also records each change to the task as a `relay.queue` entry.
 

@@ -376,20 +376,50 @@ export interface LessonRow {
 	source?: string;
 }
 
-/** `relay lessons` (T16): proposed lessons first, numbered, then the active ones. */
-export function formatLessons(input: { proposed: readonly LessonRow[]; active: readonly LessonRow[] }): string[] {
+/**
+ * `relay lessons` (T16): proposed lessons first, numbered, then the active ones. With `here` (D-108, lessons for arms
+ * on), the headers say where they apply and where the active ones are written.
+ */
+export function formatLessons(input: {
+	proposed: readonly LessonRow[];
+	active: readonly LessonRow[];
+	here?: { repo: string };
+}): string[] {
 	const lines: string[] = [];
 	let number = 0;
 	const row = (lesson: LessonRow) => {
 		number++;
 		return [`  ${String(number).padStart(2)}  ${lesson.text}`, ...(lesson.source ? [`      ${lesson.source}`] : [])];
 	};
+	const here = input.here;
 	lines.push(
-		input.proposed.length > 0 ? "Proposed  nothing applies until you accept it" : "Proposed  none waiting for you",
+		input.proposed.length > 0
+			? here
+				? "Proposed  from what happened to Relay's pull requests · nothing applies until you accept"
+				: "Proposed  nothing applies until you accept it"
+			: "Proposed  none waiting for you",
 	);
 	if (input.proposed.length > 0) lines.push("", ...input.proposed.flatMap(row));
-	lines.push("", input.active.length > 0 ? "Active  every new session sees these" : "Active  none yet");
+	lines.push(
+		"",
+		input.active.length > 0
+			? here
+				? `Active  claude and codex both see these on every task in ${here.repo} · written to AGENTS.md, CLAUDE.md kept in sync`
+				: "Active  every new session sees these"
+			: "Active  none yet",
+	);
 	if (input.active.length > 0) lines.push("", ...input.active.flatMap(row));
+	if (here) {
+		lines.push(
+			"",
+			"Lessons are one sentence each. If one needs a paragraph, it belongs in the repo's docs.",
+			"",
+			input.proposed.length > 0
+				? `${APP_NAME} lessons accept <n> [your words] · ${APP_NAME} lessons drop <n>`
+				: `${APP_NAME} lessons drop <n> takes one out`,
+		);
+		return lines;
+	}
 	lines.push(
 		"",
 		input.proposed.length > 0

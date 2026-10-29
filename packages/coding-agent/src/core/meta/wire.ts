@@ -13,6 +13,8 @@
  *   Codex whether they are signed in once every ten minutes, not once a task. The router is told when a task is worked
  *   one attempt at a time, so it never explores on one (D-101, amended 25 Oct 2026), and since round 3 which harnesses
  *   the person declared (`arms/declared.ts`), the same ones the run's arms can work.
+ * - **Lessons** (D-108), while on, wrap Record: the repository's `.relay/outcomes.jsonl` and what lessons may be
+ *   proposed from, read by the verifier's model.
  * - **Verify** is made for each attempt (`verifyPart`), on the queue's check machine, with the queue's commands for that
  *   attempt, the run's verifier model and the arm runner's one repair try. A verifier model this machine cannot use
  *   leaves the stand-in in place, and the run's log says so. Since D-99's amendment of 25 Oct 2026 it is also told what
@@ -25,6 +27,9 @@ import type { DeciderCall } from "../queue/decider.js";
 import type { PlanState } from "../relay-account/plan.js";
 import type { SettingsManager } from "../settings-manager.js";
 import type { DeclaredHarness } from "./arms/declared.js";
+import { modelLessonWriter } from "./lessons/propose.js";
+import { recordWithLessons } from "./lessons/record.js";
+import { metaLessonsEnabled } from "./lessons/switch.js";
 import type { MetaContext, RealMetaParts } from "./parts.js";
 import type { HarnessProbe } from "./router/harnesses.js";
 import { type RouteWithOptions, routerParts } from "./router/route.js";
@@ -95,6 +100,22 @@ export function createRealParts(options: RealPartsOptions): RealMetaParts {
 				const route = router.route;
 				parts.route = (task, profile) => route(task, profile, context.oneAtATime ? { oneAtATime: true } : {});
 				parts.record = router.record;
+			}
+			// D-108: with lessons on, every record also writes the repository's outcomes and keeps what lessons may be
+			// proposed from, read by the verifier's model; the router's record, or its stand-in, runs first.
+			if (metaLessonsEnabled(env)) {
+				parts.record = recordWithLessons(parts.record ?? standIns.record, {
+					writer: () => {
+						try {
+							return modelLessonWriter(options.verifierCall());
+						} catch {
+							return undefined;
+						}
+					},
+					...(options.now ? { now: options.now } : {}),
+					...((context.log ?? options.log) ? { log: context.log ?? options.log } : {}),
+					...(context.onLearningCost ? { onCost: context.onLearningCost } : {}),
+				});
 			}
 			if (metaVerifyEnabled(env)) {
 				try {
