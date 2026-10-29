@@ -17,10 +17,12 @@ import {
 	QueueStore,
 	queueDirFor,
 	type RepoIdentity,
+	readTaskLog,
 	resolveGitHubToken,
 	resolveRepoIdentity,
 	runningSupervisor,
 	sendControl,
+	type TaskLogEntry,
 	tryWord,
 } from "@relay/supervisor";
 import { APP_NAME, getAgentDir } from "../config.js";
@@ -192,12 +194,31 @@ async function readBoard({ identity, dir, store }: Here): Promise<TaskBoard> {
 	const queue = await store.read();
 	const events = readRunEvents(dir);
 	const outcomes = readOutcomes(dir);
+	// C-c: a task being worked is read with its own log (E1), so its agents show their step, tokens, phase and change
+	// rather than only "Working", and the chat's arm blocks can fold its tool lines. Tasks at rest skip the read.
+	const logs: Record<string, TaskLogEntry[]> = {};
+	await Promise.all(
+		queue.tasks
+			.filter((task) => task.status === "running" || task.question !== undefined)
+			.map(async (task) => {
+				const log = await readTaskLog(dir, task.id).catch(() => [] as TaskLogEntry[]);
+				if (log.length > 0) logs[task.id] = log;
+			}),
+	);
 	return {
 		repo,
 		views: queue.tasks.map((task) =>
-			taskViewFromRecords({ task, repo: { name: repo }, events, outcomes, ...withUsage }),
+			taskViewFromRecords({
+				task,
+				repo: { name: repo },
+				events,
+				outcomes,
+				...withUsage,
+				...(logs[task.id] ? { log: logs[task.id] } : {}),
+			}),
 		),
 		...withUsage,
+		...(Object.keys(logs).length > 0 ? { logs } : {}),
 	};
 }
 

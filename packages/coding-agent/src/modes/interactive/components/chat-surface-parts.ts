@@ -7,7 +7,11 @@
  * parts below are everything else.
  */
 
+import { armBlocksPart } from "./arm-blocks.js";
 import type { ChatSurfacePart } from "./chat-surface.js";
 
 /** The chat installs these, in this order, after the Home block. */
-export const CHAT_SURFACE_PARTS: readonly ChatSurfacePart[] = [];
+export const CHAT_SURFACE_PARTS: readonly ChatSurfacePart[] = [
+	// C-c: the live arm blocks above the prompt while a task is worked (C04, T08), and C05's transcript on ctrl+o.
+	armBlocksPart(),
+];
