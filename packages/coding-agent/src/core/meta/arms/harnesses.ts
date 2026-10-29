@@ -9,13 +9,24 @@
  *   `--max-budget-usd` holds it to the arm's budget, and `--no-session-persistence` leaves no session behind. Its cost
  *   is what its own stream says: each message's usage at Relay's prices as it comes, then its result's total.
  * - **Codex**: `codex exec --json --cd <worktree> --sandbox workspace-write --ephemeral <prompt>`, with network access
- *   for the workspace (installs and tests need it), read from the installed version's `exec --help` (0.146). Its cost
+ *   for the workspace off unless the person turned it on (amended 30 Oct 2026, E8), read from the installed version's `exec --help` (0.146). Its cost
  *   is its tokens at Relay's price for its model (the arm's, else the one in the person's `~/.codex/config.toml`).
  *   Codex says its tokens only when a turn ends: the events 0.146's `exec --json` writes are `thread.started`,
  *   `turn.started`, `turn.completed` (the only one with `usage`), `turn.failed`, `item.started`, `item.updated`,
  *   `item.completed` and `error`, as read from the installed binary's own names for them. So on this machine a turn
  *   is stopped on time instead (amended 25 Oct 2026): after as long as its budget lasts at `CODEX_MINUTE`'s tokens a
  *   minute at its model's price, and its cost is then counted as that budget.
+ *
+ * Amended 30 Oct 2026 (D-107, the founder's decision 4): on a Claude or ChatGPT plan a task's budget is a share of the
+ * plan, not dollars. `billing` asks the install how it pays; an arm on a plan gets no `--max-budget-usd` (its budget is
+ * passed as unbounded) and Codex then runs without `--ephemeral` (`HarnessRun.keepSession`), so the session file it
+ * writes says the plan's windows (`core/plan-usage/codex.ts`). With an API key both run exactly as before.
+ *
+ * Amended 30 Oct 2026 (E8, `sandbox.ts`): Claude Code also gets `--disallowedTools WebFetch WebSearch` and
+ * `--settings` with its own sandbox on (its commands write only in its copy, reach no domain, may listen on their own
+ * port) and the person's credential files and any `.env` refused to read; Codex's
+ * `sandbox_workspace_write.network_access` is `false` and its web search tool off (`web_search="disabled"`) unless the
+ * person's `meta.armNetwork` says otherwise (`HarnessRun.network`).
  *
  * In E2B (`cli-arm.ts`), each is installed from npm at the version installed here and runs behind the model proxy with
  * a stand-in key; the sandbox is the run's isolation, so there it asks for no permission (`bypassPermissions`, and
@@ -25,10 +36,13 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { Billing } from "../../plan-usage/budget.js";
+import type { PlanProvider } from "../../plan-usage/types.js";
 import type { ArmStep, HarnessId } from "../types.js";
 import { runCliOnce } from "./cli-process.js";
 import { PROXY_ADDRESS, PROXY_PLACEHOLDER_KEY, type ProxyUpstream } from "./model-proxy.js";
 import { anthropicUsage, openaiUsage, type PricedProvider, type TokenUsage, usageCostUsd } from "./pricing.js";
+import { CLAUDE_DENIED_TOOLS, claudeSandboxSettings } from "./sandbox.js";
 import { ClaudeStepReader, codexStep, isRecord, parseJsonLine } from "./steps.js";
 
 /** What an arm learns from a harness's output, line by line. */
@@ -55,6 +69,13 @@ export interface HarnessRun {
 	/** The model as the harness names it, or undefined for its own choice. */
 	model?: string;
 	budgetUsd: number;
+	/** Added 30 Oct 2026 (E8). The person let arms here reach the network (`meta.armNetwork`). Default: no network. */
+	network?: boolean;
+	/**
+	 * Added 30 Oct 2026 (D-107). Keep the harness's own session file, which says the plan's usage (Codex): an arm on a
+	 * plan. Claude Code says its usage in its output, so it never needs one.
+	 */
+	keepSession?: boolean;
 }
 
 export interface CliHarness {
@@ -68,6 +89,13 @@ export interface CliHarness {
 	signIn: string;
 	/** Asks the install whether the person is signed in. Why not, in plain words; undefined when they are or it cannot tell. */
 	signedIn(path: string, env: NodeJS.ProcessEnv, cwd: string): Promise<string | undefined>;
+	/** Added 30 Oct 2026 (D-107). The plan its usage counts against, as the plan meter names it. */
+	planProvider: PlanProvider;
+	/**
+	 * Added 30 Oct 2026 (D-107). How the install pays for a run: the person's plan or an API key, as it says itself;
+	 * undefined when it cannot tell, and the arm then runs on dollars as before.
+	 */
+	billing(path: string, env: NodeJS.ProcessEnv, cwd: string): Promise<Billing | undefined>;
 	/** The arguments of an unattended run on this machine. */
 	args(run: HarnessRun): string[];
 	/** Reads its output. */
@@ -121,6 +149,20 @@ export const CLAUDE_CODE: CliHarness = {
 		}
 		return undefined;
 	},
+	planProvider: "claude",
+	async billing(path, env, cwd) {
+		// Claude Code in print mode pays with ANTHROPIC_API_KEY whenever it is set, whatever login there is.
+		if (env.ANTHROPIC_API_KEY?.trim()) return "api-key";
+		const status = await runCliOnce(path, ["auth", "status", "--json"], { cwd, env, timeoutMs: 20_000 });
+		const parsed = parseJsonLine(status.stdout.replace(/\s+/gu, " "));
+		if (!parsed) return undefined;
+		if (typeof parsed.apiKeySource === "string" && parsed.apiKeySource && parsed.apiKeySource !== "none") {
+			return "api-key";
+		}
+		if (parsed.authMethod === "claude.ai") return "plan";
+		if (parsed.authMethod === "api_key") return "api-key";
+		return undefined;
+	},
 	args(run) {
 		return [
 			"-p",
@@ -132,6 +174,11 @@ export const CLAUDE_CODE: CliHarness = {
 			"acceptEdits",
 			"--allowedTools",
 			"Bash",
+			// E8: nothing of the web, and its commands in its own sandbox (`sandbox.ts`).
+			"--disallowedTools",
+			...CLAUDE_DENIED_TOOLS,
+			"--settings",
+			JSON.stringify(claudeSandboxSettings()),
 			"--no-session-persistence",
 			...(run.model ? ["--model", run.model] : []),
 			...(Number.isFinite(run.budgetUsd) ? ["--max-budget-usd", budgetFlag(run.budgetUsd)] : []),
@@ -182,6 +229,16 @@ export const CODEX: CliHarness = {
 		}
 		return undefined;
 	},
+	planProvider: "codex",
+	async billing(path, env, cwd) {
+		if (env.CODEX_API_KEY?.trim()) return "api-key";
+		const status = await runCliOnce(path, ["login", "status"], { cwd, env, timeoutMs: 20_000 });
+		// 0.146's own words: "Logged in using ChatGPT", or "Logged in using an API key - …".
+		const said = `${status.stdout}\n${status.stderr}`;
+		if (/logged in using chatgpt/iu.test(said)) return "plan";
+		if (/logged in using an api key|bedrock api key/iu.test(said)) return "api-key";
+		return undefined;
+	},
 	args(run) {
 		return [
 			"exec",
@@ -191,8 +248,11 @@ export const CODEX: CliHarness = {
 			"--sandbox",
 			"workspace-write",
 			"-c",
-			"sandbox_workspace_write.network_access=true",
-			"--ephemeral",
+			// E8: no network unless the person's own setting says so, and then no web search either.
+			`sandbox_workspace_write.network_access=${run.network === true}`,
+			...(run.network === true ? [] : ["-c", 'web_search="disabled"']),
+			// D-107: an arm on the person's plan keeps its session file, which says the plan's windows.
+			...(run.keepSession ? [] : ["--ephemeral"]),
 			...(run.model ? ["-m", run.model] : []),
 			run.prompt,
 		];

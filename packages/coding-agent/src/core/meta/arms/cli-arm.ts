@@ -17,13 +17,23 @@
  * time scaled to its budget (`CliHarness.minuteUsd`); and an arm's E2B sandbox goes back with its output, so what it
  * cost is counted in the arm's cost.
  *
+ * Amended 30 Oct 2026 (E8, `sandbox.ts`): on this machine the harness, its version and its sign-in check run with the
+ * arm's clean environment (an allow-list, never Relay's whole environment), its own port (`ArmRunInput.ports`), and
+ * the network only when the person's `meta.armNetwork` lets it.
+ *
  * Amended in round 3 on 25 Oct 2026: an arm in E2B starts from the repository's runnable snapshot (D-100) when its
  * profile has a current one (`Runnable.snapshotId`), its setup done there, and falls back to the queue's own template,
  * saying why, when it cannot (`E2BTasks.openAt`); and each of its model calls takes a slot of its provider's pool
  * (`core/meta/limits.ts`), waiting when every one is in use.
+ *
+ * Amended 30 Oct 2026 (D-107, the founder's decision 4): with the plan meter given (`CliArmOptions.plan`), an arm on this
+ * machine whose harness is signed in with a Claude or ChatGPT plan runs on the plan (`core/plan-usage/plan-arm.ts`): no
+ * dollar cap, stopped at the task's share of the 5-hour window or the week's reserve, and paused at a plan limit with
+ * its work checkpointed, going on after the reset. An API key, an arm in E2B, or no meter: dollars, exactly as before.
  */
 
 import type { Slots } from "../../../utils/slot-pool.js";
+import { type PlanArmOptions, runArmOnPlan } from "../../plan-usage/plan-arm.js";
 import { SANDBOX_KERNEL_PYTHON, SANDBOX_REPO_DIR, shellQuote } from "../../sandbox/check-runner.js";
 import { usdText } from "../../sandbox/e2b-pricing.js";
 import type { EnvdProcess, FetchLike, SandboxCommandRun } from "../../sandbox/envd.js";
@@ -33,6 +43,7 @@ import { type CliHarness, type HarnessStream, harnessModel } from "./harnesses.j
 import { ARM_PROXY_SCRIPT, ModelProxyHost, type ProxyUpstream } from "./model-proxy.js";
 import type { PricedProvider } from "./pricing.js";
 import type { ArmDriver, ArmRunInput, ArmRunOutput, ArmSandboxUse } from "./run-arms.js";
+import { ARM_ENV_HARNESS, armEnvironment } from "./sandbox.js";
 
 /** What an arm in E2B needs of its sandbox: what `E2BTaskSandbox` gives (D-89). */
 export interface ArmSandbox {
@@ -71,8 +82,15 @@ export interface HarnessInstall {
 
 export interface CliArmOptions {
 	harness: CliHarness;
-	/** The environment the person's harness runs with here: their PATH, HOME and login. Default: this process's. */
+	/**
+	 * The environment the person's harness is given its own from here: their PATH, HOME and login. Default: this
+	 * process's. Amended 30 Oct 2026 (E8): only its allow-listed names reach the harness (`sandbox.ts`).
+	 */
 	env?: NodeJS.ProcessEnv;
+	/** Added 30 Oct 2026 (E8). More names the person allowed in an arm's environment (`meta.armEnv`). */
+	allowEnv?: readonly string[];
+	/** Added 30 Oct 2026 (E8). The person let arms here reach the network (`meta.armNetwork`). Default: no network. */
+	network?: boolean;
 	/** For arms in E2B. Without it, an arm the router sends to E2B ends `failed`, saying so. */
 	e2b?: {
 		open: OpenArmSandbox;
@@ -86,6 +104,11 @@ export interface CliArmOptions {
 		callSlots?: (provider: PricedProvider) => Slots | undefined;
 	};
 	log?: (line: string) => void;
+	/**
+	 * Added 30 Oct 2026 (D-107). The plan meter and the tasks' shares: an arm here whose harness pays with the person's
+	 * plan runs on it. Without it, every arm runs on dollars.
+	 */
+	plan?: PlanArmOptions;
 }
 
 const SIGN_IN_CHECK_MS = 20_000;
@@ -98,17 +121,46 @@ const STDERR_LINES = 5;
 export function cliArmDriver(options: CliArmOptions): ArmDriver {
 	return {
 		run: (input) => (input.arm.where === "e2b" ? runInE2B(options, input) : runHere(options, input)),
+		// E1: every line the harness prints goes to the arm runner as it comes (`ArmRunInput.report`).
+		reportsLines: true,
 	};
 }
 
 async function runHere(options: CliArmOptions, input: ArmRunInput): Promise<ArmRunOutput> {
 	const { harness } = options;
-	const env = options.env ?? process.env;
+	const env = hereEnvironment(options, input);
 	const ready = await installed(harness, env, input.worktree);
 	if (typeof ready === "object") return ready;
 	// Round 3 (D-98's amendment): the version it ran at goes with the attempt, for the router's evidence.
 	const version = await installedVersion(ready, env, input.worktree).catch(() => undefined);
-	return withVersion(harness, version, await runInstalled(options, input, ready));
+	// D-107: on the person's plan, the arm's budget is a share of the plan, and a plan limit pauses it.
+	if (options.plan) {
+		const billing = await settleWithin(harness.billing(ready, env, input.worktree), SIGN_IN_CHECK_MS);
+		if (billing === "plan") {
+			const output = await runArmOnPlan(
+				input,
+				harness,
+				ready,
+				env,
+				options.plan,
+				(stream, exit) => ended(harness, stream, stream.costUsd, exit),
+				options.log,
+				options.network === true,
+			);
+			return withVersion(harness, version, output);
+		}
+	}
+	return withVersion(harness, version, await runInstalled({ ...options, env }, input, ready));
+}
+
+/** The arm's environment on this machine (E8): the allow-list's names, the person's own and its port. */
+function hereEnvironment(options: CliArmOptions, input: ArmRunInput): NodeJS.ProcessEnv {
+	return armEnvironment({
+		from: options.env ?? process.env,
+		harness: ARM_ENV_HARNESS[options.harness.id] ?? [],
+		...(options.allowEnv ? { allowed: options.allowEnv } : {}),
+		...(input.ports ? { ports: input.ports } : {}),
+	});
 }
 
 /** The arm's output with the harness's version as it ran: `claude-code@2.1.300`. */
@@ -157,11 +209,18 @@ async function runInstalled(options: CliArmOptions, input: ArmRunInput, ready: s
 	};
 	const run = startCli({
 		command: ready,
-		args: harness.args({ prompt: input.prompt, cwd: input.worktree, ...(model ? { model } : {}), budgetUsd: budget }),
+		args: harness.args({
+			prompt: input.prompt,
+			cwd: input.worktree,
+			...(model ? { model } : {}),
+			budgetUsd: budget,
+			...(options.network ? { network: true } : {}),
+		}),
 		cwd: input.worktree,
 		env,
 		onLine: (line) => {
 			stream.add(line);
+			input.report?.line(line);
 			if (stream.costUsd >= limit) atLimit();
 			else if (minuteUsd > 0 && stream.costUsd !== knownUsd) {
 				knownUsd = stream.costUsd;
@@ -349,7 +408,10 @@ async function runInSandbox(
 		...(fetchImpl ? { fetch: fetchImpl } : {}),
 		signal,
 		...(slots ? { slots, what: `${input.task.id}'s arm ${input.arm.id}` } : {}),
-		onLine: (line) => stream.add(line),
+		onLine: (line) => {
+			stream.add(line);
+			input.report?.line(line);
+		},
 		onStderr: (line) => {
 			stderr.push(line);
 			if (stderr.length > 50) stderr.shift();

@@ -5,8 +5,8 @@ import type { RelayArch } from "./schema.js";
 export const RELAY_ARCH: RelayArch = {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 17,
-	"hash": "4899b9be99a75516727991fa9c9d855f0ca2c625a63701064d4d21ffb4246f20",
+	"version": 19,
+	"hash": "8d71a9959c3e499f29ad0636c2551bb21eef32b00a8c285bbf43f979b77a098e",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -177,6 +177,14 @@ export const RELAY_ARCH: RelayArch = {
 			"sha256": "4d8359157df19547c29e0b719cacabf870339996be8d0329dbc07cf805752299"
 		},
 		{
+			"id": "understand.requirements",
+			"words": "Understand's requirements for a task, R1 to Rn with what it assumed, written before any arm starts; the verifier holds every attempt to them (D-100, amended 30 Oct 2026).",
+			"file": "packages/coding-agent/src/core/meta/understand/contract.ts",
+			"symbol": "CONTRACT_SYSTEM_PROMPT",
+			"chars": 1638,
+			"sha256": "4c4bde4afb495a948df5f81ca4c47f964a7ecb1cef512f15208291832e588f5a"
+		},
+		{
 			"id": "understand.repair",
 			"words": "Understand's one repair of a setup that failed in a clean machine (D-100).",
 			"file": "packages/coding-agent/src/core/meta/understand/model.ts",
@@ -301,8 +309,8 @@ export const RELAY_ARCH: RelayArch = {
 			"words": "Every attempt's change reviewed without being told which harness made it, and compared (D-99).",
 			"file": "packages/coding-agent/src/core/meta/verify/review.ts",
 			"symbol": "CROSS_REVIEW_SYSTEM_PROMPT",
-			"chars": 1016,
-			"sha256": "cf0cf201b2a103aa8358af495c70ce1d9e58fc2f57b61efd4eaaf6799f875ab2"
+			"chars": 1288,
+			"sha256": "ff327dec54bbab8464c992e6cf3a14b1d0eb6adff0ee9f61be5588e465a0d165"
 		},
 		{
 			"id": "meta.pick",
@@ -769,7 +777,7 @@ export const RELAY_ARCH: RelayArch = {
 	"verify": {
 		"tier": "strong",
 		"maxRequirements": 8,
-		"repairMaxFailures": 2,
+		"repairMaxFailures": 1,
 		"diffChars": 60000,
 		"sandboxCheckUsd": 0.05
 	},
@@ -822,9 +830,14 @@ export const RELAY_ARCH: RelayArch = {
 							"harness": "relay",
 							"strategy": "direct"
 						}
+					},
+					{
+						"harness": "codex",
+						"strategy": "direct",
+						"optional": true
 					}
 				],
-				"words": "On hard tasks a second attempt and a good pick did better than one attempt in Relay's tests."
+				"words": "On hard tasks a second attempt and a good pick did better than one attempt in Relay's tests; Codex joins as a third once it is installed and signed in here."
 			},
 			{
 				"id": "hard",
@@ -843,9 +856,14 @@ export const RELAY_ARCH: RelayArch = {
 							"harness": "relay",
 							"strategy": "plan-first"
 						}
+					},
+					{
+						"harness": "codex",
+						"strategy": "direct",
+						"optional": true
 					}
 				],
-				"words": "On hard tasks a second attempt and a good pick did better than one attempt in Relay's tests."
+				"words": "On hard tasks a second attempt and a good pick did better than one attempt in Relay's tests; Codex joins as a third once it is installed and signed in here."
 			}
 		],
 		"verifierShare": 0.2,
@@ -874,6 +892,12 @@ export const RELAY_ARCH: RelayArch = {
 			{
 				"harness": "claude-code",
 				"evidence": "Round 1 of Relay's benchmark (October 2026), Terminal-Bench: Relay plus Claude Code with a good pick solved 86 to 87 percent, Claude Code alone 83 percent."
+			}
+		],
+		"startingHarnesses": [
+			{
+				"harness": "codex",
+				"why": "Relay's start rule since 30 Oct 2026: a hard task starts Claude Code and Codex beside Relay, each signed in as you."
 			}
 		],
 		"learnSchedule": "0 6 * * 1"

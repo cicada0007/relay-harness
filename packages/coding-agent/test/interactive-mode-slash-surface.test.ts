@@ -646,6 +646,8 @@ describe("/help", () => {
 			["update", "Update"],
 			["reload", "Reload keybindings, extensions, skills, prompts, and themes"],
 			["fullscreen", "Draw over the whole terminal"],
+			["screen", "Inline (the default) or fullscreen"],
+			["motion", "How much moves"],
 			["rlm-max-depth", "Set/view the per-chat persistent RLM max depth"],
 			["btw", "Ask a question on the side"],
 			["copy", "Copy the last reply to the clipboard"],

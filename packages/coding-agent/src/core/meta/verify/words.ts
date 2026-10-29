@@ -52,12 +52,15 @@ export function checkWord(check: Pick<VerifierCheck, "kind" | "passed" | "detail
 						: "not judged";
 		case "review":
 			return check.passed === true ? "would merge" : check.passed === false ? "would not merge" : "not reviewed";
+		case "integrity":
+			return check.passed === true ? "intact" : check.passed === false ? "weakened" : "not read";
 		default:
 			return check.passed === true ? "passed" : check.passed === false ? "failed" : "not run";
 	}
 }
 
-/** A check as a sentence names it: "`npm test`", the reproducing test, or the requirement in quotes. */
-export function checkPhrase(check: Pick<VerifierCheck, "kind" | "name">): string {
-	return check.kind === "requirement" ? `"${check.name}"` : check.name;
+/** A check as a sentence names it: "`npm test`", the reproducing test, or the requirement in quotes (with its id). */
+export function checkPhrase(check: Pick<VerifierCheck, "kind" | "name" | "requirement">): string {
+	if (check.kind !== "requirement") return check.name;
+	return check.requirement ? `${check.requirement} "${check.name}"` : `"${check.name}"`;
 }

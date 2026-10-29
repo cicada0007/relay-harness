@@ -101,6 +101,7 @@ import { environmentFor } from "../core/connections/environment.js";
 import { countBlocked, countQueueRunStart } from "../core/counts/sender.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
 import { readDeclaredHarnesses } from "../core/meta/arms/declared.js";
+import { ARM_PORTS_DIR, ArmPortBlocks } from "../core/meta/arms/ports.js";
 import { machinePool, providerPools } from "../core/meta/limits.js";
 import { metaEnabled } from "../core/meta/parts.js";
 import { queueRunnerFor } from "../core/meta/queue-runner.js";
@@ -108,10 +109,14 @@ import { fillPullOutcomes } from "../core/meta/router/pulls.js";
 import { metaRouterEnabled } from "../core/meta/router/switch.js";
 import { metaRunNote } from "../core/meta/switch.js";
 import { understandEnabled } from "../core/meta/understand/switch.js";
-import { verifierModel } from "../core/meta/verify/switch.js";
+import { type GitHubSource, refreshProofLevels, withProofLevels } from "../core/meta/verify/levels.js";
+import { metaVerifyEnabled, verifierModel } from "../core/meta/verify/switch.js";
 import { createRealParts } from "../core/meta/wire.js";
 import { ModelHealth } from "../core/model-team.js";
 import { connectedIn, ModelWatch, modelWatchEnabled, newModelWords, waitingModels } from "../core/model-watch.js";
+import { PlanShares } from "../core/plan-usage/budget.js";
+import { sharedKeepAwake } from "../core/plan-usage/keep-awake.js";
+import { PlanUsageStore, setPlanUsageSink } from "../core/plan-usage/store.js";
 import { formatUntrustedProjectNotice } from "../core/project-trust.js";
 import { adapterEnabled, QueueAdapter, sessionSubagentDepth } from "../core/queue/adapter.js";
 import { offerBlueprintCommit } from "../core/queue/blueprint-commit.js";
@@ -1600,7 +1605,8 @@ async function runForeground(
 	}
 	const runId = newRunId();
 	const startedAt = Date.now();
-	const events = new RunEventLog(runDirFor(dir, runId), runId);
+	// E1: the run's log also writes each task's own log beside the queue (`tasks/<id>/log.jsonl`).
+	const events = new RunEventLog(runDirFor(dir, runId), runId, Date.now, { queueDir: dir });
 	let eventsStarted = false;
 	let model: string | undefined;
 	let summary: SupervisorSummary | undefined;
@@ -1926,7 +1932,8 @@ async function runForeground(
 		const draft = policy.autonomy.value === "propose";
 		// D-64, C13: the version of the team policy whose ceilings this run started under.
 		const teamPolicyVersion = cachedTeamPolicy()?.version;
-		const plainPublisher = await publisherFor(identity, { draft });
+		const github = await publisherFor(identity, { draft });
+		const plainPublisher = github?.publisher;
 		// D-98: while RELAY_META is on, each task is worked by several attempts at once, and the pull request says which
 		// one was kept and why. Off, the runner and the publisher are the ones above, unchanged.
 		const worked = queueRunnerFor({
@@ -1987,6 +1994,11 @@ async function runForeground(
 					ceilingUsd: () => policy.maxUsdPerTask?.value,
 					commandEnv,
 					...(declared.harnesses.length > 0 ? { harnesses: declared.harnesses } : {}),
+					// E8: each arm here gets its own block of ports, shared with every Relay process on this machine, a clean
+					// environment with the names the person allowed, and Codex the network only when the person says so.
+					ports: new ArmPortBlocks({ dir: join(getAgentDir(), ARM_PORTS_DIR) }),
+					armEnv: services.settingsManager.getMetaArmEnv(),
+					...(services.settingsManager.getMetaArmNetwork() ? { armNetwork: true } : {}),
 					// The Claude plan route works its tasks one at a time, so such a task gets one attempt at a time too.
 					singleArm: (task) => isClaudePlanModel(task.route?.model ?? defaultModel),
 					// D-103: the real parts, each while its switch is on (RELAY_META=1 turns on every one its own variable
@@ -2006,11 +2018,27 @@ async function runForeground(
 						}),
 						log,
 					}),
+					// D-107: Claude Code and Codex arms on the person's plan run on a share of it, readings go into the
+					// machine's plan meter, and the machine is kept awake while a task works or waits for a reset.
+					plan: { store: planUsageStore(), shares: new PlanShares() },
+					keepAwake: sharedKeepAwake(log),
 					log,
 				};
 			},
 		});
-		const publisher = worked.publisher;
+		// D-99's amendment of 30 Oct 2026 (E5): with the verifier on, each pull request's CI and approval are read with the
+		// publisher's own token, for its proof level (L2, L3); and those of earlier tasks that can still rise, once.
+		const levelled =
+			worked.meta && worked.publisher && github && metaVerifyEnabled()
+				? withProofLevels(worked.publisher, { source: github.source, queueDir: dir, log })
+				: undefined;
+		const publisher = levelled ?? worked.publisher;
+		if (levelled && github) {
+			void store
+				.read()
+				.then((file) => refreshProofLevels({ source: github.source, queueDir: dir, tasks: file.tasks, log }))
+				.catch(() => undefined);
+		}
 		log(
 			`run ${runId}: ${verbose ? `${describeTiers(routing)} (policy ${routing.version}), ` : ""}base ${queue.baseBranch}, checks ${gates.length > 0 ? gates.join(" && ") : "none verified on this machine"}`,
 		);
@@ -2485,7 +2513,11 @@ export function noGatesMessage(prepared: Pick<PreparedBlueprint, "notYetVerified
 	return `${BLUEPRINT_PATH} has no test, lint or build command verified on this machine yet, so no task could be verified. Not yet verified: ${waiting}.${why} Fix what failed in the file and run \`${APP_NAME} queue run\` again; each is tried once on the base branch first.`;
 }
 
-async function publisherFor(identity: RepoIdentity, options: { draft: boolean }): Promise<GitHubPublisher | undefined> {
+/** The run's publisher, and the same repository and token for reading its pull requests' CI (D-99, E5). */
+async function publisherFor(
+	identity: RepoIdentity,
+	options: { draft: boolean },
+): Promise<{ publisher: GitHubPublisher; source: GitHubSource } | undefined> {
 	if (!identity.github) {
 		log("origin is not a GitHub repository: verified tasks keep their branches, and no pull requests are opened");
 		return undefined;
@@ -2500,12 +2532,16 @@ async function publisherFor(identity: RepoIdentity, options: { draft: boolean })
 	log(
 		`verified tasks open ${options.draft ? "draft " : ""}pull requests on ${identity.github} (token from ${resolved.source})`,
 	);
-	return new GitHubPublisher({
-		repo: identity.path,
-		fullName: identity.github,
-		token: async () => resolved.token,
-		...(options.draft ? { draft: true } : {}),
-	});
+	const token = async () => resolved.token;
+	return {
+		publisher: new GitHubPublisher({
+			repo: identity.path,
+			fullName: identity.github,
+			token,
+			...(options.draft ? { draft: true } : {}),
+		}),
+		source: { fullName: identity.github, token },
+	};
 }
 
 /**
@@ -2724,4 +2760,15 @@ function truncate(text: string, max: number): string {
 
 function log(line: string): void {
 	console.error(`[${new Date().toISOString()}] ${line}`);
+}
+
+let queuePlanUsage: PlanUsageStore | undefined;
+
+/** D-107: this process's plan meter, made once and installed as its sink for readings. */
+function planUsageStore(): PlanUsageStore {
+	if (!queuePlanUsage) {
+		queuePlanUsage = new PlanUsageStore(getAgentDir());
+		setPlanUsageSink(queuePlanUsage);
+	}
+	return queuePlanUsage;
 }

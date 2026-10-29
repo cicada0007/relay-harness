@@ -266,6 +266,9 @@ describe("the meta-harness on the real path, against the end-to-end run's six bu
 		const auth = AuthStorage.inMemory();
 		auth.setRuntimeApiKey(PROVIDER, "faux-key");
 		registry = ModelRegistry.inMemory(auth);
+		// Understand's requirements call (E4) resolves the run's routing, which refreshes the registry's catalogue; that
+		// would drop the faux provider, which lives outside it, so the catalogue here is what is registered.
+		registry.refreshAvailableModels = async () => registry.getAvailable();
 		registry.registerProvider(PROVIDER, {
 			baseUrl: faux.getModel().baseUrl,
 			apiKey: "faux-key",
@@ -406,6 +409,8 @@ describe("the meta-harness on the real path, against the end-to-end run's six bu
 				worktreesDir: join(queueDir, "worktrees"),
 				e2b: false,
 				env,
+				// E8: the fakes read what to do from FAKE_* variables, which the person's allow-list lets through.
+				armEnv: ["FAKE_*"],
 				switches: env,
 				real: createRealParts({
 					agentDir,

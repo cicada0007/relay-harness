@@ -1387,8 +1387,8 @@ describe("InteractiveMode pending bash components", () => {
 			requestRender: () => {},
 		} as unknown as ConstructorParameters<typeof BashExecutionComponent>[1];
 		const component = new BashExecutionComponent("sleep 99", tuiStub);
-		const loader = (component as unknown as { loader: { intervalId: unknown } }).loader;
-		expect(loader.intervalId).not.toBeNull();
+		const loader = (component as unknown as { loader: { unsubscribe: unknown } }).loader;
+		expect(loader.unsubscribe).not.toBeNull();
 
 		const editorStub = { clearHistory: vi.fn(), setText: vi.fn() };
 		const endFeatureHintRun = vi.fn();
@@ -1427,7 +1427,7 @@ describe("InteractiveMode pending bash components", () => {
 			InteractiveMode.prototype as unknown as { resetCurrentSessionRenderState(this: unknown): void }
 		).resetCurrentSessionRenderState.call(fakeThis);
 
-		expect(loader.intervalId).toBeNull();
+		expect(loader.unsubscribe).toBeNull();
 		expect(endFeatureHintRun).toHaveBeenCalledOnce();
 		expect((fakeThis as unknown as { activeBashComponent: unknown }).activeBashComponent).toBeUndefined();
 		// Queue browsing is session-scoped: Enter in the next session must be a

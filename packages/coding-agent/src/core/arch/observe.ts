@@ -36,6 +36,7 @@ import { SUMMARIZATION_SYSTEM_PROMPT } from "../compaction/utils.js";
 import { armPrompt } from "../meta/arms/run-arms.js";
 import { PLAN_FIRST_INSTRUCTIONS, REPRODUCE_FIRST_INSTRUCTIONS } from "../meta/arms/strategy.js";
 import { META_ENV, META_PARTS, META_SWITCH_WORDS } from "../meta/switch.js";
+import { CONTRACT_SYSTEM_PROMPT } from "../meta/understand/contract.js";
 import { CLASSIFY_SYSTEM_PROMPT, REPAIR_SYSTEM_PROMPT } from "../meta/understand/model.js";
 import { PICK_SYSTEM_PROMPT } from "../meta/verify/pick.js";
 import {
@@ -435,6 +436,13 @@ function observePrompts(source: (file: string) => string, root: string): RelayAr
 			file: `${CA}/meta/understand/model.ts`,
 			symbol: "CLASSIFY_SYSTEM_PROMPT",
 			text: () => CLASSIFY_SYSTEM_PROMPT,
+		},
+		{
+			id: "understand.requirements",
+			words: "Understand's requirements for a task, R1 to Rn with what it assumed, written before any arm starts; the verifier holds every attempt to them (D-100, amended 30 Oct 2026).",
+			file: `${CA}/meta/understand/contract.ts`,
+			symbol: "CONTRACT_SYSTEM_PROMPT",
+			text: () => CONTRACT_SYSTEM_PROMPT,
 		},
 		{
 			id: "understand.repair",

@@ -1803,6 +1803,12 @@ export async function main(args: string[], options?: MainOptions) {
 				initialImages,
 				initialMessages: parsed.messages,
 				verbose: parsed.verbose,
+				screenFlags: {
+					fullscreen: parsed.fullscreen,
+					screenReader: parsed.screenReader,
+					motion: parsed.motion,
+					reducedMotion: parsed.reducedMotion,
+				},
 				// Resumed/attached daemon sessions are part of the same fleet; left
 				// arrow takes them to the agents view like any other session. The agents
 				// view was not rendered here, so we intentionally leave
@@ -2018,6 +2024,12 @@ export async function main(args: string[], options?: MainOptions) {
 			initialImages,
 			initialMessages: parsed.messages,
 			verbose: parsed.verbose,
+			screenFlags: {
+				fullscreen: parsed.fullscreen,
+				screenReader: parsed.screenReader,
+				motion: parsed.motion,
+				reducedMotion: parsed.reducedMotion,
+			},
 			// InteractiveMode.run() asks for it, so the startup benchmark (init only) fetches nothing.
 			modelCatalog: createInteractiveModelCatalog(agentDir),
 		});

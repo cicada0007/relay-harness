@@ -14,6 +14,8 @@ export interface CommandSpec {
 	path: readonly string[];
 	usage: string;
 	summary: string;
+	/** A shorter summary for the core help, when `summary` would pass 80 columns there. */
+	brief?: string;
 	description?: string;
 	options?: readonly string[];
 	examples?: readonly string[];
@@ -198,6 +200,105 @@ export const ROUTER_COMMAND_SPECS: readonly CommandSpec[] = [
 	},
 ];
 
+/** How every task verb's help says a task is named. */
+const TASK_NAMES = `A task is named by its id, its name, its issue number or its pull request's number, as ${APP_NAME} status shows it.`;
+
+/**
+ * The task verbs (V1 of the redesign, Main §10): one thing each, plain output, --json on every one. `stop` keeps its
+ * place among the agent commands, since it stops either.
+ */
+export const TASK_VERB_SPECS: readonly CommandSpec[] = [
+	{
+		path: ["status"],
+		usage: "status [--json]",
+		summary: "Show this repository's tasks: what needs you, then what runs, waits and is queued",
+		brief: "What needs you here, then what runs, waits and is queued",
+		description: `One row per task, the ones that need you first, each with the command that moves it on. The background service moved to ${APP_NAME} service status.`,
+	},
+	{
+		path: ["watch"],
+		usage: "watch [task] [--json]",
+		summary: "Follow a task's log as it happens, until it needs you or is done",
+		description: `${TASK_NAMES} Without a task it follows every running task here, until none is running. --json prints one JSON object a line.`,
+	},
+	{
+		path: ["log"],
+		usage: "log <task> [--json]",
+		summary: "Show everything a task did, with every command Relay ran and its exit code",
+		description: TASK_NAMES,
+	},
+	{
+		path: ["answer"],
+		usage: "answer <task> <text> [--json]",
+		summary: "Answer the question an agent asked on a task",
+		description: `${TASK_NAMES} A number picks that choice of the question. The answer is kept beside the queue, on this machine.`,
+		examples: ['answer 230 "UTC, and say so in the export header"', "answer upload-limits 1"],
+	},
+	{
+		path: ["why"],
+		usage: "why <task> [--json]",
+		summary: "Say why these agents, why this pick, and what was proven and what was not",
+		brief: "Why these agents and this pick; what was proven, what was not",
+		description: `${TASK_NAMES} Every line comes from the task's records; --json prints them.`,
+	},
+	{
+		path: ["diff"],
+		usage: "diff <task> [--json]",
+		summary: "Show a task's change against the base branch",
+		description: `${TASK_NAMES} A stopped task shows the closest work Relay kept.`,
+	},
+	{
+		path: ["open"],
+		usage: "open <task> [--json]",
+		summary: "Open a task's pull request in the browser",
+		description: TASK_NAMES,
+	},
+	{
+		path: ["merge"],
+		usage: "merge <task> [--json]",
+		summary: "Merge a proven task's pull request, squashed",
+		description: `${TASK_NAMES} Only a proven task with a pull request is merged, with your GitHub sign-in (gh, GH_TOKEN or GITHUB_TOKEN); GitHub says when it will not.`,
+	},
+	{
+		path: ["retry"],
+		usage: "retry <task> [--json]",
+		summary: "Run a stopped task again",
+		description: TASK_NAMES,
+	},
+	{
+		path: ["resume"],
+		usage: "resume <agent> [--json]",
+		summary: "Start a stopped agent again, in the background",
+		description: `The agent goes on from its saved chat. ${APP_NAME} attach <agent> opens it.`,
+	},
+	{
+		path: ["snapshot"],
+		usage: "snapshot [--rebuild] [--json]",
+		summary: "Build or check the clean machine this repository's checks run in",
+		description: `The same as ${APP_NAME} queue runnable: whether the repository's own checks run in a clean machine, and --rebuild to try again now.`,
+	},
+	{
+		path: ["lessons"],
+		usage: "lessons [accept <n> | remove <n>] [--json]",
+		summary: "Accept or remove what Relay learned",
+		description:
+			"Lists the lessons waiting for you, numbered, then the ones every new session sees. accept lets a waiting one in; remove takes one out.",
+		examples: ["lessons", "lessons accept 1", "lessons remove 3"],
+	},
+];
+
+/** What `relay help` shows first: the eight commands of a task's whole life. Everything else is in `relay help --all`. */
+export const CORE_COMMAND_NAMES: readonly string[] = [
+	"init",
+	"queue",
+	"status",
+	"watch",
+	"answer",
+	"why",
+	"merge",
+	"retry",
+];
+
 export const COMMAND_SPECS: readonly CommandSpec[] = [
 	{
 		path: ["help"],
@@ -222,8 +323,9 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	},
 	{
 		path: ["stop"],
-		usage: "stop <agent> [--json]",
-		summary: "Stop an agent",
+		usage: "stop <task|agent> [--json]",
+		summary: "Stop a task, its branch kept, or an agent",
+		description: `${TASK_NAMES} A running task stops at the end of its agents' turns and comes off the queue; its branch is kept. A word that names no task here stops the agent of that name, as before.`,
 	},
 	{
 		path: ["rename"],
@@ -281,6 +383,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		path: ["init"],
 		usage: "init [--repo <owner/name | url>] [--blueprint] [--yes]",
 		summary: "Connect a repository, cloning a public GitHub one when asked, then set it up",
+		brief: "Connect a repository and set it up",
 		description:
 			"At a terminal it asks which repository: this directory, when it is a git repository, or a clone from GitHub. A clone goes to ~/.relay/agent/repos/<owner>/<name>: the latest commit first, the rest of its history fetched in the background. A clone already there is used as it is, and a folder there that is not that repository is refused. Then it offers to set the repository up as the first queue run does: work out how to install, test, lint and build it, try each command once, and write .relay/blueprint.yaml. Only public repositories on github.com can be cloned for now.",
 		options: [
@@ -706,10 +809,17 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		summary: "Run the browser suite several times and check that every run agrees",
 		options: ["--runs <n>  How many runs, from 2 to 20 (default: 5)"],
 	},
+	...TASK_VERB_SPECS,
 	{
-		path: ["status"],
-		usage: "status [--json]",
-		summary: "Show background service status",
+		path: ["service"],
+		usage: "service status [--json]",
+		summary: "Show the background service",
+	},
+	{
+		path: ["service", "status"],
+		usage: "service status [--json]",
+		summary: "Show background service status, and this repository's queue",
+		description: `What ${APP_NAME} status showed before it showed the tasks: the background services on this machine, then this repository's queue. --json prints the services.`,
 	},
 	{
 		path: ["doctor"],
@@ -910,6 +1020,12 @@ const TOP_LEVEL_OPTION_GROUPS: ReadonlyArray<{ heading: string; options: readonl
 			["--cwd <dir>", "Use a specific working directory"],
 			["--offline", "Disable startup network operations"],
 			["--verbose", "Force verbose startup"],
+			["--no-color", "No colour on any output (also NO_COLOR)"],
+			["--ascii", "ASCII only: no box drawing or Unicode marks"],
+			["--fullscreen", "Draw on the whole terminal for this run (inline is the default)"],
+			["--motion <full|reduced|off>", "How much moves: reduced freezes the spinner, never timers"],
+			["--reduced-motion", "The same as --motion reduced"],
+			["--screen-reader", "Append-only output for screen readers, with no motion"],
 			["--daemon-socket <path>", "Use a specific daemon socket"],
 		],
 	},
@@ -1027,7 +1143,28 @@ export function findCommandSuggestion(input: string, candidates: readonly string
 export const HELP_TAGLINE =
 	"coding agents that learn from every run and re-test every pull request. Free, on your machine, with your models.";
 
-export function formatTopLevelHelp(): string {
+/**
+ * `relay help` and `relay --help`: the eight core commands (`CORE_COMMAND_NAMES`), short enough for 80×24. With
+ * `all`, `relay help --all`: every option and every command, as help was before.
+ */
+export function formatTopLevelHelp(show: { all?: boolean } = {}): string {
+	if (!show.all) {
+		const core = CORE_COMMAND_NAMES.map((name) => getCommandSpec([name])).filter(
+			(spec): spec is CommandSpec => spec !== undefined,
+		);
+		const width = Math.max(...core.map((spec) => spec.path[0]!.length));
+		return `${APP_NAME} - ${HELP_TAGLINE}
+
+Usage:
+  ${APP_NAME}                     Open the chat
+  ${APP_NAME} <command> [args...]
+
+Commands:
+${core.map((spec) => `  ${spec.path[0]!.padEnd(width)}  ${spec.brief ?? spec.summary}`).join("\n")}
+
+Every command and option: ${APP_NAME} help --all
+One command in detail:    ${APP_NAME} help <command>`;
+	}
 	const commands = COMMAND_SPECS.filter((spec) => spec.path.length === 1);
 	const commandWidth = Math.max(...commands.map((spec) => spec.path[0]!.length));
 	const options = TOP_LEVEL_OPTION_GROUPS.map((group) => formatOptionGroup(group.heading, group.options)).join("\n\n");

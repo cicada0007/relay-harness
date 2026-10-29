@@ -40,7 +40,8 @@ Edit directly or use `/settings` for common options.
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| `theme` | string | `"dark"` | Theme name (`"dark"`, `"light"`, or custom) |
+| `theme` | string | `"dark"` | Theme name (`"relay"`, `"dark"`, `"light"`, `"high-contrast"`, or custom) |
+| `diffColors` | string | `"default"` | Diff palette: `"default"` (green added, red removed) or `"colour-blind"` (blue added, orange removed). `RELAY_DIFF_COLORS` overrides it |
 | `quietStartup` | boolean | `false` | Hide startup header |
 | `collapseChangelog` | boolean | `false` | Show condensed changelog after updates |
 | `treeFilterMode` | string | `"user-only"` | Default filter for `/tree`: `"default"`, `"no-tools"`, `"user-only"`, `"labeled-only"`, `"all"` |
@@ -148,6 +149,8 @@ Signing out with `relay logout`, `/account logout` or the panel asks relayevals.
 | `meta.machines` | number | unset | While the meta-harness is on (`RELAY_META=1`), the most E2B machines it runs at once on this machine, for every task and every repository together: one that finds none free waits. From the global settings only. Unset means relay.arch's `limits.e2bMachines` (20, E2B's Hobby plan). See [queue.md](queue.md#several-attempts-at-once) |
 | `meta.providerCalls` | object | unset | While the meta-harness is on, the most model calls Claude Code and Codex attempts in E2B make at once to each provider (`anthropic`, `openai`, whole numbers), for every task together: a call that finds none free waits. From the global settings only. Unset means relay.arch's `limits.providerCalls` (8 each) |
 | `meta.harnesses` | array | unset | Coding agents of your own with a command line, each a declaration (its name, command, how it takes the prompt, how its output and cost are read, how to ask whether you are signed in, its time limit), which the meta-harness's router may start once you allow them (`relay router allow <name>`). Read from the global settings only, never a repository's, since each is a command this machine runs; `~/.relay/agent/meta/harnesses.json` holds more. See [queue.md](queue.md#several-attempts-at-once) |
+| `meta.armEnv` | array | unset | More names a Claude Code, Codex or declared attempt may take from this machine's environment, beside the allow-list every attempt gets: a variable's name, or a prefix ending in `*` (`["NPM_TOKEN", "MYAPP_*"]`). From the global settings only. See [queue.md](queue.md#several-attempts-at-once) |
+| `meta.armNetwork` | boolean | `false` | Lets Codex attempts reach the network and search the web (installs, fetches, a dev server on their own port). Off, their sandbox reaches no network. From the global settings only, so a repository cannot turn it on. See [queue.md](queue.md#several-attempts-at-once) |
 
 The meta-harness is not a setting: one environment variable, `RELAY_META=1`, turns all of it on for `relay queue run`, and with it every part (Understand, the router, the verifier) unless that part's own variable says off (`RELAY_META_UNDERSTAND=0`, `RELAY_META_ROUTER=0`, `RELAY_META_VERIFY=0`). Unset or `0`, no queue task is worked by it, whatever the parts' variables say. See [queue.md](queue.md#several-attempts-at-once).
 
@@ -281,6 +284,8 @@ An attended session stops retrying after `retry.maxRetries`. A session nobody is
 |---------|------|---------|-------------|
 | `terminal.showImages` | boolean | `true` | Show image type and dimensions in terminal |
 | `terminal.clearOnShrink` | boolean | `false` | Clear empty rows when content shrinks (can cause flicker) |
+| `terminal.fullscreen` | boolean | `false` | Draw on the alternate screen with a scrollable transcript. Off means inline, the default; `RELAY_SCREEN` and `RELAY_FULLSCREEN` override it |
+| `terminal.motion` | string | unset | `"full"`, `"reduced"` or `"off"`. Unset follows `RELAY_MOTION`, then macOS Reduce motion, then full |
 | `images.autoResize` | boolean | `true` | Resize images to 2000x2000 max |
 | `images.blockImages` | boolean | `false` | Block all images from being sent to LLM |
 

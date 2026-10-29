@@ -6,16 +6,18 @@
 // The queued marker is `○`, which appears in no frame here — a queued tool that
 // borrowed a running frame looked running, and one pin below exists to catch
 // that recurring.
+import { getMotionMode, MOTION_TICK_MS, STATIC_RUNNING_GLYPH } from "@relay/tui";
+
 export const WORKING_ICON_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
 
-// 120ms, not the 90ms the mockup's CSS uses: there, one glyph animates in a
-// browser. Here every tick calls requestRender() and re-diffs the whole
-// transcript — the surface this indicator exists to sit on top of is a long one.
-// 120ms still reads as smooth rotation (a full turn takes 1.2s) at two thirds
-// the repaint rate.
-export const WORKING_ICON_INTERVAL_MS = 120;
+// One frame per tick of the shared 100 ms motion clock: 10 fps, the cap M01
+// sets. Every spinner turns on that one clock, so N running rows cost one
+// redraw per tick, not N.
+export const WORKING_ICON_INTERVAL_MS = MOTION_TICK_MS;
 
+/** The marker for a frame: a turning braille cell, or a static ● under reduced or off motion. */
 export function workingIconFrame(frame: number): string {
+	if (getMotionMode() !== "full") return STATIC_RUNNING_GLYPH;
 	const frames = WORKING_ICON_FRAMES;
 	return frames[((frame % frames.length) + frames.length) % frames.length] ?? frames[0];
 }

@@ -4,6 +4,11 @@
  * `verify.maxRequirements`, in the request's own words. Each attempt is then judged on every one of them, as the request
  * check judges a task's details: met, not met, or unsure, each with the evidence in its change or its checks' output
  * that shows it. The diff it reads is the request check's: the code first, then docs, then tests, lock files left out.
+ *
+ * Amended 30 Oct 2026 (E4): **the task's one list.** When Understand wrote the task's requirements before any arm
+ * started (`TaskProfile.requirements`, the list on the task's card, as the person left it), the verifier holds every
+ * attempt to exactly that list and writes none of its own; each check carries its id, R1 to Rn, so the card and the
+ * proof name the same requirements. Without one, it writes its own from the request, as before, numbered the same way.
  */
 
 import type { Checked } from "@relay/supervisor";
@@ -34,8 +39,12 @@ const VERDICTS = ["met", "not met", "unsure"] as const;
 /** The request's requirements, or why there are none. */
 export type Requirements = { ok: true; value: string[] } | { ok: false; why: string };
 
-/** The request's requirements, from the request alone. */
+/**
+ * The task's requirements: the list Understand wrote and the person saw (E4), else written from the request alone.
+ */
 export async function listRequirements(ctx: VerifyContext): Promise<Requirements> {
+	const settled = (ctx.profile.requirements ?? []).map((requirement) => requirement.text.trim()).filter(Boolean);
+	if (settled.length > 0) return { ok: true, value: settled };
 	const asked = await ask(
 		ctx,
 		REQUIREMENTS_SYSTEM_PROMPT,
@@ -76,15 +85,29 @@ export async function checkRequirements(
 		(value) => checkVerdicts(value, list.length),
 	);
 	return list.map((requirement, index) => {
+		const id = `R${index + 1}`;
 		if (!asked.ok)
-			return { name: requirement, kind: "requirement", passed: null, detail: `not judged: ${asked.why}` };
+			return {
+				name: requirement,
+				kind: "requirement",
+				passed: null,
+				detail: `not judged: ${asked.why}`,
+				requirement: id,
+			};
 		const verdict = asked.value[index];
 		if (!verdict) {
-			return { name: requirement, kind: "requirement", passed: null, detail: "unsure: the check gave no verdict" };
+			return {
+				name: requirement,
+				kind: "requirement",
+				passed: null,
+				detail: "unsure: the check gave no verdict",
+				requirement: id,
+			};
 		}
 		return {
 			name: requirement,
 			kind: "requirement",
+			requirement: id,
 			passed: verdict.verdict === "met" ? true : verdict.verdict === "not met" ? false : null,
 			detail: `${verdict.verdict}: ${verdict.evidence || "no evidence given"}`,
 		};

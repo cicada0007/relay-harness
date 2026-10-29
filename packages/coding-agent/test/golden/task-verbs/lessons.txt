@@ -1,0 +1,11 @@
+Proposed  nothing applies until you accept it
+
+   1  "Put numeric limits in config/limits.ts, not inline."
+      from your edit to PR #231 · src/middleware/rateLimit.ts:16
+
+Active  every new session sees these
+
+   2  Tests live next to the route: tests/api/<route>.test.ts.
+   3  Prefer zod for request validation; don't hand-roll checks.
+
+Accept one with relay lessons accept <n>, remove one with relay lessons remove <n>.

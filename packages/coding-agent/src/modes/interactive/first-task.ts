@@ -60,6 +60,7 @@ import {
 	wrapTextWithAnsi,
 } from "@relay/tui";
 import { APP_NAME } from "../../config.js";
+import { PLAN_TASK_SHARE_PCT } from "../../core/plan-usage/budget.js";
 import type { UnattendedStart } from "../../core/queue/control.js";
 import { FRESH_SETUP_ENV, isFreshProject, SET_UP_TASK } from "../../core/queue/fresh-setup.js";
 import type { AgentName } from "./onboarding-agents.js";
@@ -261,6 +262,8 @@ export function formatFirstTaskPlan(input: {
 	setUp: boolean;
 	name: string;
 	perTaskUsd: number | undefined;
+	/** Added 30 Oct 2026 (D-107): the chat runs on a Claude or ChatGPT plan, so the budget is a share of it. */
+	onPlan?: boolean;
 }): string[][] {
 	const proof = input.setUp
 		? "Relay's setup must find a test that passes on what I make, before it counts"
@@ -272,7 +275,7 @@ export function formatFirstTaskPlan(input: {
 		[
 			`Task      ${input.title}`,
 			`Proof     ${proof}`,
-			`At most   ${input.perTaskUsd === undefined ? `up to ${TASK_FIVE_HOUR_PCT}% of a 5-hour window, then it pauses` : `${formatDollars(input.perTaskUsd)} a task`} · it works while this terminal is open`,
+			`At most   ${input.onPlan ? `${PLAN_TASK_SHARE_PCT}% of your 5-hour window` : input.perTaskUsd === undefined ? `up to ${TASK_FIVE_HOUR_PCT}% of a 5-hour window, then it pauses` : `${formatDollars(input.perTaskUsd)} a task`} · it works while this terminal is open`,
 		],
 		["[Enter] start   [Esc] not now"],
 	];
@@ -342,6 +345,8 @@ export interface FirstTaskHost {
 	supervisorHome: string;
 	/** The per-task cap in force (policies.json), for the plan. */
 	perTaskUsd: () => Promise<number | undefined>;
+	/** Added 30 Oct 2026 (D-107). The chat runs on a Claude or ChatGPT plan: the budget is a share of it, not dollars. */
+	onPlan?: () => boolean;
 	/** Starts the queue's run for the repository, attached to this process (D-64). */
 	startRun: (input: { repoPath: string; queueDir: string; env?: NodeJS.ProcessEnv }) => Promise<UnattendedStart>;
 	suggest?: (options: SuggestFirstTasksOptions) => Promise<FirstTaskSuggestions>;
@@ -509,6 +514,7 @@ export class FirstTaskController {
 				setUp: prepared.setUp,
 				name: prepared.name,
 				perTaskUsd,
+				onPlan: this.host.onPlan?.() === true,
 			});
 			const plan = new FirstTaskPlanComponent(groups, (action, key) => {
 				if (action === "start") {

@@ -79,7 +79,7 @@ describe("CustomEditor", () => {
 		expect(editor.getText()).toBe("/");
 	});
 
-	it("inserts a newline for a raw \\n byte instead of firing the ctrl+j edit-diff action", () => {
+	it("inserts a newline for a raw \\n byte (legacy ctrl+j) without toggling edit diffs", () => {
 		const editor = new CustomEditor(fakeTui, editorTheme, new KeybindingsManager());
 		const toggleEditDiffs = vi.fn();
 		editor.onAction("app.edits.expand", toggleEditDiffs);
@@ -92,12 +92,25 @@ describe("CustomEditor", () => {
 		expect(editor.getText()).toBe("a\nb");
 	});
 
-	it("still fires the edit-diff action for kitty CSI-u ctrl+j", () => {
+	it("inserts a newline for kitty CSI-u ctrl+j: ctrl+j is newline on every terminal (M04)", () => {
 		const editor = new CustomEditor(fakeTui, editorTheme, new KeybindingsManager());
 		const toggleEditDiffs = vi.fn();
 		editor.onAction("app.edits.expand", toggleEditDiffs);
 
+		editor.handleInput("a");
 		editor.handleInput("\x1b[106;5u");
+		editor.handleInput("b");
+
+		expect(toggleEditDiffs).not.toHaveBeenCalled();
+		expect(editor.getText()).toBe("a\nb");
+	});
+
+	it("toggles edit diffs on alt+e, where the action moved from ctrl+j", () => {
+		const editor = new CustomEditor(fakeTui, editorTheme, new KeybindingsManager());
+		const toggleEditDiffs = vi.fn();
+		editor.onAction("app.edits.expand", toggleEditDiffs);
+
+		editor.handleInput("\x1be");
 
 		expect(toggleEditDiffs).toHaveBeenCalledOnce();
 		expect(editor.getText()).toBe("");

@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONFIG_DIR_NAME } from "../src/config.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 
@@ -21,6 +21,8 @@ describe("fullscreen mode settings", () => {
 		savedTermProgram = process.env.TERM_PROGRAM;
 		delete process.env.PI_FULLSCREEN;
 		delete process.env.TERM_PROGRAM;
+		vi.stubEnv("RELAY_FULLSCREEN", undefined);
+		vi.stubEnv("RELAY_SCREEN", undefined);
 	});
 
 	afterEach(() => {
@@ -34,13 +36,43 @@ describe("fullscreen mode settings", () => {
 		}
 		if (savedTermProgram === undefined) delete process.env.TERM_PROGRAM;
 		else process.env.TERM_PROGRAM = savedTermProgram;
+		vi.unstubAllEnvs();
 	});
 
-	it("defaults to fullscreen with mouse capture in Ghostty", () => {
+	it("defaults to inline, with mouse capture kept for when fullscreen is opted into", () => {
 		process.env.TERM_PROGRAM = "ghostty";
 		const manager = SettingsManager.create(projectDir, agentDir);
-		expect(manager.getFullscreen()).toBe(true);
+		expect(manager.getFullscreen()).toBe(false);
 		expect(manager.getFullscreenMouse()).toBe(true);
+	});
+
+	it("persists the fullscreen opt-in", async () => {
+		const manager = SettingsManager.create(projectDir, agentDir);
+		manager.setFullscreen(true);
+		await manager.flush();
+		expect(SettingsManager.create(projectDir, agentDir).getFullscreen()).toBe(true);
+	});
+
+	it("RELAY_SCREEN names the screen and outranks RELAY_FULLSCREEN and the setting", () => {
+		const manager = SettingsManager.create(projectDir, agentDir);
+		vi.stubEnv("RELAY_SCREEN", "fullscreen");
+		expect(manager.getFullscreen()).toBe(true);
+		vi.stubEnv("RELAY_FULLSCREEN", "0");
+		expect(manager.getFullscreen()).toBe(true);
+		vi.stubEnv("RELAY_SCREEN", "inline");
+		manager.setFullscreen(true);
+		expect(manager.getFullscreen()).toBe(false);
+		vi.stubEnv("RELAY_SCREEN", "something-else");
+		vi.stubEnv("RELAY_FULLSCREEN", "1");
+		expect(manager.getFullscreen()).toBe(true);
+	});
+
+	it("keeps motion unset until it is chosen, then persists it", async () => {
+		const manager = SettingsManager.create(projectDir, agentDir);
+		expect(manager.getMotion()).toBeUndefined();
+		manager.setMotion("reduced");
+		await manager.flush();
+		expect(SettingsManager.create(projectDir, agentDir).getMotion()).toBe("reduced");
 	});
 
 	it("ignores a malformed null fullscreen mouse setting", () => {

@@ -52,6 +52,7 @@ import {
 	routerRules,
 	setWords,
 	sortArms,
+	startingHarnessIds,
 	usd,
 } from "../core/meta/router/table.js";
 import type { HarnessId } from "../core/meta/types.js";
@@ -151,10 +152,7 @@ async function showRouter(
 					...(watch ? { versions: true } : {}),
 				}),
 		),
-		proven: new Set<HarnessId>([
-			...rules.provenHarnesses.map((each) => each.harness),
-			...examWinners(shared, minSamples),
-		]),
+		proven: new Set<HarnessId>([...startingHarnessIds(rules), ...examWinners(shared, minSamples)]),
 		allowed,
 		allowCommand,
 		declared: declared.harnesses.map((each) => each.id),
@@ -246,7 +244,9 @@ async function showRouter(
 				? [
 						`${harnessName(arm.otherwise.harness)} ${doingWords(arm.otherwise.strategy)} when ${harnessName(arm.harness)} cannot be used`,
 					]
-				: [],
+				: arm.optional
+					? [`${harnessName(arm.harness)} only when it can be used`]
+					: [],
 		);
 		print(`  ${who}: ${setWords(arms)}${fallbacks.length > 0 ? ` (${fallbacks.join("; ")})` : ""}. ${row.words}`);
 	}

@@ -6,6 +6,11 @@
  * Claude Code; when Claude Code cannot be used here, two Relay arms that go about it differently). A row may also name
  * the repository's main languages and sizes it is for (amended 25 Oct 2026, round 3; `features.ts`). The words here are
  * what a person reads in a plan's reason, `relay router` and the weekly note.
+ *
+ * Amended 30 Oct 2026 (the redesign's E8, decision 5): a hard task also starts Codex, beside Relay and Claude Code,
+ * once Codex is installed and signed in here. Its arm in the table is `optional` (left out, never replaced, when it
+ * cannot be used), and relay.arch's `router.startingHarnesses` lets the starting table start it without the person
+ * allowing it first (`startingHarnessIds`). Relay's own arm stays in every row.
  */
 
 import { relayArch } from "../../arch/arch.js";
@@ -19,6 +24,18 @@ import { STRATEGIES } from "./store.js";
 export function routerRules(arch: RelayArch = relayArch()): RelayArchRouter {
 	if (!arch.router) throw new Error(`relay.arch version ${arch.version} has no router rules`);
 	return arch.router;
+}
+
+/**
+ * The harnesses beside Relay the router may start without the person allowing them (amended 30 Oct 2026): those that
+ * won on Relay's exam (`provenHarnesses`) and those the starting table starts once they are installed and signed in
+ * (`startingHarnesses`).
+ */
+export function startingHarnessIds(rules: RelayArchRouter): HarnessId[] {
+	return [
+		...rules.provenHarnesses.map((each) => each.harness),
+		...(rules.startingHarnesses ?? []).map((each) => each.harness),
+	];
 }
 
 /** One arm as the router's table and its learning see it: the harness and how it goes about the task. */

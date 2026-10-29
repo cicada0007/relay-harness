@@ -293,7 +293,8 @@ describe("the verifier's switch (D-99)", () => {
 		expect(RELAY_ARCH.verify).toEqual({
 			tier: "strong",
 			maxRequirements: 8,
-			repairMaxFailures: 2,
+			// One repair, to match the design (redesign decision 7, 30 Oct 2026).
+			repairMaxFailures: 1,
 			diffChars: 60_000,
 			sandboxCheckUsd: 0.05,
 		});
@@ -551,6 +552,7 @@ describe("verify and pick (D-99)", () => {
 			["reproduce", "the test a2 wrote first", false],
 			["project", "`npm test`", true],
 			["project", "`npm run lint`", true],
+			["integrity", "Test integrity", true],
 			["requirement", "`expired(0, 60)` is true", false],
 			["requirement", "`expired(at, now)` keeps its signature", true],
 			["review", "review", false],
@@ -696,6 +698,8 @@ describe("verify and pick (D-99)", () => {
 	});
 
 	it("gives a close attempt one repair try with its failures, and picks the repaired attempt", async () => {
+		// Close: it fails `npm test` alone, one failed check, the most relay.arch's repairMaxFailures allows.
+		script({ merge: () => true });
 		const machine = new FakeMachine(repo);
 		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": BROKEN });
 		const seen: { failures: string[]; budget: number }[] = [];
@@ -710,10 +714,15 @@ describe("verify and pick (D-99)", () => {
 			};
 		};
 
-		const pick = await verifier(machine, { repair })(task(), { ...PROFILE, kind: "feature" }, [a1]);
+		// Two failures: relay.arch allows one since 30 Oct 2026, so this test allows two to try the mechanism.
+		const pick = await verifier(machine, { repair, rules: { ...verifyRules(), repairMaxFailures: 2 } })(
+			task(),
+			{ ...PROFILE, kind: "feature" },
+			[a1],
+		);
 
 		expect(seen).toHaveLength(1);
-		expect(seen[0]?.failures).toEqual(["`npm test`", "review"]);
+		expect(seen[0]?.failures).toEqual(["`npm test`"]);
 		// It may spend what is left, less what checking it again could cost.
 		expect(seen[0]?.budget).toBeGreaterThan(8);
 		expect(seen[0]?.budget).toBeLessThan(9.6);
@@ -726,11 +735,35 @@ describe("verify and pick (D-99)", () => {
 		expect(pick.repairedAttempt?.costUsd).toBeCloseTo(0.9, 6);
 		expect(pick.costUsd).toBeCloseTo(calls.length * CALL_USD, 6);
 		expect(pick.reason).toContain(
-			"a1 fails `npm test` and would not be merged by the reviewer as it is, so it was given the failures and one more try, after which it fails no check.",
+			"a1 fails `npm test`, so it was given the failures and one more try, after which it fails no check.",
 		);
 		expect(renderProof(pick, [a1])).toContain(
 			"| a1 (picked) | Relay | Sonnet 5.5 | straight to the change | this machine | finished | $0.90 | 7 min |",
 		);
+	});
+
+	it("gives no repair try to an attempt with more than one failed check (decision 7: one repair)", async () => {
+		// Fails `npm test` and the review: two failed checks, more than relay.arch's repairMaxFailures of 1.
+		expect(RELAY_ARCH.verify?.repairMaxFailures).toBe(1);
+		const machine = new FakeMachine(repo);
+		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": BROKEN });
+		const sent: string[] = [];
+		const repair: RepairAttempt = async (before) => {
+			sent.push(before.arm.id);
+			return before;
+		};
+
+		const pick = await verifier(machine, { repair })(task(), { ...PROFILE, kind: "feature" }, [a1]);
+
+		expect(sent).toEqual([]);
+		expect(pick.picked).toBeNull();
+		expect(pick.repairTry).toBeUndefined();
+		expect(pick.reason).not.toContain("one more try");
+		// With one failed check it would have had its try: the limit is the only thing that kept it from one.
+		script({ merge: () => true });
+		const close = await verifier(machine, { repair })(task(), { ...PROFILE, kind: "feature" }, [a1]);
+		expect(sent).toEqual(["a1"]);
+		expect(close.repairTry).toMatchObject({ armId: "a1" });
 	});
 
 	it("picks none when every attempt fails a project check, and says why", async () => {
@@ -831,7 +864,7 @@ describe("verify and pick (D-99)", () => {
 		expect(pick.reproducingTests).toHaveLength(1);
 		expect(
 			(pick.checks.a1 ?? []).filter((check) => check.kind !== "requirement").map((check) => check.passed),
-		).toEqual([true, true, true, true]);
+		).toEqual([true, true, true, true, true]);
 	});
 
 	it("starts the blueprint's services for a reproducing test as for the project's tests, and says where commands run", async () => {
@@ -1137,8 +1170,9 @@ describe("verify and pick (D-99)", () => {
 	});
 
 	it("never lets a worse repair stand, even when neither attempt may be handed over", async () => {
+		script({ merge: () => true });
 		const machine = new FakeMachine(repo);
-		// Fails `npm test` and the review: close, with both requirements met.
+		// Fails `npm test` alone: close, with both requirements met and the review passed.
 		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": BROKEN });
 		const copy = join(root, "wt-a1-repair");
 		const repair: RepairAttempt = async (before) => {
@@ -1153,7 +1187,11 @@ describe("verify and pick (D-99)", () => {
 			};
 		};
 
-		const pick = await verifier(machine, { repair })(task(), { ...PROFILE, kind: "feature" }, [a1]);
+		const pick = await verifier(machine, { repair, rules: { ...verifyRules(), repairMaxFailures: 2 } })(
+			task(),
+			{ ...PROFILE, kind: "feature" },
+			[a1],
+		);
 
 		expect(pick.picked).toBeNull();
 		expect(pick.repairTry).toMatchObject({ armId: "a1", stands: false });
@@ -1388,6 +1426,7 @@ describe("verify and pick (D-99)", () => {
 			["reproduce", "the test a2 wrote first", false],
 			["project", "`npm test`", true],
 			["project", "`npm run lint`", true],
+			["integrity", "Test integrity", true],
 			["requirement", "`expired(0, 60)` is true", false],
 			["requirement", "`expired(at, now)` keeps its signature", true],
 			["review", "review", false],
@@ -1491,7 +1530,11 @@ describe("the proof on the pull request (D-99)", () => {
 	it("says which arm won and why, the reproducing test, every check on a clean copy, and the cost and time", () => {
 		const proof = renderProof(pick, attempts);
 
-		expect(proof.startsWith("## Proof\n\na2 (Claude Code) is picked: it passes everything.\n")).toBe(true);
+		expect(
+			proof.startsWith(
+				"## Proof\n\n**Proven L1 of 3**: Relay ran every check itself on a clean copy of the change. L2 when your CI passes on this pull request; L3 is your approval.\n\na2 (Claude Code) is picked: it passes everything.\n",
+			),
+		).toBe(true);
 		expect(proof).toContain("| Check | a1 Relay | a2 Claude Code (picked) |");
 		expect(proof).toContain("| The test written from the request | failed | passed |");
 		expect(proof).toContain("| `npm test` | passed | passed |");

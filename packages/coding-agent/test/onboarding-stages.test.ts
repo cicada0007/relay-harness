@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	type AgentStatus,
+	defaultAgentsPorts,
 	formatCheckLine,
 	formatDetectedRow,
 	modelFromCheckOutput,
@@ -116,7 +117,12 @@ function agents(initial: Record<"claude" | "codex", AgentStatus>, overrides: Par
 			calls.push(`check ${name}`);
 			return { ok: true, model: name === "claude" ? "opus-5.5" : "gpt-6.1-sol", ms: 900 };
 		},
-		planUsage: async (name) => ({ provider: name, fiveHourPct: name === "claude" ? 12 : 4, weekPct: 30 }),
+		planUsage: async (name) => ({
+			provider: name,
+			fiveHourPct: name === "claude" ? 12 : 4,
+			weekPct: 30,
+			resetsAt: undefined,
+		}),
 		envKey: (name) => (name === "claude" ? "ANTHROPIC_API_KEY" : undefined),
 		...overrides,
 	};
@@ -213,6 +219,32 @@ describe("connect your agents (O05, O06)", () => {
 			fiveHourPct: 12,
 			weekPct: 30,
 		});
+	});
+
+	it("reads the plan meter's own reading when no stand-in is set (D-107), and shows only the windows it knows", async () => {
+		const agentDir = scratch();
+		const at = Date.now();
+		writeFileSync(
+			join(agentDir, "plan-usage.json"),
+			JSON.stringify({ version: 1, readings: { claude: { provider: "claude", at, fiveHourPct: 34, weekPct: 52 } } }),
+		);
+		const ports = defaultAgentsPorts({
+			env: { PATH: "/nowhere", HOME: agentDir, CODEX_HOME: join(agentDir, ".codex") },
+			agentDir,
+			runInTerminal: async () => 0,
+			runOnTerminal: async () => 0,
+		});
+		expect(await ports.planUsage?.("claude")).toEqual({ provider: "claude", fiveHourPct: 34, weekPct: 52 });
+		expect(await ports.planUsage?.("codex")).toBeUndefined();
+		const row = {
+			phase: { kind: "ready" as const, via: "plan" as const },
+			check: {
+				ok: true,
+				ms: 900,
+				usage: { provider: "codex" as const, fiveHourPct: 7, weekPct: undefined, resetsAt: undefined },
+			},
+		};
+		expect(formatCheckLine("codex", row)).toBe("✓ codex  · 5h 7% · answered in 0.9s");
 	});
 });
 

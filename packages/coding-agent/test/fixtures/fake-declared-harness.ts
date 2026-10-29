@@ -88,6 +88,8 @@ export function fakeAgentDeclaration(extra: Record<string, unknown> = {}): Recor
 		},
 		cost: { field: "cost.total" },
 		signedIn: { args: ["whoami"], notSignedIn: "not logged in", signIn: "fakeagent login" },
+		// E8: what it reads from the person's environment, beside every arm's allow-list.
+		env: ["FAKE_AGENT_*"],
 		...extra,
 	};
 }

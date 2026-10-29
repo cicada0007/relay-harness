@@ -21,13 +21,19 @@
  *
  * Amended 29 Oct 2026: its output says the model its session actually ran on (`provider/id`, from the session's
  * replies), not the arm's "default", and the turns the run took, for the router's record and the task's report.
+ *
+ * Amended 30 Oct 2026 (E8): its brief says the port that is its own, when it has a block (`ports.ts`). Its tools run in
+ * Relay's own worker, so its environment is Relay's and its writes are not held to its copy: the clean environment and
+ * the sandbox are Claude Code's and Codex's (`sandbox.ts`).
  */
 
 import { readFile } from "node:fs/promises";
 import type { RetryBrief, RunRequest, RunResult, Task, TaskRunner } from "@relay/supervisor";
 import type { ArmSpec, Runnable } from "../types.js";
+import type { ArmPorts } from "./ports.js";
 import type { SavedArm } from "./resume.js";
 import type { ArmDriver, ArmRunInput, ArmRunOutput, ArmSandboxUse } from "./run-arms.js";
+import { portWords } from "./sandbox.js";
 import { modelFromRelaySession, stepsFromRelaySession } from "./steps.js";
 import { strategyText } from "./strategy.js";
 import { attemptPaths } from "./worktrees.js";
@@ -89,7 +95,7 @@ export class RelayArmDriver implements ArmDriver {
 		}
 		const request = this.options.request;
 		let costUsd = 0;
-		const task = armTask(request.task, arm);
+		const task = armTask(request.task, arm, input.ports);
 		// A follow-up is the next try of the arm's own copy of the task: a try of its own, so nothing the first round
 		// used counts against the repair's budget, and its session is told what was not accepted.
 		const attempt = followUp ? request.attempt + 1 : request.attempt;
@@ -114,6 +120,8 @@ export class RelayArmDriver implements ArmDriver {
 				costUsd = usd;
 			},
 			onEvent: (event) => {
+				// E1: Relay's worker says what it did itself; each event shows it is working.
+				input.report?.alive();
 				// D-98's amendment: the arm's E2B sandbox is in its cost, so in the attempt's spend, not beside it.
 				if (event.type === "attempt.sandbox") {
 					sandbox = {
@@ -146,8 +154,8 @@ export class RelayArmDriver implements ArmDriver {
 	}
 }
 
-/** The arm's own copy of the queue task: a fresh session, the arm's budget and model, and its strategy. */
-export function armTask(task: Task, arm: ArmSpec): Task {
+/** The arm's own copy of the queue task: a fresh session, the arm's budget and model, its strategy and its port. */
+export function armTask(task: Task, arm: ArmSpec, ports?: ArmPorts): Task {
 	const copy = structuredClone(task);
 	delete copy.sessionFile;
 	if (Number.isFinite(arm.budgetUsd)) {
@@ -155,6 +163,8 @@ export function armTask(task: Task, arm: ArmSpec): Task {
 	}
 	const strategy = strategyText(arm.strategy);
 	if (strategy) copy.brief = `${copy.brief}\n\n${strategy}`;
+	const port = portWords(ports);
+	if (port) copy.brief = `${copy.brief}\n\n${port}`;
 	if (arm.model !== "default" && copy.route) copy.route = { ...copy.route, model: arm.model };
 	return copy;
 }

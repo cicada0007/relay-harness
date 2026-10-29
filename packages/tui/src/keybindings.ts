@@ -131,8 +131,12 @@ export const TUI_KEYBINDINGS = {
 	"tui.editor.yank": { defaultKeys: "ctrl+y", description: "Yank", defaultKeyScope: "editor" },
 	"tui.editor.yankPop": { defaultKeys: "alt+y", description: "Yank pop", defaultKeyScope: "editor" },
 	"tui.editor.undo": { defaultKeys: "ctrl+-", description: "Undo", defaultKeyScope: "editor" },
+	/* ctrl+j is a newline on every terminal: it is the raw linefeed byte where
+	   shift+enter cannot be told apart from enter, and the design's composer
+	   hint reads "ctrl+j newline". It used to toggle edit diffs, which moved to
+	   alt+e (app.edits.expand). */
 	"tui.input.newLine": {
-		defaultKeys: "shift+enter",
+		defaultKeys: ["shift+enter", "ctrl+j"],
 		description: "Insert newline",
 		defaultKeyScope: "editor",
 	},

@@ -79,7 +79,7 @@ function standInAgents(): OnboardingAgentsPorts {
 		install: async () => ({ ok: true, ms: 1000 }),
 		login: async () => {},
 		check: async () => ({ ok: true, model: "opus-5.5", ms: 1200 }),
-		planUsage: async (name) => ({ provider: name, fiveHourPct: 12, weekPct: 30 }),
+		planUsage: async (name) => ({ provider: name, fiveHourPct: 12, weekPct: 30, resetsAt: undefined }),
 		envKey: () => undefined,
 	};
 }

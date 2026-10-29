@@ -11,8 +11,8 @@
  * terminal: Relay hands the terminal over and only waits for it to finish, so it never sees the login), an API key
  * when one is in the environment, or skip. A missing agent is installed with npm first, after asking. When every agent
  * is settled, a quick check sends each one tiny prompt to read its model and how long it took, with its plan usage as
- * a % of the 5-hour window and the week (PlanUsage, from the plan-usage meter; until that lands it comes from a port
- * that may know nothing, and the % is left out rather than guessed).
+ * a % of the 5-hour window and the week (PlanUsage, from the plan meter, D-107: what this machine's Relay last read
+ * of the plan, or Codex's own session files; when it knows nothing yet the % is left out rather than guessed).
  *
  * Every outside call goes through OnboardingAgentsPorts, so the whole step is tested with stand-in CLIs.
  */
@@ -29,21 +29,15 @@ import {
 } from "../../core/claude-plan/auth.js";
 import { codexLoginExists } from "../../core/found-ai.js";
 import { findOnPath } from "../../core/meta/router/harnesses.js";
+import { latestCodexReading } from "../../core/plan-usage/codex.js";
+import { PlanUsageStore } from "../../core/plan-usage/store.js";
+import { type PlanReading, type PlanUsage, toPlanUsage } from "../../core/plan-usage/types.js";
 
 export type AgentName = "claude" | "codex";
 export const AGENT_NAMES: readonly AgentName[] = ["claude", "codex"];
 
-/**
- * One plan's usage, in the shape the plan-usage meter (core/plan-usage, another lane) exposes as `PlanUsage`: the % of
- * the 5-hour window and of the week used, and when the window resets. Declared here so this step depends on the shape,
- * not the module.
- */
-export interface PlanUsage {
-	provider: string;
-	fiveHourPct: number;
-	weekPct: number;
-	resetsAt?: string;
-}
+/** One plan's usage, as the plan meter says it (D-107): the % of the 5-hour window and of the week used. */
+export type { PlanUsage };
 
 export interface AgentStatus {
 	name: AgentName;
@@ -183,7 +177,11 @@ export function formatCheckLine(name: AgentName, row: AgentRow): string {
 	const parts = [`✓ ${name.padEnd(6)}`];
 	if (check.model) parts.push(check.model);
 	if (row.status?.plan) parts.push(row.status.plan);
-	if (check.usage) parts.push(`5h ${Math.round(check.usage.fiveHourPct)}% · wk ${Math.round(check.usage.weekPct)}%`);
+	const usage = [
+		check.usage?.fiveHourPct === undefined ? undefined : `5h ${Math.round(check.usage.fiveHourPct)}%`,
+		check.usage?.weekPct === undefined ? undefined : `wk ${Math.round(check.usage.weekPct)}%`,
+	].filter((part) => part !== undefined);
+	if (usage.length > 0) parts.push(usage.join(" · "));
 	parts.push(`answered in ${(check.ms / 1000).toFixed(1)}s`);
 	return parts.join(" · ");
 }
@@ -508,8 +506,8 @@ async function agentBinary(name: AgentName, options: DefaultAgentsPortsOptions):
 }
 
 /**
- * The plan usage a stand-in sets for captures and tests until the meter lands: RELAY_PLAN_USAGE_FAKE as JSON,
- * `{"claude":{"fiveHourPct":12,"weekPct":30}}`. With it unset, nothing is known and no % is shown.
+ * The plan usage a stand-in sets for captures and tests, in place of the plan meter: RELAY_PLAN_USAGE_FAKE as JSON,
+ * `{"claude":{"fiveHourPct":12,"weekPct":30}}`. With it unset, the meter's own reading is used.
  */
 export function planUsageFromEnv(name: AgentName, env: NodeJS.ProcessEnv = process.env): PlanUsage | undefined {
 	const raw = env.RELAY_PLAN_USAGE_FAKE;
@@ -518,10 +516,26 @@ export function planUsageFromEnv(name: AgentName, env: NodeJS.ProcessEnv = proce
 		const parsed = JSON.parse(raw) as Record<string, { fiveHourPct?: unknown; weekPct?: unknown }>;
 		const entry = parsed[name];
 		if (!entry || typeof entry.fiveHourPct !== "number" || typeof entry.weekPct !== "number") return undefined;
-		return { provider: name, fiveHourPct: entry.fiveHourPct, weekPct: entry.weekPct };
+		return { provider: name, fiveHourPct: entry.fiveHourPct, weekPct: entry.weekPct, resetsAt: undefined };
 	} catch {
 		return undefined;
 	}
+}
+
+/**
+ * What the plan meter knows of an agent's plan (D-107): the latest reading any Relay process on this machine kept in
+ * `<agent dir>/plan-usage.json`, or for Codex the newest one in its own session files. Undefined when neither says a %.
+ */
+async function meterUsage(name: AgentName, agentDir: string, env: NodeJS.ProcessEnv): Promise<PlanUsage | undefined> {
+	let reading: PlanReading | undefined;
+	try {
+		reading = new PlanUsageStore(agentDir).latest(name);
+	} catch {
+		reading = undefined;
+	}
+	if (!reading && name === "codex") reading = await latestCodexReading(env).catch(() => undefined);
+	if (!reading || (reading.fiveHourPct === undefined && reading.weekPct === undefined)) return undefined;
+	return toPlanUsage(reading);
 }
 
 /** The ports first run uses: the real CLIs, their own logins on this terminal, npm for installing. */
@@ -606,7 +620,7 @@ export function defaultAgentsPorts(options: DefaultAgentsPortsOptions): Onboardi
 			}
 		},
 		async planUsage(name) {
-			return planUsageFromEnv(name, env);
+			return planUsageFromEnv(name, env) ?? (await meterUsage(name, options.agentDir, env));
 		},
 		envKey(name) {
 			const key = PLAN_WORDS[name].key;

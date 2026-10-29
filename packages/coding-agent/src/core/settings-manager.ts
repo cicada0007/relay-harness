@@ -69,7 +69,8 @@ export interface TerminalSettings {
 	showImages?: boolean; // default: true (show image type and dimensions)
 	clearOnShrink?: boolean; // default: false (clear empty rows when content shrinks)
 	showTerminalProgress?: boolean; // default: false (OSC 9;4 terminal progress indicators)
-	fullscreen?: boolean; // default: true (alternate-screen rendering with scrollable transcript)
+	fullscreen?: boolean; // default: false (inline). Opt-in alternate-screen rendering with a scrollable transcript
+	motion?: "full" | "reduced" | "off"; // default: unset (RELAY_MOTION, then macOS Reduce motion, then full)
 	fullscreenMouse?: boolean; // default: true
 }
 
@@ -187,6 +188,7 @@ export interface Settings {
 	steeringMode?: "all" | "one-at-a-time";
 	followUpMode?: "all" | "one-at-a-time";
 	theme?: string;
+	diffColors?: "default" | "colour-blind"; // diff palette; colour-blind is blue added, orange removed; default: "default"
 	compaction?: CompactionSettings;
 	autoRefine?: AutoRefineSettings;
 	learning?: LearningSettings;
@@ -260,6 +262,17 @@ export interface MetaSettings {
 	 * settings cannot declare a command for this machine to run.
 	 */
 	harnesses?: unknown[];
+	/**
+	 * Added 30 Oct 2026 (E8). More names a Claude Code, Codex or declared arm may take from this machine's environment,
+	 * beside the allow-list every arm gets (`core/meta/arms/sandbox.ts`): a name, or a prefix ending in `*`. Read from
+	 * the global settings only.
+	 */
+	armEnv?: string[];
+	/**
+	 * Added 30 Oct 2026 (E8). Lets Codex arms here reach the network (installs, fetches). Off by default; read from the
+	 * global settings only, so a repository cannot turn it on.
+	 */
+	armNetwork?: boolean;
 }
 
 /**
@@ -948,6 +961,11 @@ export class SettingsManager {
 		return this.settings.theme;
 	}
 
+	/** The diff palette: green/red, or blue/orange for colour-blind safety (M05). */
+	getDiffColors(): "default" | "colour-blind" | undefined {
+		return this.settings.diffColors;
+	}
+
 	setTheme(theme: string): void {
 		this.globalSettings.theme = theme;
 		this.markModified("theme");
@@ -1018,6 +1036,27 @@ export class SettingsManager {
 	getMetaHarnesses(): unknown[] {
 		const harnesses = this.globalSettings.meta?.harnesses;
 		return Array.isArray(harnesses) ? structuredClone(harnesses) : [];
+	}
+
+	/**
+	 * `meta.armEnv` (E8, 30 Oct 2026): more names an arm may take from this machine's environment, each a variable's
+	 * name or a prefix ending in `*`. From the global settings only, never a repository's. Empty when unset.
+	 */
+	getMetaArmEnv(): string[] {
+		const names = this.globalSettings.meta?.armEnv;
+		return Array.isArray(names)
+			? names.filter(
+					(each): each is string => typeof each === "string" && /^[A-Za-z_][A-Za-z0-9_()]*\*?$/u.test(each),
+				)
+			: [];
+	}
+
+	/**
+	 * `meta.armNetwork` (E8, 30 Oct 2026): whether Codex arms here may reach the network. From the global settings only,
+	 * so a repository cannot turn it on. False when unset.
+	 */
+	getMetaArmNetwork(): boolean {
+		return this.globalSettings.meta?.armNetwork === true;
 	}
 
 	getModelsSettings(): ModelsSettings {
@@ -1548,11 +1587,21 @@ export class SettingsManager {
 		this.save();
 	}
 
+	/**
+	 * Whether the chat draws on the alternate screen. Inline is the default
+	 * (T00 rule 1, M07 §06): fullscreen is opt-in, through this setting,
+	 * RELAY_FULLSCREEN=1, RELAY_SCREEN=fullscreen, `--fullscreen` or
+	 * `/screen fullscreen`.
+	 */
 	getFullscreen(): boolean {
+		const screen = process.env.RELAY_SCREEN?.trim().toLowerCase();
+		if (screen === "fullscreen" || screen === "inline") {
+			return screen === "fullscreen";
+		}
 		if ((process.env.RELAY_FULLSCREEN ?? process.env.PI_FULLSCREEN) !== undefined) {
 			return (process.env.RELAY_FULLSCREEN ?? process.env.PI_FULLSCREEN) === "1";
 		}
-		return this.settings.terminal?.fullscreen ?? true;
+		return this.settings.terminal?.fullscreen ?? false;
 	}
 
 	setFullscreen(enabled: boolean): void {
@@ -1561,6 +1610,21 @@ export class SettingsManager {
 		}
 		this.globalSettings.terminal.fullscreen = enabled;
 		this.markModified("terminal", "fullscreen");
+		this.save();
+	}
+
+	/** `motion` from settings, when set (M01). Flags, RELAY_MOTION and the OS are weighed elsewhere. */
+	getMotion(): "full" | "reduced" | "off" | undefined {
+		const value = this.settings.terminal?.motion;
+		return value === "full" || value === "reduced" || value === "off" ? value : undefined;
+	}
+
+	setMotion(mode: "full" | "reduced" | "off"): void {
+		if (!this.globalSettings.terminal) {
+			this.globalSettings.terminal = {};
+		}
+		this.globalSettings.terminal.motion = mode;
+		this.markModified("terminal", "motion");
 		this.save();
 	}
 

@@ -25,6 +25,10 @@
  * - **Each attempt as soon as its arm ends** goes to `watch.finished`, so the verifier checks it while the others work.
  * - **An arm still working when another attempt is proven is stopped** (`watch.stop`): it ends `superseded`, with the
  *   proven arm named, what it spent so far counted as its cost, and it is never kept for a later run or checked.
+ *
+ * Amended 30 Oct 2026 (the redesign's E8): **each arm working here has ports of its own** (`ports.ts`): a block of ten
+ * taken before it starts and given back when it ends, `PORT` in its environment and one sentence in its prompt, so two
+ * arms' dev servers never take the same port. The repair try's copy takes a block of its own.
  */
 
 import { join } from "node:path";
@@ -43,8 +47,11 @@ import type {
 	RunArms,
 	TaskProfile,
 } from "../types.js";
+import { ArmActivity, type ArmReport } from "./activity.js";
 import { type ArmControl, type ArmSteering, steerText } from "./control.js";
+import { type ArmPortPool, type ArmPorts, processPortBlocks } from "./ports.js";
 import type { ArmResume, SavedArm } from "./resume.js";
+import { portWords } from "./sandbox.js";
 import { strategyText } from "./strategy.js";
 import {
 	addArmWorktree,
@@ -73,6 +80,13 @@ export interface ArmRunInput {
 	 * itself: the arm stops once it has spent what `limitUsd` allows.
 	 */
 	control?: ArmControl;
+	/** Added 30 Oct 2026 (E8). The arm's own block of ports, when it works here and one was free. */
+	ports?: ArmPorts;
+	/**
+	 * Added 30 Oct 2026 (E1). Where the driver tells what its harness prints, line by line, as it comes, so each command,
+	 * edit and stall goes in the task's log as it happens.
+	 */
+	report?: ArmReport;
 }
 
 /** An arm's E2B sandbox, once it was killed: how long it ran and what that cost at E2B's prices. */
@@ -120,6 +134,11 @@ export interface ArmDriver {
 	readonly readsControl?: boolean;
 	/** Added 25 Oct 2026. An arm an earlier run finished is used again: what the driver needs of it (Relay: its session). */
 	restore?(arm: ArmSpec, saved: SavedArm): void;
+	/**
+	 * Added 30 Oct 2026 (E1). Whether the driver gives every line its harness prints to `ArmRunInput.report`, so a
+	 * silence of 90 s means the agent stalled. Relay's worker says what it did itself, through the run's events.
+	 */
+	readonly reportsLines?: boolean;
 }
 
 /** An event for the run's log, as the queue's runners send them. */
@@ -141,10 +160,20 @@ export interface RunArmsOptions {
 	steering?: ArmSteering;
 	/** Added 25 Oct 2026. Finished arms kept for, and taken from, other runs of the same attempt. */
 	resume?: ArmResume;
-	/** Added 25 Oct 2026. Events for the run's log: each arm's E2B sandbox, a message given to an arm. */
+	/**
+	 * Added 25 Oct 2026. Events for the run's log: each arm's E2B sandbox, a message given to an arm. Added 30 Oct 2026
+	 * (E1): what each arm does as it does it (`activity.ts`), which the run's log writes into the task's own log.
+	 */
 	onEvent?: (event: ArmEvent) => void;
+	/** Added 30 Oct 2026 (E1). No output for this long and an arm is stalled. Default: `STALL_AFTER_MS`, 90 s. */
+	stallAfterMs?: number;
 	/** Added in round 3 (25 Oct 2026). Told each attempt as its arm ends, and stops the arms still working. */
 	watch?: ArmWatch;
+	/**
+	 * Added 30 Oct 2026 (E8). Where each arm working here takes its block of ports: every Relay process's on this machine
+	 * (`ArmPortBlocks` with a folder). Default: this process's own blocks.
+	 */
+	ports?: ArmPortPool;
 }
 
 /** Added in round 3 (25 Oct 2026). Who watches the arms end, to check each attempt at once. */
@@ -181,13 +210,22 @@ async function runArms(
 	// Round 3: an arm stops with the task, and once another attempt is proven.
 	const signal = watch ? AbortSignal.any([taskSignal, watch.stop]) : taskSignal;
 	return Promise.all(
-		plan.arms.map(async (arm): Promise<FinishedAttempt> => {
-			const attempt = await runOneArm(options, task, profile, arm, signal);
+		plan.arms.map(async (arm, index): Promise<FinishedAttempt> => {
+			// E1: what the arm does, as it does it, for the task's log; its sandbox letter is its place in the plan.
+			const activity = armActivity(
+				options,
+				task,
+				arm,
+				armWorktreeDir(options.dir, task.id, arm.id),
+				sandboxLetter(index),
+			);
+			const attempt = await runOneArm(options, task, profile, arm, signal, activity);
 			const ended = watch ? supersededBy(attempt, taskSignal, watch) : undefined;
 			if (ended && watch) {
 				options.log?.(`${task.id} arm ${arm.id} (${describeArm(arm)}) was stopped: ${watch.stopReason()}`);
 			}
 			const result = ended ?? attempt;
+			if (activity?.begun) activity.value.finished(result);
 			watch?.finished(result);
 			return result;
 		}),
@@ -203,12 +241,45 @@ function supersededBy(attempt: FinishedAttempt, taskSignal: AbortSignal, watch: 
 	return { ...attempt, ending: "superseded", error: `it was stopped before it finished: ${watch.stopReason()}` };
 }
 
+/** An arm's activity for the run's log (E1), when the run has a log; `begun` once its harness starts. */
+interface ArmActivityHandle {
+	value: ArmActivity;
+	begun: boolean;
+}
+
+function armActivity(
+	options: Pick<RunArmsOptions, "onEvent" | "drivers" | "now" | "stallAfterMs">,
+	task: MetaTask,
+	arm: ArmSpec,
+	worktree: string,
+	sandbox: string,
+): ArmActivityHandle | undefined {
+	const emit = options.onEvent;
+	if (!emit) return undefined;
+	const value = new ArmActivity({
+		arm,
+		sandbox,
+		worktree,
+		emit: (event) => emit({ ...event, taskId: task.id }),
+		watchSilence: options.drivers[arm.harness]?.reportsLines === true,
+		...(options.now ? { now: options.now } : {}),
+		...(options.stallAfterMs === undefined ? {} : { stallAfterMs: options.stallAfterMs }),
+	});
+	return { value, begun: false };
+}
+
+/** "a", "b", … "z", then "a27": an arm's sandbox, by its place in the plan (the task view's `ArmView.sandbox`). */
+export function sandboxLetter(index: number): string {
+	return index < 26 ? String.fromCharCode(97 + index) : `a${index + 1}`;
+}
+
 async function runOneArm(
 	options: RunArmsOptions,
 	task: MetaTask,
 	profile: TaskProfile,
 	arm: ArmSpec,
 	signal: AbortSignal,
+	activity?: ArmActivityHandle,
 ): Promise<FinishedAttempt> {
 	const now = options.now ?? Date.now;
 	const worktree = armWorktreeDir(options.dir, task.id, arm.id);
@@ -261,13 +332,15 @@ async function runOneArm(
 	if (!driver) {
 		return failed(`${harnessLabel(arm.harness)} arms cannot run in this queue run`);
 	}
+	// E8: its own ports, for as long as it works here.
+	const ports = await takePorts(options, task, arm, arm.id);
 	try {
 		if (arm.where === "local" && options.prepare) {
 			const failure = await options.prepare(worktree, signal);
 			if (failure) return failed(`readying its copy of the repository failed: ${failure}`);
 		}
 		signal.throwIfAborted();
-		const prompt = armPrompt(task, profile, arm, arm.where === "e2b" ? SANDBOX_REPO_DIR : worktree);
+		const prompt = armPrompt(task, profile, arm, arm.where === "e2b" ? SANDBOX_REPO_DIR : worktree, undefined, ports);
 		const control = driver.readsControl ? undefined : options.steering?.forArm();
 		const input: ArmRunInput = {
 			task,
@@ -277,7 +350,13 @@ async function runOneArm(
 			prompt,
 			signal,
 			...(control ? { control } : {}),
+			...(ports ? { ports } : {}),
+			...(activity ? { report: activity.value } : {}),
 		};
+		if (activity) {
+			activity.begun = true;
+			activity.value.started();
+		}
 		let output = await driver.run(input);
 		reportSandbox(options, arm, output.sandbox);
 		options.log?.(`${task.id} arm ${arm.id} (${describeArm(arm)}) ${endingWords(output)}`);
@@ -293,7 +372,29 @@ async function runOneArm(
 		return attempt;
 	} catch (error) {
 		return failed(signal.aborted ? "the task was stopped before this arm finished" : messageOf(error));
+	} finally {
+		ports?.release();
 	}
+}
+
+/**
+ * A block of ports for an arm that works here (E8), or none: an arm in E2B has its sandbox's own, and when every block
+ * is taken the arm works without, which the run's log says.
+ */
+async function takePorts(
+	options: Pick<RunArmsOptions, "ports" | "log">,
+	task: MetaTask,
+	arm: ArmSpec,
+	what: string,
+): Promise<ArmPorts | undefined> {
+	if (arm.where !== "local") return undefined;
+	const ports = await (options.ports ?? processPortBlocks).take(`${task.id}'s arm ${what}`).catch(() => undefined);
+	if (!ports) {
+		options.log?.(
+			`${task.id} arm ${arm.id} works without a port of its own: every block of ports Relay gives arms here is taken`,
+		);
+	}
+	return ports;
 }
 
 /**
@@ -322,7 +423,14 @@ async function steeredRounds(
 		}
 		const sendBack = steerText(messages);
 		const roundArm: ArmSpec = { ...arm, budgetUsd: left };
-		const prompt = armPrompt(task, profile, roundArm, arm.where === "e2b" ? SANDBOX_REPO_DIR : worktree, sendBack);
+		const prompt = armPrompt(
+			task,
+			profile,
+			roundArm,
+			arm.where === "e2b" ? SANDBOX_REPO_DIR : worktree,
+			sendBack,
+			input.ports,
+		);
 		const round: ArmRunInput = { ...input, arm: roundArm, prompt };
 		for (const text of messages) options.onEvent?.({ type: "control.applied", action: "message", text, arm: arm.id });
 		let next: ArmRunOutput;
@@ -395,7 +503,7 @@ function addSandbox(left: ArmSandboxUse | undefined, right: ArmSandboxUse | unde
  * the copy is removed first.
  */
 export async function repairArm(
-	options: Pick<RunArmsOptions, "drivers" | "prepare" | "now" | "log" | "onEvent">,
+	options: Pick<RunArmsOptions, "drivers" | "prepare" | "now" | "log" | "onEvent" | "ports" | "stallAfterMs">,
 	input: {
 		task: MetaTask;
 		profile: TaskProfile;
@@ -415,6 +523,8 @@ export async function repairArm(
 		throw new Error(`${harnessLabel(arm.harness)} arms cannot run in this queue run`);
 	}
 	const copy = repairWorktreeDir(attempt.worktree);
+	// E1: the one more try's commands and edits go in the task's log as the arm's, and its claim and end again.
+	const activity = armActivity(options, task, arm, copy, "");
 	let state: string;
 	try {
 		state = await copyArmWorktree(task.repoDir, attempt.worktree, attempt.baseCommit, copy);
@@ -424,6 +534,8 @@ export async function repairArm(
 	}
 	let output: ArmRunOutput;
 	let steps: ArmStep[];
+	// E8: the copy's own ports, for as long as the try works.
+	const ports = await takePorts(options, task, arm, `${arm.id}'s repair try`);
 	try {
 		if (arm.where === "local" && options.prepare) {
 			const failure = await options.prepare(copy, signal);
@@ -432,8 +544,18 @@ export async function repairArm(
 		signal.throwIfAborted();
 		// A Relay session that goes on knows the first copy's paths: it is told where its work is now.
 		const sendBack = driver.followUp ? `${copiedText(copy, attempt.worktree)}\n\n${input.sendBack}` : input.sendBack;
-		const prompt = armPrompt(task, profile, arm, arm.where === "e2b" ? SANDBOX_REPO_DIR : copy, sendBack);
-		const runInput: ArmRunInput = { task, profile, arm, worktree: copy, prompt, signal };
+		const prompt = armPrompt(task, profile, arm, arm.where === "e2b" ? SANDBOX_REPO_DIR : copy, sendBack, ports);
+		const runInput: ArmRunInput = {
+			task,
+			profile,
+			arm,
+			worktree: copy,
+			prompt,
+			signal,
+			...(ports ? { ports } : {}),
+			...(activity ? { report: activity.value } : {}),
+		};
+		activity?.value.resumed();
 		try {
 			if (driver.followUp) {
 				output = await driver.followUp(runInput, sendBack);
@@ -448,8 +570,11 @@ export async function repairArm(
 			steps = attempt.steps;
 		}
 	} catch (error) {
+		activity?.value.stop();
 		await removeArmWorktree(task.repoDir, copy);
 		throw error;
+	} finally {
+		ports?.release();
 	}
 	// The attempt as it first finished must still be there: put back whatever the round changed in its copy.
 	const firstTree = await treeOf(task.repoDir, state);
@@ -467,6 +592,12 @@ export async function repairArm(
 	const roundSandboxUsd = finiteUsd(output.sandbox?.usd ?? 0);
 	const sandboxUsd = finiteUsd(attempt.sandboxUsd ?? 0) + roundSandboxUsd;
 	const { error: _first, ...before } = attempt;
+	activity?.value.finished({
+		ending: output.ending,
+		...(output.error ? { error: output.error } : {}),
+		durationMs: Math.max(0, now() - startedAt),
+		diff,
+	});
 	return {
 		...before,
 		worktree: copy,
@@ -540,7 +671,7 @@ function endingWords(output: ArmRunOutput): string {
 
 /**
  * What a Claude Code or Codex arm is asked. It always begins with words, so no request is ever read as a command-line
- * option. Relay's own arm is asked the way the queue asks its worker (`buildAttemptPrompt`), with the strategy added.
+ * option. With `ports` (amended 30 Oct 2026, E8) it says which port is its own. Relay's own arm is asked the way the queue asks its worker (`buildAttemptPrompt`), with the strategy added.
  * With `sendBack` it is the follow-up of the verifier's one repair try (D-103): the arm's work is already in the copy
  * it is given (a copy of its first one, D-99's amendment), and it is told what failed instead of how to begin.
  */
@@ -550,6 +681,7 @@ export function armPrompt(
 	arm: ArmSpec,
 	folder: string,
 	sendBack?: string,
+	ports?: ArmPorts,
 ): string {
 	const checks = profile.runnable.checks;
 	const lines = [
@@ -559,6 +691,9 @@ export function armPrompt(
 		"",
 		`You are working unattended, in a copy of the repository at ${folder}. Work only there. No one will answer questions: make reasonable assumptions and check them.`,
 	];
+	// Amended 30 Oct 2026 (E8): its own port, so its servers never meet another arm's.
+	const port = portWords(ports);
+	if (port) lines.push(port);
 	const strategy = strategyText(arm.strategy);
 	if (sendBack) {
 		lines.push(
