@@ -876,6 +876,14 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		summary: "Configure package resources",
 	},
 	{
+		path: ["telemetry"],
+		usage: "telemetry [show|on|off] [--json]",
+		summary: "Show exactly what Relay sends, or turn its anonymous counts on or off",
+		description:
+			"show (the default) prints whether the anonymous counts are on, where they go, the hashed name they go under, whether the one notice was shown (nothing is sent before it), and every count waiting to be sent, in the exact JSON that will be sent. on and off change it for this machine; DO_NOT_TRACK=1 and RELAY_TELEMETRY=0 still turn it off.",
+		examples: ["telemetry show", "telemetry off", "telemetry show --json"],
+	},
+	{
 		path: ["uninstall"],
 		usage: "uninstall [--yes] [--export|--no-export] [--keep-data|--remove-data]",
 		summary: "Remove Relay from this computer: the app, its background service, its Python runtime and PATH lines",

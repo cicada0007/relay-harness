@@ -37,6 +37,7 @@ import { personAtTerminal } from "./relay-sign-in-here.js";
 import { runRemoteCommand } from "./remote-command.js";
 import { runRouterCommand } from "./router-command.js";
 import { runSkillsCommand } from "./skills-command.js";
+import { runTelemetryCommand } from "./telemetry-command.js";
 import { runTestCommand } from "./test-command.js";
 import { runTrustCommand } from "./trust-command.js";
 import { defaultUninstallContext, runUninstallCommand } from "./uninstall-command.js";
@@ -180,6 +181,8 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return finish(await runTrustCommand(args.slice(1)));
 		case "export":
 			return finish(await runExportCommand(args.slice(1)));
+		case "telemetry":
+			return finish(await runTelemetryCommand(args.slice(1)));
 		case "uninstall":
 			return finish(
 				await runUninstallCommand(

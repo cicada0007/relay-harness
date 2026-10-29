@@ -103,7 +103,9 @@ import {
 	countFirstRunEnd,
 	countFirstRunStep,
 	flushUsageCountsBeforeExit,
-	takeCountsNotice,
+	markCountsNoticeShown,
+	pendingCountsNotice,
+	usageCountsEnabled,
 } from "../../core/counts/sender.js";
 import {
 	type AgentCronJob,
@@ -295,7 +297,10 @@ import { formatKeyText, keyHint, keyText, rawKeyHint } from "./components/keybin
 import { MenuList, MenuPanel, MenuRow } from "./components/menu-panel.js";
 import { createMermaidMarkdownTransform } from "./components/mermaid.js";
 import type { AuthSelectorProvider } from "./components/oauth-selector.js";
+import { OnboardingAgentsPanel } from "./components/onboarding-agents-panel.js";
 import { OnboardingMenuComponent } from "./components/onboarding-menu.js";
+import { OnboardingPrefsPanel } from "./components/onboarding-prefs-panel.js";
+import { OnboardingRepoPanel } from "./components/onboarding-repo-panel.js";
 import {
 	MalformedRefinementOutcomeMessageComponent,
 	RefinementOutcomeMessageComponent,
@@ -357,6 +362,10 @@ import type {
 	InteractiveModeUiServices,
 } from "./interactive-mode-services.js";
 import { isOnboardingModelReady, type OnboardingStartupState, shouldRunOnboarding } from "./onboarding.js";
+import { type AgentName, connectedAgents, defaultAgentsPorts, OnboardingAgentsFlow } from "./onboarding-agents.js";
+import { DEFAULT_PREFS, renderRelayConfig, writeRelayConfig } from "./onboarding-prefs.js";
+import { defaultRepoPorts, displayPath, OnboardingRepoFlow, type RepoOutcome, readRepo } from "./onboarding-repo.js";
+import { motionFromEnv } from "./onboarding-stepper.js";
 import {
 	API_KEY_ROW,
 	FIRST_RUN_SPEND_CAP,
@@ -1132,8 +1141,7 @@ export class InteractiveMode {
 
 	private lastStatusSpacer: Spacer | undefined = undefined;
 	private lastStatusText: Text | undefined = undefined;
-	/** The anonymous counts' notice (D-72) this start shows, and whether first run's welcome showed it. */
-	private firstRunCountsNotice: string | undefined;
+	/** Whether first run showed the anonymous counts' notice (O08), so the chat does not show it again. */
 	private countsNoticeUnderWelcome = false;
 	/** What first run found on this computer to connect (core/found-ai.ts), once it has looked. */
 	private firstRunFound: FoundAi | undefined;
@@ -1141,6 +1149,11 @@ export class InteractiveMode {
 	private firstRunConnectedLine: string | undefined;
 	/** This start's first run reached its end, so the chat offers a first task (first-task-offer.ts). */
 	private firstRunCompleted = false;
+	/** First run's choices for the first task (O07–O09): the repo picked, the agents connected, when setup began. */
+	private firstRunRepo: RepoOutcome | undefined;
+	private firstRunAgents: AgentName[] = [];
+	private firstRunStartedAt: number | undefined;
+	private firstRunPlanUsageKnown = false;
 	/** The status line's "cap $25 a task", read from policies.json at start and whenever it changes. */
 	private spendCapLabel: string | undefined;
 	/** Connection changes applied by the sync agent, shown here once each (`core/connections/notices.ts`). */
@@ -2071,11 +2084,14 @@ export class InteractiveMode {
 
 		// Before first run: a machine whose Claude sign-in was just removed is asked to continue on the Claude plan.
 		await this.continueOnClaudePlanAfterSignInRemoval();
-		// D-72: the anonymous counts' notice, once per install: under first run's welcome, or as a note in the chat.
-		const countsNotice = takeCountsNotice();
-		this.firstRunCountsNotice = countsNotice;
+		// D-72 and decision 6: the anonymous counts' notice, once per install, in first run's last step or as a note in the
+		// chat; nothing is sent until it has been shown.
+		const countsNotice = pendingCountsNotice();
 		await this.runStartupOnboarding();
-		if (countsNotice && !this.countsNoticeUnderWelcome) this.showCountsNotice(countsNotice);
+		if (countsNotice && !this.countsNoticeUnderWelcome) {
+			this.showCountsNotice(countsNotice);
+			markCountsNoticeShown();
+		}
 		void this.refreshSpendCapLabel();
 		// A sign-in during first run changes what the footer says: read the gate again rather than wait out its cache.
 		this.spendGate?.state(true);
@@ -2173,6 +2189,9 @@ export class InteractiveMode {
 	 * used to propose, keeping any ceiling already in policies.json. Never fails first run.
 	 */
 	private async setDefaultSpendCap(): Promise<void> {
+		// Decision 4 (30 Oct 2026): a plan sign-in's budget is a % of its 5-hour window, written to .relay/config.toml;
+		// a dollar cap only when the chat runs on an API key.
+		if (this.chatRunsOnPlan()) return;
 		try {
 			const policy = await readOrgPolicy();
 			if (policy.maxUsdPerTask === undefined || policy.maxUsdPerDay === undefined) {
@@ -2183,6 +2202,14 @@ export class InteractiveMode {
 			// A policies file that cannot be read is left as it is; the queue says why when it reads it.
 		}
 		await this.refreshSpendCapLabel();
+	}
+
+	/** Whether the chat's AI is a plan sign-in (Claude Pro/Max, ChatGPT, Copilot), not an API key. */
+	private chatRunsOnPlan(): boolean {
+		const model = this.getCurrentModel();
+		if (!model) return false;
+		if (model.provider === CLAUDE_PLAN_PROVIDER) return true;
+		return this.modelRegistry.authStorage.get(model.provider)?.type === "oauth";
 	}
 
 	/** /settings' spending limit: a task's cap, with the day's raised to it when it would be lower; null clears both. */
@@ -2316,6 +2343,12 @@ export class InteractiveMode {
 			);
 			let lastStep: OnboardingStep = initialStep;
 			let providerConnected = false;
+			// A fresh first run (nothing saved yet) plays the welcome banner on its first screen; a resume never does (O03).
+			const freshRun = this.settingsManager.getOnboardingStep() === undefined;
+			this.firstRunStartedAt ??= Date.now();
+			// The redesign's own steps (O05–O08), made as each opens.
+			let agentsFlow: OnboardingAgentsFlow | undefined;
+			let repoFlow: OnboardingRepoFlow | undefined;
 			// The Relay account step's sign-in: made on its first choice, and stopped whenever the flow ends.
 			let relayDriver: RelaySignInDriver | undefined;
 			// Why that sign-in did not finish, said in the chat when the person goes on from the failure.
@@ -2332,9 +2365,7 @@ export class InteractiveMode {
 				countFirstRunStep(firstRunStepCode(step));
 			};
 			countStep(initialStep);
-			// The counts notice goes under the welcome, which only the first step shows; otherwise the chat says it.
-			const noticeUnderWelcome = initialStep === steps[0] ? this.firstRunCountsNotice : undefined;
-			if (noticeUnderWelcome) this.countsNoticeUnderWelcome = true;
+			// The counts notice is first run's last step now (O08, decision 6), not a line under the welcome.
 
 			const hide = () => {
 				if (removed) return;
@@ -2345,8 +2376,11 @@ export class InteractiveMode {
 			const finish = (end: "completed" | "not_now" | "left") => {
 				if (settled) return;
 				settled = true;
-				// Leaving must never leave a Relay sign-in polling behind it.
+				// Leaving must never leave a Relay sign-in polling behind it, nor a check or a run on main.
 				relayDriver?.dispose();
+				agentsFlow?.dispose();
+				repoFlow?.dispose();
+				menu.dispose();
 				hide();
 				countFirstRunEnd(end === "completed" ? "COMPLETED" : end === "not_now" ? "NOT_NOW" : "LEFT");
 				if (end === "not_now") {
@@ -2372,7 +2406,156 @@ export class InteractiveMode {
 				lastStep = step;
 				this.rememberOnboardingStep(step);
 				countStep(step);
-				menu.setActiveStep(step);
+				if (step === "agents") openAgents();
+				else if (step === "repo") openRepo();
+				else if (step === "prefs") openPrefs();
+				else menu.setActiveStep(step);
+			};
+			const getRows = () => this.ui.terminal.rows;
+			const requestRender = () => this.ui.requestRender();
+
+			/* O05/O06: claude and codex, each with its own login, then a quick check. Relay's own chat needs an AI too:
+			   the Claude plan when claude signed in with one, else #244's Connect AI question. */
+			const npmCommand = this.settingsManager.getNpmCommand();
+			const agentsPorts = defaultAgentsPorts({
+				agentDir: getAgentDir(),
+				...(npmCommand ? { npmCommand } : {}),
+				runInTerminal: (run) => this.runWithTerminalHandedOver(run),
+				runOnTerminal: (file, args) =>
+					new Promise((resolveRun) => {
+						const child = spawn(file, args, { stdio: "inherit" });
+						child.on("error", () => resolveRun(null));
+						child.on("close", (code) => resolveRun(code));
+					}),
+			});
+			const afterAgents = () => {
+				if (settled || !agentsFlow) return;
+				const state = agentsFlow.state;
+				this.firstRunAgents = connectedAgents(state);
+				this.firstRunPlanUsageKnown = this.firstRunAgents.some((name) => state.rows[name].check?.usage);
+				menu.markStepComplete("agents");
+				if (isOnboardingModelReady(this.getOnboardingState())) {
+					menu.markStepComplete("connect");
+					menu.markStepComplete("choose");
+					const next = nextOnboardingStep(steps, "choose");
+					if (next) goTo(next);
+					else finish("completed");
+					return;
+				}
+				const claude = state.rows.claude;
+				if (claudePlanOption && claude.phase.kind === "ready" && claude.phase.via === "plan") {
+					// claude is signed in with a Claude plan: the chat runs on it, with no second question.
+					void authFlows
+						.loginProvider(claudePlanOption)
+						.then((result) => {
+							if (result.status === "success") connected(result);
+							else if (!settled) goTo("connect");
+						})
+						.catch(() => {
+							if (!settled) goTo("connect");
+						});
+					return;
+				}
+				goTo("connect");
+			};
+			const openAgents = () => {
+				agentsFlow?.dispose();
+				const flow = new OnboardingAgentsFlow(agentsPorts, { onChange: requestRender });
+				agentsFlow = flow;
+				const panel = new OnboardingAgentsPanel({
+					header: menu.header,
+					flow,
+					getRows,
+					onContinue: afterAgents,
+					onSkip: afterAgents,
+					onBack: () => {},
+				});
+				menu.showStepBody("agents", panel);
+				void flow.start();
+			};
+
+			/* O07: the repo, its proof commands, and a run of them on main that says plainly when main is red. Skipped, or
+			   with no repo to pick, the folder Relay started in is the repo when it is one. */
+			const afterRepo = (outcome: RepoOutcome | undefined) => {
+				if (settled) return;
+				void (async () => {
+					const picked =
+						outcome ??
+						(await readRepo(this.getCurrentCwd()).then((repo) =>
+							repo ? { repo, commands: [], knownFailures: [] } : undefined,
+						));
+					if (settled) return;
+					this.firstRunRepo = picked;
+					menu.markStepComplete("repo");
+					if (picked) goTo("prefs");
+					else afterPrefs();
+				})();
+			};
+			const openRepo = () => {
+				repoFlow?.dispose();
+				const flow: OnboardingRepoFlow = new OnboardingRepoFlow(defaultRepoPorts(this.getCurrentCwd()), {
+					onChange: requestRender,
+					onContinue: afterRepo,
+					onStop: () => {
+						const name = flow.state.repo?.name ?? "this repo";
+						this.showStatus(`Main is red in ${name}. Fix it, then run ${APP_NAME}: setup opens at Pick a repo.`);
+						finish("left");
+					},
+				});
+				repoFlow = flow;
+				const panel = new OnboardingRepoPanel({
+					header: menu.header,
+					flow,
+					getRows,
+					home: os.homedir(),
+					onBack: () => goTo("agents"),
+					onSkip: () => afterRepo(undefined),
+				});
+				menu.showStepBody("repo", panel);
+				void flow.start();
+			};
+
+			/* O08: the rules, written to .relay/config.toml, then the counts' one notice (decision 6). */
+			const afterPrefs = () => {
+				const next = nextOnboardingStep(steps, "prefs");
+				if (next) goTo(next);
+				else finish("completed");
+			};
+			const openPrefs = () => {
+				const outcome = this.firstRunRepo;
+				if (!outcome) {
+					afterPrefs();
+					return;
+				}
+				const panel = new OnboardingPrefsPanel({
+					header: menu.header,
+					repoName: outcome.repo.name,
+					prefs: { ...DEFAULT_PREFS, motion: motionFromEnv() },
+					askTelemetry: usageCountsEnabled() && pendingCountsNotice() !== undefined,
+					requestRender,
+					onSave: async (prefs) => {
+						const text = renderRelayConfig({
+							repoName: outcome.repo.name,
+							proof: outcome.commands.map((command) => command.command),
+							knownFailures: outcome.knownFailures,
+							prefs,
+						});
+						const written = await writeRelayConfig(outcome.repo.path, text);
+						return written.written
+							? `Saved to ${displayPath(written.path, os.homedir())} — commit it to share with your team`
+							: `Kept your ${displayPath(written.path, os.homedir())} as it is — first run never overwrites it`;
+					},
+					onTelemetry: (share) => {
+						if (settled) return;
+						if (share) markCountsNoticeShown();
+						else this.settingsManager.setTelemetryEnabled(false);
+						this.countsNoticeUnderWelcome = true;
+						menu.markStepComplete("prefs");
+						afterPrefs();
+					},
+					onBack: () => goTo("repo"),
+				});
+				menu.showStepBody("prefs", panel);
 			};
 
 			/** The model is ready: the Relay account follows when it comes last (sign in first off), else first run is done. */
@@ -2575,7 +2758,9 @@ export class InteractiveMode {
 				steps,
 				...(relayFirst ? { signInFirst: true } : {}),
 				initialStep,
-				...(noticeUnderWelcome ? { welcomeNotice: noticeUnderWelcome } : {}),
+				showBanner: freshRun,
+				motion: motionFromEnv(),
+				getStepperNote: () => (lastStep === "prefs" ? "step 3 of 4 · your rules · about 30s left" : undefined),
 				getRows: () => this.ui.terminal.rows,
 				requestRender: () => this.ui.requestRender(),
 				onSelectProvider: connect,
@@ -2602,12 +2787,14 @@ export class InteractiveMode {
 				relayOpenBrowser: noBrowser === undefined,
 				onBack: () => {
 					if (lastStep === "choose") goTo("connect");
-					else if (lastStep === "connect" && relayFirst) goTo("relay");
+					else if (lastStep === "connect") goTo("agents");
+					else if (lastStep === "repo") goTo("agents");
+					else if (lastStep === "prefs") goTo("repo");
 					else if (lastStep === "relay") {
 						// Back from a sign-in in flight stops it; the step opens on its first screen again. First, there is
 						// nothing before it.
 						relayDriver?.cancel();
-						if (!relayFirst) goTo("connect");
+						if (!relayFirst) goTo("prefs");
 					}
 				},
 				onCancel: () => finish("not_now"),
@@ -2619,6 +2806,10 @@ export class InteractiveMode {
 				this.firstRunFound = found;
 				if (!settled) menu.setFound(found);
 			});
+			// The redesign's steps open on their own screens; the others are the menu's.
+			if (initialStep === "agents") openAgents();
+			else if (initialStep === "repo") openRepo();
+			else if (initialStep === "prefs") openPrefs();
 			// Last statement: the overlay must mount synchronously (ENG-4658).
 			handle = this.showFullPaneOverlay(menu, 96);
 		});
@@ -2676,8 +2867,14 @@ export class InteractiveMode {
 				this.focusEditor();
 				this.editor.handleInput(key);
 			},
-			cwd: this.getCurrentCwd(),
+			// The repo first run picked (O07), else the folder Relay started in.
+			cwd: this.firstRunRepo?.repo.path ?? this.getCurrentCwd(),
 			supervisorHome: path.join(getAgentDir(), "supervisor"),
+			context: {
+				agents: this.firstRunAgents,
+				...(this.firstRunStartedAt !== undefined ? { setupMs: Date.now() - this.firstRunStartedAt } : {}),
+				planUsageShown: this.firstRunPlanUsageKnown,
+			},
 			perTaskUsd: () =>
 				readOrgPolicy().then(
 					(policy) => policy.maxUsdPerTask,

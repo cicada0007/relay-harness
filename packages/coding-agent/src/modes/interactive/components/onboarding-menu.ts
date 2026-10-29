@@ -1,19 +1,12 @@
 import type { Api, Model } from "@relay/ai";
-import {
-	type Component,
-	Container,
-	type Focusable,
-	getKeybindings,
-	type TUI,
-	visibleWidth,
-	wrapTextWithAnsi,
-} from "@relay/tui";
+import { type Component, Container, type Focusable, getKeybindings, type TUI } from "@relay/tui";
 import { VERSION } from "../../../config.js";
 import type { AuthStorage } from "../../../core/auth-storage.js";
 import type { FoundAi } from "../../../core/found-ai.js";
 import { foundAiLine } from "../../../core/found-ai.js";
 import type { ModelRegistry } from "../../../core/model-registry.js";
 import type { SignInProvider } from "../../../core/relay-account/device-login.js";
+import { type MotionMode, stageOfStep } from "../onboarding-stepper.js";
 import {
 	API_KEY_ROW,
 	firstRunWelcome,
@@ -21,30 +14,14 @@ import {
 	ONBOARDING_STEPS,
 	type OnboardingStep,
 } from "../onboarding-steps.js";
-import { theme } from "../theme/theme.js";
 import { FoundAiQuestionComponent } from "./found-ai-question.js";
 import { keyText } from "./keybinding-hints.js";
 import { getMenuPanelInnerWidth } from "./menu-panel.js";
 import { ModelSelectorComponent } from "./model-selector.js";
 import { type AuthSelectorAction, type AuthSelectorProvider, OAuthSelectorComponent } from "./oauth-selector.js";
-import {
-	type RelaySignInAction,
-	RelaySignInComponent,
-	type RelaySignInState,
-	SIGN_IN_FIRST_TITLE,
-	SIGN_IN_WAYS,
-} from "./relay-sign-in.js";
+import { OnboardingHeaderComponent } from "./onboarding-header.js";
+import { type RelaySignInAction, RelaySignInComponent, type RelaySignInState, SIGN_IN_WAYS } from "./relay-sign-in.js";
 import { type MachineWord, machineWord } from "./spend-gate-panel.js";
-
-/**
- * One word for one thing (D-81, amended 24 Oct 2026): "Relay account" for the account `relay login` signs in to, and
- * "Connect AI" for the model provider. The model is chosen for the person and has no place on the bar of its own.
- */
-const STEP_LABELS: Record<OnboardingStep, string> = {
-	relay: "Relay account",
-	connect: "Connect AI",
-	choose: "Connect AI",
-};
 
 /** What the Relay account step says with sign in first off (D-71): not needed to start, asked for after $20 of work. */
 function relayStepSubtitle(machine: MachineWord): string {
@@ -89,65 +66,20 @@ export function onboardingConnectActions(withClaudePlan: boolean): ReadonlyArray
 }
 
 /**
- * The progress line above every step. A step is done, current, or still ahead, in the glyphs the rest of the app
- * uses. Choosing the model is part of Connect AI on the bar.
+ * What the Relay account says it holds, first (O04, 30 Oct 2026): separate from the Claude and ChatGPT logins, which
+ * stay with claude and codex. Only what the account really holds today is named.
  */
-class OnboardingStepBar implements Component {
-	constructor(
-		private readonly steps: ReadonlyArray<OnboardingStep>,
-		private readonly getActiveStep: () => OnboardingStep,
-		private readonly isComplete: (step: OnboardingStep) => boolean,
-	) {}
+export const SIGN_IN_TO_RELAY_TITLE = "Sign in to Relay";
+export const SIGN_IN_TO_RELAY_LINES = [
+	"Your Relay account holds your plan and the GitHub app. It's separate from your Claude and ChatGPT logins.",
+	"Those stay with claude and codex (next step), and Relay never sees them.",
+] as const;
 
-	render(width: number): string[] {
-		return this.getLines(width);
-	}
-
-	getRowCount(width: number): number {
-		return this.getLines(width).length;
-	}
-
-	private getLines(width: number): string[] {
-		const safeWidth = Math.max(1, width);
-		const active = this.getActiveStep() === "choose" ? "connect" : this.getActiveStep();
-		const shown = this.steps.filter((step) => step !== "choose");
-		const labels = shown.map((step, index) => {
-			const number = String(index + 1).padStart(2, "0");
-			if (step === active) {
-				return theme.bold(theme.fg("accent", `▶ ${number} ${STEP_LABELS[step]}`));
-			}
-			if (this.isComplete(step)) {
-				return theme.fg("success", `✓ ${number} ${STEP_LABELS[step]}`);
-			}
-			return theme.fg("dim", `· ${number} ${STEP_LABELS[step]}`);
-		});
-		const lines = this.wrapItems(labels, theme.fg("muted", "   "), safeWidth);
-		const backKey = keyText("app.modal.back", { primaryOnly: true });
-		const cancelKey = keyText("tui.select.cancel", { primaryOnly: true });
-		// Esc is the explicit "not now" (PLAN §9). On the optional Relay account at the end (sign in first off) it skips
-		// that step alone.
-		const cancelWord = active === "relay" && shown[0] !== "relay" ? " skip" : " not now";
-		const hint = `${theme.fg("dim", backKey)}${theme.fg("muted", " back · ")}${theme.fg("dim", cancelKey)}${theme.fg("muted", cancelWord)}`;
-		return [...lines, ...wrapTextWithAnsi(hint, safeWidth)];
-	}
-
-	private wrapItems(items: string[], separator: string, width: number): string[] {
-		const lines: string[] = [];
-		let line = "";
-		for (const item of items) {
-			const candidate = line ? `${line}${separator}${item}` : item;
-			if (line && visibleWidth(candidate) > width) {
-				lines.push(...wrapTextWithAnsi(line, width));
-				line = item;
-			} else {
-				line = candidate;
-			}
-		}
-		if (line) lines.push(...wrapTextWithAnsi(line, width));
-		return lines;
-	}
-
-	invalidate(): void {}
+/** The line under the stepper on #244's Connect AI and model screens, whose lists read Esc as "not now". */
+function connectHint(): string {
+	const backKey = keyText("app.modal.back", { primaryOnly: true });
+	const cancelKey = keyText("tui.select.cancel", { primaryOnly: true });
+	return `${backKey} back · ${cancelKey} not now · ctrl+c quit (nothing half-done is kept)`;
 }
 
 export interface OnboardingMenuOptions {
@@ -193,6 +125,13 @@ export interface OnboardingMenuOptions {
 	onCancel: () => void;
 	/** The app's interrupt key (Ctrl+C): leaving part-way, so the next start opens on this step again. */
 	onLeave: () => void;
+	/** Relay's version, for the welcome. */
+	version?: string;
+	/** A fresh first run (not a resume): the welcome banner plays on its first screen (O03). */
+	showBanner?: boolean;
+	motion?: MotionMode;
+	/** "Setup done in 2m 10s" and the like, in place of the stepper's time left. */
+	getStepperNote?: () => string | undefined;
 }
 
 /** What Connect AI shows: the one question while looking or once something was found, or the short list. */
@@ -211,6 +150,10 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 		choose: ModelSelectorComponent;
 		relay: RelaySignInComponent;
 	};
+	/** The redesign's own screens (agents, repo, prefs), made by the flow as each step opens. */
+	private readonly stepBodies = new Map<OnboardingStep, Component & Focusable>();
+	/** The stepper and, on a fresh first run's first screen, the welcome banner (O03). */
+	readonly header: OnboardingHeaderComponent;
 	private activeStep: OnboardingStep;
 	private connectView: ConnectView = "question";
 	private found: FoundAi | undefined;
@@ -229,11 +172,17 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 		for (const step of steps.slice(0, Math.max(0, steps.indexOf(options.initialStep)))) {
 			if (step !== "relay") this.completed.add(step);
 		}
-		const stepBar = new OnboardingStepBar(
-			steps,
-			() => this.activeStep,
-			(step) => this.completed.has(step),
-		);
+		this.header = new OnboardingHeaderComponent({
+			version: options.version ?? VERSION,
+			getStage: () => stageOfStep(this.activeStep),
+			getNote: () => options.getStepperNote?.(),
+			getHint: () => (this.activeStep === "connect" || this.activeStep === "choose" ? connectHint() : undefined),
+			showBanner: options.showBanner === true,
+			motion: options.motion ?? "full",
+			...(options.getRows ? { getRows: options.getRows } : {}),
+			requestRender: options.requestRender,
+		});
+		const stepBar = this.header;
 		const getHeaderRows = () => stepBar.getRowCount(getMenuPanelInnerWidth(this.renderWidth)) + 1;
 		const authStatus = (providerId: string) => options.modelRegistry.getProviderAuthStatus(providerId);
 		const onSelectAction = (action: AuthSelectorAction) => {
@@ -325,11 +274,14 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 			escapeOnlyHint: true,
 			...(signInFirst
 				? {
-						title: SIGN_IN_FIRST_TITLE,
-						subtitle: privacy,
-						idleLines: options.welcomeNotice ? [options.welcomeNotice] : [],
+						// O04 under the stepper: what the account is, then the four ways in. Required: no skip.
+						title: SIGN_IN_TO_RELAY_TITLE,
+						subtitle: "",
+						idleLines: [...SIGN_IN_TO_RELAY_LINES, privacy],
 						ways: SIGN_IN_WAYS,
 						compactWaiting: true,
+						required: true,
+						headerFirst: true,
 					}
 				: {
 						title: "Your Relay account",
@@ -343,11 +295,9 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 		this.addChild(this.activeBody);
 	}
 
-	private get activeBody():
-		| FoundAiQuestionComponent
-		| OAuthSelectorComponent
-		| ModelSelectorComponent
-		| RelaySignInComponent {
+	private get activeBody(): Component & Focusable {
+		const custom = this.stepBodies.get(this.activeStep);
+		if (custom) return custom;
 		if (this.activeStep === "connect") {
 			if (this.connectView === "question") return this.bodies.question;
 			return this.connectView === "all" ? this.bodies.connectAll : this.bodies.connect;
@@ -393,6 +343,19 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 		this.swapBody(() => {
 			this.activeStep = step;
 		});
+	}
+
+	/** Opens one of the redesign's own steps (agents, repo, prefs) on the screen the flow made for it. */
+	showStepBody(step: OnboardingStep, body: Component & Focusable): void {
+		this.swapBody(() => {
+			this.stepBodies.set(step, body);
+			this.activeStep = step;
+		});
+	}
+
+	/** Stops the banner's timer, as the flow ends. */
+	dispose(): void {
+		this.header.dispose();
 	}
 
 	/**
@@ -469,6 +432,15 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 			this.options.onLeave();
 			return;
 		}
+		// Any key skips the welcome banner while it plays (O03), and does nothing else.
+		if (this.header.isPlaying()) {
+			this.header.skipBanner();
+			return;
+		}
+		if (this.stepBodies.has(this.activeStep)) {
+			this.activeBody.handleInput?.(keyData);
+			return;
+		}
 		if (kb.matches(keyData, "tui.input.tab")) {
 			this.toggleBreadth();
 			return;
@@ -486,6 +458,6 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 			this.options.onBack();
 			return;
 		}
-		this.activeBody.handleInput(keyData);
+		this.activeBody.handleInput?.(keyData);
 	}
 }
