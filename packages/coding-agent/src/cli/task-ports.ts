@@ -188,7 +188,7 @@ export function queueTaskPorts(
 				const { lesson, sync } = acceptRepoLesson(identity.path, id.slice(REPO_LESSON.length), {
 					...(text ? { text } : {}),
 				});
-				return `Accepted "${lesson.text}" · ${filesWords(sync)} · claude, codex and Relay see it on every task here.`;
+				return `Accepted "${lesson.text}"\n${filesWords(sync)} · every agent here sees it.`;
 			}
 			if (text) throw new Error("Only a lesson about this repository can be accepted in new words.");
 			const kept = keepProposal(harnessDir(), id);
@@ -199,8 +199,8 @@ export function queueTaskPorts(
 				const { identity } = await needRepo();
 				const { lesson, was, sync } = dropRepoLesson(identity.path, id.slice(REPO_LESSON.length));
 				return was === "active"
-					? `Dropped "${lesson.text}" · taken out of ${filesWords(sync, "out")} · no task here is told it any more.`
-					: `Dropped "${lesson.text}" · it changes nothing.`;
+					? `Dropped "${lesson.text}"\nTaken out of ${filesWords(sync, "out")} · no agent here is told it any more.`
+					: `Dropped "${lesson.text}"\nIt was never applied, so nothing changes.`;
 			}
 			const [kind, entry] = splitKey(id);
 			if (kind && entry) {
@@ -228,7 +228,7 @@ export function queueTaskPorts(
 					const text = (event as { text?: unknown }).text;
 					return typeof text === "string" ? [text] : [];
 				});
-			const { evidence } = afterMerge({
+			const { evidence, recorded } = afterMerge({
 				repoDir: identity.path,
 				taskId: view.id,
 				title: task.title,
@@ -238,7 +238,8 @@ export function queueTaskPorts(
 				...(edit ? { edit } : {}),
 				messages,
 			});
-			const lines = [`Recorded in .relay/outcomes.jsonl · one line per agent · stays on this machine`];
+			const lines =
+				recorded > 0 ? ["Recorded in .relay/outcomes.jsonl · one line per agent · stays on this machine"] : [];
 			if (evidence.length === 0) return lines;
 			const writer = await lessonWriterHere(identity.path).catch(() => undefined);
 			if (!writer) return lines;
@@ -283,7 +284,7 @@ function filesWords(sync: SyncResult, how: "in" | "out" = "in"): string {
 	if (how === "out") return files.length > 0 ? files.join(" and ") : "AGENTS.md";
 	if (files.length === 0) return "AGENTS.md already says it";
 	const [first, ...rest] = files;
-	return `written to ${first}${rest.length > 0 ? `, ${rest.join(", ")} kept in sync` : sync.claudeSkipped ? ` (${sync.claudeSkipped})` : ""}`;
+	return `Written to ${first}${rest.length > 0 ? `, ${rest.join(", ")} kept in sync` : sync.claudeSkipped ? ` (${sync.claudeSkipped})` : ""}`;
 }
 
 /**

@@ -594,23 +594,25 @@ describe("relay lessons (T16) with lessons for arms on", () => {
 				"",
 				"Active  none yet",
 				"",
-				"Lessons are one sentence each. If one needs a paragraph, it belongs in the repository's docs.",
+				"Lessons are one sentence each. If one needs a paragraph, it belongs in the repo's docs.",
 				"",
-				"Accept one with relay lessons accept <n> (add new words to reword it), drop one with relay lessons drop <n>.",
+				"relay lessons accept <n> [your words] · relay lessons drop <n>",
 			].join("\n"),
 		);
 		expect(await lessons("accept", "1")).toEqual([
-			`Accepted "${LIMITS}" · written to AGENTS.md, CLAUDE.md kept in sync · claude, codex and Relay see it on every task here.`,
+			`Accepted "${LIMITS}"`,
+			"Written to AGENTS.md, CLAUDE.md kept in sync · every agent here sees it.",
 		]);
 		expect(read("AGENTS.md").startsWith("# Scriptonia\n\nRun npm test.\n\n<!-- relay:lessons:begin")).toBe(true);
-		expect(await lessons("drop", "1")).toEqual([`Dropped "${REDIS}" · it changes nothing.`]);
+		expect(await lessons("drop", "1")).toEqual([`Dropped "${REDIS}"`, "It was never applied, so nothing changes."]);
 		const after = await lessons();
 		expect(after[0]).toBe("Proposed  none waiting for you");
 		expect(after).toContain(
 			"Active  claude and codex both see these on every task in scriptonia · written to AGENTS.md, CLAUDE.md kept in sync",
 		);
 		expect(await lessons("drop", "1")).toEqual([
-			`Dropped "${LIMITS}" · taken out of AGENTS.md and CLAUDE.md · no task here is told it any more.`,
+			`Dropped "${LIMITS}"`,
+			"Taken out of AGENTS.md and CLAUDE.md · no agent here is told it any more.",
 		]);
 		expect(read("AGENTS.md")).toBe("# Scriptonia\n\nRun npm test.\n");
 		// The verb writes nothing to the repository's files while the switch is off.
@@ -623,7 +625,8 @@ describe("relay lessons (T16) with lessons for arms on", () => {
 		process.env.RELAY_META_LESSONS = "1";
 		proposed(REDIS, { kind: "revert", pr: 226 });
 		expect(await lessons("accept", "1", "Use", "lib/redis", "for", "every", "Redis", "call.")).toEqual([
-			'Accepted "Use lib/redis for every Redis call." · written to AGENTS.md, CLAUDE.md kept in sync · claude, codex and Relay see it on every task here.',
+			'Accepted "Use lib/redis for every Redis call."',
+			"Written to AGENTS.md, CLAUDE.md kept in sync · every agent here sees it.",
 		]);
 		await expect(lessons("drop", "1", "extra")).rejects.toThrow("lessons [accept <n> [new wording] | drop <n>]");
 	});

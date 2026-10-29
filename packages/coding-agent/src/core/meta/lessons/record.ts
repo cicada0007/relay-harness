@@ -130,7 +130,7 @@ export interface MergedTask {
 }
 
 /** After the person merged a task's pull request: its agents' lines, and the evidence of an edit or a steer. */
-export function afterMerge(input: MergedTask): { evidence: LessonEvidence[] } {
+export function afterMerge(input: MergedTask): { evidence: LessonEvidence[]; recorded: number } {
 	const now = input.now ?? Date.now();
 	const at = new Date(now).toISOString();
 	const run = openedRun(input.outcomes, input.taskId);
@@ -167,7 +167,7 @@ export function afterMerge(input: MergedTask): { evidence: LessonEvidence[] } {
 		});
 		if (kept) evidence.push(kept);
 	}
-	return { evidence };
+	return { evidence, recorded: run?.length ?? 0 };
 }
 
 /** "your edit to PR #231 · src/middleware/rateLimit.ts" */

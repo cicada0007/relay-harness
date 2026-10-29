@@ -403,11 +403,11 @@ export function formatLessons(input: {
 	if (here) {
 		lines.push(
 			"",
-			"Lessons are one sentence each. If one needs a paragraph, it belongs in the repository's docs.",
+			"Lessons are one sentence each. If one needs a paragraph, it belongs in the repo's docs.",
 			"",
 			input.proposed.length > 0
-				? `Accept one with ${APP_NAME} lessons accept <n> (add new words to reword it), drop one with ${APP_NAME} lessons drop <n>.`
-				: `Drop one with ${APP_NAME} lessons drop <n>.`,
+				? `${APP_NAME} lessons accept <n> [your words] · ${APP_NAME} lessons drop <n>`
+				: `${APP_NAME} lessons drop <n> takes one out`,
 		);
 		return lines;
 	}

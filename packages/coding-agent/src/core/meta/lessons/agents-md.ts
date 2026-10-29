@@ -32,8 +32,7 @@ export const CLAUDE_FILE = "CLAUDE.md";
 export const INSTRUCTION_FILES = [AGENTS_FILE, CLAUDE_FILE] as const;
 export type InstructionFile = (typeof INSTRUCTION_FILES)[number];
 
-export const SECTION_BEGIN =
-	"<!-- relay:lessons:begin · written by Relay from the lessons you accepted (relay lessons). Edit or remove a line and Relay keeps your change. -->";
+export const SECTION_BEGIN = "<!-- relay:lessons:begin · from relay lessons; your edits here are kept -->";
 export const SECTION_END = "<!-- relay:lessons:end -->";
 export const SECTION_HEADING = "## Lessons from Relay";
 

@@ -450,11 +450,12 @@ async function lessons(ports: TaskVerbPorts, positionals: readonly string[], jso
 		throw new Error(`Lesson ${which} is already active; only a proposed lesson waits to be accepted.`);
 	}
 	const wording = extra.join(" ").trim();
-	ports.print(
+	const said =
 		action === "accept"
 			? await (wording ? ports.acceptLesson(row.id, wording) : ports.acceptLesson(row.id))
-			: await ports.removeLesson(row.id),
-	);
+			: await ports.removeLesson(row.id);
+	// D-108: what it did may take two lines, each cut at the terminal's width, never wrapped.
+	for (const line of said.split("\n")) ports.print(line);
 	return 0;
 }
 
