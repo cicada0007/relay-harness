@@ -40,6 +40,7 @@ import {
 	planPageUrl,
 	refreshPlanInBackground,
 	relayPlan,
+	type UpgradeTarget,
 	upgradePageUrl,
 } from "../core/relay-account/plan.js";
 import { signInFirstEnabled } from "../core/relay-account/sign-in-first.js";
@@ -47,8 +48,16 @@ import { isRelayAccountLinked } from "../core/relay-account/store.js";
 import { detectNoBrowser } from "../utils/headless.js";
 import { openUrl } from "../utils/open-url.js";
 import { personAtTerminal, signInHere } from "./relay-sign-in-here.js";
-import type { TerminalSignInOutcome } from "./relay-sign-in-terminal.js";
+import { stdinKeys, type TerminalKeys, type TerminalSignInOutcome } from "./relay-sign-in-terminal.js";
+import { chooseInTerminal } from "./terminal-choice.js";
 import { askInTerminal } from "./terminal-question.js";
+import {
+	planOnLines,
+	UPGRADE_PICKER_HINT,
+	type UpgradePick,
+	upgradeChoices,
+	waitForPlanChange,
+} from "./upgrade-wait.js";
 
 /** Runs `relay plan [--json] [--refresh]`. Returns the process exit code. */
 export async function runPlanCommand(args: string[], options: PlanCommandOptions = {}): Promise<number> {
@@ -96,7 +105,7 @@ export interface PlanCommandOptions extends SyncOfferOptions {
  * top level with the server's names rather than nested under a "plan" object
  * somebody would have to learn.
  */
-function planJson(state: PlanState): Record<string, unknown> {
+export function planJson(state: PlanState): Record<string, unknown> {
 	const { plan } = state;
 	return {
 		plan: plan.plan,
@@ -161,7 +170,7 @@ function seatLines(state: PlanState): string[] {
 }
 
 /** Where the answer came from, said only when it is not simply the server's. */
-function freshnessLines(state: PlanState): string[] {
+export function freshnessLines(state: PlanState): string[] {
 	switch (state.freshness) {
 		case "signed-out":
 			return [
@@ -235,14 +244,31 @@ export interface UpgradeCommandOptions extends SyncOfferOptions {
 	/** Asks relayevals.com for the plan again, without waiting; a test passes a stand-in so nothing is asked. */
 	refreshPlan?: () => void;
 	env?: NodeJS.ProcessEnv;
+	/**
+	 * Added 30 Oct 2026 (RT03). Whether to pick a plan and wait for checkout here: where a person is at the terminal,
+	 * unless `--no-wait` or `--json`. Without it, the page is opened and the command ends, as before.
+	 */
+	wait?: boolean;
+	/** The plan answer the wait asks for, every few seconds; tests pass a stand-in so nothing reaches relayevals.com. */
+	plan?: (options: { refresh: boolean }) => Promise<PlanState>;
+	/** The picker and the wait's keys and live line; this terminal's unless a test says otherwise. */
+	keys?: TerminalKeys;
+	write?: (text: string) => void;
+	sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+	now?: () => number;
+	pollMs?: number;
+	timeoutMs?: number;
 }
 
 /**
- * Runs `relay upgrade [pro|team] [--yearly]`.
+ * Runs `relay upgrade [pro|team] [--yearly|--monthly] [--pack] [--no-wait] [--json]`.
  *
- * The page decides what a person actually gets — the free trial if they have
- * never used it, a checkout if they have — so this only carries what they
- * asked for. Nothing here reads a card or names a price.
+ * The page decides what a person actually gets — the free trial if they have never used it, a checkout if they have —
+ * so this only carries what they asked for. Nothing here reads a card.
+ *
+ * At a terminal (amended 30 Oct 2026, RT03) a bare `relay upgrade` first shows the picker with Relay's own prices,
+ * and after opening the page it waits for the plan to change and prints what changed (`upgrade-wait.ts`). A script, CI,
+ * `--no-wait` and `--json` get what they always got: the link, the page opened, and an exit.
  */
 export async function runUpgradeCommand(args: string[], options: UpgradeCommandOptions = {}): Promise<number> {
 	const env = options.env ?? process.env;
@@ -253,19 +279,48 @@ export async function runUpgradeCommand(args: string[], options: UpgradeCommandO
 		args,
 		strict: true,
 		allowPositionals: true,
-		options: { yearly: { type: "boolean" }, monthly: { type: "boolean" }, pack: { type: "boolean" } },
+		options: {
+			yearly: { type: "boolean" },
+			monthly: { type: "boolean" },
+			pack: { type: "boolean" },
+			"no-wait": { type: "boolean" },
+			json: { type: "boolean" },
+		},
 	});
-	const what = positionals[0] ?? (values.pack === true ? "pack" : "pro");
+	let what = positionals[0] ?? (values.pack === true ? "pack" : "pro");
 	if (positionals.length > 1 || (what !== "pro" && what !== "team" && what !== "pack")) {
-		throw new Error(`Usage: ${APP_NAME} upgrade [pro|team] [--yearly]`);
+		throw new Error(`Usage: ${APP_NAME} upgrade [pro|team] [--yearly] [--no-wait] [--json]`);
 	}
 	if (values.yearly === true && values.monthly === true) {
 		throw new Error("Choose --yearly or --monthly, not both.");
 	}
 	// Monthly unless somebody asks for the year: a mangled command should land
 	// on the smaller commitment, which is the same rule the web checkout keeps.
-	const interval = values.yearly === true ? "year" : "month";
-	const url = upgradePageUrl(relayServerOrigin(env), what, interval);
+	let interval: "month" | "year" = values.yearly === true ? "year" : "month";
+	const json = values.json === true;
+	const wait = !json && values["no-wait"] !== true && (options.wait ?? personAtTerminal(env));
+	const keys = options.keys ?? stdinKeys();
+	const write = options.write ?? ((text: string) => process.stdout.write(text));
+
+	/* RT03's picker: only for a bare `relay upgrade` with a person there. Every flag or word picks for them. */
+	let pick: UpgradePick | undefined;
+	const explicit = positionals.length > 0 || values.yearly === true || values.monthly === true || values.pack === true;
+	if (wait && !explicit) {
+		const { choices, picks } = upgradeChoices();
+		const picked = await chooseInTerminal(choices, { keys, write, hint: UPGRADE_PICKER_HINT });
+		pick = picked === undefined ? undefined : picks[picked];
+		if (pick === undefined) {
+			log("");
+			log(`Nothing opened. ${APP_NAME} plans shows the plans again.`);
+			return 0;
+		}
+		what = pick.what;
+		interval = pick.interval;
+		log("");
+	} else if (what !== "pack") {
+		pick = { what: what as "pro" | "team", interval };
+	}
+	const url = upgradePageUrl(relayServerOrigin(env), what as UpgradeTarget, interval);
 
 	if (!(options.signedIn ?? (() => isRelayAccountLinked()))()) {
 		const interactive = options.interactive ?? personAtTerminal(env);
@@ -288,21 +343,67 @@ export async function runUpgradeCommand(args: string[], options: UpgradeCommandO
 		}
 	}
 
-	const state = cachedPlan();
+	const agentDir = options.agentDir ?? getAgentDir();
+	const askPlan = options.plan ?? ((o: { refresh: boolean }) => relayPlan({ ...o, agentDir }));
+	/* The plan before checkout, asked fresh when the command is going to wait for it to change: a cached Free could be
+	   an hour behind a trial that already started, and the wait would then report a change nobody just made. */
+	const state = wait ? await askPlan({ refresh: true }).catch(() => cachedPlan(agentDir)) : cachedPlan(agentDir);
+	if (json) {
+		open(url);
+		markPlanChanging(agentDir);
+		(options.refreshPlan ?? (() => refreshPlanInBackground({ agentDir, refresh: true })))();
+		log(
+			JSON.stringify(
+				{ target: what, interval: what === "pack" ? null : interval, url, plan: state.plan.plan },
+				null,
+				2,
+			),
+		);
+		return 0;
+	}
 	if (what !== "pack" && state.plan.plan !== "free") {
 		log(`This machine is already on ${describePlan(state)}.`);
 	}
-	log(what === "pack" ? "Buying 500 sandbox minutes:" : `Starting ${PLAN_LABELS[what]}:`);
-	log(`  ${url}`);
-	log("Sign in there with the GitHub account this machine is signed in with, so the agent sees the plan.");
+	if (wait) {
+		log("● Opening checkout in your browser · relay never sees your card");
+		log(`  ${url}   didn't open? copy this link`);
+	} else {
+		log(what === "pack" ? "Buying 500 sandbox minutes:" : `Starting ${PLAN_LABELS[what as "pro" | "team"]}:`);
+		log(`  ${url}`);
+		log("Sign in there with the GitHub account this machine is signed in with, so the agent sees the plan.");
+	}
 	open(url);
 	/* The page is open and nobody has paid yet, so the answer this asks for is
 	   still the old plan. markPlanChanging is what makes paying show: for the
 	   next two hours any answer older than a minute is asked again, by the next
 	   session turn, queue command or `relay plan`, until the plan has changed. */
-	const agentDir = options.agentDir ?? getAgentDir();
 	markPlanChanging(agentDir);
-	(options.refreshPlan ?? (() => refreshPlanInBackground({ agentDir, refresh: true })))();
+	if (wait) {
+		const outcome = await waitForPlanChange(state.plan, {
+			plan: askPlan,
+			keys,
+			write,
+			env,
+			sleep: options.sleep ?? abortableSleep,
+			now: options.now ?? Date.now,
+			...(options.pollMs !== undefined ? { pollMs: options.pollMs } : {}),
+			...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+		});
+		log("");
+		if (outcome.kind === "changed") {
+			for (const line of planOnLines(state, outcome.state, pick)) log(line);
+		} else if (outcome.kind === "cancelled") {
+			log(
+				`Stopped waiting. Nothing has changed on this machine yet; once checkout is done, ${APP_NAME} plans shows the new plan within a minute.`,
+			);
+		} else {
+			log(
+				`Still on ${PLAN_LABELS[state.plan.plan]} after ${Math.round(outcome.waitedMs / 60_000)} minutes. The page stays open; once checkout is done, ${APP_NAME} plans --refresh asks again.`,
+			);
+		}
+	} else {
+		(options.refreshPlan ?? (() => refreshPlanInBackground({ agentDir, refresh: true })))();
+	}
 
 	/* D-64's first moment: a plan comes with a control room, so ask once whether to sync with it.
 	   The page is already open and the exit code is already 0 — whatever comes of this, the
@@ -310,6 +411,25 @@ export async function runUpgradeCommand(args: string[], options: UpgradeCommandO
 	log("");
 	await offerRemoteSync("upgrade", syncOffer(options, log));
 	return 0;
+}
+
+/** A sleep a cancel cuts short. */
+function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
+	return new Promise((resolve) => {
+		if (signal.aborted) {
+			resolve();
+			return;
+		}
+		const timer = setTimeout(resolve, ms);
+		signal.addEventListener(
+			"abort",
+			() => {
+				clearTimeout(timer);
+				resolve();
+			},
+			{ once: true },
+		);
+	});
 }
 
 /** Runs `relay downgrade`: relayevals.com's Billing page, where the billing portal cancels. */
