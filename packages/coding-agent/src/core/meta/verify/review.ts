@@ -116,9 +116,10 @@ export async function crossReview(
 ): Promise<Map<string, ReviewResult>> {
 	const results = new Map<string, ReviewResult>();
 	if (items.length === 0) return results;
-	const groups: Array<{ call: DeciderCall; items: ReviewItem[]; key: string; note?: string }> = [];
+	const groups: Array<{ call: DeciderCall; items: ReviewItem[]; key: string }> = [];
+	/** Why an attempt is reviewed by the verifier's model where the other vendor's was meant to, by arm id. */
+	const notes = new Map<string, string>();
 	const own: ReviewItem[] = [];
-	let ownNote: string | undefined;
 	if (options.bothRan && options.reviewerFor) {
 		for (const vendor of ["openai", "anthropic"] as const) {
 			const mine = items.filter((item) => otherVendor(item.harness) === vendor);
@@ -130,7 +131,12 @@ export async function crossReview(
 			if (call) groups.push({ call, items: mine, key: vendor });
 			else {
 				own.push(...mine);
-				ownNote = `${vendor === "openai" ? "no OpenAI" : "no Anthropic"} model can be asked here, so the verifier's model reviewed it`;
+				for (const item of mine) {
+					notes.set(
+						item.armId,
+						`${vendor === "openai" ? "no OpenAI" : "no Anthropic"} model can be asked here, so the verifier's model reviewed it`,
+					);
+				}
 			}
 		}
 		own.push(...items.filter((item) => otherVendor(item.harness) === undefined));
@@ -139,7 +145,7 @@ export async function crossReview(
 	} else {
 		own.push(...items);
 	}
-	if (own.length > 0) groups.unshift({ call: ctx.call, items: own, key: "", ...(ownNote ? { note: ownNote } : {}) });
+	if (own.length > 0) groups.unshift({ call: ctx.call, items: own, key: "" });
 	for (const group of groups) {
 		const checks = await reviewGroup(
 			group.call === ctx.call
@@ -147,7 +153,7 @@ export async function crossReview(
 				: { ...ctx, call: { ...group.call, ...(ctx.signal ? { signal: ctx.signal } : {}) } },
 			group.items,
 			group.key,
-			group.note,
+			notes,
 		);
 		for (const [armId, result] of checks) results.set(armId, result);
 	}
@@ -159,11 +165,14 @@ async function reviewGroup(
 	ctx: VerifyContext,
 	items: readonly ReviewItem[],
 	key: string,
-	note: string | undefined,
+	notes: ReadonlyMap<string, string>,
 ): Promise<Map<string, ReviewResult>> {
 	const checks = new Map<string, ReviewResult>();
 	const by = modelName(ctx.call.model);
-	const noted = (detail: string) => (note ? `${detail} (${note})` : detail);
+	const noted = (armId: string, detail: string) => {
+		const note = notes.get(armId);
+		return note ? `${detail} (${note})` : detail;
+	};
 	// One letter each: past the letters there are, an attempt is not reviewed.
 	for (const item of items.slice(LETTERS.length)) {
 		checks.set(item.armId, {
@@ -201,7 +210,13 @@ async function reviewGroup(
 		if (!item) return;
 		if (!asked.ok) {
 			checks.set(item.armId, {
-				check: { name: "review", kind: "review", passed: null, detail: noted(`not reviewed: ${asked.why}`), by },
+				check: {
+					name: "review",
+					kind: "review",
+					passed: null,
+					detail: noted(item.armId, `not reviewed: ${asked.why}`),
+					by,
+				},
 				unverified: [],
 			});
 			return;
@@ -215,6 +230,7 @@ async function reviewGroup(
 				kind: "review",
 				passed: review.merge,
 				detail: noted(
+					item.armId,
 					`${review.merge ? "would merge" : "would not merge"}: ${problems}${review.compared ? ` Compared with the others: ${review.compared}` : ""}`,
 				),
 				by,
