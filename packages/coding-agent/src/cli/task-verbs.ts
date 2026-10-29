@@ -81,7 +81,7 @@ export interface TaskBoard {
 	/** How the repository is named on screen: "scriptonia". */
 	repo: string;
 	views: TaskView[];
-	/** The plan usage line (E2). Unset until the plan-usage meter fills it. */
+	/** The plan usage line (E2): the plan meter's latest readings. Unset when it has read nothing yet. */
 	planUsage?: PlanUsage[];
 }
 

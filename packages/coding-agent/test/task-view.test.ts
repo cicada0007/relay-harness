@@ -9,6 +9,7 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 import { bestAttemptBranch } from "../src/core/meta/arms/kept.js";
 import { armRows } from "../src/core/meta/arms/table.js";
 import type { ArmOutcome, ArmSpec, VerifierCheck } from "../src/core/meta/types.js";
+import type { PlanUsage as MeterPlanUsage } from "../src/core/plan-usage/types.js";
 import {
 	armName,
 	type LoggedTaskEvent,
@@ -49,7 +50,13 @@ describe("task view types", () => {
 		expectTypeOf<NonNullable<TaskView["proof"]>["level"]>().toEqualTypeOf<"L1" | "L2" | "L3" | undefined>();
 		expectTypeOf<NonNullable<TaskView["question"]>>().toHaveProperty("recommended");
 		expectTypeOf<NonNullable<TaskView["stop"]>>().toHaveProperty("whose");
-		expectTypeOf<PlanUsage>().toExtend<{ provider: "claude" | "codex"; fiveHourPct: number; weekPct: number }>();
+		expectTypeOf<PlanUsage>().toExtend<{
+			provider: "claude" | "codex";
+			fiveHourPct: number | undefined;
+			weekPct: number | undefined;
+		}>();
+		// One definition (C-a): the plan meter's PlanUsage is this one.
+		expectTypeOf<MeterPlanUsage>().toEqualTypeOf<PlanUsage>();
 	});
 
 	it("narrows a task event by its type", () => {

@@ -82,7 +82,16 @@ export function usageWords(arms: readonly ArmView[]): string {
 
 /** The status line's right side (M03): "claude 5h 44% · wk 54%  │  codex 5h 29% · wk 32%". */
 export function planUsageLine(usage: readonly PlanUsage[]): string {
-	return usage.map((plan) => `${plan.provider} 5h ${plan.fiveHourPct}% · wk ${plan.weekPct}%`).join("  │  ");
+	return usage
+		.map((plan) => {
+			const parts = [
+				...(plan.fiveHourPct === undefined ? [] : [`5h ${Math.round(plan.fiveHourPct)}%`]),
+				...(plan.weekPct === undefined ? [] : [`wk ${Math.round(plan.weekPct)}%`]),
+			];
+			return parts.length > 0 ? `${plan.provider} ${parts.join(" · ")}` : "";
+		})
+		.filter((line) => line !== "")
+		.join("  │  ");
 }
 
 /** One task as a board row: its glyph, name, title, agents, what is happening, and the command that moves it on. */

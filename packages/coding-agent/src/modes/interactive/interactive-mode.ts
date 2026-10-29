@@ -53,6 +53,7 @@ import {
 } from "../../cli/daemon-update-restart.js";
 import { runMeCommand } from "../../cli/me-command.js";
 import { queueTaskPorts } from "../../cli/task-ports.js";
+import type { TaskBoard } from "../../cli/task-verbs.js";
 import { runTaskVerb, splitSlashArgs, type TaskVerb } from "../../cli/task-verbs.js";
 import {
 	APP_NAME,
@@ -283,6 +284,16 @@ import { BorderedLoader } from "./components/bordered-loader.js";
 import { BranchSummaryMessageComponent } from "./components/branch-summary-message.js";
 import { type FullPaneOverlayOptions, showFullPaneOverlay } from "./components/centered-overlay.js";
 import {
+	ChatHeaderLine,
+	type HeaderAgent,
+	WelcomeBanner,
+	WhatsNewBlock,
+	welcomeKind,
+	whatsNewLines,
+} from "./components/chat-header.js";
+import { ChatSurface, type ChatSurfaceHost, type KeyContext, LiveRegionComponent } from "./components/chat-surface.js";
+import { CHAT_SURFACE_PARTS } from "./components/chat-surface-parts.js";
+import {
 	CompactionOutcomeMessageComponent,
 	MalformedCompactionOutcomeMessageComponent,
 } from "./components/compaction-outcome-message.js";
@@ -302,6 +313,7 @@ import { FEATURE_HINT_ANIMATION_INTERVAL_MS, FeatureHintComponent } from "./comp
 import { FooterComponent } from "./components/footer.js";
 import { formatClockDuration } from "./components/format-duration.js";
 import { HeartbeatManagerComponent } from "./components/heartbeat-manager.js";
+import { homePart } from "./components/home-block.js";
 import { InjectedPromptMessageComponent, isInjectedPromptMessage } from "./components/injected-prompt-message.js";
 import { formatKeyText, keyHint, keyText, rawKeyHint } from "./components/keybinding-hints.js";
 import { MenuList, MenuPanel, MenuRow } from "./components/menu-panel.js";
@@ -322,7 +334,6 @@ import {
 	SIGN_IN_WAYS,
 } from "./components/relay-sign-in.js";
 import { ScopedModelsSelectorComponent } from "./components/scoped-models-selector.js";
-import { SessionStripComponent } from "./components/session-strip.js";
 import { SettingsSelectorComponent } from "./components/settings-selector.js";
 import { SideQuestionComponent } from "./components/side-question.js";
 import { SkillInvocationMessageComponent } from "./components/skill-invocation-message.js";
@@ -332,6 +343,7 @@ import {
 	styleSlashCommandText,
 } from "./components/slash-command-message.js";
 import { SlashCommandResultMessageComponent } from "./components/slash-command-result-message.js";
+import { StatusLineComponent, taskCounts } from "./components/status-line.js";
 import {
 	countDirectSubagentStatuses,
 	countRosterSubagentStatuses,
@@ -374,6 +386,7 @@ import type {
 } from "./interactive-mode-services.js";
 import { isOnboardingModelReady, type OnboardingStartupState, shouldRunOnboarding } from "./onboarding.js";
 import {
+	AGENT_NAMES,
 	type AgentName,
 	connectedAgents,
 	defaultAgentsPorts,
@@ -445,6 +458,8 @@ const MODEL_CATALOG_REFRESH_TTL_MS = 60_000;
 const FEATURE_HINT_DELAY_MS = 5_000;
 /** D-107: how often the plan meter looks at Codex's newest session file. */
 const PLAN_USAGE_REFRESH_MS = 60_000;
+/** C-a: how often the chat reads this repository's tasks again for the Home block and the status line. */
+const TASK_BOARD_REFRESH_MS = 3_000;
 const PROMPT_DRAFT_SAVE_DELAY_MS = 300;
 
 export const START_HINTS = [
@@ -1107,7 +1122,23 @@ export class InteractiveMode {
 	private footerSlot: Container;
 	/** Dollars spent, refreshed with the context snapshot at each turn's end. */
 	private sessionCostUsd: number | undefined;
-	private sessionStrip: SessionStripComponent;
+	/** C-a (wave 2): the status line under the prompt, in place of the session strip (M03). */
+	private statusLine: StatusLineComponent;
+	/**
+	 * C-a (wave 2): the chat surface every redesigned chat piece registers into (`components/chat-surface.ts`), the live
+	 * region it draws above the prompt, and this repository's tasks as last read (`TaskView`s through `queueTaskPorts`).
+	 */
+	private readonly chatSurface = new ChatSurface();
+	private readonly liveRegion = new LiveRegionComponent(this.chatSurface);
+	private taskBoard: TaskBoard | undefined;
+	private taskBoardTimer: NodeJS.Timeout | undefined;
+	private taskBoardReading: Promise<TaskBoard | undefined> | undefined;
+	/** Which submission each chat-surface block was put in after: a block is the latest until the next one. */
+	private readonly chatBlockGeneration = new WeakMap<Component, number>();
+	/** C01: the agents the one-line header names, read once after the chat opens. */
+	private headerAgents: HeaderAgent[] = [];
+	/** C01: why the welcome banner shows this start, or undefined for the one-line header. */
+	private welcome: ReturnType<typeof welcomeKind>;
 	private fullscreenEnabled = false;
 	private editorContainer: Container;
 	private footer: FooterComponent;
@@ -1452,21 +1483,31 @@ export class InteractiveMode {
 		this.footerDataProvider = new FooterDataProvider(this.uiServices.getInitialCwd());
 		this.footer = new FooterComponent(this.footerDataProvider);
 		this.footer.setAutoCompactEnabled(this.settingsManager.getCompactionEnabled());
-		this.sessionStrip = new SessionStripComponent(this.footerDataProvider, {
-			sessionName: () => this.getCurrentSessionName(),
-			runningMs: () => (this.turnStartedAt === undefined ? undefined : Date.now() - this.turnStartedAt),
-			contextPercent: () => {
-				const usage = this.getConnectionContextUsage();
-				// Tokens read null straight after a compaction; a percentage of an
-				// unknown is not a number worth drawing.
-				return usage && typeof usage.percent === "number" && usage.tokens !== null ? usage.percent : undefined;
-			},
-			costUsd: () => this.sessionCostUsd,
-			// The Claude plan route bills the person's plan; its dollars are what the same tokens would cost on the API.
-			costEstimateLabel: () => (isClaudePlanModel(this.getCurrentModel()) ? CLAUDE_PLAN_COST_LABEL : undefined),
-			// D-107: the plan meter on the right, and no dollars at all for a person on a Claude or ChatGPT plan.
+		this.statusLine = new StatusLineComponent(this.chatSurface, {
+			cwd: () => this.getCurrentCwd(),
+			branch: () => this.footerDataProvider.getGitBranch() ?? undefined,
+			board: () => this.taskBoard,
+			// D-107 / M03: the plan meter on the right.
 			planMeter: (columns, room) => this.renderPlanMeter(columns, room),
-			onPlan: () => isPlanModel(this.getCurrentModel()),
+		});
+		// Decision 4: dollars only when the chat runs on an API key, never on a Claude or ChatGPT plan.
+		this.chatSurface.addStatusSegment({
+			id: "cost",
+			side: "right",
+			order: 10,
+			render: () => {
+				if (isPlanModel(this.getCurrentModel()) || this.chatRunsOnPlan()) return undefined;
+				const cost = this.sessionCostUsd;
+				if (cost === undefined || cost <= 0) return undefined;
+				const estimate = isClaudePlanModel(this.getCurrentModel()) ? ` (${CLAUDE_PLAN_COST_LABEL})` : "";
+				return theme.fg("muted", `${cost < 10 ? `$${cost.toFixed(2)}` : `$${Math.round(cost)}`}${estimate}`);
+			},
+		});
+		this.chatSurface.addStatusSegment({
+			id: "keys",
+			side: "right",
+			order: 90,
+			render: () => (keyText("app.shortcuts") ? theme.fg("dim", `${keyText("app.shortcuts")} keys`) : undefined),
 		});
 		this.startPlanUsage();
 		// Repaint the branch in place rather than waiting for the next keystroke.
@@ -1856,21 +1897,16 @@ export class InteractiveMode {
 						rawKeyHint("drop files", "to attach"),
 					].join("\n")
 				: undefined;
-			this.builtInHeader = new BrandSplashHeader(
-				this.version,
-				() => this.getCurrentModelId(),
-				() => this.getCurrentCwd(),
-				verboseInstructions,
-				{
-					topPadding: true,
-					// The editor placeholder is the only "Try ..." hint; the splash never repeats it. Its slot offers
-					// the folder's last session instead, while this chat is still empty.
-					getHideStartHint: () => !this.continueHint || !this.isNewChat(),
-					getStartHint: () => this.continueHint ?? "",
-				},
-			);
+			// C01: the banner on the first run and after an update, else one line (T03). The verbose cheatsheet follows.
+			this.welcome = welcomeKind(this.settingsManager.getLastWelcomeVersion(), this.version);
+			const headerData = this.chatHeaderData();
+			const top = this.welcome ? new WelcomeBanner(headerData, this.welcome) : new ChatHeaderLine(headerData);
+			const header = new Container();
+			header.addChild(top);
+			if (verboseInstructions) header.addChild(new Text(verboseInstructions, 1, 0));
+			this.builtInHeader = header;
+			if (this.welcome) this.settingsManager.setLastWelcomeVersion(this.version);
 			this.headerContainer.addChild(this.builtInHeader);
-			this.headerContainer.addChild(new Spacer(1));
 		} else {
 			// Quiet startup: skip the splash and surrounding padding entirely.
 			this.builtInHeader = new Text("", 0, 0);
@@ -1884,10 +1920,11 @@ export class InteractiveMode {
 		for (const container of this.getPromptContextContainers()) {
 			this.mainContainer.addChild(container);
 		}
+		this.mainContainer.addChild(this.liveRegion);
 		this.mainContainer.addChild(this.editorContainer);
 		this.mainContainer.addChild(this.subagentSummaryLine);
 		this.mainContainer.addChild(this.widgetContainerBelow);
-		this.footerSlot.addChild(this.sessionStrip);
+		this.footerSlot.addChild(this.statusLine);
 		this.footerSlot.addChild(this.footer);
 		this.mainContainer.addChild(this.footerSlot);
 		for (const component of this.getPromptDockComponents()) {
@@ -1922,6 +1959,7 @@ export class InteractiveMode {
 		await this.rebindCurrentSession();
 
 		await this.renderInitialMessages();
+		this.startChatSurface();
 		if (this.screenNotice) {
 			this.showStatus(this.screenNotice);
 			this.screenNotice = undefined;
@@ -1946,8 +1984,10 @@ export class InteractiveMode {
 	 * where the connection state may not have caught up yet.
 	 */
 	private updateTerminalTitle(working: boolean = this.isAgentStreaming()): void {
-		const place = path.basename(this.getCurrentCwd());
-		const counts = { working: working ? 1 : 0 };
+		const place = this.taskBoard?.repo ?? path.basename(this.getCurrentCwd());
+		// C-a: this repository's tasks count too: "2 need you · 1 working — scriptonia — relay".
+		const tasks = this.taskBoard ? taskCounts(this.taskBoard.views) : undefined;
+		const counts = { needYou: tasks?.needYou ?? 0, working: (working ? 1 : 0) + (tasks?.working ?? 0) };
 		const hub = getNotifyHub();
 		if (hub) {
 			hub.setTitle(place, counts);
@@ -2313,6 +2353,135 @@ export class InteractiveMode {
 			this.showError(`The spending limit was not saved: ${error instanceof Error ? error.message : String(error)}`);
 		}
 		await this.refreshSpendCapLabel();
+	}
+
+	/** C01: what the header and banner show, read live so the agents and branch fill in once known. */
+	private chatHeaderData() {
+		return {
+			version: this.version,
+			cwd: () => this.getCurrentCwd(),
+			branch: () => this.footerDataProvider.getGitBranch() ?? undefined,
+			agents: () => this.headerAgents,
+			// The folder's last chat, offered while this one is still empty (it was the splash's start hint).
+			hint: () => (this.continueHint && this.isNewChat() ? this.continueHint : undefined),
+		};
+	}
+
+	/**
+	 * C-a (wave 2): starts the chat surface. The Home block goes into the chat after what is already there (with C01's
+	 * What's new under it on a banner start), then every part in `CHAT_SURFACE_PARTS`; the tasks are read now and
+	 * every `TASK_BOARD_REFRESH_MS`, and keys go to the parts' handlers before the prompt. Never fails the chat.
+	 */
+	private startChatSurface(): void {
+		const host: ChatSurfaceHost = {
+			requestRender: () => this.ui.requestRender(),
+			columns: () => this.ui.terminal.columns,
+			rows: () => this.ui.terminal.rows,
+			cwd: () => this.getCurrentCwd(),
+			now: () => Date.now(),
+			board: () => this.taskBoard,
+			refreshBoard: () => this.refreshTaskBoard(),
+			appendToChat: (component) => {
+				this.chatBlockGeneration.set(component, this.inputSubmissionGeneration);
+				this.chatContainer.addChild(component);
+				this.ui.requestRender();
+			},
+			isLatestInChat: (component) =>
+				this.chatBlockGeneration.get(component) === this.inputSubmissionGeneration &&
+				this.chatContainer.children.includes(component),
+			focus: (component) => {
+				this.ui.setFocus(component);
+				this.ui.requestRender();
+			},
+			focusEditor: () => this.focusEditor(),
+			editorText: () => this.editor.getText(),
+			setEditorText: (text) => {
+				this.editor.setText(text);
+				this.focusEditor();
+			},
+			typeIntoEditor: (data) => {
+				this.focusEditor();
+				this.editor.handleInput(data);
+			},
+			openUrl: (url) => openUrl(url),
+			runTaskVerb: (verb, args) => this.handleTaskVerbCommand(verb, args ?? ""),
+			showOverlay: (component, options) => this.ui.showOverlay(component, options),
+			showStatus: (text) => this.showStatus(text),
+			isStreaming: () => this.isAgentStreaming(),
+		};
+		try {
+			const news = this.welcome === "updated" ? this.whatsNew() : [];
+			const footer = this.welcome ? new WhatsNewBlock(this.chatHeaderData(), news) : undefined;
+			this.chatSurface.attach(host, [homePart({ footer: () => footer }), ...CHAT_SURFACE_PARTS]);
+		} catch {
+			return;
+		}
+		this.ui.addInputListener((data) => {
+			const editorFocused = (this.editor as { focused?: boolean }).focused === true;
+			const context: KeyContext = {
+				editorFocused,
+				editorEmpty: editorFocused && this.editor.getText().length === 0,
+				streaming: this.isAgentStreaming(),
+			};
+			return this.chatSurface.dispatchKey(data, context) ? { consume: true } : undefined;
+		});
+		void this.refreshTaskBoard();
+		this.taskBoardTimer = setInterval(() => void this.refreshTaskBoard(), TASK_BOARD_REFRESH_MS);
+		this.taskBoardTimer.unref?.();
+		void this.readHeaderAgents();
+	}
+
+	private stopChatSurface(): void {
+		if (this.taskBoardTimer) clearInterval(this.taskBoardTimer);
+		this.taskBoardTimer = undefined;
+		this.chatSurface.dispose();
+	}
+
+	/** Reads this repository's tasks through the task verbs' port, as `relay status` does. One read at a time. */
+	private refreshTaskBoard(): Promise<TaskBoard | undefined> {
+		this.taskBoardReading ??= queueTaskPorts(this.getCurrentCwd(), { chat: true })
+			.board()
+			.catch(() => undefined)
+			.then((board) => {
+				this.taskBoard = board;
+				this.chatSurface.publishBoard(board);
+				this.updateTerminalTitle();
+				return board;
+			})
+			.finally(() => {
+				this.taskBoardReading = undefined;
+			});
+		return this.taskBoardReading;
+	}
+
+	/** C01: the agents for the header, as first run finds them: installed, signed in, and the plan. */
+	private async readHeaderAgents(): Promise<void> {
+		try {
+			const ports = this.firstRunAgentsPorts();
+			const found = await Promise.all(AGENT_NAMES.map((name) => ports.detect(name).catch(() => undefined)));
+			this.headerAgents = found
+				.filter((status) => status?.installed === true)
+				.map((status) => ({
+					name: status!.name,
+					ready: status!.signedIn,
+					...(status!.plan ? { plan: status!.plan } : {}),
+				}));
+			this.ui.requestRender();
+		} catch {
+			// The header shows without the agents.
+		}
+	}
+
+	/** C01's "What's new": three lines from this version's changelog entry. */
+	private whatsNew(): string[] {
+		try {
+			const entry = parseChangelog(getChangelogPath()).find(
+				(each) => `${each.major}.${each.minor}.${each.patch}` === this.version,
+			);
+			return entry ? whatsNewLines(entry.content) : [];
+		} catch {
+			return [];
+		}
 	}
 
 	/**
@@ -4123,10 +4292,6 @@ export class InteractiveMode {
 
 	private getCurrentModel(): AgentConnectionModel | undefined {
 		return this.connectionState?.model;
-	}
-
-	private getCurrentModelId(): string | undefined {
-		return this.getCurrentModel()?.id;
 	}
 
 	private isAgentStreaming(): boolean {
@@ -12212,6 +12377,7 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 			this.withdrawnTimer = undefined;
 		}
 		this.stopPlanUsage();
+		this.stopChatSurface();
 		this.closeHeartbeatManager();
 		this.clearExtensionTerminalInputListeners();
 		this.footer.dispose();
