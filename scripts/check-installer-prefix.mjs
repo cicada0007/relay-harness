@@ -1,28 +1,23 @@
-// Runs install.sh end to end against a local fake release, with no network,
-// no sudo and nothing written outside a temp folder. The installer asks nothing
-// (24 Oct 2026): one line per step with its time, npm's own output kept back,
-// ending with "✓ Relay <version> installed · <n> s · <what to type>".
-//   - a writable npm prefix with its bin folder on PATH installs and ends on
-//     "run: relay";
-//   - a writable prefix whose bin folder is not on PATH exits 0, adds the export
-//     line to the shell profile itself and names the file;
-//   - with RELAY_INSTALL_INTERACTIVE=1 the old installer comes back: with no
-//     terminal it prints the export line instead of editing the profile;
-//   - a prefix this account cannot write to never reaches npm; Relay goes into
-//     ~/.relay/npm-global, the installer says so, and that folder goes on PATH;
-//   - with the user folder already on PATH, that case ends in the welcome;
-//   - the `relay` link the retired relayevals CLI left first on PATH is removed,
-//     and the welcome says so (it used to start relayevals 0.6.70 after this
-//     install, and the installer welcomed the person anyway);
-//   - somebody else's `relay` first on PATH stays, and the installer names both
-//     instead of welcoming the person to the wrong program.
-// The anonymous count (D-72) goes to a local recorder in the first case and in a
-// checksum failure, and every other run has DO_NOT_TRACK=1: nothing here ever
-// reaches relayevals.com.
-// Prompts are answered by nobody: the installer runs in its own session, so it
-// has no /dev/tty, which is how `curl ... | sh` in CI and containers runs it.
+// Runs install.sh end to end against a local fake release, with no network, no sudo and nothing written outside a
+// temp folder. The installer draws inline in a terminal and prints plain "relay-install:" lines anywhere else (O01,
+// O10, 30 Oct 2026):
+//   - a writable npm prefix with its bin folder on PATH installs, says PATH already finds relay, and changes no profile;
+//   - a writable prefix whose bin folder is not on PATH, run with no terminal, leaves the profile alone and prints the
+//     line to add; in CI with $GITHUB_PATH it prints the line that adds it there;
+//   - the same in a terminal (a pseudo-terminal from script(1)) adds the line to ~/.zshrc, says so in the summary, and
+//     a second install finds the line already there;
+//   - with RELAY_INSTALL_INTERACTIVE=1 the old installer comes back: with no terminal it prints the export line;
+//   - a prefix this account cannot write to never reaches npm; Relay goes into ~/.relay/npm-global and that folder
+//     is the one named;
+//   - the `relay` link the retired relayevals CLI left first on PATH is removed, and the summary says so;
+//   - somebody else's `relay` first on PATH stays, and the installer names both.
+// Nothing is sent during install (decision 6): a local recorder stands where relayevals.com/api/t would be and must
+// receive nothing, while the one count the installer used to send is left in <agent dir>/install-counts.jsonl for
+// Relay to send after its notice: relay.installed NEW, or relay.blocked INSTALL_CHECKSUM for a bad download. With
+// DO_NOT_TRACK=1 not even that is written.
+// Prompts are answered by nobody: the installer runs in its own session, so it has no /dev/tty, which is how
+// `curl ... | sh` in CI and containers runs it.
 import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
 	chmodSync,
 	existsSync,
@@ -31,7 +26,6 @@ import {
 	mkdtempSync,
 	readFileSync,
 	rmSync,
-	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -50,9 +44,8 @@ const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
 const failures = [];
 const root = mkdtempSync(join(tmpdir(), "relay-installer-prefix-"));
 const readOnly = [];
-const COUNT_LINE = "Sent one anonymous count: installed, or the step that failed. DO_NOT_TRACK=1 skips it.";
-/** The last line of every finished install, with its total time and what to type. */
-const finalLine = (hint) => new RegExp(`\\n✓ Relay ${version.replaceAll(".", "\\.")} installed · \\d+ s · ${hint}\\n?$`, "u");
+
+const ansi = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\r/gu;
 
 function check(condition, message) {
 	if (!condition) failures.push(message);
@@ -75,10 +68,9 @@ function makeRelease() {
 	});
 	if (pack.status !== 0) throw new Error(`npm pack failed: ${pack.stderr}`);
 	const tarballName = `relay-worker-${version}.tgz`;
-	const digest = createHash("sha256")
-		.update(readFileSync(join(releaseDir, tarballName)))
-		.digest("hex");
-	writeFileSync(join(releaseDir, "SHA256SUMS"), `${digest}  ${tarballName}\n`);
+	const shasum = spawnSync("shasum", ["-a", "256", tarballName], { cwd: releaseDir, encoding: "utf-8" });
+	const sums = shasum.status === 0 ? shasum.stdout : spawnSync("sha256sum", [tarballName], { cwd: releaseDir, encoding: "utf-8" }).stdout;
+	writeFileSync(join(releaseDir, "SHA256SUMS"), sums);
 	writeFileSync(join(root, "release", "stable"), `${version}\n`);
 	// The same release with a checksum that does not match, for the count of a failed step.
 	const badDir = join(root, "bad-release", "releases", `v${version}`);
@@ -114,15 +106,20 @@ server.listen(0, "127.0.0.1", () => fs.writeFileSync(process.argv[2], String(ser
 	}
 	return {
 		url: `http://127.0.0.1:${port}/api/t`,
-		bodies: () => (existsSync(log) ? readFileSync(log, "utf-8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []),
+		bodies: () => (existsSync(log) ? readFileSync(log, "utf-8").split("\n").filter(Boolean) : []),
 		stop: () => child.kill(),
 	};
 }
 
-/** What Relay sends as the producer for the id the installer left in the agent dir. */
-function producerFor(home) {
-	const state = JSON.parse(readFileSync(join(home, ".relay", "agent", "telemetry.json"), "utf-8"));
-	return createHash("sha256").update(state.installationId, "utf8").digest("hex");
+/** The counts the installer left for Relay, one object per line. */
+function leftCounts(home) {
+	const file = join(home, ".relay", "agent", "install-counts.jsonl");
+	return existsSync(file)
+		? readFileSync(file, "utf-8")
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => JSON.parse(line))
+		: [];
 }
 
 function baseEnv(home, extraPath = []) {
@@ -135,10 +132,16 @@ function baseEnv(home, extraPath = []) {
 		npm_config_update_notifier: "false",
 		DO_NOT_TRACK: "1",
 		SHELL: "/bin/zsh",
+		RELAY_INSTALL_RETRY_DELAY: "0",
+		LANG: "en_US.UTF-8",
 	};
 }
 
-function runInstaller(name, { prefix, prefixOnPath, extraPath = [], countsUrl, releaseUrl = baseUrl, interactive = false }) {
+/**
+ * One install. `tty` runs it in a pseudo-terminal from script(1), as a person's terminal would, with "Set up now?"
+ * answered "later" through RELAY_INSTALL_SETUP; otherwise it has no terminal at all.
+ */
+function runInstaller(name, { prefix, prefixOnPath, extraPath = [], countsUrl, releaseUrl = baseUrl, interactive = false, tty = false, env: extra = {} }) {
 	const home = join(root, name, "home");
 	const env = {
 		...baseEnv(home, [...(prefixOnPath ? [join(prefix, "bin")] : []), ...extraPath]),
@@ -146,21 +149,32 @@ function runInstaller(name, { prefix, prefixOnPath, extraPath = [], countsUrl, r
 		RELAY_DOWNLOAD_BASE_URL: releaseUrl,
 		RELAY_BOOTSTRAP_KERNEL_ON_INSTALL: "0",
 		...(interactive ? { RELAY_INSTALL_INTERACTIVE: "1" } : {}),
+		...extra,
 	};
 	if (countsUrl !== undefined) {
 		delete env.DO_NOT_TRACK;
 		env.RELAY_COUNTS_URL = countsUrl;
 	}
-	const result = spawnSync("sh", [installer], {
-		env,
-		encoding: "utf-8",
-		stdio: ["ignore", "pipe", "pipe"],
-		detached: true,
-		timeout: 120_000,
-	});
-	const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
-	if (countsUrl === undefined) check(!output.includes(COUNT_LINE), `${name}: DO_NOT_TRACK=1 still printed the count line`);
-	return { home, status: result.status, output, stdout: result.stdout ?? "" };
+	let result;
+	if (tty) {
+		env.TERM = "xterm-256color";
+		env.RELAY_INSTALL_SETUP = "later";
+		env.RELAY_MOTION = "reduced";
+		const args = process.platform === "darwin" ? ["-q", "/dev/null", "sh", installer] : ["-qec", `sh ${installer}`, "/dev/null"];
+		result = spawnSync("script", args, { env, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 });
+	} else {
+		result = spawnSync("sh", [installer], {
+			env,
+			encoding: "utf-8",
+			stdio: ["ignore", "pipe", "pipe"],
+			detached: true,
+			timeout: 120_000,
+		});
+	}
+	const output = `${result.stdout ?? ""}${result.stderr ?? ""}`.replace(ansi, "");
+	check(!/Sent one anonymous count|curl -fs -m 3/u.test(output), `${name}: the installer still sends a count`);
+	if (countsUrl === undefined) check(leftCounts(home).length === 0, `${name}: DO_NOT_TRACK=1 still left a count`);
+	return { home, status: result.status, output, stdout: (result.stdout ?? "").replace(ansi, "") };
 }
 
 function relayVersion(binPath) {
@@ -193,15 +207,30 @@ function assertNoRawNpmAdvice(name, output) {
 	check(!output.includes("EACCES"), `${name}: npm's EACCES error reached the user`);
 }
 
-/** npm's own lines ("added 1 package in 1s", notices) and the installer's old questions stay out of a quiet install. */
-function assertQuiet(name, output) {
-	check(!/added \d+ packages? in/u.test(output), `${name}: npm's summary reached the user\n${output}`);
-	check(!/npm (notice|warn)/iu.test(output), `${name}: an npm notice reached the user\n${output}`);
-	check(!/\[Y\/n\]|No terminal detected/u.test(output), `${name}: the installer asked a question\n${output}`);
-	check(output.startsWith("Installing Relay\n"), `${name}: expected the one-line header\n${output}`);
-	for (const step of ["✓ Node.js ", `✓ Downloaded Relay ${version} · `, "✓ Checked the download (SHA-256) · ", "✓ Installed the app"]) {
-		check(output.includes(step), `${name}: expected the step line "${step}"\n${output}`);
+/** npm's own lines and the old questions stay out; with no terminal every line is a plain "relay-install:" line (O10). */
+function assertPlain(name, output) {
+	check(!/added \d+ packages? in/u.test(output), `${name}: npm's summary reached the user
+${output}`);
+	check(!/npm (notice|warn)/iu.test(output), `${name}: an npm notice reached the user
+${output}`);
+	check(!/\[Y\/n\]|No terminal detected|Set up now/u.test(output), `${name}: the installer asked a question
+${output}`);
+	check(!/\x1b/u.test(output), `${name}: colour or cursor codes with no terminal
+${output}`);
+	const lines = output.trimEnd().split("\n");
+	check(
+		lines.every((line) => line.startsWith("relay-install: ")),
+		`${name}: expected only relay-install: lines
+${output}`,
+	);
+	check(lines[0] === "relay-install: not a terminal: plain lines, no colour, no prompts", `${name}: expected the plain header
+${output}`);
+	for (const step of [" · Node.js ", `downloading relay ${version}`, "sha256 ", " ok", "(no sudo)", "done in "]) {
+		check(output.includes(step), `${name}: expected "${step}"
+${output}`);
 	}
+	check(/relay-install: done in \d+\.\ds · exit 0$/mu.test(output), `${name}: expected the done line
+${output}`);
 }
 
 mkdirSync(join(root, "tmp"));
@@ -213,94 +242,149 @@ try {
 		const name = "writable prefix on PATH";
 		const prefix = join(root, "a", "prefix");
 		const run = runInstaller("a", { prefix, prefixOnPath: true, countsUrl: recorder.url });
-		check(run.status === 0, `${name}: exit ${run.status}\n${run.output}`);
-		check(finalLine("run: relay").test(run.stdout), `${name}: expected the last line to say run: relay\n${run.output}`);
+		check(run.status === 0, `${name}: exit ${run.status}
+${run.output}`);
+		check(run.output.includes("relay-install: PATH already finds relay · nothing changed"), `${name}: expected the PATH line
+${run.output}`);
+		check(run.output.includes(`relay-install: installed ${join(prefix, "bin", "relay")} (no sudo)`), `${name}: expected where
+${run.output}`);
 		check(relayVersion(join(prefix, "bin", "relay")) === version, `${name}: relay --version did not print ${version}`);
 		check(!existsSync(join(run.home, ".relay", "npm-global")), `${name}: installed into the user prefix needlessly`);
 		check(!existsSync(join(run.home, ".zshrc")), `${name}: edited a profile whose PATH already finds relay`);
 		assertNoRawNpmAdvice(name, run.output);
-		assertQuiet(name, run.output);
-		// The one count: relay.installed, NEW, named by the hash of the id it left for Relay, said just before the last line.
-		const lines = run.stdout.trimEnd().split("\n");
-		check(lines.at(-2) === COUNT_LINE, `${name}: expected the count line just before the last\n${run.output}`);
-		const telemetry = join(run.home, ".relay", "agent", "telemetry.json");
-		check(existsSync(telemetry) && (statSync(telemetry).mode & 0o777) === 0o600, `${name}: telemetry.json is not 0600`);
-		const bodies = recorder.bodies();
-		const expected = {
-			events: [
-				{
-					producer: existsSync(telemetry) ? producerFor(run.home) : "",
-					name: "relay.installed",
-					version,
-					platform: process.platform === "darwin" ? "darwin" : "linux",
-					code: "NEW",
-				},
-			],
-		};
+		assertPlain(name, run.output);
+		// Nothing sent; the one count left for Relay, with no id in it.
+		const left = leftCounts(run.home);
 		check(
-			bodies.length === 1 && JSON.stringify(bodies[0]) === JSON.stringify(expected),
-			`${name}: expected one count ${JSON.stringify(expected)}, got ${JSON.stringify(bodies)}`,
+			left.length === 1 &&
+				left[0].name === "relay.installed" &&
+				left[0].code === "NEW" &&
+				left[0].version === version &&
+				left[0].platform === (process.platform === "darwin" ? "darwin" : "linux") &&
+				Number.isInteger(left[0].at) &&
+				Object.keys(left[0]).sort().join() === "at,code,name,platform,version",
+			`${name}: expected one relay.installed NEW left for Relay, got ${JSON.stringify(left)}`,
 		);
+		check(!existsSync(join(run.home, ".relay", "agent", "telemetry.json")), `${name}: the installer made an install id`);
 	}
 
 	{
 		const name = "checksum that does not match";
 		const prefix = join(root, "e", "prefix");
-		const before = recorder.bodies().length;
 		const run = runInstaller("e", {
 			prefix,
 			prefixOnPath: true,
 			countsUrl: recorder.url,
 			releaseUrl: `file://${join(root, "bad-release")}`,
 		});
-		check(run.status !== 0, `${name}: expected a failing exit\n${run.output}`);
-		check(run.stdout.trimEnd().endsWith(COUNT_LINE), `${name}: expected the count line last\n${run.output}`);
-		check(run.output.includes("✗ Checking the download did not finish:"), `${name}: expected the failed step named\n${run.output}`);
-		check(!run.output.includes("installed ·"), `${name}: claimed an install that failed\n${run.output}`);
-		const sent = recorder.bodies().slice(before);
+		check(run.status === 1, `${name}: expected exit 1
+${run.output}`);
+		for (const line of [
+			"relay-install: ✗ Verify checksum stopped",
+			"relay-install: ✗ stopped · the download didn't match its checksum",
+			"relay-install:     expected  sha256 0000…0000",
+			"relay-install:   nothing was installed · the download was deleted · ~/.zshrc untouched",
+			"relay-install:   next: run the same command again",
+		]) {
+			check(run.output.includes(line), `${name}: expected "${line}"
+${run.output}`);
+		}
+		check(!run.output.includes("done in"), `${name}: claimed an install that failed
+${run.output}`);
+		check(!existsSync(join(prefix, "bin", "relay")), `${name}: installed anyway`);
+		const left = leftCounts(run.home);
 		check(
-			sent.length === 1 && sent[0].events?.[0]?.name === "relay.blocked" && sent[0].events[0].code === "INSTALL_CHECKSUM",
-			`${name}: expected one INSTALL_CHECKSUM count, got ${JSON.stringify(sent)}`,
+			left.length === 1 && left[0].name === "relay.blocked" && left[0].code === "INSTALL_CHECKSUM",
+			`${name}: expected one INSTALL_CHECKSUM left for Relay, got ${JSON.stringify(left)}`,
 		);
 	}
 
 	{
-		const name = "writable prefix off PATH";
+		const name = "writable prefix off PATH, no terminal";
 		const prefix = join(root, "b", "prefix");
 		const run = runInstaller("b", { prefix, prefixOnPath: false });
+		check(run.status === 0, `${name}: exit ${run.status}
+${run.output}`);
+		check(!existsSync(join(run.home, ".zshrc")), `${name}: edited a profile with no terminal`);
+		check(
+			run.output.includes("relay-install: PATH not changed (non-interactive) · add it yourself:") &&
+				run.output.includes(`relay-install:   export PATH="${join(prefix, "bin")}:$PATH"`),
+			`${name}: expected the line to add
+${run.output}`,
+		);
+		check(relayVersion(join(prefix, "bin", "relay")) === version, `${name}: relay --version did not print ${version}`);
+		assertNoRawNpmAdvice(name, run.output);
+		assertPlain(name, run.output);
+	}
+
+	{
+		const name = "CI with $GITHUB_PATH";
+		const prefix = join(root, "i", "prefix");
+		const run = runInstaller("i", { prefix, prefixOnPath: false, env: { CI: "true", GITHUB_PATH: join(root, "i", "github_path") } });
+		check(run.status === 0, `${name}: exit ${run.status}
+${run.output}`);
+		check(
+			run.output.startsWith("relay-install: not a terminal (CI=true): plain lines, no colour, no prompts\n"),
+			`${name}: expected the CI header
+${run.output}`,
+		);
+		check(
+			run.output.includes(`relay-install:   echo "${join(prefix, "bin")}" >> "$GITHUB_PATH"`),
+			`${name}: expected the $GITHUB_PATH hint
+${run.output}`,
+		);
+		check(run.output.includes("relay-install: telemetry off (no one to ask here) · nothing was sent"), `${name}: expected the telemetry line
+${run.output}`);
+		check(!existsSync(join(root, "i", "github_path")), `${name}: wrote $GITHUB_PATH itself`);
+	}
+
+	if (spawnSync("script", process.platform === "darwin" ? ["-q", "/dev/null", "true"] : ["-qec", "true", "/dev/null"], { stdio: "ignore" }).status === 0) {
+		const name = "writable prefix off PATH, in a terminal";
+		const prefix = join(root, "j", "prefix");
+		const run = runInstaller("j", { prefix, prefixOnPath: false, tty: true });
 		const profile = join(run.home, ".zshrc");
-		check(run.status === 0, `${name}: exit ${run.status}\n${run.output}`);
+		check(run.status === 0, `${name}: exit ${run.status}
+${run.output}`);
 		check(
 			existsSync(profile) && readFileSync(profile, "utf-8").includes(`export PATH="${join(prefix, "bin")}:$PATH"`),
 			`${name}: expected the export line for ${join(prefix, "bin")} in ~/.zshrc`,
 		);
-		check(run.output.includes("✓ Added Relay to your PATH in ~/.zshrc · "), `${name}: expected the file named\n${run.output}`);
+		for (const line of [
+			"Relay 9.9.9 · installer",
+			`✓ relay ${version} installed in `,
+			"PATH added to ~/.zshrc (1 line) · uninstall: relay uninstall",
+			"nothing is sent to Relay during install",
+		]) {
+			check(run.output.includes(line), `${name}: expected "${line}"
+${run.output}`);
+		}
+		check(!run.output.includes("relay-install:"), `${name}: plain lines in a terminal
+${run.output}`);
+		const again = runInstaller("j", { prefix, prefixOnPath: false, tty: true });
 		check(
-			finalLine("open a new terminal, then run: relay").test(run.stdout),
-			`${name}: expected the last line to say open a new terminal\n${run.output}`,
+			again.output.includes("PATH line already in ~/.zshrc") && readFileSync(profile, "utf-8").split("export PATH=").length === 2,
+			`${name}: a second install added the line again
+${again.output}`,
 		);
-		check(relayVersion(join(prefix, "bin", "relay")) === version, `${name}: relay --version did not print ${version}`);
-		assertNoRawNpmAdvice(name, run.output);
-		assertQuiet(name, run.output);
-		const again = runInstaller("b", { prefix, prefixOnPath: false });
-		check(
-			again.output.includes("✓ Your PATH line for Relay is already in ~/.zshrc · ") &&
-				readFileSync(profile, "utf-8").split("export PATH=").length === 2,
-			`${name}: a second install added the line again\n${again.output}`,
-		);
+	} else {
+		console.log("script(1) cannot make a terminal here: the terminal case was skipped.");
 	}
 
 	{
 		const name = "RELAY_INSTALL_INTERACTIVE=1, with no terminal";
 		const prefix = join(root, "h", "prefix");
 		const run = runInstaller("h", { prefix, prefixOnPath: false, interactive: true });
-		check(run.status === 0, `${name}: exit ${run.status}\n${run.output}`);
-		check(run.output.includes("No terminal detected; continuing without confirmation."), `${name}: expected the old installer\n${run.output}`);
+		check(run.status === 0, `${name}: exit ${run.status}
+${run.output}`);
+		check(run.output.includes("No terminal detected; continuing without confirmation."), `${name}: expected the old installer
+${run.output}`);
 		check(
 			run.output.includes(`export PATH="${join(prefix, "bin")}:$PATH"`),
-			`${name}: expected the export line for ${join(prefix, "bin")}\n${run.output}`,
+			`${name}: expected the export line for ${join(prefix, "bin")}
+${run.output}`,
 		);
-		check(run.output.includes("not using that install yet"), `${name}: expected the PATH explanation\n${run.output}`);
+		check(run.output.includes("not using that install yet"), `${name}: expected the PATH explanation
+${run.output}`);
 		check(!existsSync(join(run.home, ".zshrc")), `${name}: edited a profile without asking`);
 		assertNoRawNpmAdvice(name, run.output);
 	}
@@ -320,18 +404,18 @@ try {
 		const path = [localBin, join(prefix, "bin"), nodeBin, "/usr/bin", "/bin"].join(":");
 		check(firstRelayOnPath(path) === join(localBin, "relay"), `${name}: the fake alias is not first on PATH`);
 		const run = runInstaller("f", { prefix, prefixOnPath: false, extraPath: [localBin, join(prefix, "bin")] });
-		check(run.status === 0, `${name}: exit ${run.status}\n${run.output}`);
+		check(run.status === 0, `${name}: exit ${run.status}
+${run.output}`);
 		check(!linkExists(join(localBin, "relay")), `${name}: the retired relay alias is still there`);
 		check(linkExists(join(localBin, "relayevals")) && existsSync(wrapper), `${name}: removed the relayevals command too`);
 		check(firstRelayOnPath(path) === join(prefix, "bin", "relay"), `${name}: relay does not start this install`);
-		const note = run.output.indexOf("Removed ~/.local/bin/relay. It started the retired relayevals CLI instead of this install.");
-		check(note !== -1, `${name}: expected the removal note\n${run.output}`);
-		check(run.output.includes("Open a new terminal window before you type relay."), `${name}: expected the new-window line\n${run.output}`);
-		check(
-			finalLine("open a new terminal, then run: relay").test(run.stdout),
-			`${name}: expected the last line to say open a new terminal\n${run.output}`,
+		const note = run.output.indexOf(
+			"relay-install: Removed ~/.local/bin/relay. It started the retired relayevals CLI instead of this install; open a new terminal before you type relay.",
 		);
-		check(note < run.output.indexOf("installed ·"), `${name}: the removal note must come before the last line\n${run.output}`);
+		check(note !== -1, `${name}: expected the removal note
+${run.output}`);
+		check(note < run.output.indexOf("done in"), `${name}: the removal note must come before the last lines
+${run.output}`);
 		assertNoRawNpmAdvice(name, run.output);
 	}
 
@@ -346,15 +430,18 @@ try {
 		symlinkSync(join(otherDir, "relay-other"), join(otherBin, "relay"));
 		const run = runInstaller("g", { prefix, prefixOnPath: false, extraPath: [otherBin, join(prefix, "bin")] });
 		const installed = join(prefix, "bin", "relay");
-		check(run.status === 0, `${name}: exit ${run.status}\n${run.output}`);
+		check(run.status === 0, `${name}: exit ${run.status}
+${run.output}`);
 		check(linkExists(join(otherBin, "relay")), `${name}: removed somebody else's relay`);
 		check(
-			run.output.includes(`Relay is installed at ${installed}, but typing relay starts a different program:\n  ${join(otherBin, "relay")}`),
-			`${name}: expected both paths named\n${run.output}`,
+			run.output.includes(`relay-install: Typing relay starts a different program first on your PATH:
+relay-install:   ${join(otherBin, "relay")}`) &&
+				run.output.includes(`Until then, run ${installed}.`),
+			`${name}: expected both paths named
+${run.output}`,
 		);
-		check(!run.output.includes("· run: relay\n"), `${name}: sent the person to the wrong program\n${run.output}`);
-		check(finalLine(`run: ${installed.replaceAll(".", "\\.")}`).test(run.stdout), `${name}: expected the full path last\n${run.output}`);
-		check(!run.output.includes("Removed "), `${name}: claimed to remove something\n${run.output}`);
+		check(!run.output.includes("Removed "), `${name}: claimed to remove something
+${run.output}`);
 		check(relayVersion(installed) === version, `${name}: relay --version did not print ${version}`);
 		assertNoRawNpmAdvice(name, run.output);
 	}
@@ -370,17 +457,19 @@ try {
 			readOnly.push(prefix);
 			const run = runInstaller("c", { prefix, prefixOnPath: true });
 			const userBin = join(run.home, ".relay", "npm-global", "bin");
-			check(run.status === 0, `${name}: exit ${run.status}\n${run.output}`);
+			check(run.status === 0, `${name}: exit ${run.status}
+${run.output}`);
 			check(
-				run.output.includes("✓ Installed the app in ~/.relay/npm-global (npm's own folder needs sudo) · "),
-				`${name}: expected the step to say where and why\n${run.output}`,
+				run.output.includes(`relay-install: installed ${join(userBin, "relay")} (no sudo)`),
+				`${name}: expected the user folder named
+${run.output}`,
 			);
-			const profile = join(run.home, ".zshrc");
 			check(
-				existsSync(profile) && readFileSync(profile, "utf-8").includes(`export PATH="${userBin}:$PATH"`),
-				`${name}: expected the export line for ${userBin} in ~/.zshrc`,
+				run.output.includes(`relay-install:   export PATH="${userBin}:$PATH"`),
+				`${name}: expected the export line for ${userBin}
+${run.output}`,
 			);
-			assertQuiet(name, run.output);
+			assertPlain(name, run.output);
 			check(relayVersion(join(userBin, "relay")) === version, `${name}: relay --version from ${userBin} failed`);
 			check(!existsSync(join(prefix, "lib")), `${name}: npm wrote into the unwritable prefix`);
 			assertNoRawNpmAdvice(name, run.output);
@@ -394,15 +483,17 @@ try {
 			readOnly.push(prefix);
 			const userBin = join(root, "d", "home", ".relay", "npm-global", "bin");
 			const run = runInstaller("d", { prefix, prefixOnPath: true, extraPath: [userBin] });
-			check(run.status === 0, `${name}: exit ${run.status}\n${run.output}`);
-			check(finalLine("run: relay").test(run.stdout), `${name}: expected the last line to say run: relay\n${run.output}`);
-			check(!run.output.includes("export PATH="), `${name}: printed a PATH line the shell already has\n${run.output}`);
-			check(!run.output.includes("Added Relay to your PATH"), `${name}: edited a profile the shell already has\n${run.output}`);
+			check(run.status === 0, `${name}: exit ${run.status}
+${run.output}`);
+			check(run.output.includes("relay-install: PATH already finds relay · nothing changed"), `${name}: expected PATH already found
+${run.output}`);
+			check(!run.output.includes("export PATH="), `${name}: printed a PATH line the shell already has
+${run.output}`);
 			assertNoRawNpmAdvice(name, run.output);
 		}
 	}
-	const counted = recorder.bodies().length;
-	check(counted === 2, `with DO_NOT_TRACK=1 nothing is sent, but the recorder got ${counted} counts`);
+	const sent = recorder.bodies().length;
+	check(sent === 0, `nothing is sent during install, but the recorder got ${sent} requests`);
 } finally {
 	recorder.stop();
 	for (const dir of readOnly) chmodSync(dir, 0o755);

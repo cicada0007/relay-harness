@@ -15,6 +15,14 @@
  * A one-shot run (`relay -p`) queues what it counts, and the next run sends it. The outbox keeps 200 counts at most and
  * none older than 7 days.
  *
+ * ── NOTHING BEFORE THE NOTICE (decision 6, 30 Oct 2026) ──
+ *
+ * Nothing is sent until this install has shown its one notice about the counts (first run's, or the chat's line, and
+ * `markCountsNoticeShown` records it): what is counted before that waits in the outbox. The installer sends nothing
+ * either; the one count it used to send is left in `<agentDir>/install-counts.jsonl`, taken into the outbox here when
+ * Relay starts (`absorbInstallCounts`), and sent with the rest after the notice. `relay telemetry show` prints all
+ * of it, exactly as it will be sent.
+ *
  * ── OFF ──
  *
  * `isTelemetryEnabled` decides, as it does for everything telemetry: offline mode, DO_NOT_TRACK, RELAY_TELEMETRY=0, or
@@ -48,6 +56,8 @@ import {
 import { NODE_TOO_OLD_MARKER } from "./node-too-old.js";
 
 export const COUNTS_FILE = "counts.json";
+/** The installer's counts, left for Relay to send (decision 6): one JSON object a line. */
+export const INSTALL_COUNTS_FILE = "install-counts.jsonl";
 /** Replaces where counts go; empty sends them nowhere. The installer reads the same variable. */
 export const COUNTS_URL_ENV = "RELAY_COUNTS_URL";
 
@@ -265,6 +275,7 @@ export function countsPath(agentDir: string): string {
 }
 
 const NAMES = new Set<string>([
+	"relay.installed",
 	"relay.hello",
 	"relay.first_run.step",
 	"relay.first_run.end",
@@ -381,6 +392,8 @@ function newEntry(
 	name: CountName,
 	fields: { value?: number; code?: string },
 	at: number = resolved.now(),
+	/** The installer's own version and OS family, for a count it left (absorbInstallCounts). */
+	from?: { version: string; platform: Platform },
 ): OutboxEntry | undefined {
 	const hashed = producer(resolved.agentDir);
 	if (!hashed) return undefined;
@@ -389,8 +402,8 @@ function newEntry(
 		id: randomUUID(),
 		producer: hashed,
 		name,
-		version: wireVersion(),
-		platform: platformFamily(),
+		version: from?.version ?? wireVersion(),
+		platform: from?.platform ?? platformFamily(),
 		...(fields.value !== undefined
 			? { value: Math.min(MAX_VALUE, Math.max(0, Math.floor(Number.isFinite(fields.value) ? fields.value : 0))) }
 			: {}),
@@ -659,21 +672,113 @@ export function establishCountsBaseline(firstRunSettled: boolean, options?: Coun
 }
 
 /**
- * The notice, the first time it is asked for on this install, when counts are on. Marked shown as it is handed out.
+ * The notice, when counts are on and this install has not shown it yet. Nothing is marked: the caller marks it with
+ * `markCountsNoticeShown` once a person can actually read it, and only then does anything get sent (decision 6).
  */
-export function takeCountsNotice(options?: CountsOptions): string | undefined {
+export function pendingCountsNotice(options?: CountsOptions): string | undefined {
 	try {
 		const resolved = resolve(options);
 		if (!enabled(resolved)) return undefined;
+		return readState(resolved.agentDir).notice ? undefined : COUNTS_NOTICE;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Records that the notice was shown, once, and lets what waited in the outbox go. */
+export function markCountsNoticeShown(options?: CountsOptions): void {
+	try {
+		const resolved = resolve(options);
+		if (!enabled(resolved)) return;
 		const fresh = updateState(resolved, (state) => {
 			if (state.notice) return false;
 			state.notice = new Date(resolved.now()).toISOString();
 			return true;
 		});
-		return fresh ? COUNTS_NOTICE : undefined;
+		if (fresh) scheduleFlush(resolved);
+	} catch {
+		// Never in the way.
+	}
+}
+
+/** When this install showed the notice (ISO time), or undefined while it has not. */
+export function countsNoticeShownAt(options?: CountsOptions): string | undefined {
+	try {
+		return readState(resolve(options).agentDir).notice;
 	} catch {
 		return undefined;
 	}
+}
+
+/**
+ * The notice, the first time it is asked for on this install, when counts are on. Marked shown as it is handed out:
+ * for a caller that shows it at once.
+ */
+export function takeCountsNotice(options?: CountsOptions): string | undefined {
+	const notice = pendingCountsNotice(options);
+	if (notice) markCountsNoticeShown(options);
+	return notice;
+}
+
+/**
+ * Takes the counts the installer left (`install-counts.jsonl`) into the outbox, each at the time it was written, and
+ * removes the file. With counts off the file is removed and nothing is kept. A line that is not the installer's shape
+ * is dropped.
+ */
+export function absorbInstallCounts(options?: CountsOptions): void {
+	try {
+		const resolved = resolve(options);
+		const file = join(resolved.agentDir, INSTALL_COUNTS_FILE);
+		let text: string;
+		try {
+			text = readFileSync(file, "utf8");
+		} catch {
+			return;
+		}
+		rmSync(file, { force: true });
+		if (!enabled(resolved)) return;
+		const entries: OutboxEntry[] = [];
+		for (const line of text.split("\n")) {
+			const left = parseInstallCount(line);
+			if (!left) continue;
+			const entry = newEntry(resolved, left.name, { code: left.code }, left.at, {
+				version: left.version,
+				platform: left.platform,
+			});
+			if (entry) entries.push(entry);
+		}
+		if (entries.length === 0) return;
+		updateState(resolved, (state) => {
+			state.outbox.push(...entries);
+		});
+		scheduleFlush(resolved);
+	} catch {
+		// Never in the way.
+	}
+}
+
+const PLATFORMS = new Set<string>(["darwin", "linux", "win32", "other"]);
+
+/** One line the installer wrote, or undefined when it is not one. */
+export function parseInstallCount(
+	line: string,
+):
+	| { name: "relay.installed" | "relay.blocked"; code: string; version: string; platform: Platform; at: number }
+	| undefined {
+	let value: Record<string, unknown>;
+	try {
+		value = JSON.parse(line) as Record<string, unknown>;
+	} catch {
+		return undefined;
+	}
+	if (typeof value !== "object" || value === null) return undefined;
+	const { name, code, version, platform, at } = value;
+	if (name !== "relay.installed" && name !== "relay.blocked") return undefined;
+	if (typeof code !== "string" || !/^[A-Z_]{1,40}$/u.test(code)) return undefined;
+	if (typeof version !== "string" || !/^[0-9A-Za-z.\-+]{1,32}$/u.test(version)) return undefined;
+	if (typeof platform !== "string" || !PLATFORMS.has(platform)) return undefined;
+	if (typeof at !== "number" || !Number.isFinite(at)) return undefined;
+	return { name, code, version, platform: platform as Platform, at };
 }
 
 /**
@@ -695,6 +800,7 @@ export function startUsageCounts(options: CountsOptions & { role?: "cli" | "daem
 		} catch {
 			// No marker: the usual case.
 		}
+		absorbInstallCounts();
 		if (!enabled(resolved)) return;
 		if (at !== undefined) countBlocked("NODE_TOO_OLD", { at });
 		if (readState(resolved.agentDir).outbox.length > 0) scheduleFlush(resolved);
@@ -756,6 +862,8 @@ export function flushUsageCounts(options?: CountsOptions & { maxBatches?: number
 			lastFlushAt = resolved.now();
 			const endpoint = countsEndpoint(resolved.env);
 			if (!endpoint || !enabled(resolved)) return;
+			// Decision 6: nothing leaves before this install has shown its notice.
+			if (!readState(resolved.agentDir).notice) return;
 			const maxBatches = options?.maxBatches ?? Math.ceil(COUNTS_OUTBOX_CAP / COUNTS_BATCH_SIZE);
 			let more = false;
 			for (let round = 0; round < maxBatches; round++) {
@@ -800,7 +908,8 @@ export function flushUsageCounts(options?: CountsOptions & { maxBatches?: number
 export async function flushUsageCountsBeforeExit(options?: CountsOptions): Promise<void> {
 	try {
 		const resolved = resolve(options);
-		if (!enabled(resolved) || readState(resolved.agentDir).outbox.length === 0) return;
+		const state = readState(resolved.agentDir);
+		if (!enabled(resolved) || state.outbox.length === 0 || !state.notice) return;
 		if (flushTimer) {
 			clearTimeout(flushTimer);
 			flushTimer = undefined;

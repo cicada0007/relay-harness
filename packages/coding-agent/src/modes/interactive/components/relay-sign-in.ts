@@ -112,6 +112,13 @@ export interface RelaySignInOptions {
 	 * relayevals.com/device" (or, with no browser here, where to open it on another device).
 	 */
 	compactWaiting?: boolean;
+	/**
+	 * Signing in cannot be skipped (first run since the founder made the account required right after install): no
+	 * "Not now" anywhere, and Esc only stops a sign-in in flight. Ctrl+C still leaves first run part-way.
+	 */
+	required?: boolean;
+	/** The header (first run's stepper) above the title, not under it (O04). */
+	headerFirst?: boolean;
 }
 
 interface Choice {
@@ -130,6 +137,7 @@ function choicesFor(
 	openBrowser = true,
 	idleChoices: { signIn: string; skip: string } = { signIn: "Sign in with GitHub", skip: "Not now" },
 	ways?: readonly SignInWay[],
+	required = false,
 ): Choice[] {
 	switch (state.phase) {
 		case "idle":
@@ -164,7 +172,7 @@ function choicesFor(
 		case "failed":
 			return [
 				{ label: state.codeEnded ? "Get a new code" : "Try again", action: "sign-in" },
-				{ label: "Not now", action: "skip" },
+				...(required ? [] : [{ label: "Not now", action: "skip" } as Choice]),
 			];
 	}
 }
@@ -183,6 +191,7 @@ export class RelaySignInComponent extends Container implements Focusable {
 	private readonly idleChoices: { signIn: string; skip: string } | undefined;
 	private readonly ways: readonly SignInWay[] | undefined;
 	private readonly compactWaiting: boolean;
+	private readonly required: boolean;
 	/** The keys under the screen: the list's, or, while the email way asks for something, Enter and Esc. */
 	private readonly hint: Text;
 	private readonly listHint: string;
@@ -207,16 +216,20 @@ export class RelaySignInComponent extends Container implements Focusable {
 		this.idleChoices = options.idleChoices;
 		this.ways = options.ways;
 		this.compactWaiting = options.compactWaiting === true;
+		this.required = options.required === true;
 		this.viewport = { getRows: options.getRows };
 		this.getHeaderRows = options.header ? (options.getHeaderRows ?? (() => 0)) : () => 0;
 
-		this.panel = new MenuPanel({
-			title: options.title ?? "Sign in to Relay",
-			// D-71: free, and asked for once this machine has done $20 of work.
-			subtitle: options.subtitle ?? "Free. Required after $20 of model spend on this machine.",
-		});
+		const title = options.title ?? "Sign in to Relay";
+		// D-71: free, and asked for once this machine has done $20 of work.
+		const subtitle = options.subtitle ?? "Free. Required after $20 of model spend on this machine.";
+		this.panel = new MenuPanel(options.headerFirst ? { title: "" } : { title, subtitle });
 		this.addChild(this.panel);
 		if (options.header) this.panel.addChild(options.header);
+		if (options.headerFirst) {
+			this.panel.addChild(new Text(theme.bold(theme.fg("text", title)), 1, 0));
+			if (subtitle) this.panel.addChild(new Text(theme.fg("muted", subtitle), 1, 0));
+		}
 
 		this.bodyContainer = new Container();
 		this.panel.addChild(this.bodyContainer);
@@ -224,7 +237,9 @@ export class RelaySignInComponent extends Container implements Focusable {
 		this.listContainer = new MenuList({ compact: true });
 		this.panel.addChild(this.listContainer);
 		this.panel.addChild(new Spacer(1));
-		this.listHint = `${rawKeyHint("↑↓", "navigate")}  ${keyHint("tui.select.confirm", "select")}  ${keyHint("tui.select.cancel", options.ways ? "not now" : "skip", { primaryOnly: options.escapeOnlyHint === true })}`;
+		this.listHint = this.required
+			? `${rawKeyHint("↑↓", "navigate")}  ${keyHint("tui.select.confirm", "select")}  ${rawKeyHint("ctrl+c", "quit (nothing half-done is kept)")}`
+			: `${rawKeyHint("↑↓", "navigate")}  ${keyHint("tui.select.confirm", "select")}  ${keyHint("tui.select.cancel", options.ways ? "not now" : "skip", { primaryOnly: options.escapeOnlyHint === true })}`;
 		this.hint = new Text(this.listHint, 1, 0);
 		this.panel.addChild(this.hint);
 
@@ -377,9 +392,9 @@ export class RelaySignInComponent extends Container implements Focusable {
 			getRows: this.viewport.getRows,
 			preferredVisibleItems: Math.max(
 				1,
-				choicesFor(this.state, this.openBrowser, this.idleChoices, this.ways).length,
+				choicesFor(this.state, this.openBrowser, this.idleChoices, this.ways, this.required).length,
 			),
-			totalItems: choicesFor(this.state, this.openBrowser, this.idleChoices, this.ways).length,
+			totalItems: choicesFor(this.state, this.openBrowser, this.idleChoices, this.ways, this.required).length,
 			reservedRows: RESERVED_BASE_ROWS + this.bodyLines().length + this.getHeaderRows(),
 			comfortableItemRows: 1,
 			compactItemRows: 1,
@@ -388,7 +403,13 @@ export class RelaySignInComponent extends Container implements Focusable {
 
 	private updateList(): void {
 		this.listContainer.clear();
-		for (const [index, choice] of choicesFor(this.state, this.openBrowser, this.idleChoices, this.ways).entries()) {
+		for (const [index, choice] of choicesFor(
+			this.state,
+			this.openBrowser,
+			this.idleChoices,
+			this.ways,
+			this.required,
+		).entries()) {
 			this.listContainer.addChild(
 				new MenuRow({
 					primary: choice.label,
@@ -423,7 +444,7 @@ export class RelaySignInComponent extends Container implements Focusable {
 			this.emailInput.handleInput(keyData);
 			return;
 		}
-		const choices = choicesFor(this.state, this.openBrowser, this.idleChoices, this.ways);
+		const choices = choicesFor(this.state, this.openBrowser, this.idleChoices, this.ways, this.required);
 		// One key for a new code once the last one expired or was declined.
 		if ((keyData === "r" || keyData === "R") && this.state.phase === "failed" && this.state.codeEnded) {
 			this.onAction("sign-in");
@@ -456,7 +477,8 @@ export class RelaySignInComponent extends Container implements Focusable {
 		if (kb.matches(keyData, "tui.select.cancel")) {
 			// Escape does the optional thing on a screen that is explicitly optional:
 			// stop a poll in flight, otherwise close the screen.
-			this.onAction(this.state.phase === "waiting" || this.state.phase === "starting" ? "cancel" : "skip");
+			if (this.state.phase === "waiting" || this.state.phase === "starting") this.onAction("cancel");
+			else if (!this.required) this.onAction("skip");
 		}
 	}
 }

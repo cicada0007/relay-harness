@@ -6,7 +6,7 @@
 
 import { type AssistantMessage, classifyStreamFailure, isContextOverflow, type StreamFailureKind } from "@relay/ai";
 
-/** Every blocker code, in the order of the site's groups. The installer sends the INSTALL_ ones. */
+/** Every blocker code, in the order of the site's groups. The INSTALL_ ones are the installer's, sent by Relay. */
 export const BLOCKER_CODES = [
 	"INSTALL_NODE_MISSING",
 	"INSTALL_DOWNLOAD",
@@ -55,8 +55,12 @@ export const BLOCKER_CODES = [
 
 export type BlockerCode = (typeof BLOCKER_CODES)[number];
 
-/** The names Relay itself sends. `relay.installed` is the installer's. */
+/**
+ * The names Relay sends. `relay.installed` is the installer's, which since decision 6 (30 Oct 2026) leaves it for Relay
+ * to send rather than sending it itself.
+ */
 export type CountName =
+	| "relay.installed"
 	| "relay.hello"
 	| "relay.first_run.step"
 	| "relay.first_run.end"
@@ -88,8 +92,19 @@ export function highestMilestone(totalUsd: number): number {
 }
 
 /** A first-run step as the site names it. */
-export function firstRunStepCode(step: "connect" | "choose" | "cap" | "relay" | "ready"): FirstRunStepCode {
+/**
+ * A first-run step's code. The redesign's steps (30 Oct 2026) count under the site's existing codes, whose list is
+ * closed: connecting the agents is CONNECT, and the repo and its rules, both after the AI, are READY.
+ */
+export function firstRunStepCode(
+	step: "connect" | "choose" | "cap" | "relay" | "ready" | "agents" | "repo" | "prefs",
+): FirstRunStepCode {
 	switch (step) {
+		case "agents":
+			return "CONNECT";
+		case "repo":
+		case "prefs":
+			return "READY";
 		case "connect":
 			return "CONNECT";
 		case "choose":

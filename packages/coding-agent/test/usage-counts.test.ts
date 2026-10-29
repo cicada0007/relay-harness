@@ -4,7 +4,7 @@
  */
 
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -23,6 +23,7 @@ import {
 } from "../src/core/counts/codes.js";
 import { NODE_TOO_OLD_MARKER, noteNodeTooOld } from "../src/core/counts/node-too-old.js";
 import {
+	absorbInstallCounts,
 	COUNTS_NOTICE,
 	configureUsageCounts,
 	countBlocked,
@@ -36,10 +37,14 @@ import {
 	countSignIn,
 	countSpendMilestones,
 	countsEndpoint,
+	countsNoticeShownAt,
 	countsPath,
 	establishCountsBaseline,
 	flushUsageCounts,
+	INSTALL_COUNTS_FILE,
+	markCountsNoticeShown,
 	pendingCounts,
+	pendingCountsNotice,
 	producerOf,
 	resetUsageCountsForTests,
 	setCountsProcessRole,
@@ -86,8 +91,14 @@ function recorder(statuses: Array<number | "throw"> = []) {
 	return { posts, fetch };
 }
 
-/** Counting on, into `agentDir`, sending to an address and a fetch the test owns. */
-function counting(agentDir: string, fetch = recorder().fetch, now?: () => number) {
+/**
+ * Counting on, into `agentDir`, sending to an address and a fetch the test owns. The notice was shown already (decision
+ * 6 holds every count until it is), unless `noticeShown` is false.
+ */
+function counting(agentDir: string, fetch = recorder().fetch, now?: () => number, noticeShown = true) {
+	if (noticeShown && !existsSync(countsPath(agentDir))) {
+		writeFileSync(countsPath(agentDir), JSON.stringify({ v: 1, outbox: [], notice: "2026-10-01T00:00:00.000Z" }));
+	}
 	configureUsageCounts({
 		agentDir,
 		env: { RELAY_COUNTS_URL: TEST_URL },
@@ -516,12 +527,120 @@ describe("the notice", () => {
 			"Relay sends anonymous counts, like your version and which errors stopped you, so we can fix them. Never your code or prompts. DO_NOT_TRACK=1 turns it off.",
 		);
 		const agentDir = scratch();
-		counting(agentDir);
+		counting(agentDir, undefined, undefined, false);
 		expect(takeCountsNotice()).toBe(COUNTS_NOTICE);
 		expect(takeCountsNotice()).toBeUndefined();
 		resetUsageCountsForTests();
-		counting(agentDir);
+		counting(agentDir, undefined, undefined, false);
 		expect(takeCountsNotice()).toBeUndefined();
+	});
+
+	it("NOTHING BEFORE THE NOTICE (decision 6): counts wait in the outbox until it was shown, then go", async () => {
+		const agentDir = scratch();
+		const { posts, fetch } = recorder();
+		counting(agentDir, fetch, undefined, false);
+		countSignIn("started", "FIRST_RUN");
+		countBlocked("PROVIDER_RATE_LIMIT");
+		await flushUsageCounts();
+		expect(posts).toHaveLength(0);
+		expect(names(agentDir)).toEqual(["relay.signin.started:FIRST_RUN", "relay.blocked:PROVIDER_RATE_LIMIT"]);
+		// Looking at the notice is not showing it.
+		expect(pendingCountsNotice()).toBe(COUNTS_NOTICE);
+		expect(pendingCountsNotice()).toBe(COUNTS_NOTICE);
+		expect(countsNoticeShownAt()).toBeUndefined();
+		await flushUsageCounts();
+		expect(posts).toHaveLength(0);
+		markCountsNoticeShown();
+		expect(countsNoticeShownAt()).toMatch(/^\d{4}-\d{2}-\d{2}T/u);
+		expect(pendingCountsNotice()).toBeUndefined();
+		await flushUsageCounts();
+		expect(posts.flatMap((post) => post.body.events.map((event) => event.name))).toEqual([
+			"relay.signin.started",
+			"relay.blocked",
+		]);
+		expect(pendingCounts({ agentDir })).toEqual([]);
+	});
+
+	it("with counts off there is no notice to show, and marking it does nothing", () => {
+		const agentDir = scratch();
+		configureUsageCounts({
+			agentDir,
+			env: { RELAY_COUNTS_URL: TEST_URL, DO_NOT_TRACK: "1" },
+			settings: SettingsManager.inMemory(),
+		});
+		expect(pendingCountsNotice()).toBeUndefined();
+		markCountsNoticeShown();
+		expect(existsSync(countsPath(agentDir))).toBe(false);
+	});
+});
+
+describe("the installer's count, left for Relay (decision 6)", () => {
+	const line = (fields: Record<string, unknown>) => JSON.stringify(fields);
+
+	it("is taken into the outbox at its own time, version and OS, named by this install's id, and the file removed", async () => {
+		const agentDir = scratch();
+		const { posts, fetch } = recorder();
+		const at = Date.now() - 60_000;
+		writeFileSync(
+			join(agentDir, INSTALL_COUNTS_FILE),
+			[
+				line({
+					name: "relay.blocked",
+					version: "0.6.122",
+					platform: "darwin",
+					code: "INSTALL_DOWNLOAD",
+					at: at - 1000,
+				}),
+				"not json",
+				line({ name: "relay.hello", version: "0.6.122", platform: "darwin", code: "NEW", at }),
+				line({ name: "relay.installed", version: "0.6.122; rm -rf", platform: "darwin", code: "NEW", at }),
+				line({ name: "relay.installed", version: "0.6.122", platform: "darwin", code: "NEW", at }),
+				"",
+			].join("\n"),
+		);
+		counting(agentDir, fetch, undefined, false);
+		absorbInstallCounts();
+		expect(existsSync(join(agentDir, INSTALL_COUNTS_FILE))).toBe(false);
+		const producer = producerOf(getOrCreateTelemetryInstallationId(agentDir));
+		expect(pendingCounts({ agentDir })).toEqual([
+			{ producer, name: "relay.blocked", version: "0.6.122", platform: "darwin", code: "INSTALL_DOWNLOAD" },
+			{ producer, name: "relay.installed", version: "0.6.122", platform: "darwin", code: "NEW" },
+		]);
+		const kept = JSON.parse(readFileSync(countsPath(agentDir), "utf8")).outbox as Array<{ at: number }>;
+		expect(kept.map((entry) => entry.at)).toEqual([at - 1000, at]);
+		// And it waits for the notice like everything else.
+		await flushUsageCounts();
+		expect(posts).toHaveLength(0);
+		markCountsNoticeShown();
+		await flushUsageCounts();
+		expect(posts[0]?.body.events.map((event) => event.name)).toEqual(["relay.blocked", "relay.installed"]);
+	});
+
+	it("with counts off the file is removed and nothing is kept", () => {
+		const agentDir = scratch();
+		writeFileSync(
+			join(agentDir, INSTALL_COUNTS_FILE),
+			`${line({ name: "relay.installed", version: "0.6.122", platform: "linux", code: "NEW", at: Date.now() })}\n`,
+		);
+		configureUsageCounts({
+			agentDir,
+			env: { RELAY_COUNTS_URL: TEST_URL, RELAY_TELEMETRY: "0" },
+			settings: SettingsManager.inMemory(),
+		});
+		absorbInstallCounts();
+		expect(existsSync(join(agentDir, INSTALL_COUNTS_FILE))).toBe(false);
+		expect(pendingCounts({ agentDir })).toEqual([]);
+	});
+
+	it("a start of Relay takes it in", () => {
+		const agentDir = scratch();
+		writeFileSync(
+			join(agentDir, INSTALL_COUNTS_FILE),
+			`${line({ name: "relay.installed", version: "0.6.122", platform: "linux", code: "REINSTALL", at: Date.now() })}\n`,
+		);
+		configureUsageCounts({ env: { RELAY_COUNTS_URL: TEST_URL }, settings: SettingsManager.inMemory() });
+		startUsageCounts({ agentDir });
+		expect(names(agentDir)).toEqual(["relay.installed:REINSTALL"]);
 	});
 });
 
@@ -676,35 +795,41 @@ function runInstallerFunctions(script: string, env: NodeJS.ProcessEnv = {}): { s
 }
 
 describe("the installer", () => {
-	it("HASHES THE ID EXACTLY AS RELAY DOES", () => {
-		const id = "3f2c1b9a-7d4e-4c2b-9a1e-0f5d6c7b8a90";
-		const { stdout, status } = runInstallerFunctions(`relay_count_sha256 "${id}"`);
+	it("LEAVES ITS COUNT FOR RELAY: one line, no id, and Relay names it with its own", () => {
+		const home = scratch();
+		const agentDir = join(home, ".relay", "agent");
+		const { status } = runInstallerFunctions(
+			"relay_count_version=0.6.122; relay_count_finished=1; relay_send_count 0",
+			{ HOME: home, RELAY_COUNTS_URL: TEST_URL },
+		);
 		expect(status).toBe(0);
-		expect(stdout).toBe(producerOf(id));
+		const left = readFileSync(join(agentDir, INSTALL_COUNTS_FILE), "utf8").trim().split("\n");
+		expect(left).toHaveLength(1);
+		const parsed = JSON.parse(left[0] as string);
+		expect(Object.keys(parsed).sort()).toEqual(["at", "code", "name", "platform", "version"]);
+		expect(parsed).toMatchObject({ name: "relay.installed", code: "NEW", version: "0.6.122" });
+		expect(statSync(join(agentDir, INSTALL_COUNTS_FILE)).mode & 0o777).toBe(0o600);
+		expect(existsSync(join(agentDir, "telemetry.json"))).toBe(false);
+		counting(agentDir);
+		absorbInstallCounts();
+		expect(pendingCounts({ agentDir })).toEqual([
+			{
+				producer: producerOf(getOrCreateTelemetryInstallationId(agentDir)),
+				name: "relay.installed",
+				version: "0.6.122",
+				platform: process.platform === "darwin" ? "darwin" : "linux",
+				code: "NEW",
+			},
+		]);
 	});
 
-	it("creates the install id in Relay's own shape, 0600, and Relay reuses it", () => {
-		const agentDir = join(scratch(), "agent");
-		const { stdout, status } = runInstallerFunctions(`relay_count_install_id "${agentDir}"`);
-		expect(status).toBe(0);
-		expect(stdout).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u);
-		const path = join(agentDir, "telemetry.json");
-		expect(readFileSync(path, "utf8")).toBe(JSON.stringify({ version: 1, installationId: stdout }, null, 2));
-		expect(statSync(path).mode & 0o777).toBe(0o600);
-		expect(getOrCreateTelemetryInstallationId(agentDir)).toBe(stdout);
-		// And the other way round: an id Relay made is the one the installer sends.
-		const relayDir = scratch();
-		const relayId = getOrCreateTelemetryInstallationId(relayDir);
-		expect(runInstallerFunctions(`relay_count_install_id "${relayDir}"`).stdout).toBe(relayId);
-	});
-
-	it("CTRL+C SENDS INSTALL_CANCELLED DETACHED: the installer exits at once with 130 and prints nothing more", async () => {
+	it("CTRL+C LEAVES INSTALL_CANCELLED: the installer exits at once with 130, and nothing reaches the network", async () => {
 		const bodies: string[] = [];
 		let channelAsked: () => void = () => {};
 		const asked = new Promise<void>((done) => {
 			channelAsked = done;
 		});
-		// The release channel never answers (the person is waiting on the download); the counts address takes 2 s.
+		// The release channel never answers (the person is waiting on the download).
 		const server = createServer((request, response) => {
 			if (request.url === "/stable") {
 				channelAsked();
@@ -716,7 +841,7 @@ describe("the installer", () => {
 			});
 			request.on("end", () => {
 				bodies.push(body);
-				setTimeout(() => response.writeHead(202).end(), 2_000);
+				response.writeHead(202).end();
 			});
 		});
 		await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -734,10 +859,6 @@ describe("the installer", () => {
 				detached: true,
 				stdio: ["ignore", "pipe", "pipe"],
 			});
-			let stdout = "";
-			child.stdout.on("data", (chunk) => {
-				stdout += chunk;
-			});
 			const exited = new Promise<number | null>((done) => child.on("exit", (code) => done(code)));
 			await asked;
 			const signalledAt = Date.now();
@@ -745,20 +866,14 @@ describe("the installer", () => {
 			process.kill(-(child.pid as number), "SIGINT");
 			expect(await exited).toBe(130);
 			expect(Date.now() - signalledAt).toBeLessThan(1_500);
-			expect(stdout).not.toContain("Sent one anonymous count");
-			await vi.waitFor(() => expect(bodies).toHaveLength(1), { timeout: 5_000 });
-			const id = JSON.parse(readFileSync(join(home, ".relay", "agent", "telemetry.json"), "utf8")).installationId;
-			expect(JSON.parse(bodies[0] as string)).toEqual({
-				events: [
-					{
-						producer: producerOf(id),
-						name: "relay.blocked",
-						version: "unknown",
-						platform: process.platform === "darwin" ? "darwin" : "linux",
-						code: "INSTALL_CANCELLED",
-					},
-				],
-			});
+			const left = readFileSync(join(home, ".relay", "agent", INSTALL_COUNTS_FILE), "utf8")
+				.trim()
+				.split("\n");
+			expect(left.map((each) => JSON.parse(each))).toEqual([
+				expect.objectContaining({ name: "relay.blocked", code: "INSTALL_CANCELLED", version: "unknown" }),
+			]);
+			await new Promise((done) => setTimeout(done, 300));
+			expect(bodies).toEqual([]);
 		} finally {
 			server.closeAllConnections();
 			server.close();

@@ -22,6 +22,12 @@
  *
  * Every outside call (the suggester, git, the queue's run) goes through ports, so it is tested without a model or
  * GitHub.
+ *
+ * **Amendment, 30 Oct 2026 (O09).** The offer is the last stage of first run's stepper ("✓ Sign in ✓ Connect agents
+ * ✓ Pick a repo ● First task · Setup done in 2m 10s"), then "Try a small task first", each starter with its reason and
+ * what it is likely to take: minutes, and a % of each connected agent's 5-hour window ("~5 min · claude ~3% · codex ~2%
+ * of 5h"). Those are fixed estimates for each kind of starter (STARTER_ESTIMATES) until the plan-usage meter measures
+ * real tasks. The plan's budget is a % too (decision 4): "up to 25% of a 5-hour window"; dollars only for a key.
  */
 
 import { execFile } from "node:child_process";
@@ -39,6 +45,7 @@ import {
 	resolveRepoIdentity,
 	runningSupervisorPid,
 	type SuggestFirstTasksOptions,
+	type SuggestionKind,
 	suggestFirstTasks,
 	type Task,
 	type TaskSuggestion,
@@ -56,6 +63,9 @@ import { APP_NAME } from "../../config.js";
 import { PLAN_TASK_SHARE_PCT } from "../../core/plan-usage/budget.js";
 import type { UnattendedStart } from "../../core/queue/control.js";
 import { FRESH_SETUP_ENV, isFreshProject, SET_UP_TASK } from "../../core/queue/fresh-setup.js";
+import type { AgentName } from "./onboarding-agents.js";
+import { TASK_FIVE_HOUR_PCT } from "./onboarding-prefs.js";
+import { formatSetupTime, formatStepper } from "./onboarding-stepper.js";
 import { formatDollars } from "./onboarding-steps.js";
 import { theme } from "./theme/theme.js";
 
@@ -68,7 +78,7 @@ export const FIRST_TASK_POLL_MS = 2_000;
 /** A run that has not taken the task this long after it started, and is not running, has ended without it. */
 const RUN_GONE_MS = 15_000;
 
-const COUNT_WORDS = ["", "one thing", "two things", "three things"] as const;
+const STARTER_WORDS = ["", "one good starter", "two good starters", "three good starters"] as const;
 
 /** What the chat offers as a first task. */
 export type FirstTaskFound =
@@ -140,26 +150,87 @@ export async function readFirstTasks(cwd: string, ports: FirstTaskReadPorts): Pr
 	return { kind: "suggestions", name, identity, suggestions };
 }
 
-/** The offer, as the chat shows it: the founder's words, the numbers, and how to choose. */
-export function formatFirstTaskOffer(found: FirstTaskFound): string[] {
+/**
+ * What a starter of each kind is likely to take: minutes, and a % of each agent's 5-hour window. Fixed estimates, a
+ * small task's, until the plan-usage meter measures real ones.
+ */
+export const STARTER_ESTIMATES: Record<SuggestionKind | "set-up", { minutes: number; claude: number; codex: number }> =
+	{
+		"failing-tests": { minutes: 6, claude: 4, codex: 3 },
+		issue: { minutes: 8, claude: 4, codex: 3 },
+		lint: { minutes: 4, claude: 2, codex: 2 },
+		coverage: { minutes: 5, claude: 3, codex: 2 },
+		todo: { minutes: 6, claude: 3, codex: 2 },
+		"set-up": { minutes: 10, claude: 5, codex: 4 },
+	};
+
+/** "~5 min · claude ~3% · codex ~2% of 5h", for the agents connected (none: minutes only). */
+export function formatStarterEstimate(kind: SuggestionKind | "set-up", agents: readonly AgentName[] = []): string {
+	const estimate = STARTER_ESTIMATES[kind];
+	const shares = agents.map((agent) => `${agent} ~${estimate[agent]}%`);
+	return `~${estimate.minutes} min${shares.length > 0 ? ` · ${shares.join(" · ")} of 5h` : ""}`;
+}
+
+/** What first run hands the offer: the agents connected, how long setup took, and whether the plan % is known. */
+export interface FirstTaskOfferContext {
+	agents?: readonly AgentName[];
+	setupMs?: number;
+	/** The status line shows plan usage from now on: say so once (O09). */
+	planUsageShown?: boolean;
+}
+
+/** The lead's "~3% of your Claude 5-hour window", for the first agent connected. */
+function leadShare(kind: SuggestionKind | "set-up", agents: readonly AgentName[]): string {
+	const agent = agents[0];
+	if (!agent) return "";
+	return ` · ~${STARTER_ESTIMATES[kind][agent]}% of your ${agent === "claude" ? "Claude" : "ChatGPT"} 5-hour window`;
+}
+
+/** The offer, as the chat shows it (O09): the stepper's last stage, the starters with their estimates, how to choose. */
+export function formatFirstTaskOffer(found: FirstTaskFound, context: FirstTaskOfferContext = {}): string[] {
+	const agents = context.agents ?? [];
+	const stepper =
+		context.setupMs !== undefined
+			? (() => {
+					const line = formatStepper(3, `Setup done in ${formatSetupTime(context.setupMs)}`);
+					return [`${line.stages}   ${line.note}`];
+				})()
+			: [];
+	const prompt = "› describe a task, or type the number to pick one · @ to mention a file";
+	const usage = context.planUsageShown ? ["new: your plan usage lives here from now on ↘"] : [];
 	switch (found.kind) {
 		case "nothing":
-			return [found.line];
+			return [...stepper, found.line];
 		case "set-up":
 			return [
+				...stepper,
+				`● Try a small task first   ${formatStarterEstimate("set-up")}${leadShare("set-up", agents)} · proven by your tests, like every task`,
 				found.git === "ready"
 					? `${found.name} has nothing to build or test yet. I can start it:`
 					: "This folder is empty. I can start a project in it:",
-				`1  ${SET_UP_TASK.title}`,
-				"1 pick it   or just type what you want to build",
+				`1. ${SET_UP_TASK.title}   ${formatStarterEstimate("set-up", agents)}`,
+				'Or type what you want to build. Picking it shows what "done" means and what it will use, before anything runs.',
+				prompt.replace("the number", "1"),
+				...usage,
 			];
 		case "suggestions": {
 			const count = found.suggestions.length;
-			return [
-				`Here ${count === 1 ? "is" : "are"} ${COUNT_WORDS[count]} I can do in ${shortName(found.name)}:`,
-				...found.suggestions.map((suggestion, index) => `${index + 1}  ${suggestion.title}`),
-				`${count === 1 ? "1 pick it" : `1–${count} pick one`}   or just type what you want`,
+			const first = found.suggestions[0]?.kind ?? "todo";
+			const lines = [
+				...stepper,
+				`● Try a small task first   ${formatStarterEstimate(first)}${leadShare(first, agents)} · proven by your tests, like every task`,
+				`Relay read ${shortName(found.name)} and found ${STARTER_WORDS[count]}:`,
 			];
+			for (const [index, suggestion] of found.suggestions.entries()) {
+				lines.push(`${index + 1}. ${suggestion.title}   ${formatStarterEstimate(suggestion.kind, agents)}`);
+				lines.push(`   ${suggestion.why}`);
+			}
+			lines.push(
+				'Or type your own. Picking one shows what "done" means and what it will use, before anything runs.',
+				prompt.replace("the number", count === 1 ? "1" : `1–${count}`),
+				...usage,
+			);
+			return lines;
 		}
 	}
 }
@@ -204,7 +275,7 @@ export function formatFirstTaskPlan(input: {
 		[
 			`Task      ${input.title}`,
 			`Proof     ${proof}`,
-			`At most   ${input.onPlan ? `${PLAN_TASK_SHARE_PCT}% of your 5-hour window` : input.perTaskUsd === undefined ? "no spending cap set (/settings sets one)" : `${formatDollars(input.perTaskUsd)} a task`} · it works while this terminal is open`,
+			`At most   ${input.onPlan ? `${PLAN_TASK_SHARE_PCT}% of your 5-hour window` : input.perTaskUsd === undefined ? `up to ${TASK_FIVE_HOUR_PCT}% of a 5-hour window, then it pauses` : `${formatDollars(input.perTaskUsd)} a task`} · it works while this terminal is open`,
 		],
 		["[Enter] start   [Esc] not now"],
 	];
@@ -282,6 +353,8 @@ export interface FirstTaskHost {
 	env?: NodeJS.ProcessEnv;
 	now?: () => number;
 	pollMs?: number;
+	/** First run's agents, setup time and plan usage, for the offer's stepper and estimates (O09). */
+	context?: FirstTaskOfferContext;
 }
 
 /** The plan before anything runs: Enter starts it, Esc leaves it queued, any other key goes back to typing. */
@@ -360,11 +433,8 @@ export class FirstTaskController {
 		for (const component of looking) this.host.container.removeChild(component);
 		this.found = found;
 		this.offerOpen = found.kind !== "nothing";
-		const [lead, ...rest] = formatFirstTaskOffer(found);
-		this.say(theme.fg("text", lead ?? ""));
-		for (const [index, line] of rest.entries()) {
-			this.say(index === rest.length - 1 ? theme.fg("muted", line) : `  ${theme.fg("text", line)}`, 0);
-		}
+		const lines = formatFirstTaskOffer(found, this.host.context);
+		for (const [index, line] of lines.entries()) this.say(styleOfferLine(line), index === 0 ? 1 : 0);
 		this.host.requestRender();
 	}
 
@@ -559,6 +629,34 @@ export class FirstTaskController {
 		this.host.requestRender();
 		return added;
 	}
+}
+
+/** One line of the offer, styled by what it is: the stepper, the lead, a starter, its reason, the keys. */
+function styleOfferLine(line: string): string {
+	if (/^[✓●○] Sign in/u.test(line)) {
+		return line
+			.split("   ")
+			.map((part) =>
+				part.startsWith("✓")
+					? theme.fg("success", part)
+					: part.startsWith("●")
+						? theme.bold(theme.fg("accent", part))
+						: theme.fg("muted", part),
+			)
+			.join("   ");
+	}
+	if (line.startsWith("● ")) {
+		const [lead, rest] = [line.slice(0, line.indexOf("   ")), line.slice(line.indexOf("   "))];
+		return `${theme.fg("accent", "●")}${theme.bold(theme.fg("text", lead.slice(1)))}${theme.fg("muted", rest)}`;
+	}
+	if (/^\d\. /u.test(line)) {
+		const cut = line.lastIndexOf("   ");
+		return `  ${theme.fg("text", line.slice(0, cut))}${theme.fg("muted", line.slice(cut))}`;
+	}
+	if (line.startsWith("   ")) return `  ${theme.fg("dim", line)}`;
+	if (line.startsWith("›")) return theme.fg("muted", line);
+	if (line.startsWith("new: ")) return theme.fg("dim", line);
+	return theme.fg("text", line);
 }
 
 /** git for the empty folder: a repository, and a first commit the queue can branch from. */

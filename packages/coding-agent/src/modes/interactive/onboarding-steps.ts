@@ -21,8 +21,15 @@ import type { AuthSelectorProvider } from "./components/oauth-selector.js";
  *
  * With sign in first off (RELAY_SIGN_IN_FIRST=0), D-71's order stands: connect AI and the model first, then the
  * optional Relay account ("Later"), shown only to a machine not signed in.
+ *
+ * **Amendment, 30 Oct 2026 (the redesign's O03–O09).** First run is four stages on one stepper (onboarding-stepper.ts):
+ * Sign in ("relay", required, no skip), Connect agents ("agents": claude and codex, each with its own login, then a
+ * quick check; "connect" and "choose" follow only when Relay's own chat still has no AI), Pick a repo ("repo", with a
+ * run of its proof commands on main, then "prefs": the rules written to .relay/config.toml and the one telemetry
+ * notice), and the first task in the chat. No dollar cap is written for a plan sign-in (decision 4): a task's budget is
+ * a % of the plan's 5-hour window; the $25/$100 cap stays only when the chat runs on an API key.
  */
-export const ONBOARDING_STEPS = ["connect", "choose", "relay"] as const;
+export const ONBOARDING_STEPS = ["connect", "choose", "relay", "agents", "repo", "prefs"] as const;
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 
 /**
@@ -30,8 +37,9 @@ export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
  * starts with the Relay account; off, it ends with it; a machine signed in never sees it.
  */
 export function onboardingSteps(signedInToRelay: boolean, signInFirst = false): OnboardingStep[] {
-	if (signedInToRelay) return ["connect", "choose"];
-	return signInFirst ? ["relay", "connect", "choose"] : ["connect", "choose", "relay"];
+	const middle: OnboardingStep[] = ["agents", "connect", "choose", "repo", "prefs"];
+	if (signedInToRelay) return middle;
+	return signInFirst ? ["relay", ...middle] : [...middle, "relay"];
 }
 
 /** The step after `step` in this run's order, if any. */
@@ -86,12 +94,19 @@ export function resumeOnboardingStep(
 	hasProvider: boolean,
 	steps: ReadonlyArray<OnboardingStep> = ONBOARDING_STEPS,
 ): OnboardingStep {
-	if (steps[0] === "relay" && (saved === undefined || saved === "relay" || !isOnboardingStep(saved))) return "relay";
-	if (!hasProvider) return "connect";
-	if (saved !== undefined && isOnboardingStep(saved) && steps.includes(saved)) return saved;
-	// An older first run's spend cap or last screen came after the model: what is left is the Relay account, if any.
-	if (saved !== undefined && !isOnboardingStep(saved) && steps.at(-1) === "relay") return "relay";
-	return saved === undefined ? "connect" : "choose";
+	const first = steps[0] ?? "agents";
+	if (first === "relay" && (saved === undefined || saved === "relay" || !isOnboardingStep(saved))) return "relay";
+	if (saved === undefined) return first;
+	// An older first run's spend cap or last screen came after the model: the repo is next when there is an AI.
+	if (!isOnboardingStep(saved)) {
+		if (!hasProvider) return steps.includes("agents") ? "agents" : "connect";
+		return steps.includes("repo") ? "repo" : steps.at(-1) === "relay" ? "relay" : "choose";
+	}
+	// A step this run does not walk (the Relay account, on a machine signed in since): its first.
+	if (!steps.includes(saved)) return first;
+	// The model needs an AI; the agents, the repo and its rules do not.
+	if (saved === "choose" && !hasProvider) return "connect";
+	return saved;
 }
 
 /** First run's welcome line (PLAN F1), in the terminal and in the panel's Get started. */

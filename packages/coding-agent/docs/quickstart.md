@@ -18,21 +18,36 @@ curl -fsSL https://relayevals.com/install.sh | bash -s -- beta
 
 Both commands fetch versioned Relay release artifacts and install the `relay` command. The inherited npm workspace identifiers in the source tree are not the public install path.
 
-The installer asks nothing. It prints one line per step with its time and ends with what to type, for example:
+The installer draws inline, under the command, in at most 12 rows, and never clears your screen. It checks this machine (macOS 13 or later, or 64-bit Linux; Windows through WSL 2), downloads with a bar, %, MB/s and the seconds left, verifies the SHA-256 checksum (and the release signature once Relay's keys are pinned), installs with npm into a folder you own (no sudo), and adds one PATH line to your shell profile:
 
 ```text
-Installing Relay
-✓ Node.js 22.23.1 is ready · 0 s
-✓ Downloaded Relay 0.6.122 · 1 s
-✓ Checked the download (SHA-256) · 0 s
-✓ Installed the app · 44 s
-✓ Added Relay to your PATH in ~/.zshrc · 0 s
-✓ Relay 0.6.122 installed · 48 s · open a new terminal, then run: relay
+  · · · · · · · · · · · · · →  Relay 0.6.122
+
+  ✓ relay 0.6.122 installed in 4.2s
+    ~/.relay/npm-global/bin/relay · sha256 9f2c…e1a0 ✓ · no sudo
+    PATH added to ~/.zshrc (1 line) · uninstall: relay uninstall
+    new terminals will find relay
+  read what this script does: relayevals.com/install.sh · nothing is sent to Relay during install
+
+? Set up now? About 2 minutes: sign in, connect claude and codex, pick a repo.
 ```
 
-It installs Node.js only when it is missing or too old, and asks once, in a terminal, only if that needs your sudo password. It adds one PATH line to your shell profile and names the file. Relay's Python runtime is set up the first time a task needs it; `RELAY_BOOTSTRAP_KERNEL_ON_INSTALL=1` sets it up during the install instead, and the installer then names the shell profiles uv changed. `RELAY_INSTALL_INTERACTIVE=1` brings back the full-screen installer and its questions.
+"Set up now?" is read from your terminal, so it works under `curl | bash`; `RELAY_INSTALL_SETUP=now` or `later` answers it ahead. The arrows in the logo move only while work runs; `RELAY_MOTION=reduced` (or the Mac's Reduce motion) keeps them still. When a step fails, it says what happened, whose it is (your network, Relay's release server, npm on this machine) and what to do next; the network steps try 3 times. Not in a terminal, or in CI, it prints plain `relay-install:` lines, asks nothing, leaves your PATH alone and prints the line to add (for GitHub Actions, `echo "<bin>" >> "$GITHUB_PATH"`).
+
+Nothing is sent to Relay during install. The installer leaves its one anonymous count (installed, or the step that stopped it) for Relay, which sends it with its other counts only after it has shown you its notice; `relay telemetry show` prints exactly what is waiting, and `relay telemetry off` turns the counts off.
+
+It installs Node.js only when it is missing or too old, and asks once, in a terminal, only if that needs your sudo password. Relay's Python runtime is set up the first time a task needs it; `RELAY_BOOTSTRAP_KERNEL_ON_INSTALL=1` sets it up during the install instead. `RELAY_INSTALL_INTERACTIVE=1` brings back the full-screen installer and its questions.
 
 To remove Relay, run `relay uninstall`. It lists what it will remove (the app, its background service, the Python runtime Relay set up and the PATH lines Relay added), asks once whether to export your local history first and once whether to keep `~/.relay`, then says what it removed. It never touches your repositories, their `relay/*` branches, or a uv or Python you installed yourself.
+
+The first time you run `relay`, setup walks four stages in the same terminal, on one stepper (`● Sign in ○ Connect agents ○ Pick a repo ○ First task`):
+
+1. **Sign in** to your Relay account with GitHub, Google, Agent ID or email. It is required, and separate from your Claude and ChatGPT logins.
+2. **Connect agents**: Relay finds the claude and codex CLIs, installs one that is missing after asking (`npm i -g @openai/codex`), and runs each vendor's own login in your terminal when it is not signed in; Relay never sees those logins. A quick check reads each agent's model and plan usage.
+3. **Pick a repo**: the folder you started in, or a repo under ~/code, most recent first. Relay names its proof commands and can run them once on main in a clean copy (no AI). If main is red it says which tests fail and stops, unless you mark them as known failures. Your rules, budget (a % of each plan's 5-hour window, 20% of each week kept for you) and notifications go into the repo's `.relay/config.toml`, then Relay shows its one notice about anonymous counts.
+4. **First task**, in the chat: up to three starters with what each is likely to take.
+
+Ctrl+C leaves setup part-way; the next `relay` opens on the same step.
 
 Then start Relay in the project directory you want it to work on:
 
