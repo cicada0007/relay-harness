@@ -93,9 +93,7 @@ export function missingPackageOf(detail: string): string | undefined {
 	}
 	const command =
 		/command not found: ([A-Za-z0-9][A-Za-z0-9.+-]*)/u.exec(detail)?.[1] ??
-		/(?:^|\n)(?:[\w./-]+: )?(?:line \d+: |\d+: )?([A-Za-z0-9][A-Za-z0-9.+-]*): (?:command )?not found/u.exec(
-			detail,
-		)?.[1];
+		/(?:[\w./-]+: )?(?:line \d+: |\d+: )?([A-Za-z0-9][A-Za-z0-9.+-]*): (?:command )?not found/u.exec(detail)?.[1];
 	return command && isPackageName(command) ? command : undefined;
 }
 

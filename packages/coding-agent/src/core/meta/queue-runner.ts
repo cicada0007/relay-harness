@@ -102,6 +102,8 @@ import {
 	type CheckRunner,
 	type ControlCommand,
 	ControlFollower,
+	failingTestNames,
+	gatePassed,
 	hasAttemptsTable,
 	LocalCheckRunner,
 	type QueueCommands,
@@ -1013,12 +1015,19 @@ export class MetaTaskRunner implements TaskRunner {
 			];
 		}
 		const where = result.fallback ? `${result.where} (${result.fallback})` : result.where;
-		return ran.map((run) => ({
-			name: run.command,
-			kind: "project" as const,
-			passed: run.exitCode === 0 && !run.timedOut,
-			detail: `${run.timedOut ? "timed out" : `exit ${run.exitCode ?? "without a code"}`} in ${where}${run.exitCode === 0 ? "" : `: ${tail(run.output)}`}`,
-		}));
+		return ran.map((run) => {
+			// E6: a run whose every failed test the blueprint allows passes; a failed one names the tests it failed.
+			const passed = gatePassed(run);
+			const failing = passed ? undefined : failingTestNames(run.output);
+			return {
+				name: run.command,
+				kind: "project" as const,
+				passed,
+				detail: `${run.timedOut ? "timed out" : `exit ${run.exitCode ?? "without a code"}`} in ${where}${run.exitCode === 0 ? "" : `: ${tail(run.output)}`}`,
+				...(run.allowed && run.allowed.length > 0 ? { allowed: [...run.allowed] } : {}),
+				...(failing ? { failing } : {}),
+			};
+		});
 	}
 
 	/**
