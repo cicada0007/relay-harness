@@ -537,7 +537,7 @@ export async function askForJson<T>(
 	while (round < rounds) {
 		const auth = await registry.getApiKeyAndHeaders(model);
 		if (!auth.ok || !auth.apiKey) {
-			return { error: `${name} has no credentials; connect it with /login`, costUsd, tokens, calls, model: name };
+			return { error: `${name} has no credentials; connect it with /connect`, costUsd, tokens, calls, model: name };
 		}
 		if (round > 0) {
 			messages.push(

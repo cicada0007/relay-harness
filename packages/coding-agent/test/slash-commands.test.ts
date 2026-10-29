@@ -27,7 +27,7 @@ describe("the list a bare slash answers with", () => {
 			"rewind",
 			"compact",
 			"usage",
-			"login",
+			"connect",
 			"account",
 			"logout",
 			"model",
@@ -46,8 +46,8 @@ describe("the list a bare slash answers with", () => {
 			"/rewind Go back to an earlier message",
 			"/compact Shorten this chat to free up room",
 			"/usage Tokens, cost, and how full this chat is",
-			"/login Sign in: Anthropic, ChatGPT, Copilot, or an API key",
-			"/account Sign in to Relay with GitHub and report what chats cost",
+			"/connect Connect AI: Claude, ChatGPT, Copilot, or an API key",
+			"/account Your Relay account: sign in, and see who you are",
 			"/logout Sign out of a provider or a connected service",
 			"/model Pick the model and how hard it thinks",
 			"/mcp Connect and manage MCP tools",
@@ -82,7 +82,7 @@ describe("the list a bare slash answers with", () => {
 			"session",
 			"context",
 			"chats",
-			"connect",
+			"login",
 			"name",
 			"rename",
 			"import",
@@ -202,8 +202,10 @@ describe("built-in slash commands", () => {
 	});
 
 	test("moves the provider commands onto conventional names", () => {
+		// "Connect AI" (D-81, amended 24 Oct 2026): /connect is shown, and /login, the protocol name, still runs it.
 		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "login")).toMatchObject({
-			description: "Sign in: Anthropic, ChatGPT, Copilot, or an API key",
+			displayName: "connect",
+			description: "Connect AI: Claude, ChatGPT, Copilot, or an API key",
 			aliases: ["connect"],
 		});
 		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "logout")).toMatchObject({
@@ -212,7 +214,7 @@ describe("built-in slash commands", () => {
 		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "connect")).toBeUndefined();
 		// Sign-in and session cost reporting came back under /account; /relay did not.
 		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "account")).toMatchObject({
-			description: "Sign in to Relay with GitHub and report what chats cost",
+			description: "Your Relay account: sign in, and see who you are",
 			argumentHint: "[status|login|logout|reporting]",
 			takesArgument: true,
 		});
@@ -540,7 +542,7 @@ describe("what /help has to answer with", () => {
 
 		expect(help.surfaced.map((group) => [group.label, group.commands.map((row) => row.name)])).toEqual([
 			["chat", ["new", "resume", "rewind", "compact", "usage"]],
-			["connect", ["login", "account", "logout", "mcp"]],
+			["AI and account", ["connect", "account", "logout", "mcp"]],
 			["model", ["model", "settings"]],
 		]);
 		expect(help.ungrouped.map((row) => row.name)).toEqual(["help", "quit"]);
@@ -584,7 +586,8 @@ describe("what /help has to answer with", () => {
 		expect(older.get("refine")).toBe("memory");
 		expect(older.get("fast")).toBe("model priority");
 		expect(older.get("chats")).toBe("resume");
-		expect(older.get("connect")).toBe("login");
+		expect(older.get("login")).toBe("connect");
+		expect(older.has("connect")).toBe(false);
 		expect(older.has("relay")).toBe(false);
 		expect(older.get("export")).toBe("resume export");
 		expect(older.get("clear")).toBe("new");

@@ -46,7 +46,7 @@ export async function resolveDefaultModel(
 	}
 	if (!model || !registry.hasConfiguredAuth(model)) {
 		throw new Error(
-			`No model with credentials${spec ? ` for ${spec}` : ""}. Start ${APP_NAME} and connect one with /login.`,
+			`No model with credentials${spec ? ` for ${spec}` : ""}. Start ${APP_NAME} and connect one with /connect.`,
 		);
 	}
 	return model;

@@ -302,11 +302,11 @@ export function claudeFailureWords(message: string): string {
 	const words = text
 		.replace(/\s*\(exit code [^)]*\)/u, "")
 		.replace(
-			"To use an Anthropic API key instead, choose Anthropic in /login.",
+			"To use an Anthropic API key instead, choose Anthropic in /connect.",
 			"To use an Anthropic key instead, choose A key.",
 		)
 		.replace(`Fix that, then run ${CLAUDE_PLAN_LOGIN_COMMAND} again.`, "Fix that, then try again.");
-	if (words.includes(CLAUDE_PLAN_LOGIN_COMMAND) || words.includes("/login")) {
+	if (words.includes(CLAUDE_PLAN_LOGIN_COMMAND) || words.includes("/connect") || words.includes("/login")) {
 		return "Claude didn't connect. Try again, or pick another way.";
 	}
 	return words;

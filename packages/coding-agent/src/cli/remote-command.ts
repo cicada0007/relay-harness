@@ -153,7 +153,7 @@ export async function runRemoteCommand(args: string[], options: RemoteCommandOpt
 				"account",
 				account
 					? `${account.githubLogin ?? "signed in"} on ${status.server}`
-					: `not signed in (start ${APP_NAME} and run /account login)`,
+					: `not signed in (run ${APP_NAME} login)`,
 			);
 			row("agent", status.running ? `running (pid ${status.pid})` : "not running");
 			row("last sync", status.lastSyncAt === undefined ? "never" : describeTime(status.lastSyncAt, now));

@@ -5,7 +5,7 @@
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getModelCatalogCachePath } from "../src/core/model-catalog-cache.js";
 import {
 	addSpend,
@@ -32,7 +32,14 @@ import {
 import { clearRelayAccount, relayAccountPath, saveRelayAccount } from "../src/core/relay-account/store.js";
 
 const dirs: string[] = [];
+// D-71 as it is with sign in first off (RELAY_SIGN_IN_FIRST=0); on by default, it retires the $20 (sign-in-first.test.ts).
+const switchBefore = process.env.RELAY_SIGN_IN_FIRST;
+beforeEach(() => {
+	process.env.RELAY_SIGN_IN_FIRST = "0";
+});
 afterEach(() => {
+	if (switchBefore === undefined) delete process.env.RELAY_SIGN_IN_FIRST;
+	else process.env.RELAY_SIGN_IN_FIRST = switchBefore;
 	while (dirs.length > 0) rmSync(dirs.pop() as string, { recursive: true, force: true });
 });
 

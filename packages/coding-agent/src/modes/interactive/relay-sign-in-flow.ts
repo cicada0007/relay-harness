@@ -17,14 +17,19 @@ import {
 	awaitDeviceGrant,
 	type DeviceLoginPorts,
 	type DeviceLoginReason,
+	type DeviceStart,
 	type PollOutcome,
+	type SignInProvider,
 	type StartOutcome,
+	sendSignInEmail,
+	signInPageFor,
 	startDeviceLogin,
+	verifySignInEmailCode,
 } from "../../core/relay-account/device-login.js";
 import { loadOrCreateProducerIdentity } from "../../core/relay-account/identity.js";
 import { type RelayAccount, saveRelayAccount } from "../../core/relay-account/store.js";
 import type { ClipboardTarget } from "../../utils/clipboard.js";
-import type { RelaySignInState } from "./components/relay-sign-in.js";
+import type { EmailSignInStep, RelaySignInState } from "./components/relay-sign-in.js";
 
 export interface RelaySignInDriverOptions {
 	ports: DeviceLoginPorts;
@@ -47,7 +52,7 @@ export interface RelaySignInDriverOptions {
  * Here rather than on the screen, so `/account login` and the plain terminal's sign-in (`relay upgrade`) say the same.
  */
 export const RELAY_CODE_REQUEST =
-	"It asked relayevals.com to link this machine to your GitHub account, so your plan reaches it. Counts and money only, never your code.";
+	"It asked relayevals.com to link this machine to your Relay account, so your plan reaches it. Counts and money only, never your code.";
 
 /** The origin is passed in so the message names the host that was actually tried. */
 export function describeStartFailure(
@@ -79,12 +84,51 @@ export function describePollFailure(outcome: PollOutcome): string {
 	}
 }
 
+/* ── the email way in (D-81, amended 24 Oct 2026; relayevals.com's /api/device/email) ── */
+
+/** How many wrong codes one email's code takes before the site refuses it (its link still works). */
+export const EMAIL_CODE_TRIES = 5;
+
+/** Said once the email is on its way. */
+export function emailSentLine(email: string, codeLength = 6): string {
+	return `Sent a ${codeLength}-digit code to ${email}. Type it here, or use the link in the email.`;
+}
+
+/** Said where the site has no email way yet (it answers 404): the way on, never an error. */
+export const EMAIL_UNAVAILABLE = "Email sign-in isn't available yet; press g for GitHub.";
+
+export const EMAIL_INVALID = "That doesn't look like an email address.";
+
+/** A wrong code, and how many tries this email's code has left. */
+export function wrongCodeLine(triesLeft: number): string {
+	return triesLeft > 0
+		? `That code isn't right. ${triesLeft} ${triesLeft === 1 ? "try" : "tries"} left.`
+		: "That was the fifth wrong code. Use the link in the email, or press r for a new code.";
+}
+
+/** Where the email sign-in is, between its states. */
+interface EmailProgress {
+	step: EmailSignInStep;
+	sentTo?: string;
+	codeLength?: number;
+	triesLeft: number;
+	message?: string | undefined;
+}
+
 export class RelaySignInDriver {
 	private abort = new AbortController();
 	/** The running attempt's countdown. Each attempt clears only its own, so an old one ending never stops a new one's. */
 	private countdown: ReturnType<typeof setInterval> | undefined;
 	/** The page the last code opened, for "Open the page again". */
 	private lastPage: string | undefined;
+	/** The way in the person chose (GitHub, Google, Agent ID, email), kept so Try again asks for the same one. */
+	private provider: SignInProvider | undefined;
+	/** The running attempt's device code, which the email way sends its address and code with. */
+	private started: DeviceStart | undefined;
+	/** The email way's progress, while the attempt is one; undefined for every other way. */
+	private email: EmailProgress | undefined;
+	/** The running attempt's waiting screen, as it is now. */
+	private current: (() => RelaySignInState) | undefined;
 	private disposed = false;
 	/** An attempt is between its start and its end, so q or Esc now is the person stopping it (D-72). */
 	private inFlight = false;
@@ -97,8 +141,12 @@ export class RelaySignInDriver {
 	 * Resolves rather than rejects on every path, including a thrown one: this is
 	 * launched with `void` from a keypress handler, and an unhandled rejection out
 	 * of a TUI callback takes the screen down with it.
+	 *
+	 * `provider` is the way in the person chose; the page opened in the browser carries it (`?via=`), so the site
+	 * shows that one first. Without one, the last attempt's choice is kept, and with none at all the site chooses.
 	 */
-	async start(): Promise<void> {
+	async start(provider?: SignInProvider): Promise<void> {
+		if (provider !== undefined) this.provider = provider;
 		/* A NEW ATTEMPT REPLACES THE LAST ONE. A new code asked for while an older one is still polled (a keypress, the
 		   panel's Try again) stops that poll and its countdown first: two codes are never polled at once, and whatever
 		   the old attempt resolves afterwards finds its own signal aborted and renders nothing. */
@@ -108,6 +156,9 @@ export class RelaySignInDriver {
 		this.abort = abort;
 		const signal = abort.signal;
 		let countdown: ReturnType<typeof setInterval> | undefined;
+		this.started = undefined;
+		this.email = undefined;
+		this.current = undefined;
 		this.emit({ phase: "starting" });
 		const reason = signInReasonCode(this.options.reason ?? "login");
 		countSignIn("started", reason);
@@ -128,24 +179,40 @@ export class RelaySignInDriver {
 			const { userCode, verificationUri, verificationUriComplete, expiresInSeconds } = started.start;
 			// The browser gets the page with the code already in it where the server sent one; the screen keeps the
 			// short page, which is the one a person types on another device.
-			const page = verificationUriComplete ?? verificationUri;
+			const page = signInPageFor(verificationUriComplete ?? verificationUri, this.provider);
 			this.lastPage = page;
 			const startedAt = this.options.ports.now();
 			let codeCopied: ClipboardTarget | undefined;
-			const waiting = (): RelaySignInState => ({
-				phase: "waiting",
-				userCode,
-				verificationUri,
-				...(verificationUriComplete ? { verificationUriComplete } : {}),
-				secondsRemaining: Math.max(0, expiresInSeconds - Math.floor((this.options.ports.now() - startedAt) / 1000)),
-				...(codeCopied ? { codeCopied } : {}),
-			});
+			this.started = started.start;
+			// The email way asks for the address here instead of opening a browser; the token is polled all the same, so
+			// the link in the email works as well as the code.
+			if (this.provider === "email") this.email = { step: "address", triesLeft: EMAIL_CODE_TRIES };
+			const secondsRemaining = () =>
+				Math.max(0, expiresInSeconds - Math.floor((this.options.ports.now() - startedAt) / 1000));
+			const waiting = (): RelaySignInState =>
+				this.email
+					? {
+							phase: "email",
+							...this.email,
+							userCode,
+							verificationUri,
+							secondsRemaining: secondsRemaining(),
+						}
+					: {
+							phase: "waiting",
+							userCode,
+							verificationUri,
+							...(verificationUriComplete ? { verificationUriComplete } : {}),
+							secondsRemaining: secondsRemaining(),
+							...(codeCopied ? { codeCopied } : {}),
+						};
+			this.current = waiting;
 			this.emit(waiting());
 			// Opened only after the code is on screen: a browser that fails to launch
 			// then costs nothing, because the user can still read it.
-			this.options.openUrl(page);
+			if (!this.email) this.options.openUrl(page);
 			// On the clipboard as it appears (LOGIN_BUILD §3.2); the line under the code says so once it is there.
-			if (this.options.copyCode) {
+			if (this.options.copyCode && !this.email) {
 				void this.options
 					.copyCode(userCode)
 					.then((target) => {
@@ -163,6 +230,8 @@ export class RelaySignInDriver {
 
 			const outcome = await awaitDeviceGrant(started.start, this.options.ports, signal);
 			this.clearCountdown(countdown);
+			this.email = undefined;
+			this.current = undefined;
 			if (signal.aborted || this.disposed) return;
 			this.inFlight = false;
 			if (outcome.kind !== "granted" && outcome.kind !== "cancelled") countBlocked(relaySignInBlocker(outcome));
@@ -204,6 +273,94 @@ export class RelaySignInDriver {
 		}
 	}
 
+	/**
+	 * The email way: the address the person typed. The site emails a link and a code; the screen then asks for the code.
+	 * A site with no email way says so in one line, with the way on (EMAIL_UNAVAILABLE), and the attempt stops.
+	 */
+	async submitEmail(address: string): Promise<void> {
+		const started = this.started;
+		if (!started || !this.email || this.email.step === "sending") return;
+		const email = address.trim();
+		if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email)) {
+			this.updateEmail({ step: "address", message: EMAIL_INVALID });
+			return;
+		}
+		const signal = this.abort.signal;
+		this.updateEmail({ step: "sending" });
+		const outcome = await sendSignInEmail(started, email, this.options.ports, signal);
+		if (signal.aborted || this.disposed || !this.email) return;
+		switch (outcome.kind) {
+			case "sent":
+				this.updateEmail({
+					step: "code",
+					sentTo: email,
+					codeLength: outcome.codeLength,
+					triesLeft: EMAIL_CODE_TRIES,
+					message: undefined,
+				});
+				return;
+			case "unavailable":
+				this.stopWith(EMAIL_UNAVAILABLE);
+				return;
+			case "invalid-email":
+				this.updateEmail({ step: "address", message: EMAIL_INVALID });
+				return;
+			case "expired":
+				this.stopWith(describePollFailure({ kind: "expired" }), "expired");
+				return;
+			case "rate-limited":
+				this.updateEmail({
+					step: "address",
+					message: "Too many sign-in emails for now. Wait a few minutes, then try again.",
+				});
+				return;
+			case "unreachable":
+				this.updateEmail({
+					step: "address",
+					message: `Could not reach ${this.signInOrigin()}. Check your connection and try again.`,
+				});
+				return;
+		}
+	}
+
+	/** The email way: the code the person typed from the email. Once approved, the next poll links the machine. */
+	async submitCode(typed: string): Promise<void> {
+		const started = this.started;
+		const email = this.email;
+		if (!started || !email || email.step !== "code" || email.triesLeft <= 0) return;
+		const code = typed.replace(/\s+/gu, "");
+		if (!/^\d+$/u.test(code)) {
+			this.updateEmail({ message: `Type the ${email.codeLength ?? 6}-digit code from the email.` });
+			return;
+		}
+		const signal = this.abort.signal;
+		this.updateEmail({ step: "verifying" });
+		const outcome = await verifySignInEmailCode(started, code, this.options.ports, signal);
+		if (signal.aborted || this.disposed || !this.email) return;
+		switch (outcome.kind) {
+			case "approved":
+				this.updateEmail({ step: "verifying", message: undefined });
+				return;
+			case "wrong": {
+				const triesLeft = Math.max(0, email.triesLeft - 1);
+				this.updateEmail({ step: "code", triesLeft, message: wrongCodeLine(triesLeft) });
+				return;
+			}
+			case "too-many":
+				this.updateEmail({ step: "code", triesLeft: 0, message: wrongCodeLine(0) });
+				return;
+			case "unavailable":
+				this.stopWith(EMAIL_UNAVAILABLE);
+				return;
+			case "unreachable":
+				this.updateEmail({
+					step: "code",
+					message: `Could not reach ${this.signInOrigin()}. Check your connection and try again.`,
+				});
+				return;
+		}
+	}
+
 	openVerificationPage(): void {
 		if (this.lastPage) this.options.openUrl(this.lastPage);
 	}
@@ -235,6 +392,28 @@ export class RelaySignInDriver {
 	 */
 	private signInOrigin(): string {
 		return relayServerOrigin(this.options.ports.env ?? process.env);
+	}
+
+	/** Moves the email way on, keeping what is not changed; a step change clears the last message unless one is given. */
+	private updateEmail(change: Partial<EmailProgress>): void {
+		if (!this.email) return;
+		const stepChanged = change.step !== undefined && change.step !== this.email.step;
+		this.email = {
+			...this.email,
+			...(stepChanged && !("message" in change) ? { message: undefined } : {}),
+			...change,
+		};
+		if (this.current) this.emit(this.current());
+	}
+
+	/** The email way cannot go on: the attempt stops, and the screen says why and what to do instead. */
+	private stopWith(message: string, codeEnded?: "expired"): void {
+		this.inFlight = false;
+		this.email = undefined;
+		this.current = undefined;
+		this.stopCountdown();
+		this.abort.abort();
+		this.emit({ phase: "failed", message, ...(codeEnded ? { codeEnded } : {}) });
 	}
 
 	private emit(state: RelaySignInState): void {

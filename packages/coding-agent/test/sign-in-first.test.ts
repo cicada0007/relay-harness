@@ -1,6 +1,7 @@
 /**
- * Sign in first (D-81), off unless RELAY_SIGN_IN_FIRST turns it on: the switch, the machine's place under it, and the
- * gate it feeds, for every way Relay runs. No network: relayevals.com's answering is the catalogue's record on disk.
+ * Sign in first (D-81), on by default since 24 Oct 2026 and off with RELAY_SIGN_IN_FIRST=0: the switch, the machine's
+ * place under it, the gate it feeds for every way Relay runs, and D-71's $20 retired while it is on. No network:
+ * relayevals.com's answering is the catalogue's record on disk.
  */
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -83,20 +84,20 @@ function offline(dir: string): void {
 }
 
 describe("the switch", () => {
-	it("is off by default, and RELAY_SIGN_IN_FIRST turns it on or off", () => {
-		expect(SIGN_IN_FIRST_DEFAULT).toBe(false);
-		expect(signInFirstEnabled({})).toBe(false);
+	it("is on by default, and RELAY_SIGN_IN_FIRST turns it on or off", () => {
+		expect(SIGN_IN_FIRST_DEFAULT).toBe(true);
+		expect(signInFirstEnabled({})).toBe(true);
 		for (const on of ["1", "true", "yes", "on", " ON "])
 			expect(signInFirstEnabled({ RELAY_SIGN_IN_FIRST: on })).toBe(true);
 		for (const off of ["0", "false", "no", "off"])
 			expect(signInFirstEnabled({ RELAY_SIGN_IN_FIRST: off })).toBe(false);
-		expect(signInFirstEnabled({ RELAY_SIGN_IN_FIRST: "maybe" })).toBe(false);
+		expect(signInFirstEnabled({ RELAY_SIGN_IN_FIRST: "maybe" })).toBe(true);
 	});
 });
 
 describe("off: exactly D-71", () => {
 	it("records nothing, and a fresh machine is free until $10", () => {
-		delete process.env[SIGN_IN_FIRST_ENV];
+		process.env[SIGN_IN_FIRST_ENV] = "0";
 		const dir = agentDir();
 		seed(dir, 0);
 		noteSignInFirst({ agentDir: dir, usedBefore: false });
@@ -255,16 +256,38 @@ describe("on, a machine that already uses Relay", () => {
 		const now = Date.parse("2026-10-23T12:00:00.000Z");
 		const held = agentDir();
 		seed(held, 25);
-		noteSignInFirst({ agentDir: held, usedBefore: true, now });
+		// Before the record, D-71's hold stands.
 		expect(spendGateState({ agentDir: held, now })).toMatchObject({ state: "gated", rule: "spend" });
+		noteSignInFirst({ agentDir: held, usedBefore: true, now });
+		expect(readSpendLedger(held)?.signInFirstGraceUntil).toBeUndefined();
+		expect(spendGateState({ agentDir: held, now })).toMatchObject({ state: "gated", rule: "first" });
 
 		const both = agentDir();
 		seed(both, 25, { graceUntil: new Date(now + 2 * 86_400_000).toISOString() });
 		noteSignInFirst({ agentDir: both, usedBefore: true, now });
 		expect(spendGateState({ agentDir: both, now })).toMatchObject({
 			state: "grace",
-			rule: "spend",
+			rule: "first",
 			graceUntil: now + 2 * 86_400_000,
+		});
+	});
+
+	it("retires the $20: no footer or heads-up, and crossing $20 does not cut the seven days short", () => {
+		process.env[SIGN_IN_FIRST_ENV] = "1";
+		const now = Date.parse("2026-10-23T12:00:00.000Z");
+		const dir = agentDir();
+		seed(dir, 12);
+		// Not recorded yet: D-71's footer at $12 is gone, and nothing is held.
+		expect(spendGateState({ agentDir: dir, now })).toMatchObject({ state: "free", rule: "spend" });
+		noteSignInFirst({ agentDir: dir, usedBefore: true, now });
+		seed(dir, 40, {
+			signInFirstSince: new Date(now).toISOString(),
+			signInFirstGraceUntil: new Date(now + SPEND_GRACE_MS).toISOString(),
+		});
+		expect(spendGateState({ agentDir: dir, now: now + 86_400_000 })).toMatchObject({
+			state: "grace",
+			rule: "first",
+			graceUntil: now + SPEND_GRACE_MS,
 		});
 	});
 

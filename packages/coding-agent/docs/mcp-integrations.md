@@ -32,7 +32,7 @@ credentials in `auth.json`.
 
 Built-in integrations (Linear, Notion) ship **disabled**. Logging in enables them:
 
-- Open `/login`, switch to **MCP Connections**, pick the integration, and
+- Open `/connect`, switch to **MCP Connections**, pick the integration, and
   complete OAuth in the browser. `/mcp login <name>` does the same from the TUI command line.
 - Once connected, the integration's skill becomes visible to the model and is
   auto-imported into the kernel.
@@ -193,7 +193,7 @@ This auth-gating applies to the **built-in** integrations (Linear, Notion):
 1. The built-in skill ships installed but **disabled** — excluded from the prompt
    and not imported into the kernel — because no credentials exist.
 2. The user logs in; credentials land in `auth.json` under `mcp:<server>`.
-3. A resource reload (automatic after `/login`/`/mcp login`, or `/reload`) detects
+3. A resource reload (automatic after `/connect`/`/mcp login`, or `/reload`) detects
    the credentials, enables the skill, and the kernel installs + imports the
    package.
 4. Logout (or losing credentials) disables it again.

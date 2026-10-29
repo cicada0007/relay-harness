@@ -103,7 +103,7 @@ describe("a named model that cannot run never falls back to another model", () =
 		expect(
 			resolveRequestedModel({ cliModel: unkeyed, modelRegistry: registry, requireCredentials: true }).error,
 		).toBe(
-			`${unkeyed} cannot run: no credentials for mistral. Start relay and connect one with /login, or pass --api-key.`,
+			`${unkeyed} cannot run: no credentials for mistral. Start relay and connect one with /connect, or pass --api-key.`,
 		);
 		// A key for the run is the credential, and interactive runs (no requireCredentials) keep the named model to /login.
 		expect(

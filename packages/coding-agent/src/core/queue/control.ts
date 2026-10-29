@@ -655,6 +655,8 @@ export async function startUnattendedRun(input: {
 	verbose?: boolean;
 	entrypoint?: string;
 	execArgv?: readonly string[];
+	/** The run's environment; this process's own unless given (first run's set-up task turns D-84 on for its run). */
+	env?: NodeJS.ProcessEnv;
 }): Promise<UnattendedStart> {
 	const logDir = join(input.queueDir, "runs");
 	const logFile = join(logDir, "unattended.log");
@@ -683,7 +685,7 @@ export async function startUnattendedRun(input: {
 				cwd: input.repoPath,
 				detached: true,
 				stdio: ["ignore", output, output],
-				env: process.env,
+				env: input.env ?? process.env,
 			},
 		);
 		child.unref();

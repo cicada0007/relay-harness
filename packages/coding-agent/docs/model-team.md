@@ -59,7 +59,7 @@ When that happens, Relay:
 
 Some refusals are known ahead and the team never tries those models: a model the credential in use cannot run is unavailable, with the reason, and the team takes the next one.
 
-- **Where refusals are kept:** `~/.relay/agent/model-health.json`, so other sessions and new children skip the model too. A refusal met by the test after `/login` is kept there as well ([providers.md](providers.md#testing-a-connection)).
+- **Where refusals are kept:** `~/.relay/agent/model-health.json`, so other sessions and new children skip the model too. A refusal met by the test after `/connect` is kept there as well ([providers.md](providers.md#testing-a-connection)).
 - **Not refusals:** a rate limit, an overloaded provider or a malformed request. Those are retried as before.
 - **The queue's Decider** does the same when the team chose it. `relay queue plan` and `relay queue run` move to the next planner model and ask it the same question. A run says so in its log and in its report. A Decider you set in `models.tiers.decider` is kept, and its error is shown.
 - **A queue task's worker model** stays fixed for the task ([queue.md](queue.md#routing)).

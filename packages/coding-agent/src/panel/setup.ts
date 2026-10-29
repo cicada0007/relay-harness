@@ -296,7 +296,8 @@ export class RelaySignIn {
 						this.view = { phase: "failed", message: state.message };
 						break;
 					default:
-						this.view = { phase: state.phase };
+						// The panel never starts the terminal's email way (it opens the site's page instead).
+						this.view = { phase: state.phase === "email" ? "starting" : state.phase };
 				}
 			},
 		});
@@ -510,7 +511,7 @@ export class ProviderSignIns {
 	saveKey(providerId: string, key: string): ProviderSignInView {
 		if (!FIRST_RUN_API_KEY_PROVIDERS.includes(providerId)) {
 			throw new Error(
-				`The panel takes a key for ${FIRST_RUN_API_KEY_PROVIDERS.join(", ")}. Use /login in the terminal for ${providerId}.`,
+				`The panel takes a key for ${FIRST_RUN_API_KEY_PROVIDERS.join(", ")}. Use /connect in the terminal for ${providerId}.`,
 			);
 		}
 		const value = key.trim();

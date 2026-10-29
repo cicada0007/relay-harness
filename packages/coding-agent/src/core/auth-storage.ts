@@ -128,7 +128,7 @@ export function formatAuthRemoveFailure(error: Error): string {
 
 /** What an interactive start says, once, after a damaged auth.json was set aside. */
 export function formatAuthCorruptionNotice(notice: AuthCorruptionNotice): string {
-	return `Relay couldn't read its sign-in file ${notice.authPath} (${notice.reason}). It kept a copy as ${basename(notice.backupPath)} and started the file again, so sign in again with /login.`;
+	return `Relay couldn't read its sign-in file ${notice.authPath} (${notice.reason}). It kept a copy as ${basename(notice.backupPath)} and started the file again, so sign in again with /connect.`;
 }
 
 function errorCode(error: unknown): string | undefined {

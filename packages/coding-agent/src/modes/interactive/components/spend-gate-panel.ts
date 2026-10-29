@@ -142,7 +142,7 @@ export class SpendPanelComponent implements Component, Focusable {
 				theme.fg(
 					"muted",
 					first
-						? `It takes a minute, with GitHub, Google or Agent ID. Your message is saved and goes out the moment you're back. We see this ${machine}'s name and what each session cost, never your code, prompts or files.`
+						? `It takes a minute, with GitHub, Google, Agent ID or an email link. Your message is saved and goes out the moment you're back. We see this ${machine}'s name and what each session cost, never your code, prompts or files.`
 						: `One minute with GitHub. Your message is saved and goes out the moment you're back. We see this ${machine}'s name and what each session cost, never your code, prompts or files.`,
 				),
 			],

@@ -1,0 +1,612 @@
+/**
+ * FIRST RUN ENDS ON A FIRST TASK, IN THE CHAT (D-81, amended 24 Oct 2026).
+ *
+ * Once first run has connected an AI, the chat shows three things Relay could do in this repository, from the same
+ * suggester `relay queue suggest` uses (failing tests setup found, small labelled issues, coverage gaps, TODO notes):
+ *
+ *     Here are three things I can do in acme-api:
+ *     1  Fix the failing test in test/login.test.ts
+ *     2  Issue #12: dates show in UTC on the invoices page
+ *     3  The TODO in src/billing/round.ts
+ *     1–3 pick one   or just type what you want
+ *
+ * An empty folder, or a repository with nothing to build or test yet, gets D-84's one task instead: "Set up the project
+ * so I can test every change". The person types a number, or anything else, which is a prompt to the chat as always and
+ * puts the offer aside. Nothing here is a mode: the lines are messages in the chat, and the chat keeps everything.
+ *
+ * A number runs that suggestion as a queue task, in the chat, in design round 1's moments: the plan before anything
+ * runs (Enter start, Esc not now), a working line while it runs, and the receipt with its proof when it ends. The task
+ * is added to the repository's queue and worked by the queue's own run, started attached to this terminal (D-64), so
+ * it is checked by the repository's own tests and stops, handing its attempt back, when Relay closes. A set-up task's
+ * run has D-84's switch on (RELAY_FRESH_SETUP), unless the person turned it off.
+ *
+ * Every outside call (the suggester, git, the queue's run) goes through ports, so it is tested without a model or
+ * GitHub.
+ */
+
+import { execFile } from "node:child_process";
+import { readdirSync } from "node:fs";
+import { promisify } from "node:util";
+import {
+	defaultBaseBranch,
+	describeNothingToSuggest,
+	type FirstTaskSuggestions,
+	gateCommands,
+	loadBlueprint,
+	QueueStore,
+	queueDirFor,
+	type RepoIdentity,
+	resolveRepoIdentity,
+	runningSupervisorPid,
+	type SuggestFirstTasksOptions,
+	suggestFirstTasks,
+	type Task,
+	type TaskSuggestion,
+} from "@relay/supervisor";
+import {
+	type Component,
+	type Container,
+	type Focusable,
+	getKeybindings,
+	Spacer,
+	Text,
+	wrapTextWithAnsi,
+} from "@relay/tui";
+import { APP_NAME } from "../../config.js";
+import type { UnattendedStart } from "../../core/queue/control.js";
+import { FRESH_SETUP_ENV, isFreshProject, SET_UP_TASK } from "../../core/queue/fresh-setup.js";
+import { formatDollars } from "./onboarding-steps.js";
+import { theme } from "./theme/theme.js";
+
+const execFileAsync = promisify(execFile);
+
+/** How long the suggestions may take to read before the chat says it found none, rather than wait on GitHub. */
+export const FIRST_TASK_READ_MS = 25_000;
+/** How often a running first task is looked at. */
+export const FIRST_TASK_POLL_MS = 2_000;
+/** A run that has not taken the task this long after it started, and is not running, has ended without it. */
+const RUN_GONE_MS = 15_000;
+
+const COUNT_WORDS = ["", "one thing", "two things", "three things"] as const;
+
+/** What the chat offers as a first task. */
+export type FirstTaskFound =
+	| {
+			kind: "suggestions";
+			name: string;
+			identity: RepoIdentity;
+			suggestions: readonly TaskSuggestion[];
+	  }
+	/** D-84: an empty folder, or a repository with nothing to build or test yet. `git` says what it still needs. */
+	| { kind: "set-up"; name: string; folder: string; git: "none" | "no-commits" | "ready" }
+	| { kind: "nothing"; line: string };
+
+export interface FirstTaskReadPorts {
+	/** Where every repository's queue lives (`relay queue`'s own folder). */
+	supervisorHome: string;
+	suggest?: (options: SuggestFirstTasksOptions) => Promise<FirstTaskSuggestions>;
+	timeoutMs?: number;
+}
+
+/** What there is to offer in `cwd`: three suggestions, the set-up task, or one line saying why there is nothing. */
+export async function readFirstTasks(cwd: string, ports: FirstTaskReadPorts): Promise<FirstTaskFound> {
+	const identity = await resolveRepoIdentity(cwd).catch(() => undefined);
+	if (!identity) {
+		if (folderIsEmpty(cwd)) return { kind: "set-up", name: folderName(cwd), folder: cwd, git: "none" };
+		return {
+			kind: "nothing",
+			line: `This folder isn't saved with git, so I can't run a task in it yet. Type what you want, or start ${APP_NAME} in a project folder.`,
+		};
+	}
+	// A repository with no GitHub origin is called by its folder, as a person does; its queue's name carries a hash.
+	const name = identity.github ?? folderName(identity.path);
+	if (!(await hasCommit(identity.path))) {
+		if (folderIsEmpty(identity.path)) {
+			return { kind: "set-up", name, folder: identity.path, git: "no-commits" };
+		}
+		return {
+			kind: "nothing",
+			line: `${name} has no commits yet. Commit your files and I can suggest a first task, or just type what you want.`,
+		};
+	}
+	const base = await defaultBaseBranch(identity.path).catch(() => undefined);
+	if (base && (await isFreshProject(identity.path, base).catch(() => false))) {
+		return { kind: "set-up", name, folder: identity.path, git: "ready" };
+	}
+	const queueDir = queueDirFor(ports.supervisorHome, identity);
+	const store = new QueueStore(queueDir);
+	const existing = (await store.exists()) ? (await store.read()).tasks : [];
+	const suggest = ports.suggest ?? suggestFirstTasks;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const found = await Promise.race([
+		suggest({
+			repo: identity.path,
+			queueDir,
+			...(identity.github ? { github: identity.github } : {}),
+			existing,
+		}).catch(() => undefined),
+		new Promise<undefined>((resolve) => {
+			timer = setTimeout(() => resolve(undefined), ports.timeoutMs ?? FIRST_TASK_READ_MS);
+		}),
+	]).finally(() => {
+		if (timer !== undefined) clearTimeout(timer);
+	});
+	const suggestions = (found?.suggestions ?? []).slice(0, 3);
+	if (suggestions.length === 0) {
+		const why = found ? describeNothingToSuggest(name, found.excluded) : `I couldn't find a first task in ${name}.`;
+		return { kind: "nothing", line: `${why} Type what you want me to do.` };
+	}
+	return { kind: "suggestions", name, identity, suggestions };
+}
+
+/** The offer, as the chat shows it: the founder's words, the numbers, and how to choose. */
+export function formatFirstTaskOffer(found: FirstTaskFound): string[] {
+	switch (found.kind) {
+		case "nothing":
+			return [found.line];
+		case "set-up":
+			return [
+				found.git === "ready"
+					? `${found.name} has nothing to build or test yet. I can start it:`
+					: "This folder is empty. I can start a project in it:",
+				`1  ${SET_UP_TASK.title}`,
+				"1 pick it   or just type what you want to build",
+			];
+		case "suggestions": {
+			const count = found.suggestions.length;
+			return [
+				`Here ${count === 1 ? "is" : "are"} ${COUNT_WORDS[count]} I can do in ${shortName(found.name)}:`,
+				...found.suggestions.map((suggestion, index) => `${index + 1}  ${suggestion.title}`),
+				`${count === 1 ? "1 pick it" : `1–${count} pick one`}   or just type what you want`,
+			];
+		}
+	}
+}
+
+/** The number a person typed to pick one of what was offered, or undefined when they typed something else. */
+export function readFirstTaskPick(text: string, found: FirstTaskFound | undefined): number | undefined {
+	if (!found || found.kind === "nothing") return undefined;
+	const count = found.kind === "set-up" ? 1 : found.suggestions.length;
+	const match = /^\s*([1-9])\s*$/u.exec(text);
+	if (!match) return undefined;
+	const number = Number(match[1]);
+	return number >= 1 && number <= count ? number : undefined;
+}
+
+/* ── the plan, the work and the receipt ─────────────────────────────────── */
+
+export interface FirstTaskRun {
+	identity: RepoIdentity;
+	queueDir: string;
+	task: Task;
+	/** The run's environment, when it differs from this process's (a set-up task turns D-84 on). */
+	env?: NodeJS.ProcessEnv;
+}
+
+/** The plan's rows: what the task is, how it is proven, what it may spend, and where it runs. */
+export function formatFirstTaskPlan(input: {
+	title: string;
+	checks: readonly string[];
+	setUp: boolean;
+	name: string;
+	perTaskUsd: number | undefined;
+}): string[][] {
+	const proof = input.setUp
+		? "Relay's setup must find a test that passes on what I make, before it counts"
+		: input.checks.length > 0
+			? `your own checks must pass: ${input.checks.join(", ")}`
+			: `I find how ${shortName(input.name)} is tested first, then the change must pass those checks`;
+	return [
+		["Here's the plan."],
+		[
+			`Task      ${input.title}`,
+			`Proof     ${proof}`,
+			`At most   ${input.perTaskUsd === undefined ? "no spending cap set (/settings sets one)" : `${formatDollars(input.perTaskUsd)} a task`} · it works while this terminal is open`,
+		],
+		["[Enter] start   [Esc] not now"],
+	];
+}
+
+/** The line while it works. */
+export function formatFirstTaskWorking(task: Pick<Task, "title" | "status" | "attempts">, elapsedMs: number): string {
+	const what = task.status === "queued" ? "Getting ready" : "Working";
+	const attempt = task.attempts > 0 ? ` · attempt ${task.attempts + 1}` : "";
+	return `● ${what}: ${task.title} · ${formatElapsed(elapsedMs)}${attempt}`;
+}
+
+/** The receipt once the task ends: what changed, the proof, the cost and time, and what was not done. */
+export function formatFirstTaskReceipt(task: Task): string[] {
+	const startedAt = task.startedAt ?? task.history[0]?.startedAt ?? task.createdAt;
+	const elapsed = formatElapsed((task.finishedAt ?? task.updatedAt) - startedAt);
+	const spent = task.history.reduce((sum, record) => sum + (record.costUsd ?? 0), 0);
+	const cost = spent > 0 ? ` · $${spent.toFixed(2)}` : "";
+	const last = task.history.at(-1);
+	if (task.status === "verified") {
+		const diff = last?.diff;
+		const passed = (last?.gates ?? []).filter((gate) => gate.exitCode === 0 && !gate.timedOut);
+		const setUp = task.setUpChecks;
+		const proof =
+			passed.length > 0
+				? passed.map((gate) => `✓ ${gate.command}`).join("  ")
+				: setUp
+					? `✓ Relay's setup found the project's own test passing`
+					: "✓ checked by the queue";
+		const where = task.pullRequest
+			? `Pull request  #${task.pullRequest.number} ${task.pullRequest.url}`
+			: `Branch    ${task.branch}`;
+		return [
+			`✓ Done: ${task.title}  in ${elapsed}${cost}`,
+			...(diff
+				? [`  Changed   ${diff.files} file${diff.files === 1 ? "" : "s"} +${diff.added} -${diff.deleted}`]
+				: []),
+			`  Proof     ${proof}`,
+			`  ${where}`,
+			`  Not done  ${task.publishError ? `the pull request: ${task.publishError}` : "nothing"}`,
+			"",
+			"That's your first proven change. Next time, hand me something bigger.",
+		];
+	}
+	if (task.status === "removed") {
+		return [`■ ${task.title} was taken off the queue${task.removedReason ? `: ${task.removedReason}` : "."}`];
+	}
+	return [
+		`■ Not done yet: ${task.title}  in ${elapsed}${cost}`,
+		`  Why       ${task.parkedReason ?? task.lastFailure ?? "no attempt passed the checks"}`,
+		`  Kept on   branch ${task.branch}`,
+		`  ${APP_NAME} queue retry ${task.id} tries again.`,
+	];
+}
+
+/* ── the controller ─────────────────────────────────────────────────────── */
+
+export interface FirstTaskHost {
+	/** Where the offer, the plan and the receipt go: the chat. */
+	container: Container;
+	requestRender(): void;
+	focus(component: Component & Focusable): void;
+	focusEditor(): void;
+	/** Hands a key the plan stepped aside for to the editor. */
+	typeIntoEditor(key: string): void;
+	cwd: string;
+	supervisorHome: string;
+	/** The per-task cap in force (policies.json), for the plan. */
+	perTaskUsd: () => Promise<number | undefined>;
+	/** Starts the queue's run for the repository, attached to this process (D-64). */
+	startRun: (input: { repoPath: string; queueDir: string; env?: NodeJS.ProcessEnv }) => Promise<UnattendedStart>;
+	suggest?: (options: SuggestFirstTasksOptions) => Promise<FirstTaskSuggestions>;
+	env?: NodeJS.ProcessEnv;
+	now?: () => number;
+	pollMs?: number;
+}
+
+/** The plan before anything runs: Enter starts it, Esc leaves it queued, any other key goes back to typing. */
+class FirstTaskPlanComponent implements Component, Focusable {
+	focused = false;
+
+	private settled = false;
+
+	constructor(
+		private readonly groups: string[][],
+		private readonly onAction: (action: "start" | "not-now" | "type", key?: string) => void,
+	) {}
+
+	invalidate(): void {}
+
+	/** The plan stays in the chat as it was answered: its keys give way to what was chosen. */
+	settle(answer: string): void {
+		this.settled = true;
+		this.groups[this.groups.length - 1] = [answer];
+	}
+
+	handleInput(data: string): void {
+		if (this.settled) return;
+		const kb = getKeybindings();
+		if (kb.matches(data, "tui.select.confirm")) this.onAction("start");
+		else if (kb.matches(data, "tui.select.cancel")) this.onAction("not-now");
+		else this.onAction("type", data);
+	}
+
+	render(width: number): string[] {
+		const inner = Math.max(4, width - 4);
+		const lines: string[] = [""];
+		for (const [index, group] of this.groups.entries()) {
+			if (index > 0) lines.push("");
+			for (const row of group) {
+				const styled =
+					index === 0
+						? theme.bold(theme.fg("text", row))
+						: index === this.groups.length - 1
+							? theme.fg("muted", row)
+							: theme.fg("text", row);
+				for (const line of wrapTextWithAnsi(styled, inner)) lines.push(`  ${line}`);
+			}
+		}
+		return lines;
+	}
+}
+
+/**
+ * The first task in the chat: the offer, the pick, the plan, the run and the receipt. One per first run; it lives as
+ * long as the chat.
+ */
+export class FirstTaskController {
+	private found: FirstTaskFound | undefined;
+	private offerOpen = false;
+	private plan: FirstTaskPlanComponent | undefined;
+	private working: Component[] | undefined;
+	private timer: ReturnType<typeof setInterval> | undefined;
+	private disposed = false;
+
+	constructor(private readonly host: FirstTaskHost) {}
+
+	/** Reads what to offer and shows it in the chat. Never throws: a failure is one line, and the chat goes on. */
+	async offer(): Promise<void> {
+		const looking = this.say(theme.fg("dim", "Looking for a first task here…"));
+		let found: FirstTaskFound;
+		try {
+			found = await readFirstTasks(this.host.cwd, {
+				supervisorHome: this.host.supervisorHome,
+				...(this.host.suggest ? { suggest: this.host.suggest } : {}),
+			});
+		} catch {
+			found = { kind: "nothing", line: "Type what you want me to do." };
+		}
+		if (this.disposed) return;
+		for (const component of looking) this.host.container.removeChild(component);
+		this.found = found;
+		this.offerOpen = found.kind !== "nothing";
+		const [lead, ...rest] = formatFirstTaskOffer(found);
+		this.say(theme.fg("text", lead ?? ""));
+		for (const [index, line] of rest.entries()) {
+			this.say(index === rest.length - 1 ? theme.fg("muted", line) : `  ${theme.fg("text", line)}`, 0);
+		}
+		this.host.requestRender();
+	}
+
+	/** Whether what was submitted picks one of the offer's numbers. Anything else puts the offer aside. */
+	isPick(text: string): boolean {
+		if (!this.offerOpen) return false;
+		if (readFirstTaskPick(text, this.found) !== undefined) return true;
+		this.offerOpen = false;
+		return false;
+	}
+
+	/** Adds the picked task to the queue and shows its plan. */
+	async pick(text: string): Promise<void> {
+		const number = readFirstTaskPick(text, this.found);
+		const found = this.found;
+		if (number === undefined || !found || found.kind === "nothing" || !this.offerOpen) return;
+		this.offerOpen = false;
+		try {
+			const prepared = await this.prepare(found, number);
+			if (this.disposed) return;
+			this.showPlan(prepared);
+		} catch (error) {
+			this.say(
+				theme.fg("warning", `I couldn't start that: ${error instanceof Error ? error.message : String(error)}`),
+			);
+		}
+	}
+
+	dispose(): void {
+		this.disposed = true;
+		if (this.timer) clearInterval(this.timer);
+		this.timer = undefined;
+	}
+
+	private async prepare(
+		found: Exclude<FirstTaskFound, { kind: "nothing" }>,
+		number: number,
+	): Promise<FirstTaskRun & { checks: string[]; setUp: boolean; name: string }> {
+		if (found.kind === "set-up") {
+			await startGit(found.folder, found.git);
+			const identity = await resolveRepoIdentity(found.folder);
+			const queueDir = queueDirFor(this.host.supervisorHome, identity);
+			const store = await QueueStore.init(queueDir, {
+				repo: identity,
+				baseBranch: await defaultBaseBranch(identity.path),
+			});
+			const { task } = await store.addTask({ ...SET_UP_TASK });
+			const env = this.host.env ?? process.env;
+			const fresh = env[FRESH_SETUP_ENV]?.trim() === "0" ? {} : { env: { ...env, [FRESH_SETUP_ENV]: "1" } };
+			return { identity, queueDir, task, ...fresh, checks: [], setUp: true, name: found.name };
+		}
+		const suggestion = found.suggestions[number - 1];
+		if (!suggestion) throw new Error(`there is no suggestion ${number}`);
+		const queueDir = queueDirFor(this.host.supervisorHome, found.identity);
+		const store = await QueueStore.init(queueDir, {
+			repo: found.identity,
+			baseBranch: await defaultBaseBranch(found.identity.path),
+		});
+		const { task } = await store.addTask(suggestion.task);
+		const blueprint = await loadBlueprint(found.identity.path).catch(() => undefined);
+		return {
+			identity: found.identity,
+			queueDir,
+			task,
+			checks: blueprint ? gateCommands(blueprint) : [],
+			setUp: false,
+			name: found.name,
+		};
+	}
+
+	private showPlan(prepared: FirstTaskRun & { checks: string[]; setUp: boolean; name: string }): void {
+		void this.host.perTaskUsd().then((perTaskUsd) => {
+			if (this.disposed) return;
+			const groups = formatFirstTaskPlan({
+				title: prepared.task.title,
+				checks: prepared.checks,
+				setUp: prepared.setUp,
+				name: prepared.name,
+				perTaskUsd,
+			});
+			const plan = new FirstTaskPlanComponent(groups, (action, key) => {
+				if (action === "start") {
+					this.closePlan("Started.");
+					void this.start(prepared);
+					return;
+				}
+				// Esc, or any other key (the person going back to typing): the task stays queued, and the key reaches the
+				// editor.
+				this.closePlan("Not now.");
+				this.say(
+					theme.fg(
+						"muted",
+						`It's in your queue, not started. ${APP_NAME} queue run starts it, or just type what you want.`,
+					),
+				);
+				if (action === "type" && key !== undefined) this.host.typeIntoEditor(key);
+			});
+			this.plan = plan;
+			this.host.container.addChild(plan);
+			this.host.focus(plan);
+			this.host.requestRender();
+		});
+	}
+
+	private closePlan(answer: string): void {
+		this.plan?.settle(answer);
+		this.plan = undefined;
+		this.host.focusEditor();
+		this.host.requestRender();
+	}
+
+	private async start(run: FirstTaskRun): Promise<void> {
+		const now = () => this.host.now?.() ?? Date.now();
+		const startedAt = now();
+		try {
+			const started = await this.host.startRun({
+				repoPath: run.identity.path,
+				queueDir: run.queueDir,
+				...(run.env ? { env: run.env } : {}),
+			});
+			if (started.alreadyRunning) {
+				this.say(theme.fg("muted", "A run is already working this queue; your task is in it."));
+			}
+		} catch (error) {
+			this.say(
+				theme.fg("warning", `I couldn't start it: ${error instanceof Error ? error.message : String(error)}`),
+			);
+			return;
+		}
+		const working = new Text(theme.fg("success", formatFirstTaskWorking(run.task, 0)), 1, 0);
+		this.working = [new Spacer(1), working];
+		for (const component of this.working) this.host.container.addChild(component);
+		this.host.requestRender();
+		const store = new QueueStore(run.queueDir);
+		let looking = false;
+		const look = async () => {
+			if (looking || this.disposed) return;
+			looking = true;
+			try {
+				const task = (await store.read()).tasks.find((each) => each.id === run.task.id);
+				if (!task) return;
+				if (task.status === "verified" || task.status === "parked" || task.status === "removed") {
+					this.finish(task);
+					return;
+				}
+				working.setText(theme.fg("success", formatFirstTaskWorking(task, now() - startedAt)));
+				if (
+					task.status === "queued" &&
+					now() - startedAt > RUN_GONE_MS &&
+					(await runningSupervisorPid(run.queueDir)) === undefined
+				) {
+					this.stopWatching();
+					working.setText(
+						theme.fg(
+							"warning",
+							`The run stopped before it took your task. ${APP_NAME} queue run starts it again; ${APP_NAME} queue list shows where it is.`,
+						),
+					);
+				}
+				this.host.requestRender();
+			} catch {
+				// A queue file mid-write reads again next time.
+			} finally {
+				looking = false;
+			}
+		};
+		this.timer = setInterval(() => void look(), this.host.pollMs ?? FIRST_TASK_POLL_MS);
+		this.timer.unref?.();
+	}
+
+	private finish(task: Task): void {
+		this.stopWatching();
+		for (const component of this.working ?? []) this.host.container.removeChild(component);
+		this.working = undefined;
+		const [lead, ...rest] = formatFirstTaskReceipt(task);
+		const good = task.status === "verified";
+		this.say(good ? theme.fg("success", lead ?? "") : theme.fg("warning", lead ?? ""));
+		for (const line of rest) this.say(theme.fg(line.startsWith("That's") ? "muted" : "text", line), 0);
+		this.host.requestRender();
+	}
+
+	private stopWatching(): void {
+		if (this.timer) clearInterval(this.timer);
+		this.timer = undefined;
+	}
+
+	/** One line in the chat, after a blank one unless `gap` is 0. */
+	private say(text: string, gap = 1): Component[] {
+		const added: Component[] = [...(gap > 0 ? [new Spacer(gap)] : []), new Text(text, 1, 0)];
+		for (const component of added) this.host.container.addChild(component);
+		this.host.requestRender();
+		return added;
+	}
+}
+
+/** git for the empty folder: a repository, and a first commit the queue can branch from. */
+async function startGit(folder: string, state: "none" | "no-commits" | "ready"): Promise<void> {
+	if (state === "ready") return;
+	const git = (args: string[]) =>
+		execFileAsync("git", args, { cwd: folder, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+	if (state === "none") await git(["init", "-q", "-b", "main"]);
+	const named = await git(["config", "user.email"]).then(
+		({ stdout }) => stdout.trim() !== "",
+		() => false,
+	);
+	await git([
+		...(named ? [] : ["-c", "user.name=Relay", "-c", "user.email=relay@localhost"]),
+		"-c",
+		"commit.gpgsign=false",
+		"commit",
+		"-q",
+		"--allow-empty",
+		"-m",
+		"Start the project",
+	]);
+}
+
+async function hasCommit(repo: string): Promise<boolean> {
+	try {
+		await execFileAsync("git", ["rev-parse", "--verify", "--quiet", "HEAD"], { cwd: repo });
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Nothing in it but git's own folder and the Mac's .DS_Store. */
+function folderIsEmpty(folder: string): boolean {
+	try {
+		return readdirSync(folder).every((entry) => entry === ".git" || entry === ".DS_Store");
+	} catch {
+		return false;
+	}
+}
+
+function folderName(folder: string): string {
+	return folder.split(/[\\/]/u).filter(Boolean).at(-1) ?? folder;
+}
+
+/** "acme/api" reads as "api" in the offer's sentence, as the mockup names the repository. */
+function shortName(name: string): string {
+	return name.split("/").at(-1) ?? name;
+}
+
+function formatElapsed(ms: number): string {
+	const seconds = Math.max(0, Math.round(ms / 1000));
+	const minutes = Math.floor(seconds / 60);
+	if (minutes === 0) return `${seconds}s`;
+	return `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`;
+}

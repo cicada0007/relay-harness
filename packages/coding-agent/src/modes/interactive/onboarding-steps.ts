@@ -1,37 +1,37 @@
 import type { Api, KnownProvider, Model } from "@relay/ai";
+import { formatNoModelsAvailableMessage } from "../../core/auth-guidance.js";
 import { catalogUnavailableReason } from "../../core/model-registry.js";
 import { defaultModelPerProvider } from "../../core/model-resolver.js";
 import type { OrgPolicy } from "../../core/queue/policy.js";
 import type { AuthSelectorProvider } from "./components/oauth-selector.js";
 
 /**
- * The decisions first-run onboarding walks a user through, in order: sign in to a model provider, choose a model,
- * set a spend cap, sign in to Relay, confirm.
+ * The decisions first-run onboarding walks a person through, in order. Since 24 Oct 2026 (D-81's amendment), the
+ * fewest steps from `relay` to a first task:
  *
- * The Relay account ("relay") is the one optional step, and only a machine not signed in to Relay is shown it
- * (onboardingSteps). It links the machine to relayevals.com, so its plan and machines show up there; Relay runs
- * without it, so skipping it, Esc, and a sign-in that is stopped all go on to the last step; one that fails offers Try
- * again beside Skip for now.
+ * 1. The Relay account ("relay"), first, with sign in first on (the default): "Welcome to Relay. Sign in to start,
+ *    free:" and four ways in. Not now, Esc and a sign-in that failed or was stopped go on, so it is never a dead end;
+ *    the first new thing started then waits for the sign-in (spend-gate.ts).
+ * 2. Connect AI ("connect"): an AI this computer already has is found and offered in one question (core/found-ai.ts);
+ *    otherwise three choices and Other….
+ * 3. The model ("choose") only when one cannot be chosen for the person: the AI's recommended model is taken otherwise.
  *
- * With sign in first on (D-81), a machine that is not signed in walks the Relay account first: sign in, then connect a
- * model, and the rest as before. It is still never a dead end: Not now goes on to the next step, and the first new
- * prompt waits for the sign-in instead (spend-gate.ts).
+ * No spend-cap question and no last screen: the cap is set to $25 a task and $100 a day without asking, unless one is
+ * set already, and shown in the status line ("cap $25 a task"); first run ends in the chat, on a first task.
  *
- * Still absent, deliberately: the mockup also drew a scan for other coding agents
- * to orchestrate. This product does not drive other agents, and a step that cannot
- * do what it says is worse than no step.
+ * With sign in first off (RELAY_SIGN_IN_FIRST=0), D-71's order stands: connect AI and the model first, then the
+ * optional Relay account ("Later"), shown only to a machine not signed in.
  */
-export const ONBOARDING_STEPS = ["connect", "choose", "cap", "relay", "ready"] as const;
+export const ONBOARDING_STEPS = ["connect", "choose", "relay"] as const;
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 
 /**
- * The steps this machine's first run walks: every one, less the Relay account when the machine is signed in. With sign
- * in first (D-81), a machine that is not signed in starts with the Relay account.
+ * The steps this machine's first run walks. With sign in first (D-81, the default) a machine that is not signed in
+ * starts with the Relay account; off, it ends with it; a machine signed in never sees it.
  */
 export function onboardingSteps(signedInToRelay: boolean, signInFirst = false): OnboardingStep[] {
-	const steps = ONBOARDING_STEPS.filter((step) => step !== "relay" || !signedInToRelay);
-	if (!signInFirst || signedInToRelay) return steps;
-	return ["relay", ...steps.filter((step) => step !== "relay")];
+	if (signedInToRelay) return ["connect", "choose"];
+	return signInFirst ? ["relay", "connect", "choose"] : ["connect", "choose", "relay"];
 }
 
 /** The step after `step` in this run's order, if any. */
@@ -53,14 +53,14 @@ export function previousOnboardingStep(
 }
 
 export interface OnboardingFlowOutcome {
-	/** Reached the final step and confirmed it. */
+	/** Reached the end: connected (and signed in, or put off on purpose). */
 	completed: boolean;
 	/**
-	 * Put off on purpose: Skip, or Esc ("not now"). Settles first run as surely as finishing it does; only leaving
-	 * part-way (the terminal closed) brings it back at the same step.
+	 * Put off on purpose: Esc ("not now"). Settles first run as surely as finishing it does; only leaving part-way (the
+	 * terminal closed) brings it back at the same step.
 	 */
 	notNow: boolean;
-	/** Furthest step reached, so an abort says where the user gave up. */
+	/** Furthest step reached, so an abort says where the person gave up. */
 	lastStep: OnboardingStep;
 	/** A provider was signed in to during the flow. */
 	providerConnected: boolean;
@@ -73,10 +73,11 @@ export function isOnboardingStep(value: unknown): value is OnboardingStep {
 /**
  * Where first run opens: the step it was left on, when that step still makes sense, else the first one it needs.
  *
- * Every step after "connect" needs a model provider; one signed out since, or a step name from another version, opens
- * on "connect" instead. With nothing saved, a provider already there (a key in the environment, a sign-in from before)
- * skips straight to choosing a model. A step this run does not walk (the Relay account, on a machine signed in since
- * it was left there) opens on the next one it does.
+ * Every step after "connect" needs a model provider; one signed out since opens on "connect" instead. With nothing
+ * saved, a provider already there (a key in the environment, a sign-in from before) still opens on "connect", where
+ * it is found and offered in one question. A step this run does not walk (the Relay account, on a machine signed in
+ * since it was left there), or one from an older first run (its spend cap and last screen), opens on the next one it
+ * does.
  *
  * With sign in first (D-81) the run starts with the Relay account, and opens there unless it was left on a later step.
  */
@@ -87,8 +88,10 @@ export function resumeOnboardingStep(
 ): OnboardingStep {
 	if (steps[0] === "relay" && (saved === undefined || saved === "relay" || !isOnboardingStep(saved))) return "relay";
 	if (!hasProvider) return "connect";
-	if (saved === undefined || !isOnboardingStep(saved)) return "choose";
-	return ONBOARDING_STEPS.slice(ONBOARDING_STEPS.indexOf(saved)).find((step) => steps.includes(step)) ?? "ready";
+	if (saved !== undefined && isOnboardingStep(saved) && steps.includes(saved)) return saved;
+	// An older first run's spend cap or last screen came after the model: what is left is the Relay account, if any.
+	if (saved !== undefined && !isOnboardingStep(saved) && steps.at(-1) === "relay") return "relay";
+	return saved === undefined ? "connect" : "choose";
 }
 
 /** First run's welcome line (PLAN F1), in the terminal and in the panel's Get started. */
@@ -111,11 +114,11 @@ export const API_KEY_ROW = { label: "API key", detail: "bills your platform acco
  * the chat is ready.
  */
 export function firstRunPutOffLine(modelReady: boolean): string {
-	return modelReady ? "Setup closed. Your model is ready, so start typing." : "No model yet. Connect one with /login.";
+	return modelReady ? "Setup closed. Your AI is connected, so start typing." : formatNoModelsAvailableMessage();
 }
 
 /** The Skip row: first run is put off, not failed, and says where to pick it up. */
-export const SKIP_ROW = { label: "Skip", detail: "I will sign in later with /login" } as const;
+export const SKIP_ROW = { label: "Skip", detail: "I will connect AI later with /connect" } as const;
 
 /**
  * The providers the panel's API-key row offers, in order: the platforms PLAN F1 names. Every other key provider stays
@@ -145,8 +148,13 @@ export const FIRST_RUN_API_KEY_PROVIDERS: ReadonlyArray<string> = ["anthropic", 
  * outside this process (`gcloud auth application-default login`, AWS credentials),
  * so offering them here would promise a sign-in this dialog cannot finish.
  *
- * Relay's Claude Pro/Max sign-in was removed in 0.6.103 (core/anthropic-subscription.ts).
- * Anthropic is on the API-key row.
+ * Claude Pro/Max is not here: it is the Claude plan route's own row, which leads the list
+ * while the route is on (onboardingConnectActions). Relay's old Claude OAuth sign-in was
+ * removed in 0.6.103 (core/anthropic-subscription.ts); an Anthropic key is on the API-key row.
+ *
+ * First run shows three of these rows at most, then Other… (D-81, amended 24 Oct 2026):
+ * Claude Pro/Max and ChatGPT while the Claude route is on, ChatGPT and GitHub Copilot while
+ * it is off, then the API key.
  */
 export const RECOMMENDED_CONNECT_PROVIDERS: ReadonlyArray<{ id: string; authType: "oauth" | "api_key" }> = [
 	{ id: "openai-codex", authType: "oauth" },
@@ -160,13 +168,16 @@ const MAX_MODELS_PER_PROVIDER = 3;
  * Narrow the full provider list to the recommended few, preserving the order
  * declared above rather than the order the caller supplied.
  */
-export function getConnectProviderOptions(all: ReadonlyArray<AuthSelectorProvider>): AuthSelectorProvider[] {
+export function getConnectProviderOptions(
+	all: ReadonlyArray<AuthSelectorProvider>,
+	limit: number = RECOMMENDED_CONNECT_PROVIDERS.length,
+): AuthSelectorProvider[] {
 	const options: AuthSelectorProvider[] = [];
 	for (const wanted of RECOMMENDED_CONNECT_PROVIDERS) {
 		const match = all.find((option) => option.id === wanted.id && option.authType === wanted.authType);
 		if (match) options.push(match);
 	}
-	return options;
+	return options.slice(0, Math.max(0, limit));
 }
 
 /**
@@ -240,12 +251,12 @@ export function getRecommendedModels(
 	return recommended;
 }
 
-/* THE SPEND CAP, IN ONE LINE.
-   PLAN F1 asks one question with a default that Enter accepts: "Spend cap: $25 per task, $100 per day on your
-   provider account." The answer is the organization's per-task and daily ceilings in policies.json, written through
-   core/queue/policy.ts like `relay policy --usd --day-usd`, so every queue on the machine is held to it and the panel's
-   Budgets & Policies page shows it. D-08 stands: a task's 80 turns are the budget that binds first, and these dollar
-   figures are the outer limits around them. */
+/* THE SPEND CAP, WITHOUT A QUESTION.
+   PLAN F1 asked one question with a default that Enter accepted: "Spend cap: $25 per task, $100 per day on your
+   provider account." Since 24 Oct 2026 (D-81's amendment) first run asks nothing: it writes those defaults to the
+   per-task and daily limits in policies.json, through core/queue/policy.ts like `relay policy --usd --day-usd`, unless
+   one is set already, and the status line says "cap $25 a task"; /settings changes it. D-08 stands: a task's 80 turns
+   are the budget that binds first, and these dollar figures are the outer limits around them. */
 
 export interface SpendCap {
 	perTaskUsd: number;
@@ -267,42 +278,17 @@ export function proposedSpendCap(policy: Pick<OrgPolicy, "maxUsdPerTask" | "maxU
 	return { perTaskUsd, perDayUsd };
 }
 
-export type SpendCapAnswer = { kind: "cap"; cap: SpendCap } | { kind: "none" } | { kind: "invalid"; message: string };
-
 /** "$25", or "$12.50" when there are cents. */
 export function formatDollars(value: number): string {
 	return Number.isInteger(value) ? `$${value}` : `$${value.toFixed(2)}`;
 }
 
+/** The status line's spend cap (D-81, amended 24 Oct 2026): "cap $25 a task", or nothing when there is none. */
+export function spendCapStatusLabel(perTaskUsd: number | undefined): string | undefined {
+	return perTaskUsd === undefined ? undefined : `cap ${formatDollars(perTaskUsd)} a task`;
+}
+
 /** "$25 per task, $100 per day". */
 export function describeSpendCap(cap: SpendCap): string {
 	return `${formatDollars(cap.perTaskUsd)} per task, ${formatDollars(cap.perDayUsd)} per day`;
-}
-
-/**
- * Reads the answer to the spend-cap question. Empty takes the defaults shown; "none" sets no cap; one amount changes
- * the per-task cap and keeps the daily one; two amounts are per task, then per day, with or without dollar signs and
- * commas. A per-task cap above the daily one is refused, since the day would stop the task first.
- */
-export function parseSpendCapAnswer(text: string, defaults: SpendCap): SpendCapAnswer {
-	const answer = text.trim().toLowerCase();
-	if (answer === "") return { kind: "cap", cap: defaults };
-	if (answer === "none" || answer === "no" || answer === "off") return { kind: "none" };
-	const amounts = answer
-		.replace(/[,$]/g, " ")
-		.split(/\s+/)
-		.filter((part) => part !== "")
-		.map(Number);
-	const invalid = `Type one or two amounts in US dollars, such as 10 50, or none. Enter alone keeps ${describeSpendCap(defaults)}.`;
-	if (amounts.length === 0 || amounts.length > 2 || amounts.some((value) => !Number.isFinite(value) || value <= 0)) {
-		return { kind: "invalid", message: invalid };
-	}
-	const cap: SpendCap = { perTaskUsd: amounts[0] ?? defaults.perTaskUsd, perDayUsd: amounts[1] ?? defaults.perDayUsd };
-	if (cap.perTaskUsd > cap.perDayUsd) {
-		return {
-			kind: "invalid",
-			message: `The per-task cap of ${formatDollars(cap.perTaskUsd)} is above the daily cap of ${formatDollars(cap.perDayUsd)}. Give the day at least as much.`,
-		};
-	}
-	return { kind: "cap", cap };
 }

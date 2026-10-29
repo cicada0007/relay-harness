@@ -42,6 +42,7 @@ import {
 	relayPlan,
 	upgradePageUrl,
 } from "../core/relay-account/plan.js";
+import { signInFirstEnabled } from "../core/relay-account/sign-in-first.js";
 import { isRelayAccountLinked } from "../core/relay-account/store.js";
 import { detectNoBrowser } from "../utils/headless.js";
 import { openUrl } from "../utils/open-url.js";
@@ -164,7 +165,9 @@ function freshnessLines(state: PlanState): string[] {
 	switch (state.freshness) {
 		case "signed-out":
 			return [
-				`This machine is not signed in to Relay, so it runs as ${PLAN_LABELS.free}. Relay asks you to sign in once this machine has done $20 of work; /account login inside ${APP_NAME} signs in now.`,
+				signInFirstEnabled()
+					? `This machine is not signed in to Relay, so it runs as ${PLAN_LABELS.free}. Relay asks you to sign in before your first task; ${APP_NAME} login signs in now.`
+					: `This machine is not signed in to Relay, so it runs as ${PLAN_LABELS.free}. Relay asks you to sign in once this machine has done $20 of work; ${APP_NAME} login signs in now.`,
 				...(state.note ? [state.note] : []),
 			];
 		case "grace":
@@ -272,11 +275,11 @@ export async function runUpgradeCommand(args: string[], options: UpgradeCommandO
 				`This machine is not signed in to Relay. ${APP_NAME} upgrade signs it in first, and that needs a person at a terminal.`,
 			);
 			error(
-				`Run \`${[APP_NAME, "upgrade", ...args].join(" ")}\` in a terminal, or sign in with /account login inside ${APP_NAME}.`,
+				`Run \`${[APP_NAME, "upgrade", ...args].join(" ")}\` in a terminal, or sign in first with \`${APP_NAME} login\`.`,
 			);
 			return 1;
 		}
-		log("Sign in to Relay with GitHub first, so the plan reaches this machine.");
+		log("Sign in to your Relay account first, so the plan reaches this machine.");
 		const outcome = await (options.signIn ?? (() => signInHere(env)))();
 		if (outcome.kind !== "linked") {
 			// What went wrong is already on screen, from the sign-in itself.

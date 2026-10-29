@@ -798,7 +798,7 @@ describe("AuthStorage", () => {
 			expect(notice?.backupPath).toBe(join(tempDir, backups[0]!));
 			const message = formatAuthCorruptionNotice(notice!);
 			expect(message).toContain(backups[0]!);
-			expect(message).toContain("/login");
+			expect(message).toContain("/connect");
 			expect(message).not.toContain(FAKE_ANTHROPIC_PREFIX);
 			expect(authStorage.takeCorruptionNotice()).toBeUndefined();
 		});

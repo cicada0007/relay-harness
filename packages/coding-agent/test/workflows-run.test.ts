@@ -227,7 +227,7 @@ describe("a workflow's run", () => {
 			deps: {
 				...deps(),
 				checkBudgets: () => {
-					throw new Error("The spend budget of $9.00 is above the repository ceiling of $5.00 per task.");
+					throw new Error("The spend budget of $9.00 is above this repository's limit of $5.00 per task.");
 				},
 			},
 		});
@@ -251,7 +251,7 @@ describe("a workflow's run", () => {
 		});
 		expect(refused.record).toMatchObject({
 			outcome: "refused",
-			detail: expect.stringContaining("above the repository ceiling"),
+			detail: expect.stringContaining("above this repository's limit"),
 		});
 		expect(gated.record).toMatchObject({ outcome: "refused", detail: "Unattended runs need a paid plan." });
 		expect((await store.read()).tasks).toEqual([]);

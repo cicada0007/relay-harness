@@ -197,7 +197,7 @@ export function classifyRateLimitEvent(
 }
 
 /** What a turn says when Claude on this computer is signed out: what happened and the one way back. */
-export const CLAUDE_PLAN_SIGNED_OUT_MESSAGE = `Claude isn't signed in on this computer. To sign in again, choose Claude Pro/Max in /login (or run \`${APP_NAME} login claude\` in a terminal).`;
+export const CLAUDE_PLAN_SIGNED_OUT_MESSAGE = `Claude isn't signed in on this computer. To sign in again, choose Claude Pro/Max in /connect (or run \`${APP_NAME} login claude\` in a terminal).`;
 
 function streamFailureKind(err: ClaudePlanError): StreamFailureKind {
 	switch (err.kind) {

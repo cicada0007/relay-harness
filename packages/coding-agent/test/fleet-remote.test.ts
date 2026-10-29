@@ -686,7 +686,7 @@ describe("applyFleetCommand", () => {
 		expect(await apply("task.move", { taskId: "t0001", args: {} })).toMatchObject({ status: "refused" });
 		const tooMany = await apply("task.budget", { taskId: "t0001", args: { turns: 80 } });
 		expect(tooMany.status).toBe("refused");
-		expect(tooMany.message).toContain("above the organization ceiling of 50");
+		expect(tooMany.message).toContain("above your limit on this computer of 50");
 		expect(await apply("task.budget", { taskId: "t0001", args: { turns: 30, usd: 2 } })).toEqual({
 			status: "applied",
 			message: "Set t0001's budget to 30 turns and $2.00.",
@@ -759,7 +759,7 @@ describe("applyFleetCommand", () => {
 		});
 		expect(await apply("policy.repo", { args: { maxTurnsPerTask: 60 } })).toMatchObject({
 			status: "refused",
-			message: expect.stringContaining("above the organization's ceiling"),
+			message: expect.stringContaining("above your limit on this computer"),
 		});
 		expect(await apply("policy.repo", { args: { maxTurnsPerTask: 30 } })).toEqual({
 			status: "applied",

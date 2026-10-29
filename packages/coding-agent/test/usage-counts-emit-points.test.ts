@@ -70,11 +70,18 @@ describe("the $20 sign-in moments", () => {
 		return { controller, press };
 	}
 
-	it("HEADS_UP when the heads-up is shown", () => {
-		const agentDir = ledger(scratch(), 16);
-		const counts = countInto(agentDir);
-		gate(agentDir).controller.afterReply();
-		expect(counts()).toEqual(["relay.gate:HEADS_UP"]);
+	it("HEADS_UP when the heads-up is shown (D-71, with sign in first off)", () => {
+		const before = process.env.RELAY_SIGN_IN_FIRST;
+		process.env.RELAY_SIGN_IN_FIRST = "0";
+		try {
+			const agentDir = ledger(scratch(), 16);
+			const counts = countInto(agentDir);
+			gate(agentDir).controller.afterReply();
+			expect(counts()).toEqual(["relay.gate:HEADS_UP"]);
+		} finally {
+			if (before === undefined) delete process.env.RELAY_SIGN_IN_FIRST;
+			else process.env.RELAY_SIGN_IN_FIRST = before;
+		}
 	});
 
 	it("REMINDER when the grace reminder is shown", () => {

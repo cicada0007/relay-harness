@@ -154,10 +154,10 @@ describe("effective ceilings", () => {
 	it("refuses a repository ceiling above the organization's, naming both", () => {
 		const org = { version: 1 as const, maxUsdPerDay: 20, autonomy: "propose" as const };
 		expect(() => checkRepoPolicy(org, { maxUsdPerDay: 25 })).toThrow(
-			"The repository's daily spend ceiling of $25.00 is above the organization's ceiling of $20.00. Lower it, or raise the organization's with `relay policy`.",
+			"The repository's daily spend ceiling of $25.00 is above your limit on this computer of $20.00. Lower it, or raise this computer's with `relay policy`.",
 		);
 		expect(() => checkRepoPolicy(org, { autonomy: "deliver" })).toThrow(
-			"The repository's autonomy level deliver is above the organization's propose.",
+			"The repository's autonomy level deliver is above this computer's propose.",
 		);
 		expect(() => checkRepoPolicy(org, { maxUsdPerDay: 20, maxTurnsPerTask: 500 })).not.toThrow();
 	});
@@ -166,10 +166,10 @@ describe("effective ceilings", () => {
 		const policy = effectivePolicy({ version: 1, maxUsdPerTask: 3 }, { maxTurnsPerTask: 40 });
 
 		expect(() => checkTaskBudgets(policy, { turns: 41 })).toThrow(
-			"The turn budget 41 is above the repository ceiling of 40. Give 40 or fewer, or raise the ceiling with `relay queue policy --turns <n>` or in the panel's Budgets & Policies.",
+			"The turn budget 41 is above this repository's limit of 40. Give 40 or fewer, or raise the limit with `relay queue policy --turns <n>`.",
 		);
 		expect(() => checkTaskBudgets(policy, { usd: 3.5 })).toThrow(
-			"The spend budget of $3.50 is above the organization ceiling of $3.00 per task. Give $3.00 or less, or raise the ceiling with `relay policy --usd <amount>` or in the panel's Budgets & Policies.",
+			"The spend budget of $3.50 is above your limit on this computer of $3.00 per task. Give $3.00 or less, or raise the limit with `relay policy --usd <amount>`, or the spending limit in /settings.",
 		);
 		expect(() => checkTaskBudgets(policy, { turns: 40, usd: 3 })).not.toThrow();
 		expect(() => checkTaskBudgets(policy, {})).not.toThrow();
@@ -278,9 +278,9 @@ describe("the spend ledger", () => {
 				now,
 				policy: policy({ version: 1, maxUsdPerDay: 3 }, { maxUsdPerDay: 2 }),
 			}),
-		).toBe("model spend across every queue today (UTC), $3.85, reached the organization's daily ceiling of $3.00");
+		).toBe("model spend across every queue today (UTC), $3.85, reached your daily limit on this computer of $3.00");
 		expect(await ceilingReached({ home, queueDir, now, policy: policy({ version: 1, maxUsdPerMonth: 3.5 }) })).toBe(
-			"model spend across every queue this month (UTC), $4.15, reached the organization's monthly ceiling of $3.50",
+			"model spend across every queue this month (UTC), $4.15, reached your monthly limit on this computer of $3.50",
 		);
 		expect(
 			await ceilingReached({

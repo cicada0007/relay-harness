@@ -577,7 +577,7 @@ describe("SandboxCheckRunner (D-50, D-51)", () => {
 			when: "the sign-in has expired",
 			path: "/templates",
 			answer: () => json({ error: "invalid_token" }, 401),
-			reason: "the Relay sign-in is no longer valid; sign in again with /account login",
+			reason: "the Relay sign-in is no longer valid; sign in again with relay login",
 			quotaExhausted: false,
 		},
 		{

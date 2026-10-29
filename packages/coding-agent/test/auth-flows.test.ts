@@ -402,7 +402,7 @@ describe("ProviderAuthFlows: the test after connecting", () => {
 		overlays[0]?.handleInput?.("\x1b");
 		await expect(result).resolves.toMatchObject({ status: "success", check: { outcome: "timeout" } });
 		expect(statusMessages.at(-1)).toContain("Testing… no answer from gpt-5.4");
-		expect(statusMessages.at(-1)).toContain("The key is still saved: /login replaces it, /logout removes it");
+		expect(statusMessages.at(-1)).toContain("The key is still saved: /connect replaces it, /logout removes it");
 		expect(authStorage.get("openai")).toEqual({ type: "api_key", key: KEY });
 	});
 
@@ -449,7 +449,7 @@ describe("ProviderAuthFlows: the test after connecting", () => {
 		expect(authStorage.get("openai")).toEqual({ type: "api_key", key: KEY });
 		expect(asked).toEqual(["openai/gpt-5.4"]);
 		expect(statusMessages.at(-1)).toContain("Testing… failed (gpt-5.4, 1.2 s)");
-		expect(statusMessages.at(-1)).toContain("The key is still saved: /login replaces it, /logout removes it");
+		expect(statusMessages.at(-1)).toContain("The key is still saved: /connect replaces it, /logout removes it");
 		expect(statusMessages.at(-1)).not.toContain(KEY);
 		// D-72: the test the person was shown did not pass.
 		expect(counts()).toEqual(["relay.blocked:PROVIDER_CHECK_FAILED"]);
@@ -670,7 +670,7 @@ describe("ProviderAuthFlows: the test after connecting", () => {
 			overlays[0]?.handleInput?.("\x1b");
 			await expect(result).resolves.toEqual({ status: "failed" });
 			expect(errorMessages).toEqual([
-				"Could not sign in to ChatGPT: The browser sign-in was denied. An API key works instead: /login, then an API key.",
+				"Could not sign in to ChatGPT: The browser sign-in was denied. An API key works instead: /connect, then an API key.",
 			]);
 			expect(counts()).toEqual(["relay.blocked:CHATGPT_SIGNIN_FAILED"]);
 		} finally {

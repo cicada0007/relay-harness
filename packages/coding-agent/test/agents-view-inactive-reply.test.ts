@@ -624,7 +624,7 @@ describe("agents view slash commands", () => {
 			"rewind",
 			"compact",
 			"usage",
-			"login",
+			"connect",
 			"account",
 			"logout",
 			"model",

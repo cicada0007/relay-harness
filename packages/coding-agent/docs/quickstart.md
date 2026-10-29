@@ -56,22 +56,37 @@ Prefer a browser? `relay panel` opens a local page that walks through signing in
 
 ## First Run
 
-The first time Relay starts on a machine with no model it can use, it opens a short setup. It starts with Relay's version and one promise: "Relay never bills for models; this uses your own account."
+The first time you type `relay`, it takes three steps to a first task, in the chat:
 
-1. **Model provider.** The list opens on **Claude Pro/Max — sign in with your Claude account** (when the Claude plan route is on, the default). The subscription sign-ins follow: ChatGPT and GitHub Copilot. After them come **API key — bills your platform account**, then **Skip**. The list never opens with the API-key row selected. Tab shows every provider.
-   - Claude: if you pay for Claude Pro or Max, press Enter on the first row (or run `relay login claude`). It is one step with no question: Relay gets Claude ready the first time (about 95 MB), uses the Claude account this computer is signed in with or opens the browser sign-in, picks Claude Sonnet 5.5 and says "Signed in with your Claude Max plan. Using Claude Sonnet 5.5." The model step is then done for you. Usage counts against your plan's limits. An Anthropic API key, Amazon Bedrock or OpenRouter also work ([providers.md](providers.md#claude-plan)).
-   - If a sign-in fails, the dialog stays open with the provider's error. It offers **Use an API key instead** there, beside trying again or choosing another provider.
-2. **Model.** A short list, picked for what you signed in to.
-3. **Spend cap.** One line: `Spend cap: $25 per task, $100 per day on your provider account.`
-   - Enter accepts it. To change it, type two amounts, such as `10 50`, or type `none` for no cap.
-   - The answer is saved as the organization's per-task and daily ceilings in `~/.relay/agent/policies.json`, the same ones `relay policy --usd --day-usd` sets. Every queue on the machine is held to them.
-   - A task still stops at 80 turns when that comes first. Ceilings already in the file are what Enter keeps.
-4. **Your Relay account.** Shown only when this machine is not signed in to Relay. You don't need one to start: Relay is free, and asks you to sign in with GitHub once this machine has done $20 of work ([Plans](plans.md#sign-in-after-20-of-work)). **Sign in with GitHub now** links it to your Relay account, so your plan and machines show up at relayevals.com: counts and money, never your code. **Later** or Esc goes on to the last step; a sign-in that fails says why and offers **Try again**. `relay login` in the terminal, or `/account login` inside `relay`, signs in later.
-5. **Ready.** What was set up, including the connection test's timed result and the Relay account.
+```
+Welcome to Relay. Sign in to start, free:
+  g GitHub   G Google   a Agent ID   e email
+  Opened your browser · or use code RLAY-7Q2K at relayevals.com/device
+✓ Signed in as sathwik
+  Found Claude Max signed in on this computer.
+  Enter use it   o other AI
+✓ Connected: Claude Max · Claude Sonnet 5.5
+  Here are three things I can do in acme-api:
+  1  Fix the failing test in test/login.test.ts
+  2  Issue #12: dates show in UTC on the invoices page
+  3  The TODO in src/billing/round.ts
+  1–3 pick one   or just type what you want
+```
 
-Esc ("not now") or **Skip** puts setup off, and it does not open again: `/login` signs in whenever you are ready. Ctrl+C, or closing the terminal, leaves setup part-way. The next `relay` opens it on the same step.
+1. **Your Relay account.** Relay asks for a free account before your first task ([Plans](plans.md#sign-in-first)). Pick GitHub, Google, Agent ID or an email link, with its key or Enter. Your browser opens relayevals.com/device with the code filled in and your choice shown first; on a machine with no browser (over SSH), open relayevals.com/device on any device and type the short code. Esc goes on without it, and Relay asks again before your first task. `relay login` signs in from the shell.
+2. **Connect AI.** Relay looks for an AI this computer already has: Claude Code signed in with your Claude Pro or Max plan, ChatGPT (Relay's own sign-in, or a Codex login), or a provider's API key in your environment. It asks one question: Enter uses it, `o` shows the others. Otherwise you see three choices, such as **Claude Pro/Max**, **ChatGPT** and **API key — bills your platform account**, then **Other…** for every provider. Relay never bills for models; this uses your own account.
+   - Claude Pro/Max is one step with no question: Relay gets Claude ready the first time (about 95 MB), uses the Claude account this computer is signed in with or opens Claude's sign-in page, and picks Claude Sonnet 5.5. Usage counts against your plan's limits. An Anthropic API key, Amazon Bedrock or OpenRouter also work ([providers.md](providers.md#claude-plan)).
+   - The model is chosen for you: the one Relay recommends for that AI. `/model` changes it.
+   - If a sign-in fails, the dialog stays open with the provider's error and offers **Use an API key instead**.
+3. **A first task.** Relay suggests three things it could do in the repository (tests that fail, small open issues, TODO notes), or, in an empty folder, sets the project up so it can test every change. Type a number to run it as a task here, in the chat: you see the plan first (Enter starts it, Esc leaves it in the queue), then a working line, then a receipt with what changed and the checks that passed. Or just type what you want.
 
-Two different sign-ins: `/login` connects a model provider, and Relay needs one; `relay login` (or `/account login` inside `relay`) signs this machine in to your Relay account: free, and asked for once this machine has done $20 of work.
+There is no spend-cap question: Relay sets a cap of $25 a task and $100 a day on your AI account, unless you already set one, and the status line shows `cap $25 a task`. Change it under **/settings → Spending limit**, or with `relay policy --usd --day-usd`. A task still stops at 80 turns when that comes first.
+
+Esc ("not now") puts setup off, and it does not open again: `/connect` connects AI whenever you are ready. Ctrl+C, or closing the terminal, leaves setup part-way. The next `relay` opens it on the same step.
+
+One word for one thing: **Connect AI** is a model provider (`/connect` inside `relay`, or `relay login claude` for a Claude plan); your **Relay account** is `relay login`. `/login` still works as another name for `/connect`.
+
+With `RELAY_SIGN_IN_FIRST=0`, the Relay account is optional and comes after Connect AI, and Relay asks for it once this machine has done $20 of work ([Plans](plans.md#sign-in-after-20-of-work)).
 
 ## First Task
 
@@ -100,17 +115,17 @@ When the run ends, one summary gives the pull request or branch, what it spent, 
 
 ## Authenticate
 
-Relay can use subscription providers through `/login`, or API-key providers through environment variables or its auth file.
+Relay connects AI through `/connect` (also called `/login`), or uses API keys from environment variables or its auth file.
 
 ### Option 1: Subscription Login
 
 Start Relay and run:
 
 ```text
-/login
+/connect
 ```
 
-Then select a provider. Built-in subscription logins include ChatGPT Plus/Pro (Codex) and GitHub Copilot. For Claude, use an Anthropic API key, Amazon Bedrock or OpenRouter: Relay's Claude Pro/Max sign-in has been removed ([providers.md](providers.md#claude)).
+Then select a provider. The subscription sign-ins are Claude Pro/Max (through Claude's own sign-in on this computer, or `relay login claude` in a terminal; [providers.md](providers.md#claude-plan)), ChatGPT Plus/Pro (Codex) and GitHub Copilot. An Anthropic API key, Amazon Bedrock or OpenRouter also work for Claude models.
 
 Once you are signed in, Relay sends the provider one short request and shows the result, such as `Testing… ok (claude-haiku-4-5 responded in 1.2 s)`. If the provider refuses it, the dialog stays open with the provider's error. See [Testing a connection](providers.md#testing-a-connection).
 
@@ -123,7 +138,7 @@ export ANTHROPIC_API_KEY=sk-ant-...
 relay
 ```
 
-You can also run `/login` and select an API-key provider to store the key in `~/.relay/agent/auth.json`.
+You can also run `/connect` and select an API-key provider to store the key in `~/.relay/agent/auth.json`.
 
 See [Providers](providers.md) for all supported providers, environment variables, and cloud-provider setup.
 

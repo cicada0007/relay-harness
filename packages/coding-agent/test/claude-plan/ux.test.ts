@@ -41,7 +41,6 @@ import {
 } from "../../src/modes/interactive/components/oauth-selector.js";
 import {
 	ONBOARDING_CLAUDE_PLAN_ROW,
-	ONBOARDING_CONNECT_ACTIONS,
 	OnboardingMenuComponent,
 	onboardingConnectActions,
 } from "../../src/modes/interactive/components/onboarding-menu.js";
@@ -302,7 +301,7 @@ describe("/login", () => {
 		await expect(result).resolves.toEqual({ status: "failed" });
 		expect(openSignInPage).not.toHaveBeenCalled();
 		expect(authStorage.get(CLAUDE_PLAN_PROVIDER)).toBeUndefined();
-		expect(errorMessages).toEqual(["Claude isn't signed in. /login, then Claude Pro/Max, opens the sign-in page."]);
+		expect(errorMessages).toEqual(["Claude isn't signed in. /connect, then Claude Pro/Max, opens the sign-in page."]);
 	});
 
 	it("says a failed sign-in in the dialog, where it is seen, and connects nothing", async () => {
@@ -469,8 +468,8 @@ describe("/logout", () => {
 
 describe("first run", () => {
 	it("keeps its rows with the route off, and leads with Claude Pro/Max with it on", () => {
-		expect(onboardingConnectActions(false)).toBe(ONBOARDING_CONNECT_ACTIONS);
-		expect(onboardingConnectActions(true).map((action) => action.id)).toEqual(["claude-plan", "api-key", "skip"]);
+		expect(onboardingConnectActions(false).map((action) => action.id)).toEqual(["api-key", "other"]);
+		expect(onboardingConnectActions(true).map((action) => action.id)).toEqual(["claude-plan", "api-key", "other"]);
 		// Named for what the person has, in plain words.
 		expect(onboardingConnectActions(true)[0]).toMatchObject({
 			label: "Claude Pro/Max",
@@ -483,7 +482,7 @@ describe("first run", () => {
 	function menu(onClaudePlan?: () => void): OnboardingMenuComponent {
 		const authStorage = AuthStorage.inMemory();
 		const modelRegistry = ModelRegistry.inMemory(authStorage);
-		return new OnboardingMenuComponent({
+		const built = new OnboardingMenuComponent({
 			tui: { requestRender: () => {} } as unknown as TUI,
 			authStorage,
 			modelRegistry,
@@ -493,37 +492,37 @@ describe("first run", () => {
 			allAvailableModels: [],
 			configuredProviders: new Set(),
 			currentModel: undefined,
-			readySummary: { rows: [] },
 			initialStep: "connect",
 			getRows: () => 40,
 			requestRender: () => {},
 			onSelectProvider: () => {},
 			onApiKey: () => {},
-			onSkip: () => {},
 			...(onClaudePlan ? { onClaudePlan } : {}),
+			onUseFound: () => {},
 			onSelectModel: () => {},
-			onSpendCap: () => {},
 			onRelayAction: () => {},
-			onReadyChoice: () => {},
 			onBack: () => {},
 			onCancel: () => {},
 			onLeave: () => {},
 		});
+		// Nothing found on this computer: the short list.
+		built.setFound(undefined);
+		return built;
 	}
 
 	const rows = (text: string) =>
 		text
 			.split("\n")
 			.map((line) => line.trim())
-			.filter((line) => /^(›\s*)?(ChatGPT|API key|Claude Pro\/Max|Skip)\b/.test(line.replace(/^[>›▶]\s*/, "")))
+			.filter((line) => /^(›\s*)?(ChatGPT|API key|Claude Pro\/Max|Other…)/.test(line.replace(/^[>›▶]\s*/, "")))
 			.map((line) => line.replace(/^[>›▶]\s*/, "").split(/\s{2,}/)[0]);
 
 	it("shows the same connect screen with the route off as before, and Claude Pro/Max first, selected, when given", () => {
 		const before = rows(screen(menu()));
-		expect(before).toEqual(["ChatGPT", "API key", "Skip"]);
+		expect(before).toEqual(["ChatGPT", "API key", "Other…"]);
 		const onClaudePlan = vi.fn();
 		const withPlan = menu(onClaudePlan);
-		expect(rows(screen(withPlan))).toEqual([ONBOARDING_CLAUDE_PLAN_ROW.label, "ChatGPT", "API key", "Skip"]);
+		expect(rows(screen(withPlan))).toEqual([ONBOARDING_CLAUDE_PLAN_ROW.label, "ChatGPT", "API key", "Other…"]);
 		// The main way in: Enter alone picks it.
 		withPlan.handleInput(ENTER);
 		expect(onClaudePlan).toHaveBeenCalledTimes(1);
@@ -604,10 +603,12 @@ describe("relay login claude", () => {
 		expect(errors).toEqual([
 			"The Claude plan route is turned off on this machine (RELAY_CLAUDE_PLAN=0). Unset RELAY_CLAUDE_PLAN to use it.",
 		]);
-		// Any other argument is still refused, naming `relay login claude` among the sign-ins.
+		// Any other argument is still refused, naming `relay login claude` as the way to connect a Claude plan.
 		const refused: string[] = [];
 		await expect(runLoginCommand(["anthropic"], { env: {}, error: (line) => refused.push(line) })).resolves.toBe(1);
-		expect(refused[0]).toBe(`${APP_NAME} login does not know "anthropic". The sign-ins are:`);
+		expect(refused[0]).toBe(
+			`${APP_NAME} login does not know "anthropic". ${APP_NAME} login signs this machine in to your Relay account.`,
+		);
 		expect(refused.join("\n")).toContain(`${APP_NAME} login claude`);
 	});
 

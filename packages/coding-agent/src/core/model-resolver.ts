@@ -506,7 +506,7 @@ export function resolveRequestedModel(options: {
 		return {
 			...resolved,
 			model: undefined,
-			error: `${model.provider}/${model.id} cannot run: no credentials for ${model.provider}. Start ${APP_NAME} and connect one with /login, or pass --api-key.`,
+			error: `${model.provider}/${model.id} cannot run: no credentials for ${model.provider}. Start ${APP_NAME} and connect one with /connect, or pass --api-key.`,
 			missingCredentials: true,
 		};
 	}

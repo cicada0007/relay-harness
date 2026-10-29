@@ -106,7 +106,7 @@ export function describeRelayAccount(
 			rows: [{ label: "Account", value: `sign-in expired${who}` }],
 			notes: [
 				"relayevals.com no longer accepts this machine's sign-in, so it runs as Free until it signs in again. Your work is unaffected.",
-				`Sign in again with \`${APP_NAME} login\` or /account login.`,
+				`Sign in again with \`${APP_NAME} login\`.`,
 			],
 		};
 	}
@@ -120,7 +120,7 @@ export function describeRelayAccount(
 				// it the one place the disclosure has to be.
 				`Signing in reports what each session costs to your Relay account: ${USAGE_REPORT_CONTENTS}.`,
 				"You can turn that off at any time with /account reporting off.",
-				"Sign in with /account login.",
+				`Sign in with ${APP_NAME} login.`,
 			],
 		};
 	}

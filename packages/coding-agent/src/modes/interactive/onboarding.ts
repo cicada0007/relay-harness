@@ -17,6 +17,12 @@ export interface OnboardingStartupState {
 	settingsManager: OnboardingSettingsReader;
 	modelRegistry: OnboardingModelRegistryReader;
 	model: Model<Api> | undefined;
+	/**
+	 * Sign in first (D-81) is on and this machine is not signed in to Relay: first run opens even with a model ready
+	 * (a key in the environment), since the Relay account comes before the first task, and it finds that AI for the
+	 * person in one question.
+	 */
+	signInFirstPending?: boolean;
 }
 
 export function isOnboardingModelReady(state: OnboardingStartupState): boolean {
@@ -28,13 +34,17 @@ export function isOnboardingModelReady(state: OnboardingStartupState): boolean {
  *
  * Settled means never again: it was finished, or put off with "not now". Left part-way (the terminal closed, the
  * process quit) means it resumes, even once a model is ready: a sign-in that worked before the terminal closed has
- * still not had its model, spend cap or last screen (PLAN §8, "Terminal closed mid-onboarding").
+ * still not had its model or its Relay account (PLAN §8, "Terminal closed mid-onboarding"). Never settled, a machine
+ * that sign in first still asks of opens it even with a model ready.
  */
 export function shouldRunOnboarding(state: OnboardingStartupState): boolean {
 	if (state.settingsManager.getOnboardingShown()) {
 		return false;
 	}
 	if (state.settingsManager.getOnboardingStep() !== undefined) {
+		return true;
+	}
+	if (state.signInFirstPending) {
 		return true;
 	}
 	state.modelRegistry.refresh();

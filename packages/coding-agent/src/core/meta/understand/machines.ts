@@ -27,6 +27,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { QueueCommands } from "@relay/supervisor";
+import { APP_NAME } from "../../../config.js";
 import type { Slots } from "../../../utils/slot-pool.js";
 import type { TemplatePreparation, TemplateRef } from "../../sandbox/broker.js";
 import {
@@ -480,7 +481,7 @@ function relayRefusal(access: Exclude<RelaySandboxAccess, { state: "ok" }>): str
 		case "off":
 			return "Relay's sandboxes are off in settings (sandboxChecks)";
 		case "signed-out":
-			return "this machine is not signed in to Relay, whose sandboxes it could use (/account login)";
+			return `this machine is not signed in to Relay, whose sandboxes it could use (${APP_NAME} login)`;
 		case "plan":
 			return access.freshness === "offline"
 				? "Relay could not be reached to ask whether this account's plan includes its sandboxes"

@@ -57,11 +57,11 @@ export async function runPolicyCommand(args: string[]): Promise<number> {
 	let policy = await readOrgPolicy();
 	if (values.clear) {
 		policy = await writeOrgPolicy({});
-		console.log("Cleared the organization's ceilings.");
+		console.log("Cleared this computer's limits.");
 	} else if (changing) {
 		// Only the ceilings are read from what is passed, so the version and the old time are not carried over.
 		policy = await writeOrgPolicy({ ...policy, ...given });
-		console.log("Saved the organization's ceilings. Every queue on this machine is held to them from its next task.");
+		console.log("Saved this computer's limits. Every queue on this computer is held to them from its next task.");
 		if (given.learningAblation === true) {
 			// TEAM-15: said here, because turning it on costs resolved tasks and the person should hear that now.
 			console.log(
@@ -84,7 +84,7 @@ export function formatOrgPolicy(policy: OrgPolicy): string[] {
 	const row = (label: string, value: string | undefined) => `  ${label.padEnd(18)}${value ?? "none"}`;
 	const money = (value: number | undefined) => (value === undefined ? undefined : formatUsd(value));
 	return [
-		`Organization ceilings (${orgPolicyPath()}):`,
+		`Limits for every queue on this computer (${orgPolicyPath()}):`,
 		row("turns per task", policy.maxTurnsPerTask === undefined ? undefined : String(policy.maxTurnsPerTask)),
 		row("spend per task", money(policy.maxUsdPerTask)),
 		row("spend per day", money(policy.maxUsdPerDay)),

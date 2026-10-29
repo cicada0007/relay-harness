@@ -59,7 +59,7 @@ const CLAUDE_AUTH_LOGOUT_TIMEOUT_MS = 30_000;
 
 /** What the refusal says whatever Claude's credential on this computer turned out to be: the one thing to do. */
 export const CLAUDE_PLAN_SUBSCRIPTION_ONLY =
-	"Claude Pro/Max needs Claude signed in with your Claude account. To use an Anthropic API key instead, choose Anthropic in /login.";
+	"Claude Pro/Max needs Claude signed in with your Claude account. To use an Anthropic API key instead, choose Anthropic in /connect.";
 
 /** Said when Claude on this computer has no login: what happened. The screens add the one thing to do. */
 export const CLAUDE_NOT_SIGNED_IN = "Claude isn't signed in.";
@@ -734,7 +734,7 @@ export async function checkClaudePlanConnection(
 	const attempt = async (): Promise<string | undefined> => {
 		const found = await findClaudePlanExecutable({ ...options, agentDir, env });
 		if (!found) {
-			return `Claude isn't set up on this computer yet. Run ${CLAUDE_PLAN_LOGIN_COMMAND}, or choose Claude Pro/Max in /login.`;
+			return `Claude isn't set up on this computer yet. Run ${CLAUDE_PLAN_LOGIN_COMMAND}, or choose Claude Pro/Max in /connect.`;
 		}
 		const authStatus = async (): Promise<string | undefined> => {
 			const status = await readClaudeAuthStatus(found.executable.path, {

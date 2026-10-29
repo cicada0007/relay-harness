@@ -1423,7 +1423,7 @@ async function queuePolicy(args: string[], cwd: string): Promise<number> {
 	const org = await readOrgPolicy();
 	if (values.clear) {
 		await store.setPolicy(undefined);
-		console.log("Cleared the repository's ceilings; the organization's still apply.");
+		console.log("Cleared the repository's ceilings; this computer's limits still apply.");
 	} else if (changing) {
 		const merged: RepoPolicy = { ...(await store.read()).policy, ...given };
 		checkRepoPolicy(org, merged);
@@ -2257,7 +2257,7 @@ export function sandboxChecks(input: {
 	}
 	if (access.state === "signed-out") {
 		return {
-			note: "checks run on this machine: sign in with /account login to run them in Relay sandboxes",
+			note: `checks run on this machine: sign in with ${APP_NAME} login to run them in Relay sandboxes`,
 		};
 	}
 	if (access.state === "plan") {
@@ -2656,7 +2656,7 @@ function describeCeilings(policy: EffectivePolicy): string {
 
 function describeLayer(from: EffectivePolicy["autonomy"]["from"] | "release"): string {
 	if (from === "release") return "Relay release";
-	return from === "team" ? "team" : from === "org" ? "organization" : from === "repo" ? "repository" : "default";
+	return from === "team" ? "team" : from === "org" ? "this computer" : from === "repo" ? "repository" : "default";
 }
 
 /** The ceilings in force for a repository, and the layer that sets each. */
@@ -2671,7 +2671,7 @@ export function formatEffectivePolicy(name: string, org: OrgPolicy, repo: RepoPo
 		row("spend per day", effective.maxUsdPerDay, formatUsd),
 		row("spend per month", effective.maxUsdPerMonth, formatUsd),
 		`  ${"autonomy".padEnd(18)}${effective.autonomy.value} (${describeLayer(effective.autonomy.from)})`,
-		`Change this repository's with ${APP_NAME} queue policy, and the organization's with ${APP_NAME} policy.`,
+		`Change this repository's with ${APP_NAME} queue policy, and this computer's with ${APP_NAME} policy.`,
 	];
 }
 

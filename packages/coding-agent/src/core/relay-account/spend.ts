@@ -17,12 +17,16 @@
  * follow-up turns or a run already working always finish. Offline, or with relayevals.com not answering, nobody is
  * held up: the gate waits until the site answers again.
  *
- * ── SIGN IN FIRST (D-81), OFF UNTIL SWITCHED ON ──
+ * ── SIGN IN FIRST (D-81), ON BY DEFAULT SINCE 24 OCT 2026 ──
  *
- * With RELAY_SIGN_IN_FIRST on (sign-in-first.ts), a machine that is not signed in is asked before any work, not after
- * $20: a new person at once, and one that already used Relay after seven days of grace. Which of the two it is gets
- * recorded once (`noteSignInFirst`). The same gate, the same exceptions (work in progress, offline, nobody there), and
- * the stricter of the two rules wins. Off, nothing here changes.
+ * With RELAY_SIGN_IN_FIRST on (sign-in-first.ts, the default), a machine that is not signed in is asked before any
+ * work, not after $20: a new person at once, and one that already used Relay after seven days of grace. Which of the
+ * two it is gets recorded once (`noteSignInFirst`). The same gate and the same exceptions (work in progress, offline,
+ * nobody there). The $20 rule is retired while it is on: once the machine's place is recorded, sign in first alone
+ * decides, so no footer counts towards $20, no heads-up shows at $15, and crossing $20 does not cut the seven days
+ * short. Nothing is loosened by it: the record keeps a hold D-71 already had (gated stays gated, and an earlier grace
+ * end wins), and until the record is written D-71's hold, if it has one, still decides. Off (RELAY_SIGN_IN_FIRST=0),
+ * D-71 is the only rule, exactly as before.
  */
 
 import { type Dirent, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -236,12 +240,29 @@ export function relayevalsAnswering(options: SpendOptions = {}): boolean {
 	}
 }
 
-const STATE_RANK: Record<SpendGateStateName, number> = { free: 0, footer: 1, headsUp: 2, grace: 3, gated: 4 };
+/**
+ * D-71's own answer from the ledger alone: free under $10 or signed in, the footer from $10, the heads-up from $15,
+ * grace past $20 while it lasts, gated after.
+ */
+function spendRuleState(
+	ledger: SpendLedger | undefined,
+	signedIn: boolean,
+	now: number,
+): { state: SpendGateStateName; graceUntil?: number } {
+	const totalUsd = ledger?.totalUsd ?? 0;
+	const graceUntil = ledger?.graceUntil ? Date.parse(ledger.graceUntil) : undefined;
+	const withGrace = graceUntil !== undefined ? { graceUntil } : {};
+	if (signedIn || totalUsd < SPEND_FOOTER_USD) return { state: "free", ...withGrace };
+	if (totalUsd < SPEND_HEADS_UP_USD) return { state: "footer", ...withGrace };
+	if (totalUsd < SPEND_GATE_USD) return { state: "headsUp", ...withGrace };
+	return { state: graceUntil !== undefined && now < graceUntil ? "grace" : "gated", ...withGrace };
+}
 
 /**
- * Where this machine is on the way to $20, and what that asks of the screens. With sign in first on (D-81) and the
- * machine's place under it recorded, the stricter of the two rules decides: gated over grace, and the earlier end of
- * two graces.
+ * Where this machine is on the way to signing in, and what that asks of the screens. Off, D-71's $20 decides. With
+ * sign in first on (D-81, the default) the $20 is retired: once the machine's place is recorded, sign in first alone
+ * decides (its record keeps any hold D-71 had, `noteSignInFirst`), and before that only a hold D-71 already has
+ * (grace or gated) counts, never its footer or heads-up.
  */
 export function spendGateState(options: SpendOptions = {}): SpendGateState {
 	const agentDir = options.agentDir ?? getAgentDir();
@@ -249,27 +270,19 @@ export function spendGateState(options: SpendOptions = {}): SpendGateState {
 	const ledger = readSpendLedger(agentDir);
 	const totalUsd = ledger?.totalUsd ?? 0;
 	const signedIn = relaySignedIn(agentDir);
-	let graceUntil = ledger?.graceUntil ? Date.parse(ledger.graceUntil) : undefined;
-	let state: SpendGateStateName;
-	if (signedIn || totalUsd < SPEND_FOOTER_USD) {
-		state = "free";
-	} else if (totalUsd < SPEND_HEADS_UP_USD) {
-		state = "footer";
-	} else if (totalUsd < SPEND_GATE_USD) {
-		state = "headsUp";
-	} else {
-		state = graceUntil !== undefined && now < graceUntil ? "grace" : "gated";
-	}
+	const spend = spendRuleState(ledger, signedIn, now);
+	let state = spend.state;
+	let graceUntil = spend.graceUntil;
 	let rule: SignInRule = "spend";
-	const first = !signedIn && (options.signInFirst ?? signInFirstEnabled()) ? signInFirstState(ledger, now) : undefined;
-	if (first) {
-		const laterEnd = (first.graceUntil ?? Number.POSITIVE_INFINITY) > (graceUntil ?? Number.POSITIVE_INFINITY);
-		const stricter =
-			STATE_RANK[first.state] > STATE_RANK[state] || (first.state === state && (state === "gated" || !laterEnd));
-		if (stricter) {
+	if (!signedIn && (options.signInFirst ?? signInFirstEnabled())) {
+		const first = signInFirstState(ledger, now);
+		if (first) {
 			state = first.state;
 			graceUntil = first.graceUntil;
 			rule = "first";
+		} else if (state === "footer" || state === "headsUp") {
+			// Not recorded yet: nothing counts towards $20 any more, and only a hold D-71 already has stands.
+			state = "free";
 		}
 	}
 	return {
@@ -305,8 +318,10 @@ export interface NoteSignInFirstOptions extends SpendOptions {
 
 /**
  * Sign in first (D-81): the first time it applies to a machine that is not signed in, the machine's place is recorded,
- * once: when, and for a machine that already used Relay, the seven days it may keep working (D-71's grace). Later
- * calls change nothing. Off, or signed in, nothing is written. Never throws.
+ * once: when, and for a machine that already used Relay, the seven days it may keep working (D-71's grace). The record
+ * keeps a hold D-71 already has, so retiring the $20 loosens nothing: a machine D-71 holds stays held, with no seven
+ * days, and of two graces the earlier end is kept. Later calls change nothing. Off, or signed in, nothing is written.
+ * Never throws.
  */
 export function noteSignInFirst(options: NoteSignInFirstOptions): void {
 	if (!(options.signInFirst ?? signInFirstEnabled())) return;
@@ -317,7 +332,13 @@ export function noteSignInFirst(options: NoteSignInFirstOptions): void {
 		(ledger) => {
 			if (ledger.signInFirstSince) return;
 			ledger.signInFirstSince = new Date(now).toISOString();
-			if (options.usedBefore) ledger.signInFirstGraceUntil = new Date(now + SPEND_GRACE_MS).toISOString();
+			const held = spendRuleState(ledger, false, now);
+			if (held.state === "gated") return;
+			const ends = [
+				...(options.usedBefore ? [now + SPEND_GRACE_MS] : []),
+				...(held.state === "grace" && held.graceUntil !== undefined ? [held.graceUntil] : []),
+			];
+			if (ends.length > 0) ledger.signInFirstGraceUntil = new Date(Math.min(...ends)).toISOString();
 		},
 		{ agentDir, now },
 	);

@@ -45,6 +45,32 @@ export interface DeviceStart {
  */
 export type DeviceLoginReason = "spend-gate" | "heads-up" | "grace" | "first-run" | "login";
 
+/**
+ * The ways in relayevals.com offers, as its sign-in providers are named (D-81, amended 24 Oct 2026): GitHub, Google,
+ * Agent ID (AgentMail's "Sign in with AgentID") and an email sign-in link. The one a person picks in the terminal goes to
+ * the site as `?via=` on the page the browser opens, so the site shows that one's button first. The site decides
+ * what it offers: a provider it does not offer is ignored there and its own choice stands.
+ */
+export type SignInProvider = "github" | "google" | "agentid" | "email";
+
+/** The query parameter that carries the choice. */
+export const SIGN_IN_PROVIDER_PARAM = "via";
+
+/**
+ * The page to open with the person's choice on it: `page` with `?via=<choice>` added, or `page` as it is when
+ * there is no choice or it is not a URL. Only the opened page carries it; the short page a person types stays short.
+ */
+export function signInPageFor(page: string, provider: SignInProvider | undefined): string {
+	if (provider === undefined) return page;
+	try {
+		const url = new URL(page);
+		url.searchParams.set(SIGN_IN_PROVIDER_PARAM, provider);
+		return url.toString();
+	} catch {
+		return page;
+	}
+}
+
 export type StartOutcome =
 	| { kind: "started"; start: DeviceStart }
 	| { kind: "rejected"; detail: string }
@@ -269,6 +295,92 @@ export async function awaitDeviceGrant(
 			};
 		}
 		if (error) return { kind: "error", detail: error, cause: "server" };
+	}
+}
+
+/* ── the email way in (relayevals.com's POST /api/device/email and /email/verify) ─────────────────────────────────── */
+
+/**
+ * What asking for a sign-in email came to. The site answers every well-formed address the same way, so "sent" says
+ * nothing about whether the address has an account. A site without the email way (it answers 404, or 503
+ * `not_configured`) is "unavailable": the terminal offers another way, never an error.
+ */
+export type EmailSendOutcome =
+	| { kind: "sent"; expiresInSeconds: number; codeLength: number }
+	| { kind: "invalid-email" }
+	| { kind: "expired" }
+	| { kind: "rate-limited"; retryAfterSeconds?: number }
+	| { kind: "unavailable" }
+	| { kind: "unreachable"; detail: string };
+
+/** What sending the typed code came to. Five wrong codes and that email's code is dead; its link still works. */
+export type EmailVerifyOutcome =
+	| { kind: "approved" }
+	| { kind: "wrong" }
+	| { kind: "too-many" }
+	| { kind: "unavailable" }
+	| { kind: "unreachable"; detail: string };
+
+/**
+ * Asks relayevals.com to email a sign-in link and a code for this device code (D-81, amended 24 Oct 2026). Never
+ * throws. The device code is the only credential, and only this terminal holds it.
+ */
+export async function sendSignInEmail(
+	start: Pick<DeviceStart, "deviceCode">,
+	email: string,
+	ports: DeviceLoginPorts,
+	signal: AbortSignal,
+): Promise<EmailSendOutcome> {
+	const origin = relayServerOrigin(ports.env ?? process.env);
+	try {
+		const response = await postJson(
+			ports,
+			`${origin}/api/device/email`,
+			{ device_code: start.deviceCode, email },
+			signal,
+		);
+		const error = typeof response.body.error === "string" ? response.body.error : "";
+		if (response.status === 200 && response.body.sent === true) {
+			return {
+				kind: "sent",
+				expiresInSeconds: typeof response.body.expires_in === "number" ? response.body.expires_in : 900,
+				codeLength: typeof response.body.code_length === "number" ? response.body.code_length : 6,
+			};
+		}
+		if (response.status === 404 || error === "not_configured") return { kind: "unavailable" };
+		if (response.status === 429) {
+			return { kind: "rate-limited", ...(response.retryAfter ? { retryAfterSeconds: response.retryAfter } : {}) };
+		}
+		if (error === "invalid_email") return { kind: "invalid-email" };
+		if (error === "expired_token") return { kind: "expired" };
+		return { kind: "unreachable", detail: `the email request returned ${response.status}` };
+	} catch (error) {
+		return { kind: "unreachable", detail: error instanceof Error ? error.message : String(error) };
+	}
+}
+
+/** Sends the code the person typed. The next token poll gets the token once it is approved. Never throws. */
+export async function verifySignInEmailCode(
+	start: Pick<DeviceStart, "deviceCode">,
+	code: string,
+	ports: DeviceLoginPorts,
+	signal: AbortSignal,
+): Promise<EmailVerifyOutcome> {
+	const origin = relayServerOrigin(ports.env ?? process.env);
+	try {
+		const response = await postJson(
+			ports,
+			`${origin}/api/device/email/verify`,
+			{ device_code: start.deviceCode, code },
+			signal,
+		);
+		if (response.status === 200 && response.body.approved === true) return { kind: "approved" };
+		if (response.status === 404) return { kind: "unavailable" };
+		if (response.status === 429 || response.body.error === "too_many_attempts") return { kind: "too-many" };
+		if (response.status === 400) return { kind: "wrong" };
+		return { kind: "unreachable", detail: `the code check returned ${response.status}` };
+	} catch (error) {
+		return { kind: "unreachable", detail: error instanceof Error ? error.message : String(error) };
 	}
 }
 

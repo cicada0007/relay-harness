@@ -1,6 +1,7 @@
 /**
  * Sign in first (D-81) through the real CLI: `relay -p` with nobody at the terminal (a spawned process has none) warns
- * once on stderr and runs, as D-71 does; a machine that already used Relay gets its seven days; off, nothing changes.
+ * once on stderr and runs, as D-71 does; a machine that already used Relay gets its seven days; unset is on (24 Oct
+ * 2026); off, nothing changes.
  * The faux provider answers, and the loopback guard proves nothing reaches the network.
  */
 
@@ -41,8 +42,8 @@ function ledger(dir: IsolatedCliWorkspace): Record<string, unknown> {
 const print = ["--print", "--model", "faux-default/model", "hello"];
 
 describe("relay -p with sign in first", () => {
-	it("off, says nothing about signing in and records nothing", async () => {
-		delete process.env.RELAY_SIGN_IN_FIRST;
+	it("off (RELAY_SIGN_IN_FIRST=0), says nothing about signing in and records nothing", async () => {
+		process.env.RELAY_SIGN_IN_FIRST = "0";
 		const fresh = workspace();
 		const result = await runIsolatedCli(fresh, print, { daemon: false });
 		expect(result, result.stderr).toMatchObject({ code: 0 });
@@ -62,6 +63,16 @@ describe("relay -p with sign in first", () => {
 		const saved = ledger(fresh);
 		expect(saved.signInFirstSince).toEqual(expect.any(String));
 		expect(saved.signInFirstGraceUntil).toBeUndefined();
+		expect(readLines(fresh.networkLog)).toEqual([]);
+	}, 60_000);
+
+	it("unset, it is on: a new machine is warned once and runs", async () => {
+		delete process.env.RELAY_SIGN_IN_FIRST;
+		const fresh = workspace();
+		const result = await runIsolatedCli(fresh, print, { daemon: false });
+		expect(result, result.stderr).toMatchObject({ code: 0 });
+		expect(result.stderr.split("\n").filter((line) => line === WARNING)).toHaveLength(1);
+		expect(ledger(fresh).signInFirstSince).toEqual(expect.any(String));
 		expect(readLines(fresh.networkLog)).toEqual([]);
 	}, 60_000);
 

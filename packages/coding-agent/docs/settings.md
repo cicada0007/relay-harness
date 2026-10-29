@@ -9,6 +9,8 @@ Relay uses JSON settings files with project settings overriding global settings.
 
 Edit directly or use `/settings` for common options.
 
+`/settings` also holds the **Spending limit**: the most one task may spend on your AI account, $25 a task unless you chose otherwise (first run sets it without asking). It is the per-task limit in `~/.relay/agent/policies.json`, the one `relay policy --usd` sets, and every queue on this computer is held to it; the status line shows it as `cap $25 a task`.
+
 ## All Settings
 
 ### Model & Thinking
@@ -131,7 +133,7 @@ What is sent: how long the session ran, how many prompts, runs, tool calls and m
 
 It never blocks, never retries and never delays a turn: if the report cannot be sent it is dropped. Signing in changes nothing else about how Relay runs.
 
-Signed in or not, Relay adds up the list-price cost of its model work in `~/.relay/agent/spend.json`, to know when to ask for a sign-in ([Sign in after $20 of work](plans.md#sign-in-after-20-of-work)). The total stays on the machine; only the [anonymous counts](#anonymous-usage-counts) carry it, rounded down to whole dollars. It counts the same with telemetry off.
+Signed in or not, Relay adds up the list-price cost of its model work in `~/.relay/agent/spend.json`, which asks for a sign-in after $20 of work when [sign in first](plans.md#sign-in-first) is off ([Sign in after $20 of work](plans.md#sign-in-after-20-of-work)). The total stays on the machine; only the [anonymous counts](#anonymous-usage-counts) carry it, rounded down to whole dollars. It counts the same with telemetry off.
 
 Signing in also sends this machine's name — its hostname, without unprintable characters and cut to 64 — so relayevals.com can list the machine by name. Only your own account is shown it, on relayevals.com/control/machines: not a teammate, not your team's owner and not Relay's staff, because a hostname so often carries a person's name.
 
@@ -353,7 +355,7 @@ When multiple sources specify a session directory, precedence is `--session-dir`
 
 ### Queue routing
 
-How `relay queue` picks a model for each task (see [queue.md](queue.md#routing)). A tier holds the `provider/model-id` of a model you connected with `/login`.
+How `relay queue` picks a model for each task (see [queue.md](queue.md#routing)). A tier holds the `provider/model-id` of a model you connected with `/connect`.
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|

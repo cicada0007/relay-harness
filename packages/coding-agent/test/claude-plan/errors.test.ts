@@ -249,7 +249,7 @@ describe("classifyClaudePlanResult: the spike's observed failures", () => {
 		// One plain sentence and the fix: no "Provider authentication failed (…, 401)" and not the CLI's "Please run
 		// /login", which names Claude Code's own command.
 		expect(failure.message).toBe(
-			"Claude isn't signed in on this computer. To sign in again, choose Claude Pro/Max in /login (or run `relay login claude` in a terminal).",
+			"Claude isn't signed in on this computer. To sign in again, choose Claude Pro/Max in /connect (or run `relay login claude` in a terminal).",
 		);
 		expect(failure.message).not.toMatch(/Provider authentication failed|401|Not logged in/);
 	});

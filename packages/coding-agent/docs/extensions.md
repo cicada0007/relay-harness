@@ -1622,7 +1622,7 @@ pi.registerProvider("anthropic", {
   baseUrl: "https://proxy.example.com"
 });
 
-// Register provider with OAuth support for /login
+// Register provider with OAuth support for /connect
 pi.registerProvider("corporate-ai", {
   baseUrl: "https://ai.corp.com",
   api: "openai-responses",
@@ -1647,14 +1647,14 @@ pi.registerProvider("corporate-ai", {
 ```
 
 **Config options:**
-- `name` - Display name for the provider in UI such as `/login`.
+- `name` - Display name for the provider in UI such as `/connect`.
 - `baseUrl` - API endpoint URL. Required when defining models.
 - `apiKey` - API key or environment variable name. Required when defining models (unless `oauth` provided).
 - `api` - API type: `"anthropic-messages"`, `"openai-completions"`, `"openai-responses"`, etc.
 - `headers` - Custom headers to include in requests.
 - `authHeader` - If true, adds `Authorization: Bearer` header automatically.
 - `models` - Array of model definitions. If provided, replaces all existing models for this provider. Model definitions can set `baseUrl` to override the provider endpoint for that model.
-- `oauth` - OAuth provider config for `/login` support. When provided, the provider appears in the login menu.
+- `oauth` - OAuth provider config for `/connect` support. When provided, the provider appears in the login menu.
 - `streamSimple` - Custom streaming implementation for non-standard APIs.
 
 See [custom-provider.md](custom-provider.md) for advanced topics: custom streaming APIs, OAuth details, model definition reference.

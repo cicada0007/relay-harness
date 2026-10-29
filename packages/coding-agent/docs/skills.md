@@ -56,7 +56,7 @@ Built-in skills behave like any other skill but have the lowest precedence: a us
 
 ### websearch
 
-Setup: get a free API key at [serper.dev](https://serper.dev), then run `/login`,
+Setup: get a free API key at [serper.dev](https://serper.dev), then run `/connect`,
 switch to **MCP Connections** using the displayed tab shortcuts, and choose
 **Serper (web search)** to paste it. The key is stored alongside your other
 credentials (in `auth.json`) and read by the skill on each call — no environment
@@ -78,7 +78,7 @@ print(await websearch("latest Relay release"))
 ```
 
 Until a key is configured, web search returns a clear message telling the agent
-to walk you through `/login`.
+to walk you through `/connect`.
 
 Disable only the built-in `websearch` skill in settings:
 

@@ -272,7 +272,7 @@ export function describeClaudePlanSwitchRemap(changes: readonly string[]): strin
 }
 
 /** The once-only notice while the Claude plan route is on: the replacement first, then the other ways to Claude. */
-export const ANTHROPIC_SIGN_IN_REPLACED_NOTICE = `Relay's old Claude Pro/Max sign-in has been replaced. Sign in again with your Claude account: /login, then Claude Pro/Max (or \`${CLAUDE_PLAN_LOGIN_COMMAND}\`). An Anthropic API key, Bedrock or OpenRouter also work.`;
+export const ANTHROPIC_SIGN_IN_REPLACED_NOTICE = `Relay's old Claude Pro/Max sign-in has been replaced. Sign in again with your Claude account: /connect, then Claude Pro/Max (or \`${CLAUDE_PLAN_LOGIN_COMMAND}\`). An Anthropic API key, Bedrock or OpenRouter also work.`;
 
 /**
  * The removal notice: the Claude plan route that replaces the sign-in, while it is on; with the route off

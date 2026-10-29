@@ -160,7 +160,7 @@ class QueueSetupAdvisor implements SetupAdvisor {
 			}
 			const registry = services.modelRegistry;
 			if (registry.getAvailable().length === 0) {
-				return this.skip("no model is signed in. Connect one with /login");
+				return this.skip("no model is signed in. Connect one with /connect");
 			}
 			const routing = await loadRouting({
 				settings: services.settingsManager,
