@@ -11,6 +11,7 @@
  * `stream_event` frames), so the AssistantMessage is built exactly as the anthropic provider builds it; failures go
  * through errors.ts into the same StreamFailureError shape.
  */
+
 import {
 	type AnthropicStreamEvent,
 	type Api,
@@ -28,6 +29,8 @@ import {
 	streamFailureFromStopReason,
 } from "@relay/ai";
 import { serializeConversation } from "../compaction/utils.js";
+import { claudeReadingFromEvent } from "../plan-usage/claude.js";
+import { reportPlanReading } from "../plan-usage/store.js";
 import {
 	type ClaudePlanError,
 	classifyClaudePlanResult,
@@ -126,6 +129,8 @@ async function* firstRequestEvents(
 				break;
 			case "rate_limit_event":
 				state.rateLimit = classifyRateLimitEvent(message) ?? state.rateLimit;
+				// D-104: a one-shot call on the plan keeps the plan meter current too.
+				reportPlanReading(claudeReadingFromEvent(message, Date.now()));
 				break;
 			case "result":
 				state.result = message as SdkResultMessage;

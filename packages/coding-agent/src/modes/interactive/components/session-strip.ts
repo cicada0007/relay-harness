@@ -17,6 +17,10 @@
  * Segments drop by priority rather than by position when the terminal narrows,
  * because the useful order is not the reading order — how close the context is
  * to full matters at 40 columns, and the session's own name does not.
+ *
+ * Amended 30 Oct 2026 (D-104, the canvas's M03): the right side carries the plan meter, "claude 5h 34% · wk 52% │
+ * codex 5h 18% · wk 30%", which takes its room first and narrows by M03's own order (`core/plan-usage/status.ts`). On a
+ * Claude or ChatGPT plan the strip shows no dollars: the plan's own numbers are what the person pays in.
  */
 
 import { truncateToWidth, visibleWidth } from "@relay/tui";
@@ -46,7 +50,17 @@ export interface SessionStripData {
 	costUsd: () => number | undefined;
 	/** Set when the spend is an estimate rather than a bill: the Claude plan route, at API list price. */
 	costEstimateLabel?: () => string | undefined;
+	/**
+	 * Added 30 Oct 2026 (D-104). The plan meter for the right side, at most `room` columns wide on a line `columns`
+	 * wide, already coloured; "" or undefined when there is none.
+	 */
+	planMeter?: (columns: number, room: number) => string | undefined;
+	/** Added 30 Oct 2026 (D-104). The chat runs on a Claude or ChatGPT plan: no dollars on the strip. */
+	onPlan?: () => boolean;
 }
+
+/** Columns kept between the strip's left side and the plan meter. */
+const METER_GAP = 2;
 
 interface Segment {
 	/** Lower sorts first when something has to go. */
@@ -63,12 +77,18 @@ export class SessionStripComponent {
 	render(width: number): string[] {
 		if (width < 12) return [];
 		const segments = this.buildSegments();
+		// D-104: the plan meter takes its room on the right first, as narrow as M03's order makes it.
+		const meter = this.data.planMeter?.(width, Math.max(0, width - METER_GAP - 12)) ?? "";
+		const meterWidth = meter ? visibleWidth(meter) : 0;
 		// The mark is identity, not information. A strip carrying nothing else has
 		// not earned a row of a scrolling transcript, so it takes none.
-		if (segments.every((segment) => segment.priority === MARK_PRIORITY)) return [];
-		const fitted = fitSegments(segments, width);
-		if (fitted.length === 0) return [];
-		return [truncateToWidth(fitted.join(SEGMENT_GAP), width, "…")];
+		if (!meter && segments.every((segment) => segment.priority === MARK_PRIORITY)) return [];
+		const room = meter ? width - meterWidth - METER_GAP : width;
+		const fitted = fitSegments(segments, room);
+		const left = fitted.length > 0 ? truncateToWidth(fitted.join(SEGMENT_GAP), room, "…") : "";
+		if (!meter) return left ? [left] : [];
+		const pad = Math.max(METER_GAP, width - visibleWidth(left) - meterWidth);
+		return [`${left}${" ".repeat(pad)}${meter}`];
 	}
 
 	invalidate(): void {
@@ -99,7 +119,7 @@ export class SessionStripComponent {
 			});
 		}
 
-		const cost = this.data.costUsd();
+		const cost = this.data.onPlan?.() ? undefined : this.data.costUsd();
 		if (cost !== undefined && cost > 0) {
 			const estimate = this.data.costEstimateLabel?.();
 			segments.push({

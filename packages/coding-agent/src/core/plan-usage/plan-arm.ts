@@ -283,18 +283,18 @@ async function runRound(
 	// Codex says its plan's windows only in its session file, found by the thread its first event names.
 	let poll: NodeJS.Timeout | undefined;
 	let session: string | undefined;
+	let thread: string | undefined;
 	const readSession = async () => {
+		if (!session && thread)
+			session = await findCodexSession(codexHome(env), thread, clock.now()).catch(() => undefined);
 		if (!session) return;
 		observe(await lastReadingInFile(session, clock.now()).catch(() => undefined));
 	};
 	const follow = (threadId: string) => {
-		const look = async () => {
-			session ??= await findCodexSession(codexHome(env), threadId, clock.now()).catch(() => undefined);
-			await readSession();
-		};
-		poll = setInterval(() => void look(), plan.codexPollMs ?? 5_000);
+		thread = threadId;
+		poll = setInterval(() => void readSession(), plan.codexPollMs ?? 5_000);
 		poll.unref?.();
-		void look();
+		void readSession();
 	};
 	const run = startCli({
 		command: ready,

@@ -172,3 +172,11 @@ export function taskBudgetWords(billing: Billing, perTaskUsd?: number): string |
 	if (perTaskUsd === undefined) return undefined;
 	return `$${Number.isInteger(perTaskUsd) ? perTaskUsd : perTaskUsd.toFixed(2)} a task`;
 }
+
+/** The providers whose models run on a person's plan: Claude through Claude Code's login, ChatGPT through Codex's. */
+const PLAN_MODEL_PROVIDERS: ReadonlySet<string> = new Set(["claude-plan", "openai-codex"]);
+
+/** Whether a chat model runs on the person's Claude or ChatGPT plan, so its budgets are plan shares, never dollars. */
+export function isPlanModel(model: { provider: string } | undefined): boolean {
+	return model !== undefined && PLAN_MODEL_PROVIDERS.has(model.provider);
+}

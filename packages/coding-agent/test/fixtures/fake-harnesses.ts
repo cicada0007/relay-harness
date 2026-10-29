@@ -13,6 +13,14 @@
  * prompt it gets is appended to `$HOME/claude-prompts.jsonl`. D-98's amendment: a first round waits
  * FAKE_CLAUDE_DELAY_MS before it ends, so a test can steer it meanwhile, and a round a person's message started also
  * writes `steered.txt`. Codex's "hang" mode starts its turn and never ends it, saying nothing of its spend.
+ *
+ * D-104 (30 Oct 2026), the plan meter: `auth status` says FAKE_CLAUDE_AUTH (default claude.ai) and, when set,
+ * FAKE_CLAUDE_API_KEY_SOURCE. Claude's "limit" mode, on its first call, writes `half.txt`, says its 5-hour window is at
+ * 83% and then refuses (`rate_limit_event` rejected, resetting at FAKE_CLAUDE_RESETS_AT, epoch seconds) and fails as
+ * Claude Code does; every later call writes `claude.txt` and says the new window is at 5%. "usage" says the window
+ * climbs from 10% by 10 points every FAKE_CLAUDE_STEP_MS until it is stopped. "switch" answers from opus, then sonnet.
+ * Codex's "limit" mode, on its first call, writes a session file under $CODEX_HOME/sessions whose last token_count says
+ * the 5-hour window is full, and fails with Codex's own words; later calls work and say 7%.
  */
 
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
@@ -41,12 +49,14 @@ ${COMMON}
 (async () => {
 	if (args[0] === "--version") { console.log("2.1.303 (Claude Code)"); return; }
 	if (args[0] === "auth" && args[1] === "status") {
-		console.log(JSON.stringify({ loggedIn: process.env.FAKE_CLAUDE_LOGGED_IN !== "0", authMethod: "claude.ai" }, null, 2));
+		const status = { loggedIn: process.env.FAKE_CLAUDE_LOGGED_IN !== "0", authMethod: process.env.FAKE_CLAUDE_AUTH || "claude.ai" };
+		if (process.env.FAKE_CLAUDE_API_KEY_SOURCE) status.apiKeySource = process.env.FAKE_CLAUDE_API_KEY_SOURCE;
+		console.log(JSON.stringify(status, null, 2));
 		return;
 	}
 	record("claude");
 	const mode = process.env.FAKE_CLAUDE_MODE || "work";
-	print({ type: "system", subtype: "init", model: "claude-sonnet-5-5", cwd: process.cwd() });
+	print({ type: "system", subtype: "init", model: mode === "limit" || mode === "switch" ? "claude-opus-5-5" : "claude-sonnet-5-5", cwd: process.cwd() });
 	if (mode === "fail") {
 		print({ type: "result", subtype: "success", is_error: true, result: "Invalid API key · Please run /login", total_cost_usd: 0 });
 		process.exit(1);
@@ -59,6 +69,49 @@ ${COMMON}
 	}
 	if (mode === "hang") {
 		await sleep(600000);
+		return;
+	}
+	const prompts = path.join(process.env.HOME, "claude-plan-prompts.jsonl");
+	const window = (fiveHour, resetsAt, extra = {}) => ({ type: "rate_limit_event", rate_limit_info: { status: "allowed", resetsAt, rateLimitType: "five_hour", utilization: fiveHour, unifiedWindows: { five_hour: { utilization: fiveHour, resetsAt }, seven_day: { utilization: 0.64, resetsAt: resetsAt + 86400 } }, ...extra }, uuid: "u", session_id: "s" });
+	if (mode === "limit") {
+		fs.appendFileSync(prompts, JSON.stringify({ prompt: args[args.indexOf("-p") + 1] || "", args }) + "\n");
+		const marker = path.join(process.env.HOME, "claude-limited");
+		const resetsAt = Number(process.env.FAKE_CLAUDE_RESETS_AT || "0");
+		if (!fs.existsSync(marker)) {
+			fs.writeFileSync(marker, "1");
+			fs.writeFileSync(path.join(process.cwd(), "half.txt"), "half done\n");
+			print(window(0.83, resetsAt));
+			print({ type: "assistant", message: { id: "msg_1", model: "claude-opus-5-5", content: [{ type: "tool_use", id: "toolu_1", name: "Write", input: { file_path: "half.txt", content: "half done\n" } }], usage: { input_tokens: 1000, output_tokens: 100 } } });
+			print({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "File created successfully" }] } });
+			print({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt, rateLimitType: "five_hour", utilization: 1, unifiedWindows: { five_hour: { utilization: 1, resetsAt }, seven_day: { utilization: 0.64, resetsAt: resetsAt + 86400 } } }, uuid: "u2", session_id: "s" });
+			await sleep(5000);
+			print({ type: "result", subtype: "success", is_error: true, result: "You've hit your session limit · resets 9pm", num_turns: 1, total_cost_usd: 0.1 });
+			process.exit(1);
+		}
+		const half = fs.existsSync(path.join(process.cwd(), "half.txt"));
+		fs.writeFileSync(path.join(process.cwd(), "claude.txt"), half ? "from claude, after the reset\n" : "from claude, from nothing\n");
+		print(window(0.05, resetsAt + 5 * 3600));
+		print({ type: "assistant", message: { id: "msg_2", model: "claude-opus-5-5", content: [{ type: "tool_use", id: "toolu_2", name: "Write", input: { file_path: "claude.txt", content: "from claude\n" } }], usage: { input_tokens: 1000, output_tokens: 100 } } });
+		print({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_2", content: "File created successfully" }] } });
+		print({ type: "result", subtype: "success", is_error: false, result: "Done.", num_turns: 1, total_cost_usd: 0.2 });
+		return;
+	}
+	if (mode === "usage") {
+		const resetsAt = Number(process.env.FAKE_CLAUDE_RESETS_AT || "0");
+		fs.writeFileSync(path.join(process.cwd(), "claude.txt"), "some of it\n");
+		for (let pct = 10; ; pct += 10) {
+			print(window(pct / 100, resetsAt));
+			print({ type: "assistant", message: { id: "msg_" + pct, model: "claude-sonnet-5-5", content: [{ type: "text", text: "working" }], usage: { input_tokens: 100, output_tokens: 10 } } });
+			await sleep(Number(process.env.FAKE_CLAUDE_STEP_MS || "30"));
+		}
+	}
+	if (mode === "switch") {
+		fs.writeFileSync(path.join(process.cwd(), "claude.txt"), "from opus\n");
+		print({ type: "assistant", message: { id: "msg_1", model: "claude-opus-5-5", content: [{ type: "text", text: "on opus" }], usage: { input_tokens: 100, output_tokens: 10 } } });
+		print({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: Number(process.env.FAKE_CLAUDE_RESETS_AT || "0"), rateLimitType: "seven_day_opus", utilization: 1 }, uuid: "u3", session_id: "s" });
+		print({ type: "assistant", message: { id: "msg_2", model: "claude-sonnet-5-5", content: [{ type: "text", text: "on sonnet now" }], usage: { input_tokens: 100, output_tokens: 10 } } });
+		await sleep(5000);
+		print({ type: "result", subtype: "success", is_error: false, result: "Done.", num_turns: 2, total_cost_usd: 0.1 });
 		return;
 	}
 	if (mode === "file") {
@@ -109,8 +162,10 @@ ${COMMON}
 	record("codex");
 	const mode = process.env.FAKE_CODEX_MODE || "work";
 	const cd = args[args.indexOf("--cd") + 1] || ".";
-	print({ type: "thread.started", thread_id: "thread-1" });
-	print({ type: "turn.started" });
+	if (mode !== "limit") {
+		print({ type: "thread.started", thread_id: "thread-1" });
+		print({ type: "turn.started" });
+	}
 	if (mode === "fail") {
 		print({ type: "error", message: "stream disconnected" });
 		print({ type: "turn.failed", error: { message: "unexpected status 401 Unauthorized" } });
@@ -118,6 +173,35 @@ ${COMMON}
 	}
 	if (mode === "hang") {
 		await sleep(600000);
+		return;
+	}
+	if (mode === "limit") {
+		const marker = path.join(process.env.HOME, "codex-limited");
+		const first = !fs.existsSync(marker);
+		const now = new Date();
+		const dir = path.join(process.env.CODEX_HOME, "sessions", String(now.getFullYear()), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0"));
+		fs.mkdirSync(dir, { recursive: true });
+		const thread = first ? "0199aaaa-0000-7000-8000-000000000001" : "0199aaaa-0000-7000-8000-000000000002";
+		const resetsAt = Number(process.env.FAKE_CODEX_RESETS_AT || "0");
+		const used = first ? 100 : 7;
+		const rollout = path.join(dir, "rollout-2026-10-30T10-00-00-" + thread + ".jsonl");
+		fs.writeFileSync(rollout, [
+			JSON.stringify({ timestamp: "t", type: "session_meta", payload: { id: thread } }),
+			JSON.stringify({ timestamp: "t", type: "event_msg", payload: { type: "token_count", info: null, rate_limits: { limit_id: "codex", limit_name: null, primary: { used_percent: used, window_minutes: 300, resets_at: first ? resetsAt : resetsAt + 18000 }, secondary: { used_percent: 30, window_minutes: 10080, resets_at: resetsAt + 86400 }, credits: { has_credits: false, unlimited: false, balance: "0" }, plan_type: "pro", rate_limit_reached_type: null } } }),
+		].join("\n") + "\n");
+		print({ type: "thread.started", thread_id: thread });
+		print({ type: "turn.started" });
+		if (first) {
+			fs.writeFileSync(marker, "1");
+			fs.writeFileSync(path.join(path.resolve(cd), "half.txt"), "half done\n");
+			const said = "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at " + (process.env.FAKE_CODEX_TRY_AGAIN || "9:00 PM") + ".";
+			print({ type: "error", message: said });
+			print({ type: "turn.failed", error: { message: said } });
+			process.exit(1);
+		}
+		fs.writeFileSync(path.join(path.resolve(cd), "codex.txt"), "from codex, after the reset\n");
+		print({ type: "item.completed", item: { id: "item_2", type: "file_change", changes: [{ path: "codex.txt", kind: "add" }], status: "completed" } });
+		print({ type: "turn.completed", usage: { input_tokens: 1000, cached_input_tokens: 200, output_tokens: 300 } });
 		return;
 	}
 	if (mode === "proxy") {

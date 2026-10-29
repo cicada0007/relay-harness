@@ -27,6 +27,7 @@
  * Abort: interrupt(), drain frames up to 10 s for the turn's `result`, else close. Parked handlers are never resolved to
  * end a turn; after an interrupt the CLI has already given up on them (S5), so the broker discards them.
  */
+
 import { randomUUID } from "node:crypto";
 import {
 	type AssistantMessage,
@@ -46,6 +47,8 @@ import {
 	type Usage,
 	type UserMessage,
 } from "@relay/ai";
+import { claudeReadingFromEvent } from "../plan-usage/claude.js";
+import { reportPlanReading } from "../plan-usage/store.js";
 import {
 	type ClaudePlanError,
 	classifyClaudePlanResult,
@@ -873,6 +876,8 @@ export class SdkConversation {
 					}
 					case "rate_limit_event":
 						rateLimit = classifyRateLimitEvent(frame) ?? rateLimit;
+						// D-104: the chat's own turns keep the plan meter current.
+						reportPlanReading(claudeReadingFromEvent(frame, Date.now()));
 						break;
 					case "result": {
 						await finishRequest();

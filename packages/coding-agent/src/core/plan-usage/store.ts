@@ -39,6 +39,8 @@ function isReading(value: unknown, provider: PlanProvider): value is PlanReading
 export class PlanUsageStore {
 	private readonly path: string;
 	private cache: Partial<Record<PlanProvider, PlanReading>> | undefined;
+	/** What this process recorded, which may not be on disk yet. */
+	private readonly mine: Partial<Record<PlanProvider, PlanReading>> = {};
 	private cacheAt = 0;
 	private writing: Promise<void> = Promise.resolve();
 	private readonly listeners = new Set<(reading: PlanReading) => void>();
@@ -58,7 +60,7 @@ export class PlanUsageStore {
 	all(): Partial<Record<PlanProvider, PlanReading>> {
 		const now = this.now();
 		if (this.cache && now - this.cacheAt < (this.options.cacheMs ?? 2_000)) return this.cache;
-		this.cache = this.readFile();
+		this.cache = this.newest(this.readFile());
 		this.cacheAt = now;
 		return this.cache;
 	}
@@ -76,11 +78,12 @@ export class PlanUsageStore {
 
 	/** Lays a reading over the provider's last one and keeps it. Returns what is kept. Never throws. */
 	record(reading: PlanReading): PlanReading {
-		const all = { ...this.readFile() };
+		const all = this.newest(this.readFile());
 		const previous = all[reading.provider];
 		// An older reading than the one kept (another process's) never replaces it.
 		const merged = previous && previous.at > reading.at ? previous : mergeReading(previous, reading);
 		all[reading.provider] = merged;
+		this.mine[reading.provider] = merged;
 		this.cache = all;
 		this.cacheAt = this.now();
 		this.writing = this.writing.then(() => this.write(all)).catch(() => undefined);
@@ -97,6 +100,17 @@ export class PlanUsageStore {
 	/** Settles once what was recorded is on disk. */
 	flush(): Promise<void> {
 		return this.writing;
+	}
+
+	/** Each provider's newer reading: the file's, or the one this process recorded and may not have written yet. */
+	private newest(file: Partial<Record<PlanProvider, PlanReading>>): Partial<Record<PlanProvider, PlanReading>> {
+		const all = { ...file };
+		for (const provider of PLAN_PROVIDERS) {
+			const own = this.mine[provider];
+			const disk = all[provider];
+			if (own && (!disk || own.at >= disk.at)) all[provider] = own;
+		}
+		return all;
 	}
 
 	private readFile(): Partial<Record<PlanProvider, PlanReading>> {
