@@ -387,6 +387,7 @@ function taskLogLinesOf(event: TaskEvent, memory: TaskMemory): TaskLogDraft[] {
 					{
 						kind: "verdict",
 						verdict: "proven",
+						level: "L1",
 						early: true,
 						...(stopped.length > 0 ? { stopped } : {}),
 						...(str(event.reason) ? { reason: str(event.reason) } : {}),

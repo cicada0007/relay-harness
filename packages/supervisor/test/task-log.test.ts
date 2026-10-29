@@ -285,7 +285,7 @@ describe("the per-task log (E1)", () => {
 		await writer.write({ type: "task.parked", taskId: "t0004", reason: "no attempt passed\nmore detail" });
 		expect(formatTaskLog(await readTaskLog(root, "t0004"), { timeZone: "UTC" })).toEqual([
 			"0001  11:00  relay   state  running                         attempt 2",
-			"0002  11:00  relay   proven ✓ relay · as it ended · stopped aider · every check passed",
+			"0002  11:00  relay   proven ✓ relay · L1 · as it ended · stopped aider · every check passed",
 			"0003  11:00  relay   failed ✗ aider · R4",
 			"0004  11:00  relay   state  running                         attempt 3",
 			"0005  11:00  relay   failed ✗ codex · pnpm test",

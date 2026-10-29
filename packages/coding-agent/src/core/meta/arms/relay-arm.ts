@@ -114,6 +114,8 @@ export class RelayArmDriver implements ArmDriver {
 				costUsd = usd;
 			},
 			onEvent: (event) => {
+				// E1: Relay's worker says what it did itself; each event shows it is working.
+				input.report?.alive();
 				// D-98's amendment: the arm's E2B sandbox is in its cost, so in the attempt's spend, not beside it.
 				if (event.type === "attempt.sandbox") {
 					sandbox = {
