@@ -69,6 +69,19 @@ export function describeEvent(event: PanelEvent): string {
 				: `Its model said the task cannot be finished${text(event.reason) ? `: ${firstLine(text(event.reason))}` : ""}`;
 		case "attempt.handoff":
 			return "Started a fresh session";
+		// E1: what the agent did, as it did it, which the task's own log keeps too.
+		case "arm.command": {
+			const code = num(event.exitCode);
+			return `Ran ${text(event.command) || "a command"}${code === undefined ? "" : `, exit ${code}`}${text(event.summary) ? ` (${text(event.summary)}, its own count)` : ""}`;
+		}
+		case "arm.edit":
+			return `${event.write === true ? "Wrote" : event.deleted === true ? "Deleted" : "Edited"} ${text(event.path) || "a file"}`;
+		case "arm.stalled":
+			return `No output for ${Math.round((num(event.quietMs) ?? 0) / 1000)} s`;
+		case "arm.active":
+			return `Output again after ${Math.round((num(event.quietMs) ?? 0) / 1000)} s of silence`;
+		case "attempt.said":
+			return "The agent said it is done; not verified yet";
 		case "consult.request":
 			return `Consulted the Decider: ${words(event.reason) || "no reason given"}${event.skipped ? " (not asked: budget)" : ""}`;
 		case "consult.direction":
