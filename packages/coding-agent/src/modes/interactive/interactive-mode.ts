@@ -58,6 +58,7 @@ import {
 	APP_NAME,
 	getAgentDir,
 	getAgentTracesLogPath,
+	getBinaryInstall,
 	getDebugLogPath,
 	getLogsDir,
 	getSessionsDir,
@@ -10783,11 +10784,16 @@ export class InteractiveMode {
 					);
 				}
 			}
-			const relaunchResult = spawnSync(process.execPath, [...process.execArgv, entrypoint, ...relaunchArgs], {
-				stdio: "inherit",
-				cwd: updateCwd,
-				env: process.env,
-			});
+			// A native build relaunches through its link, which the update just moved to the new version (I2).
+			const relaunchResult = spawnSync(
+				getBinaryInstall()?.link ?? process.execPath,
+				[...process.execArgv, entrypoint, ...relaunchArgs],
+				{
+					stdio: "inherit",
+					cwd: updateCwd,
+					env: process.env,
+				},
+			);
 			if (relaunchResult.error) {
 				console.error(`Failed to relaunch ${APP_NAME}: ${relaunchResult.error.message}`);
 				process.exit(1);

@@ -33,6 +33,7 @@ import {
 	APP_NAME,
 	CONFIG_DIR_NAME,
 	getAgentDir,
+	getBinaryInstall,
 	getDaemonUpdateRestartManifestPath,
 	getLegacyDaemonUpdateRestartManifestPath,
 	getReinstallCommand,
@@ -71,9 +72,11 @@ import {
 	DAEMON_WORKER_ACTIVE_SESSION_ID_ENV,
 	DAEMON_WORKER_SUPERVISOR_SOCKET_ENV,
 } from "./modes/daemon/daemon-worker-protocol.js";
+import { type BinaryInstall, installBinaryArchive } from "./utils/binary-install.js";
 import { shouldUseWindowsShell } from "./utils/child-process.js";
 import { downloadVerifiedReleaseTarball, ReleaseSignatureError } from "./utils/self-update-download.js";
 import {
+	currentBinaryPlatform,
 	getRelayDownloadBaseUrl,
 	isNewerPackageVersion,
 	resolveSelfUpdateRelease,
@@ -582,6 +585,68 @@ async function runSelfUpdate(command: SelfUpdateCommand): Promise<void> {
 				}
 			});
 		});
+	}
+}
+
+/**
+ * How `relay update` replaces this copy: npm installs the release tarball over an npm install, or the release's native
+ * build for this machine goes into ~/.relay/versions and ~/.relay/bin/relay moves to it (I2). `download` is what is
+ * fetched and verified, the same way for both: SHA256SUMS, the manifest's own checksum, and the signatures.
+ */
+type SelfUpdateInstaller =
+	| { kind: "npm"; command: SelfUpdateCommand; download: SelfUpdateRelease; file: string }
+	| { kind: "binary"; install: BinaryInstall; download: SelfUpdateRelease; file: string };
+
+function chooseSelfUpdateInstaller(
+	release: SelfUpdateRelease,
+	packageName: string,
+	npmCommand: string[] | undefined,
+	downloadDir: string,
+): SelfUpdateInstaller | undefined {
+	const binaryInstall = getBinaryInstall();
+	if (binaryInstall) {
+		if (!release.binary) {
+			countBlocked("UPDATE_UNSUPPORTED");
+			const platform = currentBinaryPlatform() ?? `${process.platform}-${process.arch}`;
+			console.error(
+				chalk.red(
+					`error: ${APP_NAME} v${release.version} has no native build for ${platform}, so the copy in ${binaryInstall.binDir} cannot update to it. Reinstall with: ${getReinstallCommand()}`,
+				),
+			);
+			return undefined;
+		}
+		return {
+			kind: "binary",
+			install: binaryInstall,
+			file: join(downloadDir, release.binary.file),
+			download: {
+				...release,
+				tarballUrl: release.binary.url,
+				tarballFile: release.binary.file,
+				manifestSha256: release.binary.sha256,
+			},
+		};
+	}
+	const file = join(downloadDir, release.tarballFile);
+	const command = getSelfUpdateCommand(PACKAGE_NAME, npmCommand, file, packageName);
+	if (!command) {
+		printSelfUpdateUnavailable(npmCommand);
+		return undefined;
+	}
+	return { kind: "npm", command, download: release, file };
+}
+
+async function runSelfUpdateInstaller(installer: SelfUpdateInstaller): Promise<void> {
+	if (installer.kind === "npm") {
+		await runSelfUpdate(installer.command);
+		return;
+	}
+	console.log(
+		chalk.dim(`Installing ${APP_NAME} v${installer.download.version} into ${installer.install.versionsDir}...`),
+	);
+	const result = installBinaryArchive(installer.file, installer.download.version, installer.install, APP_NAME);
+	if (result.previousVersion) {
+		console.log(chalk.dim(`Kept v${result.previousVersion} beside it in ${installer.install.versionsDir}.`));
 	}
 }
 
@@ -1687,15 +1752,13 @@ export async function handlePackageCommand(args: string[]): Promise<boolean> {
 					const daemonSocketPath = resolveUpdateDaemonSocketPath(options.daemonSocketPath);
 					const downloadDir = mkdtempSync(join(tmpdir(), "relay-update-"));
 					try {
-						const tarballPath = join(downloadDir, release.tarballFile);
-						const selfUpdateCommand = getSelfUpdateCommand(
-							PACKAGE_NAME,
-							selfUpdateNpmCommand,
-							tarballPath,
+						const installer = chooseSelfUpdateInstaller(
+							release,
 							selfUpdatePlan.packageName,
+							selfUpdateNpmCommand,
+							downloadDir,
 						);
-						if (!selfUpdateCommand) {
-							printSelfUpdateUnavailable(selfUpdateNpmCommand);
+						if (!installer) {
 							process.exitCode = 1;
 							return true;
 						}
@@ -1708,9 +1771,15 @@ export async function handlePackageCommand(args: string[]): Promise<boolean> {
 							process.exitCode = 1;
 							return true;
 						}
-						console.log(chalk.dim(`Downloading ${APP_NAME} v${release.version} from ${release.tarballUrl}...`));
+						console.log(
+							chalk.dim(`Downloading ${APP_NAME} v${release.version} from ${installer.download.tarballUrl}...`),
+						);
 						try {
-							const verification = await downloadVerifiedReleaseTarball(release, tarballPath, VERSION);
+							const verification = await downloadVerifiedReleaseTarball(
+								installer.download,
+								installer.file,
+								VERSION,
+							);
 							if (verification.line) {
 								console.log(
 									verification.tone === "verified"
@@ -1735,7 +1804,7 @@ export async function handlePackageCommand(args: string[]): Promise<boolean> {
 							return true;
 						}
 						try {
-							await runSelfUpdate(selfUpdateCommand);
+							await runSelfUpdateInstaller(installer);
 						} catch (error: unknown) {
 							countBlocked("UPDATE_FAILED");
 							const message = error instanceof Error ? error.message : "Unknown package command error";
