@@ -2,6 +2,18 @@
 
 Relay works inside tmux, but tmux strips modifier information from certain keys by default. Without configuration, `Shift+Enter` and `Ctrl+Enter` are usually indistinguishable from plain `Enter`.
 
+## What Relay Checks
+
+Inside tmux, Relay checks three options once and, if any is off, prints the lines to add, once ever:
+
+```tmux
+set -g allow-passthrough on
+set -g extended-keys on
+set -g focus-events on
+```
+
+`allow-passthrough` lets notifications and OSC 52 copies reach your terminal (Relay wraps them in tmux's passthrough), `extended-keys` lets modified keys such as `Shift+Enter` through, and `focus-events` lets Relay know when you look away. `/copy` inside tmux also fills tmux's own buffer when no system clipboard tool answers.
+
 ## Recommended Configuration
 
 Add to `~/.tmux.conf`:

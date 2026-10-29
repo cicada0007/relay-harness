@@ -102,6 +102,8 @@ describe("the list a bare slash answers with", () => {
 			"hotkeys",
 			"keys",
 			"fullscreen",
+			"screen",
+			"motion",
 			"rlm-max-depth",
 			"logs",
 			"reload",
@@ -531,7 +533,7 @@ describe("what /help has to answer with", () => {
 				.sort(),
 		);
 		expect(SLASH_COMMAND_SURFACE).toHaveLength(13);
-		expect(help.more).toHaveLength(16);
+		expect(help.more).toHaveLength(18);
 		for (const row of [...help.more, ...help.ungrouped, ...help.surfaced.flatMap((group) => group.commands)]) {
 			expect(row.description.length).toBeGreaterThan(0);
 		}
@@ -569,6 +571,8 @@ describe("what /help has to answer with", () => {
 			"update",
 			"reload",
 			"fullscreen",
+			"screen",
+			"motion",
 			"rlm-max-depth",
 			"btw",
 			"copy",

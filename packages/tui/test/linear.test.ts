@@ -34,6 +34,13 @@ describe("LinearWriter", () => {
 		assert.ok(out.output.includes("42") && !out.output.includes("the answer is 42"));
 	});
 
+	it("says a corrected line once, without repeating the lines after it", () => {
+		const writer = new LinearWriter(0);
+		writer.frame(["a", "b", "c", "d"], "", 80, 0);
+		const out = writer.frame(["a", "B", "c", "d"], "", 80, 1).output;
+		assert.strictEqual(out, "\r\x1b[2KB\r\n");
+	});
+
 	it("never moves the cursor up, clears the screen or uses sync markers", () => {
 		const writer = new LinearWriter(0);
 		const lines: string[] = [];

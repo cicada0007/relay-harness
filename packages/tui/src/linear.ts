@@ -38,46 +38,33 @@ export class LinearWriter {
 	 */
 	frame(transcript: readonly string[], live: string, width: number, now: number): LinearFrame {
 		const lines = trimTrailingBlank(transcript);
-		let same = 0;
-		while (same < this.printed.length && same < lines.length && this.printed[same] === lines[same]) {
-			same++;
-		}
-
+		const printed = this.printed.slice(0, lines.length);
 		const out: string[] = [];
-		// A printed line changed: say it again, as its new tail when it only grew.
-		let start = same;
-		if (same < this.printed.length && same < lines.length) {
-			const before = stripAnsi(this.printed[same]).trimEnd();
-			const after = stripAnsi(lines[same]);
-			if (same < lines.length - 1 || this.isSettled(lines[same], now)) {
-				if (before.length > 0 && after.startsWith(before) && after.length > before.length) {
-					out.push(after.slice(before.length).trimStart());
-				} else if (after.trim().length > 0) {
-					out.push(lines[same]);
-				}
-				start = same + 1;
-			} else {
-				// The changed line is the still-moving last line: wait for it.
-				this.printed = this.printed.slice(0, same + 1);
-			}
-		}
-		const printedCount = start > same ? start : same;
 		let settleAt: number | undefined;
-		let upTo = printedCount;
-		for (let i = printedCount; i < lines.length; i++) {
-			const isLast = i === lines.length - 1;
-			if (isLast && !this.isSettled(lines[i], now)) {
+		for (let i = 0; i < lines.length; i++) {
+			const line = lines[i]!;
+			const before = printed[i];
+			if (before === line) continue;
+			// The last line may still be moving (a reply streaming): wait until it holds still.
+			if (i === lines.length - 1 && !this.isSettled(line, now)) {
 				settleAt = (this.tail?.since ?? now) + this.settleMs;
 				break;
 			}
-			out.push(lines[i]);
-			upTo = i + 1;
+			if (before === undefined) {
+				out.push(line);
+			} else {
+				// A printed line changed: say it again, as its new tail when it only grew.
+				const was = stripAnsi(before).trimEnd();
+				const now_ = stripAnsi(line);
+				if (was.length > 0 && now_.startsWith(was) && now_.length > was.length) {
+					out.push(now_.slice(was.length).trimStart());
+				} else if (now_.trim().length > 0) {
+					out.push(line);
+				}
+			}
+			printed[i] = line;
 		}
-		if (upTo > printedCount || start > same) {
-			this.printed = lines.slice(0, upTo);
-		} else if (this.printed.length > lines.length) {
-			this.printed = lines.slice(0, Math.min(this.printed.length, lines.length));
-		}
+		this.printed = printed;
 
 		const liveLine = truncateToWidth(live, Math.max(1, width - 1), "");
 		let output = "";

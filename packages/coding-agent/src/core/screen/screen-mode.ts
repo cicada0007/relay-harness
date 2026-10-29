@@ -26,8 +26,7 @@ export const FULLSCREEN_MAX_FAILED_STARTS = 2;
 /** How long fullscreen must run before its start counts as good. */
 export const FULLSCREEN_CONFIRM_MS = 1500;
 
-export const FULLSCREEN_REVERTED_NOTICE =
-	"Fullscreen failed to start twice, so Relay is back to inline. /screen fullscreen tries it again.";
+export const FULLSCREEN_REVERTED_NOTICE = "Fullscreen failed twice; back to inline. /screen fullscreen tries again.";
 
 export interface ScreenFlags {
 	/** `--fullscreen` */
