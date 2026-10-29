@@ -50,6 +50,16 @@
  *   whatever its copy holds, and the reason says so.
  * - **An attempt's failures are said once**: when the one more try leaves the same failures, its sentence says both.
  * - **The label names the model that ran** (`FinishedAttempt.model`) in place of the harness's "default".
+ *
+ * Amended 30 Oct 2026 (D-99, E4 and E5 of the redesign):
+ * - **One list of requirements.** The requirements are the task's own, written by Understand before any arm started
+ *   and shown on its card (`TaskProfile.requirements`); the verifier writes its own only when there are none.
+ * - **Test integrity** (`integrity.ts`): a deterministic check that the change did not change, skip or delete an
+ *   existing test. It counts as a project check does: an attempt that fails it is not proven and is never handed over.
+ * - **Cross-review by the other vendor** (`review.ts`): when a Claude Code arm and a Codex arm both worked the task,
+ *   each one's change is reviewed by the other vendor's model.
+ * - **What was not verified** (`PickResult.notVerified`): every check that did not run, every requirement nobody could
+ *   judge, a bug no failing test was found for, and what the reviewer said the checks cannot show.
  */
 
 import { mkdtemp, rm } from "node:fs/promises";
@@ -85,6 +95,7 @@ import { VerifyBudget, worstCallUsd } from "./budget.js";
 import { ask, type CheckMachineInfo, cut, type VerifyContext } from "./context.js";
 import {
 	changedLines,
+	diffCommits,
 	diffPath,
 	ensureCommitIn,
 	ignoredPaths,
@@ -92,6 +103,7 @@ import {
 	readAtCommit,
 	snapshotCommit,
 } from "./git.js";
+import { integrityCheck } from "./integrity.js";
 import { checkEstimateUsd, ending, outputOf, placeOf, runClean, runOf } from "./machine.js";
 import {
 	ATTEMPT_BUDGET_CHARS,
@@ -113,7 +125,7 @@ import {
 	verifierReproduction,
 } from "./reproduce.js";
 import { checkRequirements, listRequirements, type Requirements } from "./requirements.js";
-import { crossReview } from "./review.js";
+import { crossReview, type ReviewerFor, vendorReviewers } from "./review.js";
 import { metaVerifyEnabled, verifyRules } from "./switch.js";
 import { armLabel, checkPhrase } from "./words.js";
 
@@ -154,6 +166,11 @@ export interface VerifyOptions {
 	concurrency?: number;
 	/** relay.arch's verify rules, for a test to change. */
 	rules?: RelayArchVerify;
+	/**
+	 * Added 30 Oct 2026 (E5). The other vendor's reviewer, when a Claude Code arm and a Codex arm both worked the task.
+	 * By default, from the models the verifier's registry can ask (`vendorReviewers`).
+	 */
+	reviewerFor?: ReviewerFor;
 	log?: (line: string) => void;
 }
 
@@ -176,6 +193,8 @@ interface Verified {
 	head?: string;
 	/** The reproducing tests taken to be wrong, by name, which count for nothing: one map for every attempt of a task. */
 	suspect: ReadonlyMap<string, string>;
+	/** What its reviewer said the checks cannot show (E5). */
+	unverified?: string[];
 }
 
 /** Where a verified attempt stands. */
@@ -484,7 +503,11 @@ class VerifyRun implements VerifySession {
 		const verified = await mapLimit(candidates, options.concurrency ?? DEFAULT_CONCURRENCY, (attempt) =>
 			this.verifiedAt(ctx, attempt, reproduction, requirements, suspect),
 		);
-		await addReviews(ctx, verified);
+		const reviewing = {
+			bothRan: bothVendorsRan(attempts),
+			reviewerFor: options.reviewerFor ?? vendorReviewers(ctx.call),
+		};
+		await addReviews(ctx, verified, reviewing);
 		findSuspects(verified, reproduction.tests, suspect);
 
 		const notes = [...reproduction.notes];
@@ -523,7 +546,7 @@ class VerifyRun implements VerifySession {
 					repairUsd = Math.max(0, finiteUsd(next.costUsd) - finiteUsd(close.attempt.costUsd));
 					budget.spend(repairUsd);
 					const again = await checkAttempt(ctx, next, reproduction, requirements.value, suspect);
-					await addReviews(ctx, [again]);
+					await addReviews(ctx, [again], reviewing);
 					// A repair in a copy leaves the first attempt as it was, so the better of the two stands.
 					const stands = next.worktree === close.attempt.worktree || atLeastAsGood(again, close);
 					if (stands) {
@@ -588,6 +611,9 @@ class VerifyRun implements VerifySession {
 				: {}),
 			...(repairTry ? { repairTry } : {}),
 		};
+		// E5: what the proof of the picked attempt (or, with none picked, the closest one) does not cover.
+		const shown = picked ?? [...verified].sort((left, right) => byEvidence(left, right) || bySize(left, right))[0];
+		if (shown) result.notVerified = notVerifiedOf(shown, profile, reproduction.tests);
 		log(`${task.id} ${result.reason}`);
 		return result;
 	}
@@ -627,11 +653,12 @@ class VerifyRun implements VerifySession {
 			}
 		}
 		const project = verified.checks.filter((check) => check.kind === "project");
+		const integrity = verified.checks.filter((check) => check.kind === "integrity");
 		const judged =
 			early.requirements === requirements
 				? verified.checks.filter((check) => check.kind === "requirement")
 				: await checkRequirements(ctx, requirements.value, verified.diff, project);
-		return { ...verified, checks: [...reproduce, ...project, ...judged], suspect };
+		return { ...verified, checks: [...reproduce, ...project, ...integrity, ...judged], suspect };
 	}
 }
 
@@ -709,16 +736,75 @@ async function checkAttemptFully(
 				: { name: reproducingTestName(test), kind: "reproduce", passed: null, detail: `not run: ${why}` },
 		);
 	}
+	const integrity = await integrityOf(ctx, attempt, head);
 	const diff = await diffForModels(ctx, attempt);
 	const judged = await checkRequirements(ctx, requirements, diff, project);
 	return {
 		attempt,
-		checks: [...reproduce, ...project, ...judged],
+		checks: [...reproduce, ...project, integrity, ...judged],
 		diff,
 		lines: changedLines(stripNoise(attempt.diff)),
 		...(head ? { head } : {}),
 		suspect,
 	};
+}
+
+/**
+ * The test integrity check (E5): the whole change from the base commit to the commit its checks ran on, or the arm
+ * runner's diff when it could not be made into one.
+ */
+async function integrityOf(
+	ctx: VerifyContext,
+	attempt: FinishedAttempt,
+	head: string | undefined,
+): Promise<VerifierCheck> {
+	let diff = attempt.diff;
+	if (head) {
+		try {
+			diff = await diffCommits(ctx.task.repoDir, attempt.baseCommit, head, ctx.signal);
+		} catch {
+			ctx.signal?.throwIfAborted();
+		}
+	}
+	return integrityCheck(diff, { kind: ctx.profile.kind, request: ctx.task.request });
+}
+
+/** Whether a Claude Code arm and a Codex arm both worked the task, so each is reviewed by the other's vendor (E5). */
+function bothVendorsRan(attempts: readonly FinishedAttempt[]): boolean {
+	return (
+		attempts.some((attempt) => attempt.arm.harness === "claude-code") &&
+		attempts.some((attempt) => attempt.arm.harness === "codex")
+	);
+}
+
+/** The most phrases a proof lists as not verified. */
+const MAX_NOT_VERIFIED = 8;
+
+/**
+ * What an attempt's proof does not cover (E5), one phrase each: a project check or reproducing test that did not run, a
+ * bug no failing test was kept for, a reproducing test taken to be wrong, a requirement nobody could judge, a review
+ * that did not happen, and what its reviewer said the checks cannot show.
+ */
+function notVerifiedOf(entry: Verified, profile: TaskProfile, tests: readonly ReproducingTest[]): string[] {
+	const out: string[] = [];
+	for (const check of entry.checks) {
+		if (check.passed !== null) continue;
+		const why = cut(check.detail.replace(/^not (run|judged|reviewed): /u, "").replace(/\s+/gu, " "), 160);
+		if (check.kind === "requirement") {
+			out.push(
+				`${check.requirement ? `${check.requirement} ` : ""}"${check.name}" (${check.detail.startsWith("unsure") ? "unsure" : `not judged: ${why}`})`,
+			);
+		} else if (check.kind === "review") {
+			out.push(`a review (${why})`);
+		} else if (!entry.suspect.has(check.name)) {
+			out.push(`${check.name} (did not run: ${why})`);
+		}
+	}
+	const counting = tests.filter((test) => !entry.suspect.has(reproducingTestName(test)));
+	if (profile.kind === "bug" && counting.length === 0) out.push("that the bug is gone: no failing test showed it");
+	for (const name of entry.suspect.keys()) out.push(`${name}, taken to be wrong`);
+	out.push(...(entry.unverified ?? []));
+	return [...new Set(out)].slice(0, MAX_NOT_VERIFIED);
 }
 
 /** The profile's checks and the queue's gates, in that order, each once. */
@@ -815,15 +901,31 @@ async function projectChecks(
 	return checks;
 }
 
-/** Each attempt's review check, from one cross-review of them all. */
-async function addReviews(ctx: VerifyContext, verified: readonly Verified[]): Promise<void> {
+/**
+ * Each attempt's review check, from one cross-review of them all; by the other vendor's model for Claude Code's and
+ * Codex's changes when both worked the task (E5).
+ */
+async function addReviews(
+	ctx: VerifyContext,
+	verified: Verified[],
+	options: { bothRan: boolean; reviewerFor: ReviewerFor },
+): Promise<void> {
 	const reviews = await crossReview(
 		ctx,
-		verified.map((entry) => ({ armId: entry.attempt.arm.id, diff: entry.diff })),
+		verified.map((entry) => ({
+			armId: entry.attempt.arm.id,
+			diff: entry.diff,
+			harness: entry.attempt.arm.harness,
+			...(entry.attempt.model ? { model: entry.attempt.model } : {}),
+		})),
+		options,
 	);
 	for (const entry of verified) {
 		const review = reviews.get(entry.attempt.arm.id);
-		if (review) entry.checks.push(review);
+		if (review) {
+			entry.checks.push(review.check);
+			entry.unverified = review.unverified;
+		}
 	}
 }
 
@@ -865,12 +967,18 @@ export function stripNoise(diff: string): string {
  * (D-101's amendment of 25 Oct 2026, round 3).
  */
 export function provenBy(checks: readonly VerifierCheck[]): boolean {
-	const hard = checks.filter((check) => check.kind === "project" || check.kind === "reproduce");
-	return hard.length > 0 && hard.every((check) => check.passed === true);
+	const hard = checks.filter(isHard);
+	// E5: the integrity check counts as a project check, but proves nothing alone: one project check or test must run.
+	return hard.some((check) => check.kind !== "integrity") && hard.every((check) => check.passed === true);
+}
+
+/** A check that must pass for an attempt to be proven: a project check, a reproducing test or test integrity (E5). */
+function isHard(check: VerifierCheck): boolean {
+	return check.kind === "project" || check.kind === "reproduce" || check.kind === "integrity";
 }
 
 function standingOf(checks: readonly VerifierCheck[]): Standing {
-	const hard = checks.filter((check) => check.kind === "project" || check.kind === "reproduce");
+	const hard = checks.filter(isHard);
 	const soft = checks.filter((check) => check.kind === "requirement" || check.kind === "review");
 	return {
 		proven: provenBy(checks),
@@ -1028,7 +1136,7 @@ async function choose(ctx: VerifyContext, verified: readonly Verified[]): Promis
 function evidenceOf(entry: Verified): string {
 	let test = 0;
 	const checks = counted(entry)
-		.filter((check) => (check.kind === "project" || check.kind === "reproduce") && check.passed !== null)
+		.filter((check) => isHard(check) && check.passed !== null)
 		.map((check) => {
 			const name = check.kind === "reproduce" ? `a test that fails on the base commit (${++test})` : check.name;
 			return `${name}: ${check.passed ? "passed" : "failed"}`;
@@ -1128,7 +1236,8 @@ function reasonFor(
 /** What the picked attempt passed, in a clause. */
 function standingWords(checks: readonly VerifierCheck[]): string {
 	const parts: string[] = [];
-	const hard = checks.filter((check) => check.kind === "project" || check.kind === "reproduce");
+	// The integrity check is no command run on a clean copy: it is said by the proof, not in this clause.
+	const hard = checks.filter((check) => isHard(check) && check.kind !== "integrity");
 	const passedHard = hard.filter((check) => check.passed === true);
 	const project = passedHard.filter((check) => check.kind === "project").map((check) => check.name);
 	const tests = passedHard.filter((check) => check.kind === "reproduce").map((check) => check.name);
@@ -1184,6 +1293,8 @@ function failurePhrases(failures: readonly VerifierCheck[]): string {
 					return `does not meet ${checkPhrase(check)}`;
 				case "review":
 					return "would not be merged by the reviewer as it is";
+				case "integrity":
+					return `weakens the existing tests (${cut(check.detail.replace(/^[^:]*: it /u, ""), 200)})`;
 				default:
 					return `fails ${check.name}`;
 			}

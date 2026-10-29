@@ -13,6 +13,11 @@
  *   whose plan includes them) and reused until what decides its setup changes. A check that needs the person's
  *   environment, the blueprint's secrets or its services is tried once more on this machine with them. A repository
  *   that cannot be made runnable still has its task worked: its arms just get no clean checks.
+ * - **The contract** (amended 30 Oct 2026, E4; `contract.ts`, `understanding.ts`): what done means, R1 to Rn, each
+ *   requirement the request does not state marked inferred with the file and line that shows it, what was assumed, the
+ *   earlier tasks of the same kind here and the accepted lessons that bear on it. Written once on the verifier's tier
+ *   and kept beside the queue, so the task's card shows it before any arm starts and the person can edit it; the
+ *   verifier then holds every attempt to the same list (D-99).
  *
  * What it spent (the model call, the clean machines and the repair) is `costUsd`, counted against the task's budget.
  * Understand never throws for its own trouble: a rule that cannot read the repository, a model that cannot be asked or
@@ -33,18 +38,42 @@ import type { ModelRegistry } from "../../model-registry.js";
 import type { PlanState } from "../../relay-account/plan.js";
 import { relaySandboxAccess } from "../../sandbox/relay-sandboxes.js";
 import type { SettingsManager } from "../../settings-manager.js";
-import type { MetaTask, TaskDifficulty, TaskKind, TaskProfile, Understand } from "../types.js";
+import type { MetaTask, RequirementSpec, TaskDifficulty, TaskKind, TaskProfile, Understand } from "../types.js";
+import { verifyRules } from "../verify/switch.js";
+import { type ContractAnswer, contractFiles, requirementsFromCriteria } from "./contract.js";
 import { queueChecksHere } from "./here.js";
 import { type MachinesSetup, openE2BMachines } from "./machines.js";
 import { type ClassifyAnswer, fastTierModel, type ModelReply, type UnderstandModel } from "./model.js";
 import { gitRepoFacts } from "./repo-facts.js";
 import { type RepoShape, repoShape } from "./repo-shape.js";
-import { difficultyByRules, kindByRules, type RepoFacts, type RuleHints } from "./rules.js";
+import {
+	difficultyByRules,
+	kindByRules,
+	type RepoFacts,
+	type RuleHints,
+	type TouchedArea,
+	touchedArea,
+} from "./rules.js";
 import { type RunnableAnswer, RunnableSnapshots } from "./snapshot.js";
 import { UNDERSTAND_ENV, understandEnabled } from "./switch.js";
+import {
+	LESSON_FILES,
+	lessonsIn,
+	readUnderstanding,
+	relevantLessons,
+	type StoredUnderstanding,
+	saveUnderstanding,
+	similarTasks,
+} from "./understanding.js";
 
 /** What the classify call needs left of the task's budget before it is asked. */
 export const CLASSIFY_RESERVE_USD = 0.02;
+
+/**
+ * What the requirements call needs left of the task's budget before it is asked (E4): it runs on the verifier's tier
+ * and is shown the files the request touches.
+ */
+export const CONTRACT_RESERVE_USD = 0.1;
 
 /** The most repositories' languages and sizes one Understand keeps, by commit, so tasks at one commit read git once. */
 const SHAPES_KEPT = 32;
@@ -171,6 +200,22 @@ export function createUnderstand(options: UnderstandOptions): UnderstandWithSign
 				}
 			}
 		}
+		// Amended 30 Oct 2026 (E4): what done means, R1 to Rn, before any arm starts, kept for the task's card.
+		const contract = await writeContract({
+			task,
+			queueDir,
+			kind: kindValue,
+			facts,
+			area: "area" in difficulty ? difficulty.area : undefined,
+			doneCriteria: queued?.doneCriteria ?? [],
+			budgetLeftUsd: task.budgetUsd - spent,
+			...(options.model ? { model: options.model } : {}),
+			...(options.log ? { log: options.log } : {}),
+			now: options.now ?? Date.now,
+			...(signal ? { signal } : {}),
+			max: verifyRules(options.arch ?? relayArch()).maxRequirements,
+		});
+		spent += contract.costUsd;
 		let snapshot: RunnableAnswer;
 		try {
 			snapshot = await snapshots.runnableFor({
@@ -204,17 +249,177 @@ export function createUnderstand(options: UnderstandOptions): UnderstandWithSign
 				`Difficulty ${difficultyValue}: ${difficultyWhy}.`,
 				"trouble" in shape ? `Its languages and size could not be read: ${shape.trouble}.` : shape.words,
 				runnableReason(snapshot),
+				...(contract.words ? [contract.words] : []),
 			].join(" "),
 			costUsd: roundUsd(spent),
 			...("trouble" in shape
 				? {}
 				: { languages: shape.languages, ...(shape.repoSize ? { repoSize: shape.repoSize } : {}) }),
+			...(contract.requirements.length > 0 ? { requirements: contract.requirements } : {}),
+			...(contract.assumptions.length > 0 ? { assumptions: contract.assumptions } : {}),
+			...(contract.similar ? { similar: contract.similar } : {}),
+			...(contract.lessons.length > 0 ? { lessons: contract.lessons } : {}),
 		};
 		options.log?.(
 			`${task.id} understood: ${kindValue}, ${difficultyValue}, ${snapshot.runnable.ok ? "runs in a clean machine" : "no clean checks"}`,
 		);
 		return profile;
 	};
+}
+
+/** What `writeContract` is given. */
+interface ContractInput {
+	task: MetaTask;
+	queueDir: string;
+	kind: TaskKind;
+	facts: RepoFacts;
+	area: TouchedArea | undefined;
+	doneCriteria: readonly string[];
+	budgetLeftUsd: number;
+	model?: UnderstandModel;
+	max: number;
+	log?: (line: string) => void;
+	now: () => number;
+	signal?: AbortSignal;
+}
+
+/** The task's contract as Understand settled it, what it cost, and a sentence for the profile's reason. */
+interface Contract {
+	requirements: RequirementSpec[];
+	assumptions: string[];
+	similar?: StoredUnderstanding["similar"];
+	lessons: string[];
+	costUsd: number;
+	words?: string;
+}
+
+/**
+ * The task's requirements, assumptions, similar tasks and lessons (D-100's amendment of 30 Oct 2026, E4), kept beside
+ * the queue for the task's card. A list kept already is reused: the person's edit always, Understand's own while the
+ * request is the same. Otherwise the model writes one when the budget has room; without it, the person's own done
+ * criteria from the queue stand as the list; failing both there is none, and the verifier writes its own. Never throws:
+ * trouble keeping it is logged, and the list still goes to the verifier on the profile.
+ */
+async function writeContract(input: ContractInput): Promise<Contract> {
+	const { task, queueDir } = input;
+	const kept = await readUnderstanding(queueDir, task.id).catch(() => undefined);
+	const area =
+		input.area ?? (await touchedArea(task.request, input.facts).catch((): TouchedArea | undefined => undefined));
+	const paths = area?.files ?? [];
+	const lessons = relevantLessons(await repositoryLessons(input.facts), task.request, paths);
+	const similar = similarTasks(queueDir, task.id, input.kind);
+	let requirements: RequirementSpec[] = [];
+	let assumptions: string[] = [];
+	let writtenBy: StoredUnderstanding["writtenBy"] = "understand";
+	let model: string | undefined;
+	let costUsd = 0;
+	let why: string | undefined;
+	const reuse =
+		kept &&
+		kept.requirements.length > 0 &&
+		(kept.writtenBy === "person" || kept.request.trim() === task.request.trim());
+	if (reuse) {
+		requirements = kept.requirements;
+		assumptions = kept.assumptions;
+		writtenBy = kept.writtenBy;
+		if (kept.model) model = kept.model;
+	} else {
+		const skip = !input.model?.requirements
+			? "there is no model to write them"
+			: input.budgetLeftUsd < CONTRACT_RESERVE_USD
+				? "the task's budget leaves too little for writing them"
+				: undefined;
+		if (!skip && input.model?.requirements) {
+			const files = await contractFiles(area, input.facts);
+			const reply = await input.model
+				.requirements(
+					{
+						request: task.request,
+						doneCriteria: input.doneCriteria,
+						lessons,
+						files,
+						max: input.max,
+					},
+					input.signal,
+				)
+				.catch((error: unknown): ModelReply<ContractAnswer> => {
+					input.signal?.throwIfAborted();
+					return { error: error instanceof Error ? error.message : String(error), costUsd: 0 };
+				});
+			costUsd = reply.costUsd;
+			if (reply.value && reply.value.requirements.length > 0) {
+				requirements = reply.value.requirements;
+				assumptions = reply.value.assumptions;
+				if (reply.model) model = reply.model;
+			} else {
+				why = `the model wrote none (${reply.error ?? "it found nothing checkable"})`;
+			}
+		} else {
+			why = skip;
+		}
+		if (requirements.length === 0 && input.doneCriteria.length > 0) {
+			requirements = requirementsFromCriteria(input.doneCriteria, input.max);
+			writtenBy = "criteria";
+		}
+	}
+	const understanding: StoredUnderstanding = {
+		version: 1,
+		taskId: task.id,
+		request: task.request,
+		baseCommit: task.baseCommit,
+		at: new Date(input.now()).toISOString(),
+		requirements,
+		assumptions,
+		...(similar ? { similar } : {}),
+		lessons,
+		writtenBy,
+		...(reuse && kept?.editedAt ? { editedAt: kept.editedAt } : {}),
+		...(model ? { model } : {}),
+		...(costUsd > 0 ? { costUsd: roundUsd(costUsd) } : {}),
+	};
+	await saveUnderstanding(queueDir, understanding).catch((error: unknown) => {
+		input.log?.(
+			`${task.id} could not keep its requirements for its card: ${error instanceof Error ? error.message : String(error)}`,
+		);
+	});
+	const inferred = requirements.filter((requirement) => requirement.inferred);
+	const words =
+		requirements.length === 0
+			? `It wrote no requirements, so the verifier writes its own: ${why ?? "none were found"}.`
+			: `${requirements.length === 1 ? "Its requirement" : `Its ${requirements.length} requirements`} ${
+					writtenBy === "person"
+						? "are the person's, as edited"
+						: writtenBy === "criteria"
+							? "are the person's own done criteria"
+							: reuse
+								? "were written for this request before"
+								: "were written before any arm started"
+				}${inferred.length > 0 ? `, ${inferred.length} inferred from ${inferred.map((requirement) => requirement.inferred?.source).join(", ")}` : ""}.`;
+	if (requirements.length > 0) {
+		input.log?.(
+			`${task.id} requirements: ${requirements.map((requirement) => requirement.id).join(", ")}${inferred.length > 0 ? ` (${inferred.length} inferred)` : ""}`,
+		);
+	}
+	return {
+		requirements,
+		assumptions,
+		...(similar ? { similar } : {}),
+		lessons,
+		costUsd,
+		words,
+	};
+}
+
+/** The repository's accepted lessons, from the first of its instructions files that has a lessons section. */
+async function repositoryLessons(facts: RepoFacts): Promise<string[]> {
+	if (!facts.read) return [];
+	for (const file of LESSON_FILES) {
+		const text = await facts.read(file).catch(() => undefined);
+		if (!text) continue;
+		const lessons = lessonsIn(text);
+		if (lessons.length > 0) return lessons;
+	}
+	return [];
 }
 
 /** The plain stand-in while Understand is off: nothing is sized, no machine starts, nothing is written. */

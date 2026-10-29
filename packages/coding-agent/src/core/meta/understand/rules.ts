@@ -29,6 +29,11 @@ export interface RepoFacts {
 	 * out, the size is decided by the files alone.
 	 */
 	lines?(): Promise<ReadonlyMap<string, number>>;
+	/**
+	 * A tracked file's text, or undefined when there is none (amended 30 Oct 2026, E4: the files the task's requirements
+	 * are written from, `contract.ts`). Left out, the requirements are written from the request alone.
+	 */
+	read?(path: string): Promise<string | undefined>;
 }
 
 /** One answer of the rules: the value, whether they are sure of it, and why, in plain words. */
