@@ -8,6 +8,11 @@ export interface GateRun {
 	timedOut: boolean;
 	durationMs: number;
 	output: string;
+	/**
+	 * E6 (D-99's amendment of 30 Oct 2026): the run failed only tests the blueprint allows to fail (`allowed_failures`),
+	 * each named as the runner printed it. Such a run does not fail the change it checked (`gatePassed`).
+	 */
+	allowed?: string[];
 }
 
 export interface GateReport {
@@ -38,6 +43,11 @@ export async function runGates(commands: string[], cwd: string, options: Command
 
 export function commandSucceeded(run: GateRun): boolean {
 	return run.exitCode === 0 && !run.timedOut;
+}
+
+/** A gate that passed: it exited 0, or it failed only tests the blueprint allows to fail (E6). */
+export function gatePassed(run: GateRun): boolean {
+	return commandSucceeded(run) || (run.allowed !== undefined && run.allowed.length > 0);
 }
 
 export function formatGateFailure(report: GateReport): string {

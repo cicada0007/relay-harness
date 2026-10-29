@@ -14,6 +14,10 @@
  * runner, a lint, type or test configuration setup's detection reads, a compose file, a CI workflow, or the setup the
  * blueprint gives (its setup, checks, services, secret names and folder: an edit of anything else in it, such as its
  * scope, changes nothing). Their ids at the task's commit are its fingerprint.
+ *
+ * Amended 30 Oct 2026 (E6): the blueprint's `system_packages` (`relay snapshot --add`) are installed in the snapshot,
+ * a Playwright browser with `npx playwright install --with-deps`, and its `allowed_failures` (`relay snapshot
+ * --allow-failing`) let a check pass that fails only those tests; both are part of the setup it gives.
  */
 
 import { execFile } from "node:child_process";
@@ -32,6 +36,7 @@ import {
 	loadBlueprintWithWarnings,
 	proposeBlueprint,
 } from "@relay/supervisor";
+import { PLAYWRIGHT_BROWSERS } from "../stop.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -58,6 +63,11 @@ export interface Recipe {
 	services?: BlueprintService[];
 	/** Which of the checks are test commands, the ones the services are for. */
 	tests?: string[];
+	/**
+	 * E6 (D-100's amendment of 30 Oct 2026): the tests the blueprint allows to fail on main (`allowed_failures`). A check
+	 * whose every failed test is one of these counts as passing, and the snapshot says which it passed despite.
+	 */
+	allowedFailures?: string[];
 }
 
 /** The file names, at the root or in the working directory, that decide how a project installs and checks itself. */
@@ -132,9 +142,17 @@ export function isSetupFile(name: string): boolean {
 
 /** The recipe from a blueprint: setup is `initialize` then `maintenance`, and the checks are test, lint and build. */
 export function recipeFromBlueprint(blueprint: Blueprint, read: string, from: Recipe["from"]): Recipe {
+	// E6: what `relay snapshot --add` wrote. A Playwright browser is installed with its system libraries after the
+	// setup (which installs Playwright itself); anything else is an apt-get package, installed first.
+	const added = blueprint.systemPackages ?? [];
+	const browsers = added.filter((name) => PLAYWRIGHT_BROWSERS.includes(name));
 	return {
-		systemPackages: [],
-		setup: [...blueprint.initialize, ...blueprint.maintenance],
+		systemPackages: added.filter((name) => !PLAYWRIGHT_BROWSERS.includes(name)),
+		setup: [
+			...blueprint.initialize,
+			...blueprint.maintenance,
+			...(browsers.length > 0 ? [`npx playwright install --with-deps ${browsers.join(" ")}`] : []),
+		],
 		checks: gateCommands(blueprint),
 		...(blueprint.workingDirectory ? { workingDirectory: cleanDir(blueprint.workingDirectory) } : {}),
 		from,
@@ -142,6 +160,9 @@ export function recipeFromBlueprint(blueprint: Blueprint, read: string, from: Re
 		secrets: [...blueprint.secrets],
 		...(blueprint.services.length > 0
 			? { services: blueprint.services.map((service) => ({ ...service })), tests: [...blueprint.test] }
+			: {}),
+		...(blueprint.allowedFailures && blueprint.allowedFailures.length > 0
+			? { allowedFailures: [...blueprint.allowedFailures] }
 			: {}),
 	};
 }
@@ -207,9 +228,23 @@ export async function blueprintSetupId(repo: string): Promise<string | undefined
 	if (!existsSync(join(repo, BLUEPRINT_PATH))) return undefined;
 	const { recipe } = await blueprintRecipe(repo);
 	if (recipe) {
-		const { setup, checks, workingDirectory, services, tests, secrets } = recipe;
+		const { setup, checks, workingDirectory, services, tests, secrets, systemPackages, allowedFailures } = recipe;
+		// E6: system packages and allowed failures count only once a blueprint has some, so a fingerprint from before
+		// they existed still matches.
+		const added = {
+			...(systemPackages.length > 0 ? { systemPackages } : {}),
+			...(allowedFailures && allowedFailures.length > 0 ? { allowedFailures } : {}),
+		};
 		const hash = createHash("sha256").update(
-			JSON.stringify({ setup, checks, workingDirectory: workingDirectory ?? "", services, tests, secrets }),
+			JSON.stringify({
+				setup,
+				checks,
+				workingDirectory: workingDirectory ?? "",
+				services,
+				tests,
+				secrets,
+				...added,
+			}),
 		);
 		return `setup:${hash.digest("hex").slice(0, 40)}`;
 	}
