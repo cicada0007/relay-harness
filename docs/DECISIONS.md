@@ -2766,3 +2766,29 @@ Decided 30 Oct 2026, slices R3, R4 and R5 of the harness redesign (canvas M03, M
 - `~/.relay/keys.json` is read as an alias of `~/.relay/agent/keybindings.json`; where both bind an action, keys.json wins.
 - ctrl+] is reserved as `app.leader` for attaching to an agent (d detach, b board, n next, s stop, l log; twice sends one ctrl+]), with a tested state machine; only an attached pane will listen, so in the chat ctrl+] still jumps to a character.
 - The Kitty keyboard flags, focus reports and bracketed paste are popped on exit even when the process ends without stopping the terminal.
+
+### D-106 The chat draws inline, on one clock, and asks the terminal what it can do
+
+Decided 30 Oct 2026, the redesign's renderer slice (SPEC §5 L1: R1, R2 and R6; canvas T00, M01, M02 and M07), at the founder's direction that fullscreen is opt-in only (redesign DECISIONS item 2).
+
+**Context.** Fullscreen was the default (`terminal.fullscreen ?? true`). The inline renderer already drew differential frames inside synchronized output, but a resize, a forced redraw and every change above the visible window that shrank the transcript cleared the screen with `CSI 2J`, which many terminals push into scrollback, so history doubled. Every spinner kept its own timer (80 or 120 ms), nothing honoured reduced motion, nothing said a run had gone quiet, a screen reader had no way to follow the chat, the probe for what the terminal supports was three separate queries, and `/copy` never tried tmux's buffer.
+
+**Decision: inline by default** (`tui/tui.ts`, `core/screen/*`).
+- `getFullscreen()` defaults to false. One switch with three spellings turns fullscreen on: `/screen fullscreen`, `--fullscreen`, `RELAY_SCREEN=fullscreen`; `/fullscreen`, `RELAY_FULLSCREEN` and `terminal.fullscreen` are the same switch. Precedence: `--screen-reader`, `--fullscreen`, `RELAY_SCREEN`, `RELAY_FULLSCREEN`, the setting.
+- A fullscreen start is marked pending in `~/.relay/agent/terminal-state.json` and confirmed after 1.5 s or on a clean exit. A start that throws, or one still pending at the next start (the run died), is a failed start; after two in a row Relay starts inline, turns the setting off and says so in one line.
+- No inline frame emits `CSI 2J` or `CSI 3J`. A resize or forced redraw homes the cursor, repaints the last screenful and erases below (`CSI J`); every other repaint rewrites the rows the last frame occupied, in place, starting from the old top row when the transcript grew so lines that scroll off reach scrollback exactly once. `TUI.renderStats` counts frames, full redraws, full clears and the live region (rows of an earlier frame one frame rewrote); `LIVE_REGION_MAX_ROWS` is 12. A scripted chat-shaped session at 80×24 and 137×40 is the gate: full clears 0, live region 12 or fewer.
+- Fullscreen itself is unchanged and still clears the alternate screen on entry and resize.
+
+**Decision: one clock and three motion modes** (`tui/motion.ts`, `components/loader.ts`).
+- `motionClock`: one 100 ms tick, running only while something listens; timers on every 10th tick, counters on every 5th. Every `Loader`, the chat's tool markers and `workingIconFrame` turn on it.
+- `motion = full | reduced | off`: `--motion`/`--reduced-motion`, then `RELAY_MOTION`, then `terminal.motion` (`/motion` sets it), then macOS Reduce motion read once at start. Reduced and off show a still `●` and never freeze timers or counters; off also drops OSC 9;4. `--screen-reader` implies off.
+- A `Loader` with a stall option shows `◌ no output for 1m30s` in the attention colour after 90 s without `markActivity()`, still counting at 1 Hz; the chat's working line marks activity on every agent event.
+- `PlainStatusLog` writes the plain lines for output that is not a terminal (`17:52:04 upload-limits codex running 4m12s`), one per state change plus a 60 s heartbeat per running task, for the board and verbs that print task states.
+
+**Decision: ask the terminal once** (`tui/capability-probe.ts`, `tui/tmux.ts`, `utils/clipboard.ts`).
+- DECRQM 2026, DECRQM 2027, `CSI ? u`, OSC 11 and DA1 go out in one write after the chat starts; replies are swallowed; no DA1 within 200 ms means assume nothing. Skipped under `TERM=dumb` or without a terminal. The flags (never the colour) are cached per `TERM_PROGRAM@version` in `terminal-capabilities.json`. Frames keep synchronized output only when the terminal says it has it.
+- Inside tmux, `allow-passthrough`, `extended-keys` and `focus-events` are checked and the missing ones named once, ever (`tmuxHintShown`).
+- `/copy`: the system tool, then `tmux load-buffer -w -`, then OSC 52 wrapped in tmux's passthrough; the message names the path ("copied 42 lines · tmux buffer").
+- `--screen-reader` (or `RELAY_SCREEN_READER=1`): `TUI.enterLinear` prints the transcript line by line, once, and rewrites only the input line on its own row with a carriage return. A line that changes after it was printed is said again: its new tail when it only grew.
+
+**Not in this decision.** Numbered choices and typed y/n for screen readers, OSC 133 marks per turn and the bell rules (M07 §07) belong to the chat surfaces; the board's stalled rows and sort, title counts and notifications to the board and notification slices.

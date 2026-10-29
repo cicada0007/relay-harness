@@ -80,6 +80,8 @@ Modifier combinations: `ctrl+shift+x`, `alt+ctrl+x`, `ctrl+shift+alt+x`, `ctrl+1
 
 ### TUI Fullscreen Transcript
 
+Only in fullscreen, which is opt-in (`/screen fullscreen`); inline, your terminal's own scrollback does this.
+
 | Keybinding id | Default | Description |
 |--------|---------|-------------|
 | `tui.viewport.pageUp` | `pageUp` | Scroll transcript up a page |

@@ -1,3 +1,4 @@
+import { isInsideTmux, wrapTmuxPassthrough } from "@relay/tui";
 import { execSync, spawn } from "child_process";
 import { platform } from "os";
 import { isWaylandSession } from "./clipboard-image.js";
@@ -28,8 +29,21 @@ function emitOsc52(text: string): boolean {
 	if (encoded.length > MAX_OSC52_ENCODED_LENGTH) {
 		return false;
 	}
-	process.stdout.write(`\x1b]52;c;${encoded}\x07`);
+	const sequence = `\x1b]52;c;${encoded}\x07`;
+	// Inside tmux, an unwrapped OSC 52 stops at tmux; its passthrough carries it to the terminal.
+	process.stdout.write(isInsideTmux() ? wrapTmuxPassthrough(sequence) : sequence);
 	return true;
+}
+
+/** tmux's own buffer, which `-w` also hands to the outer terminal's clipboard when tmux is set up to. */
+function copyToTmuxBuffer(text: string): boolean {
+	if (!isInsideTmux()) return false;
+	try {
+		execSync("tmux load-buffer -w -", { input: text, timeout: 5000, stdio: ["pipe", "ignore", "ignore"] });
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 /**
@@ -37,7 +51,18 @@ function emitOsc52(text: string): boolean {
  * to set its own. Over SSH the second is the one that reaches the person's clipboard, and whether their terminal
  * honours it cannot be known from here, so a caller that tells the person should say which.
  */
-export type ClipboardTarget = "system" | "terminal";
+export type ClipboardTarget = "system" | "tmux" | "terminal";
+
+/** Where a copy went, in the words the toast uses (M07 §05). */
+export function describeClipboardTarget(target: ClipboardTarget): string {
+	return target === "system" ? "system clipboard" : target === "tmux" ? "tmux buffer" : "OSC 52";
+}
+
+/** The toast after a copy: "copied 42 lines · system clipboard". */
+export function describeCopy(text: string, target: ClipboardTarget): string {
+	const lines = text.length === 0 ? 0 : text.replace(/\n$/, "").split("\n").length;
+	return `copied ${lines} ${lines === 1 ? "line" : "lines"} · ${describeClipboardTarget(target)}`;
+}
 
 /**
  * Asks the terminal to set its own clipboard (OSC 52), and nothing else. For a copy nobody pressed a key for, over SSH:
@@ -132,6 +157,12 @@ export async function copyToClipboard(text: string): Promise<ClipboardTarget> {
 		} catch {
 			// Fall through to OSC 52 fallback.
 		}
+	}
+
+	// The chain (M07 §05): the native tool, then tmux's buffer, then OSC 52. Over SSH the native tool is the far
+	// machine's, so the copy goes on to the tmux buffer or OSC 52 as well.
+	if ((remote || !copied) && copyToTmuxBuffer(text)) {
+		return "tmux";
 	}
 
 	if (remote || !copied) {

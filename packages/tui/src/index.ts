@@ -5,12 +5,23 @@ export {
 	CombinedAutocompleteProvider,
 	type SlashCommand,
 } from "./autocomplete.js";
+export {
+	CAPABILITY_PROBE_QUERY,
+	CAPABILITY_PROBE_TIMEOUT_MS,
+	CapabilityProbe,
+	capabilityCacheKey,
+	PLAIN_CAPABILITIES,
+	type ProbedCapabilities,
+	parseProbeReply,
+	runCapabilityProbe,
+	shouldProbe,
+} from "./capability-probe.js";
 export { Box } from "./components/box.js";
 export { CancellableLoader } from "./components/cancellable-loader.js";
 export { Editor, type EditorOptions, type EditorTheme } from "./components/editor.js";
 export { Image, type ImageOptions, type ImageTheme } from "./components/image.js";
 export { Input } from "./components/input.js";
-export { Loader, type LoaderIndicatorOptions } from "./components/loader.js";
+export { Loader, type LoaderIndicatorOptions, type LoaderStallOptions } from "./components/loader.js";
 export { type DefaultTextStyle, Markdown, type MarkdownOptions, type MarkdownTheme } from "./components/markdown.js";
 export {
 	type SelectItem,
@@ -56,6 +67,38 @@ export {
 	setKittyProtocolActive,
 } from "./keys.js";
 export { latexToUnicode } from "./latex.js";
+export { LINEAR_SETTLE_MS, LinearWriter, pickLiveLine } from "./linear.js";
+export {
+	type ClockListener,
+	type ClockTick,
+	COUNTER_EVERY_TICKS,
+	counterSlot,
+	elapsedSlot,
+	formatCount,
+	formatElapsed,
+	formatSilence,
+	getMotionMode,
+	isMotionMode,
+	isPlainOutput,
+	isStalled,
+	MOTION_MODES,
+	MOTION_TICK_MS,
+	MotionClock,
+	type MotionInputs,
+	type MotionMode,
+	type MotionSource,
+	motionClock,
+	readMacReduceMotion,
+	resolveMotionMode,
+	runningGlyph,
+	SPINNER_FRAMES,
+	STALL_AFTER_MS,
+	STALLED_GLYPH,
+	STATIC_RUNNING_GLYPH,
+	setMotionMode,
+	stalledWords,
+	TIMER_EVERY_TICKS,
+} from "./motion.js";
 export {
 	isMouseSequence,
 	isWheelDown,
@@ -73,6 +116,7 @@ export {
 	setOutputStyle,
 	stripColorSgr,
 } from "./output-filter.js";
+export { formatPlainLine, PLAIN_HEARTBEAT_MS, PlainStatusLog, type PlainTaskRow } from "./plain-log.js";
 export { VersionedRenderCache } from "./render-cache.js";
 export type { TableCellSelectionRegion } from "./selection-metadata.js";
 export { StdinBuffer, type StdinBufferEventMap, type StdinBufferOptions } from "./stdin-buffer.js";
@@ -138,16 +182,28 @@ export {
 	type TerminalCapabilities,
 } from "./terminal-image.js";
 export {
+	isInsideTmux,
+	missingTmuxOptions,
+	readTmuxOption,
+	TMUX_HINT_LINES,
+	TMUX_REQUIRED_OPTIONS,
+	type TmuxOptionReader,
+	wrapTmuxPassthrough,
+} from "./tmux.js";
+export {
 	type Component,
 	Container,
 	CURSOR_MARKER,
 	type Focusable,
 	type FullscreenOptions,
 	isFocusable,
+	LIVE_REGION_MAX_ROWS,
+	type LinearOptions,
 	type OverlayAnchor,
 	type OverlayHandle,
 	type OverlayMargin,
 	type OverlayOptions,
+	type RenderStats,
 	type SizeValue,
 	TUI,
 	type TuiStopOptions,

@@ -282,6 +282,8 @@ An attended session stops retrying after `retry.maxRetries`. A session nobody is
 |---------|------|---------|-------------|
 | `terminal.showImages` | boolean | `true` | Show image type and dimensions in terminal |
 | `terminal.clearOnShrink` | boolean | `false` | Clear empty rows when content shrinks (can cause flicker) |
+| `terminal.fullscreen` | boolean | `false` | Draw on the alternate screen with a scrollable transcript. Off means inline, the default; `RELAY_SCREEN` and `RELAY_FULLSCREEN` override it |
+| `terminal.motion` | string | unset | `"full"`, `"reduced"` or `"off"`. Unset follows `RELAY_MOTION`, then macOS Reduce motion, then full |
 | `images.autoResize` | boolean | `true` | Resize images to 2000x2000 max |
 | `images.blockImages` | boolean | `false` | Block all images from being sent to LLM |
 

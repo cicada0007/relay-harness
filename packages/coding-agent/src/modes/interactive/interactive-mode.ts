@@ -34,8 +34,10 @@ import {
 	type LoaderIndicatorOptions,
 	Markdown,
 	matchesKey,
+	motionClock,
 	ProcessTerminal,
 	Spacer,
+	STALL_AFTER_MS,
 	setKeybindings,
 	Text,
 	TruncatedText,
@@ -181,6 +183,7 @@ import {
 	type RelayAccountStatus,
 	USAGE_REPORT_CONTENTS,
 } from "../../core/relay-account/summary.js";
+import { ChatScreen, type ChatScreenFlags } from "../../core/screen/chat-screen.js";
 import { formatMissingSessionCwdPrompt, MissingSessionCwdError } from "../../core/session-cwd.js";
 import { SessionImportFileNotFoundError } from "../../core/session-import-errors.js";
 import { resolveSessionPath, SessionSelectorError, SessionSelectorNotFoundError } from "../../core/session-resolver.js";
@@ -208,7 +211,7 @@ import { type TruncationResult, truncateTail } from "../../core/tools/truncate.j
 import { isSelfUpdateSource } from "../../package-manager-cli.js";
 import { RELAY_MARK } from "../../themes/relay-mark.js";
 import { getChangelogPath, parseChangelog } from "../../utils/changelog.js";
-import { copyToClipboard } from "../../utils/clipboard.js";
+import { copyToClipboard, describeCopy } from "../../utils/clipboard.js";
 import { readClipboardImage } from "../../utils/clipboard-image.js";
 import { copyDeviceCode } from "../../utils/device-code-clipboard.js";
 import { parseGitUrl } from "../../utils/git.js";
@@ -398,7 +401,7 @@ import {
 	type ThemeColor,
 	theme,
 } from "./theme/theme.js";
-import { setWorkingPulseFrame, WORKING_ICON_INTERVAL_MS } from "./theme/working-icon.js";
+import { setWorkingPulseFrame } from "./theme/working-icon.js";
 
 interface Expandable {
 	setExpanded(expanded: boolean): void;
@@ -1007,6 +1010,8 @@ export interface InteractiveModeOptions {
 	returnToAgentsView?: boolean;
 	/** Enter fullscreen regardless of the persisted fullscreen preference. */
 	forceFullscreen?: boolean;
+	/** `--fullscreen`, `--screen-reader`, `--motion` and `--reduced-motion` from the command line. */
+	screenFlags?: ChatScreenFlags;
 	/**
 	 * The agents view already surfaced global startup notices (app/extension updates, tmux setup),
 	 * so this session must not repeat them in its chat stream. Distinct from `returnToAgentsView`,
@@ -1118,7 +1123,10 @@ export class InteractiveMode {
 	private featureHintComponent: FeatureHintComponent | undefined;
 	private featureHintRunPending = false;
 	private featureHintSuppressedByQueue = false;
-	private pulseTimer: NodeJS.Timeout | undefined = undefined;
+	private pulseTimer: (() => void) | undefined = undefined;
+	// Inline by default, fullscreen opt-in, linear for screen readers; also owns motion and the startup probe.
+	private chatScreen: ChatScreen | undefined;
+	private screenNotice: string | undefined;
 	private pulseFrame = 0;
 	private readonly activityTracker = new AgentActivityTracker();
 	// activityTracker token count already folded into the context snapshot; only output beyond
@@ -1853,17 +1861,32 @@ export class InteractiveMode {
 		this.setupEditorSubmitHandler();
 
 		this.ui.start();
-		this.fullscreenEnabled =
-			(this.options.forceFullscreen === true || this.settingsManager.getFullscreen()) &&
-			process.stdout.isTTY === true;
-		if (this.fullscreenEnabled) {
-			this.applyFullscreen(true);
-		}
+		this.chatScreen = new ChatScreen(
+			{
+				isTTY: process.stdout.isTTY === true,
+				settings: this.settingsManager,
+				enterFullscreen: () => this.applyFullscreen(true),
+				exitFullscreen: () => this.applyFullscreen(false),
+				enterLinear: () =>
+					this.ui.enterLinear({ scroll: [this.headerContainer, this.chatContainer], dock: this.editorContainer }),
+				probe: (cachePath) => this.ui.probeCapabilities({ cachePath }),
+			},
+			{
+				...this.options.screenFlags,
+				fullscreen: this.options.forceFullscreen === true || this.options.screenFlags?.fullscreen === true,
+			},
+		);
+		this.screenNotice = this.chatScreen.start();
+		this.fullscreenEnabled = this.chatScreen.mode === "fullscreen";
 		this.isInitialized = true;
 
 		await this.rebindCurrentSession();
 
 		await this.renderInitialMessages();
+		if (this.screenNotice) {
+			this.showStatus(this.screenNotice);
+			this.screenNotice = undefined;
+		}
 
 		onThemeChange(() => {
 			this.ui.invalidate();
@@ -4241,13 +4264,16 @@ export class InteractiveMode {
 	}
 
 	private createWorkingLoader(): Loader {
-		return new Loader(
+		const loader = new Loader(
 			this.ui,
 			(spinner) => theme.fg("accent", spinner),
 			(text) => theme.fg("muted", text),
 			this.getWorkingLoaderMessage(),
 			this.workingIndicatorOptions,
 		);
+		// M02: 90 s without output and the row reads "◌ no output for 1m30s", in the attention colour.
+		loader.setStall({ stallAfterMs: STALL_AFTER_MS, stalledColorFn: (glyph) => theme.fg("warning", glyph) });
+		return loader;
 	}
 
 	/** Kept as a method because tests reach it through the prototype. */
@@ -4421,8 +4447,10 @@ export class InteractiveMode {
 			return;
 		}
 		if (!this.pulseTimer) {
-			this.pulseTimer = setInterval(() => this.tickWorkingPulse(), WORKING_ICON_INTERVAL_MS);
-			this.pulseTimer.unref?.();
+			// The one shared clock (M01): tool markers turn with every other spinner, and not at all under reduced motion.
+			this.pulseTimer = motionClock.subscribe(({ mode }) => {
+				if (mode === "full") this.tickWorkingPulse();
+			});
 		}
 	}
 
@@ -4434,7 +4462,7 @@ export class InteractiveMode {
 
 	private stopWorkingPulse(): void {
 		if (this.pulseTimer) {
-			clearInterval(this.pulseTimer);
+			this.pulseTimer();
 			this.pulseTimer = undefined;
 		}
 	}
@@ -6019,6 +6047,19 @@ export class InteractiveMode {
 					await this.handleUpdateCommand(commandArgs);
 					return;
 				}
+				if (commandName === "screen" || commandName === "motion") {
+					this.editor.setText("");
+					if (!this.chatScreen) return;
+					const result =
+						commandName === "screen"
+							? this.chatScreen.screenCommand(commandArgs)
+							: this.chatScreen.motionCommand(commandArgs);
+					this.fullscreenEnabled = this.chatScreen.mode === "fullscreen";
+					if (result.error) this.showError(result.text);
+					else this.showStatus(result.text);
+					this.ui.requestRender();
+					return;
+				}
 				if (commandName === "fullscreen") {
 					this.editor.setText("");
 					const arg = commandArgs?.trim().toLowerCase();
@@ -6519,6 +6560,7 @@ export class InteractiveMode {
 		}
 
 		this.footer.invalidate();
+		this.loadingAnimation?.markActivity();
 		this.updateConnectionStateFromEvent(event);
 		// A new user message resets the activity tracker to 0, so the in-flight baseline must
 		// reset with it. (agent_start on auto-retry does not reset the tracker.)
@@ -7538,8 +7580,7 @@ export class InteractiveMode {
 
 	private async copyFullscreenSelection(text: string): Promise<void> {
 		try {
-			await copyToClipboard(text);
-			this.showStatus("Copied selection to clipboard");
+			this.showStatus(describeCopy(text, await copyToClipboard(text)));
 		} catch (error) {
 			this.showError(`Failed to copy selection: ${error instanceof Error ? error.message : String(error)}`);
 		}
@@ -8641,14 +8682,24 @@ export class InteractiveMode {
 	}
 
 	private setFullscreenMode(enabled: boolean): void {
-		this.settingsManager.setFullscreen(enabled);
 		if (enabled && !process.stdout.isTTY) {
+			this.settingsManager.setFullscreen(enabled);
 			this.fullscreenEnabled = false;
 			this.showStatus("Fullscreen rendering requires an interactive terminal");
 			return;
 		}
-		this.fullscreenEnabled = enabled;
-		this.applyFullscreen(enabled);
+		if (this.chatScreen) {
+			const result = this.chatScreen.setScreen(enabled ? "fullscreen" : "inline");
+			this.fullscreenEnabled = this.chatScreen.mode === "fullscreen";
+			if (result.error) {
+				this.showError(result.text);
+				return;
+			}
+		} else {
+			this.settingsManager.setFullscreen(enabled);
+			this.fullscreenEnabled = enabled;
+			this.applyFullscreen(enabled);
+		}
 		const followKey = this.getEditorKeyDisplay("tui.viewport.follow");
 		this.showStatus(
 			enabled
@@ -10750,8 +10801,7 @@ export class InteractiveMode {
 		}
 
 		try {
-			await copyToClipboard(text);
-			this.showStatus("Copied last agent message to clipboard");
+			this.showStatus(describeCopy(text, await copyToClipboard(text)));
 		} catch (error) {
 			this.showError(error instanceof Error ? error.message : String(error));
 		}
@@ -11857,6 +11907,7 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 		this.discardRefineLoader();
 		this.endFeatureHintRun();
 		this.stopWorkingPulse();
+		this.chatScreen?.stop();
 		this.stopGoalTrayTimer();
 		if (this.withdrawnTimer) {
 			clearInterval(this.withdrawnTimer);
