@@ -9,6 +9,18 @@ import { createInterface } from "node:readline/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { CONFIG_DIR_NAME, getPackageDir } from "../../config.js";
+import {
+	addedText,
+	displayHomePath,
+	joinWords,
+	listFolder,
+	readInstallRecord,
+	shellProfileFiles,
+	snapshotFiles,
+	updateInstallRecord,
+	uvCacheDir,
+	uvInstallerFiles,
+} from "../install-record.js";
 import type { PythonSkillRuntimeInfo } from "../skills.js";
 
 const BOOTSTRAP_SCHEMA = 10;
@@ -529,7 +541,11 @@ async function ensureUv(options: EnsureKernelPythonOptions): Promise<string> {
 	const localUv = path.join(os.homedir(), ".local", "bin", process.platform === "win32" ? "uv.exe" : "uv");
 	if (await isExecutable(localUv)) return localUv;
 
-	const shouldInstallUv = process.env.RELAY_INSTALL_UV === "1" || (!options.onProgress && (await confirmUvInstall()));
+	// Inside Relay (onProgress set) the runtime is prepared on first use without asking (24 Oct 2026); RELAY_INSTALL_UV=0
+	// still refuses. The bare command-line setup asks first.
+	const shouldInstallUv =
+		process.env.RELAY_INSTALL_UV === "1" ||
+		(options.onProgress ? process.env.RELAY_INSTALL_UV !== "0" : await confirmUvInstall());
 	if (!shouldInstallUv) {
 		throw new Error(
 			`uv is required to set up the Python kernel. Install uv yourself: ${UV_INSTALL_COMMAND}, ` +
@@ -538,8 +554,13 @@ async function ensureUv(options: EnsureKernelPythonOptions): Promise<string> {
 	}
 
 	reportProgress(options, "› installing uv (one-time)…");
+	const home = os.homedir();
+	const profilesBefore = snapshotFiles(shellProfileFiles(home));
+	const filesBefore = new Set(uvInstallerFiles(home).filter((file) => existsSync(file)));
+	const cacheExisted = existsSync(uvCacheDir(home));
 	try {
 		await run("sh", ["-c", UV_INSTALL_COMMAND], { stdio: options.onProgress ? "ignore" : "inherit" });
+		recordUvInstall(options, home, profilesBefore, filesBefore, cacheExisted);
 	} catch (error) {
 		throw new Error(
 			`couldn't install uv from astral.sh; install it yourself: ${UV_INSTALL_COMMAND}, then re-run relay. ${errorMessage(error)}`,
@@ -550,6 +571,68 @@ async function ensureUv(options: EnsureKernelPythonOptions): Promise<string> {
 	const installedFromPath = await findExecutable("uv");
 	if (installedFromPath) return installedFromPath;
 	throw new Error("uv install completed but binary not found at ~/.local/bin/uv");
+}
+
+/**
+ * Writes down what uv's installer just created and added, so `relay uninstall` can take exactly that out, and says
+ * which shell profiles it changed (uv's installer edits them without saying so).
+ */
+function recordUvInstall(
+	options: EnsureKernelPythonOptions,
+	home: string,
+	profilesBefore: ReturnType<typeof snapshotFiles>,
+	filesBefore: ReadonlySet<string>,
+	cacheExisted: boolean,
+): void {
+	const profileLines = addedText(profilesBefore, snapshotFiles([...profilesBefore.keys()]));
+	const files = uvInstallerFiles(home).filter((file) => !filesBefore.has(file) && existsSync(file));
+	try {
+		updateInstallRecord((record) => {
+			record.uv = {
+				installedAt: new Date().toISOString(),
+				files,
+				profileLines,
+				...(cacheExisted ? {} : { cacheDir: uvCacheDir(home) }),
+			};
+		}, home);
+	} catch {
+		// Without the record, uninstall leaves uv alone, which is the safe side.
+	}
+	if (profileLines.length > 0) {
+		const names = joinWords(profileLines.map((line) => displayHomePath(line.file, home)));
+		reportProgress(options, `› uv added a line to ${names} so new terminals find it`);
+	}
+}
+
+/** The folder uv keeps its Python installs in, or undefined when uv cannot say. */
+function uvPythonDir(uv: string): Promise<string | undefined> {
+	return new Promise((resolve) => {
+		const child = spawn(uv, ["python", "dir"], { env: process.env, stdio: ["ignore", "pipe", "ignore"] });
+		let out = "";
+		child.stdout.on("data", (chunk: Buffer) => {
+			out += chunk.toString("utf8");
+		});
+		child.on("error", () => resolve(undefined));
+		child.on("exit", (code) => resolve(code === 0 && out.trim() ? out.trim() : undefined));
+	});
+}
+
+/** Runs `uv python install`, and records the Python folders it created when Relay installed that uv. */
+async function installPythonRecorded(uv: string): Promise<void> {
+	const relayUv = readInstallRecord().uv !== undefined;
+	const dir = relayUv ? await uvPythonDir(uv) : undefined;
+	const before = new Set(dir ? listFolder(dir) : []);
+	await run(uv, ["python", "install", PYTHON_VERSION]);
+	if (!dir) return;
+	const created = listFolder(dir).filter((entry) => !before.has(entry) && !path.basename(entry).startsWith("."));
+	if (created.length === 0) return;
+	try {
+		updateInstallRecord((record) => {
+			record.python = [...new Set([...(record.python ?? []), ...created])];
+		});
+	} catch {
+		// Without the record, uninstall leaves this Python alone.
+	}
 }
 
 async function confirmUvInstall(): Promise<boolean> {
@@ -750,7 +833,7 @@ async function bootstrapVenv(
 	const uv = await ensureUv(options);
 	const python = path.join(venv, "bin", "python");
 
-	await run(uv, ["python", "install", PYTHON_VERSION]);
+	await installPythonRecorded(uv);
 	await run(uv, ["venv", venv, "--python", PYTHON_VERSION, "--seed"]);
 	// Third-party packages come only from the hash-pinned lock. The runtime itself
 	// comes only from the bundled source, with --no-deps so nothing is resolved by name.

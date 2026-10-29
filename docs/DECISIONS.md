@@ -850,6 +850,15 @@ Decided 17 Sep 2026, at the founder's request. `curl -fsSL https://relayevals.co
 - **Docs.** The harness docs, the site, `llms.txt` and `llms-full.txt` show the short command. `scripts/check-docs-install-url.mjs` now asks for that one spelling.
 - **Order.** The router is deployed before these docs merge; until then the short command still installs relayevals.
 
+**Amendment, 24 Oct 2026 (the customer-journey plan, stage 3).** The installer asks nothing. The audit counted two to four yes/no questions in jargon, npm's own notices and shell-file edits nobody mentioned.
+- It prints one line per step with its time and ends with "✓ Relay <version> installed · 41 s · run: relay" (or "open a new terminal, then run: relay" when it added a PATH line, or the full path when another `relay` comes first). What a step's commands print is kept back and shown only when that step fails, after "✗ <step> did not finish:". npm's notices are off (`npm_config_update_notifier`, fund and audit).
+- Node.js is installed only when it is missing or older than the package's floor, said in one line. The one question left is the sudo password, asked once and only in a terminal, when the method needs it (apt, apk); without a terminal the installer says why it stops.
+- No "Install Relay globally with npm?" and no Python question: the Python runtime is prepared the first time a task needs it (inside Relay, uv is installed without asking; `RELAY_INSTALL_UV=0` still refuses). `RELAY_BOOTSTRAP_KERNEL_ON_INSTALL=1` still prepares it during install, and then the installer names the shell profiles uv's own installer changed.
+- PATH: one line goes into the shell profile, and the installer names the file; a second install sees the line and adds nothing. With no profile to write it prints the line, as before.
+- `RELAY_INSTALL_INTERACTIVE=1` brings back the full-screen installer and its questions, unchanged.
+- Unchanged: the SHA-256 checksum, the release signature (D-78) and the root-owned npm prefix handling (the step says "Installed the app in ~/.relay/npm-global (npm's own folder needs sudo)"). `npm run check:installer` covers the quiet installer, the interactive one with no terminal, a second install and the uv note.
+- `relay uninstall` (new, stage 7) removes the app, the background service (stopped cleanly, only this setup's own), the Python environment, uv and the Python it installed only when `~/.relay/installed-by-relay.json` says Relay installed them, and the PATH lines found by the installer's own comments. It asks once whether to export the history first and once whether to keep ~/.relay, and never touches a repository or its `relay/*` branches. uv installed by an earlier Relay has no record, so it stays.
+
 ### D-56 The panel follows the brief: the control room
 
 Decided 17 Sep 2026, when the founder asked for the admin panel to be "like" the brief (`ADMIN_PANEL.md`, 14 Sep). D-54 had shipped five pages; the navigation is now the brief's twelve, in its order, and the engine gained every control those pages need first (the plan6 rule, D-53).
@@ -1597,6 +1606,8 @@ Decided 13 Oct 2026, from the usage-counts contract's harness half (sections 1, 
 
 **Consequence.** Every machine now sends anonymous counts unless told not to, and the docs, `relay login --help` and the README say so. The site must deploy first: it refuses names it does not know, and a refused batch is dropped.
 
+**Amendment, 24 Oct 2026.** The installer's one count is now sent just before its last line, not from the EXIT trap after it, so a finished install ends on the line that says what to type ("✓ Relay <version> installed · 41 s · run: relay") with "Sent one anonymous count…" just above it. A failure still sends its INSTALL_ code from the EXIT trap, and that line still comes last there. A PATH line the installer added itself (it no longer asks) counts as installed. A chat that runs in the terminal because the background service did not answer in 5 seconds counts DAEMON_START_FAILED once, where the person is told.
+
 ## 2026-10-17
 
 ### D-73 Long unattended runs: the output limit, quiet cells and long criteria lists
@@ -1681,6 +1692,8 @@ Decided 18 Oct 2026 by the founders: everywhere Relay is described (the site, th
 **Also unchanged.** Internal engineering records (this file, docs/adr, CHANGELOG-upstream.md, which is not shipped), the model catalogue Relay syncs from `PrimeIntellect-ai/prime-agent-catalog`, the `@mariozechner/clipboard` dependency and the `piConfig` manifest key are facts about how the code works, not descriptions of the product. Earlier wording stays in the git history of the public repositories: rewriting published history would break the pre-registration's commit references.
 
 **Enforced by** `packages/coding-agent/test/upstream-traces.test.ts`: the READMEs, CONTRIBUTING, SECURITY and the shipped changelog name no other project.
+
+**Amendment, 24 Oct 2026: Relay is closed source.** The founders decided Relay is completely closed source (the customer-journey plan). Each package's LICENSE is now Relay's own short proprietary licence: "Copyright 2026 Relay. All rights reserved. Use is subject to the Relay Terms at https://relayevals.com/terms." The copyright and permission notices that the MIT licence of the included code requires (Mario Zechner, Prime Intellect, opentui, marked) move, word for word, to THIRD_PARTY_NOTICES, which every package ships (its `files`, the packer and the package guard's rule 3 all require it). That file states the licence terms only; nothing says Relay is built on or forked from those projects. Each `package.json` says `"license": "SEE LICENSE IN LICENSE"`. `npm run check:licenses` checks the proprietary lines, that no notice was dropped, that every package copy matches, and that each package ships both files. Not done here: the public repository Relay-harness/relay still carries MIT and needs the same change.
 
 ## 2026-10-23
 

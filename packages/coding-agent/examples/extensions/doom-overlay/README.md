@@ -43,4 +43,4 @@ Height is calculated from width to maintain DOOM's 3.2:1 aspect ratio (accountin
 
 - [id Software](https://github.com/id-Software/DOOM) for the original DOOM
 - [doomgeneric](https://github.com/ozkl/doomgeneric) for the portable DOOM implementation
-- See the root `LICENSE` for the copyright notices of the terminal integration.
+- See `THIRD_PARTY_NOTICES` for the notices of the third-party code this example uses.

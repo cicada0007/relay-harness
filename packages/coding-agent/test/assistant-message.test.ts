@@ -110,21 +110,38 @@ describe("AssistantMessageComponent", () => {
 		expect(rendered).not.toContain("Ctrl+O to expand");
 	});
 
-	test("renders auth recovery guidance inline for simple provider errors", () => {
+	test("renders a provider's raw auth error as one plain sentence with the next step", () => {
 		initTheme("dark");
 
 		const message = {
 			...createAssistantMessage([]),
 			stopReason: "error" as const,
-			errorMessage: "401 status code (no body)\n\nRun /login to update credentials.",
+			errorMessage: "401 status code (no body)\n\nType /connect to sign in again.",
 		};
 		const component = new AssistantMessageComponent(message);
 		const raw = component.render(120).join("\n");
 		const rendered = stripAnsi(raw);
 
-		expect(rendered).toContain("Error: 401 status code (no body) · Run /login to update credentials.");
-		expect(rendered).not.toContain("Ctrl+O to expand");
+		expect(rendered).toContain("did not accept your sign-in or key. Type /connect to sign in again.");
+		expect(rendered).not.toContain("401");
 		expect(raw).toContain(theme.getFgAnsi("error"));
+
+		const expanded = new AssistantMessageComponent(message, "collapsed", undefined, "Thinking...", {
+			expanded: true,
+		});
+		expect(stripAnsi(expanded.render(120).join("\n"))).toContain("401 status code (no body)");
+	});
+
+	test("keeps an error Relay already wrote in plain words, with its next step inline", () => {
+		initTheme("dark");
+
+		const message = {
+			...createAssistantMessage([]),
+			stopReason: "error" as const,
+			errorMessage: "The session ended early\n\nType /connect to sign in again.",
+		};
+		const rendered = stripAnsi(new AssistantMessageComponent(message).render(120).join("\n"));
+		expect(rendered).toContain("Error: The session ended early · Type /connect to sign in again.");
 	});
 
 	test("renders collapsed multiline assistant errors as errors", () => {
@@ -144,7 +161,9 @@ describe("AssistantMessageComponent", () => {
 		const raw = component.render(100).join("\n");
 		const rendered = stripAnsi(raw);
 
-		expect(rendered).toContain("Error: Provider request failed");
+		// A traceback is the provider's raw answer: the collapsed line is a sentence, the traceback is one key away.
+		expect(rendered).toContain("had a problem answering. Send your message again in a moment.");
+		expect(rendered).not.toContain("/tmp/internal.py");
 		expect(rendered).toContain("to expand");
 		expect(raw).toContain(theme.getFgAnsi("error"));
 	});

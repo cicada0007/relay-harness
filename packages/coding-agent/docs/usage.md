@@ -217,6 +217,7 @@ relay shutdown [--all] [--force]
 relay login
 relay logout
 relay export [path]
+relay uninstall [--yes] [--export|--no-export] [--keep-data|--remove-data]
 
 relay package install <source> [--local]
 relay package remove <source> [--local]

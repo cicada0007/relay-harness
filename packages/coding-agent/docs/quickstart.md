@@ -18,6 +18,22 @@ curl -fsSL https://relayevals.com/install.sh | bash -s -- beta
 
 Both commands fetch versioned Relay release artifacts and install the `relay` command. The inherited npm workspace identifiers in the source tree are not the public install path.
 
+The installer asks nothing. It prints one line per step with its time and ends with what to type, for example:
+
+```text
+Installing Relay
+✓ Node.js 22.23.1 is ready · 0 s
+✓ Downloaded Relay 0.6.122 · 1 s
+✓ Checked the download (SHA-256) · 0 s
+✓ Installed the app · 44 s
+✓ Added Relay to your PATH in ~/.zshrc · 0 s
+✓ Relay 0.6.122 installed · 48 s · open a new terminal, then run: relay
+```
+
+It installs Node.js only when it is missing or too old, and asks once, in a terminal, only if that needs your sudo password. It adds one PATH line to your shell profile and names the file. Relay's Python runtime is set up the first time a task needs it; `RELAY_BOOTSTRAP_KERNEL_ON_INSTALL=1` sets it up during the install instead, and the installer then names the shell profiles uv changed. `RELAY_INSTALL_INTERACTIVE=1` brings back the full-screen installer and its questions.
+
+To remove Relay, run `relay uninstall`. It lists what it will remove (the app, its background service, the Python runtime Relay set up and the PATH lines Relay added), asks once whether to export your local history first and once whether to keep `~/.relay`, then says what it removed. It never touches your repositories, their `relay/*` branches, or a uv or Python you installed yourself.
+
 Then start Relay in the project directory you want it to work on:
 
 ```bash

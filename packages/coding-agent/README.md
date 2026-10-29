@@ -471,7 +471,7 @@ See [docs/rpc.md](docs/rpc.md) for the protocol.
 
 ## Who builds Relay
 
-Relay is built and maintained by Relay, an independent company, and its source code is managed by the Relay founders: arnav@relayevals.com. The LICENSE file in this package carries the copyright notices of the open-source code Relay includes.
+Relay is built and maintained by Relay, an independent company, and its source code is managed by the Relay founders: arnav@relayevals.com. THIRD_PARTY_NOTICES in this package carries the notices for the third-party code Relay includes.
 
 ## CLI Reference
 
@@ -684,7 +684,7 @@ See [docs/development.md](docs/development.md) for setup and debugging.
 
 ## License
 
-MIT
+Relay is closed source. Copyright 2026 Relay. All rights reserved. Use is subject to the [Relay Terms](https://relayevals.com/terms); see [LICENSE](LICENSE). The notices for third-party code it includes are in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
 
 ## See Also
 

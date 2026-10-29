@@ -214,7 +214,7 @@ describe("a session's anonymous counts", () => {
 	it("NO_MODEL for the placeholder a session gets with no model at all, not NO_CREDENTIAL", async () => {
 		const { harness, counts } = await session({ withConfiguredAuth: false });
 		harness.session.agent.state.model = { ...harness.getModel(), provider: "unknown", id: "unknown" };
-		await expect(harness.session.prompt("hello")).rejects.toThrow("No API key found for the selected model");
+		await expect(harness.session.prompt("hello")).rejects.toThrow("No AI connected yet.");
 		expect(counts()).toContain("relay.blocked:NO_MODEL");
 		expect(counts()).not.toContain("relay.blocked:NO_CREDENTIAL");
 	});

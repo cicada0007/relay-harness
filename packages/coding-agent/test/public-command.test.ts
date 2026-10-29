@@ -439,7 +439,6 @@ describe("public command routing", () => {
 			[["daemon"], `Run "${APP_NAME} help"`],
 			[["install"], `Use "${APP_NAME} package install"`],
 			[["remove"], `Use "${APP_NAME} package remove"`],
-			[["uninstall"], `Use "${APP_NAME} package remove"`],
 			[["manage"], `Use "${APP_NAME} agents"`],
 			[["app", "update"], `Use "${APP_NAME} update"`],
 		];

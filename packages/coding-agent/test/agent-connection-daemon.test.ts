@@ -1416,7 +1416,7 @@ describe("DaemonAgentConnection", () => {
 
 		await vi.waitFor(() => expect(events.some((event) => event.type === "closed")).toBe(true), { timeout: 8000 });
 		expect(events.find((event) => event.type === "closed")).toMatchObject({
-			error: expect.stringContaining("Daemon reconnection failed"),
+			error: expect.stringContaining("could not reconnect"),
 		});
 		expect(events.filter((event) => event.type === "session_resynced")).toHaveLength(0);
 		await connection.dispose();

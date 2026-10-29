@@ -102,9 +102,19 @@ Finalizing npm install."
 	done
 }
 
+uv_note_case() {
+	HOME=/home/someone
+	relay_interactive=0
+	uv_before=$(printf '%s\t%s\n' 111 /home/someone/.profile 222 /home/someone/.bashrc - /home/someone/.zshrc)
+	uv_after=$(printf '%s\t%s\n' 999 /home/someone/.profile 222 /home/someone/.bashrc 333 /home/someone/.zshrc)
+	printf '__UV__ %s\n' "$(relay_note_uv_profile_edits "$uv_before" "$uv_after")"
+	printf '__UV_NONE__ %s\n' "$(relay_note_uv_profile_edits "$uv_after" "$uv_after")"
+}
+
 render_case "$@"
 screen_case "$@"
 progress_case
+uv_note_case
 `;
 
 const tempDir = mkdtempSync(join(tmpdir(), "relay-installer-render-"));
@@ -121,6 +131,13 @@ try {
 		"expected logo lab width to stay stable across a safe resize",
 	);
 	assertInstallerProgress(stableVisible.progress);
+	// uv's own installer edits shell profiles; the installer names each one it changed, and says nothing otherwise.
+	check(
+		stableVisible.uvNote ===
+			'uv, the Python tool Relay set up, added a line to ~/.profile and ~/.zshrc so new terminals find it. "relay uninstall" takes it out again.',
+		`expected the uv note to name both changed profiles, got "${stableVisible.uvNote}"`,
+	);
+	check(stableVisible.uvNone === "", `expected no uv note when no profile changed, got "${stableVisible.uvNone}"`);
 
 	const stableExpand = runCase("stable expanded logo", 60, 24, 120, 32);
 	check(stableExpand.meta.first.visible === "1", "expected the initial medium render to show the logo");
@@ -200,6 +217,14 @@ function parseRenderOutput(output) {
 		}
 		if (line.startsWith("__RENDER_END__ ")) {
 			activeRender = null;
+			continue;
+		}
+		if (line.startsWith("__UV__ ")) {
+			parsed.uvNote = line.slice("__UV__ ".length);
+			continue;
+		}
+		if (line.startsWith("__UV_NONE__")) {
+			parsed.uvNone = line.slice("__UV_NONE__".length).trim();
 			continue;
 		}
 		if (line.startsWith("__PROGRESS__ ")) {

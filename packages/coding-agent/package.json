@@ -28,7 +28,9 @@
 		"!**/__pycache__/**",
 		"!**/*.pyc",
 		"postinstall.cjs",
-		"CHANGELOG.md"
+		"CHANGELOG.md",
+		"LICENSE",
+		"THIRD_PARTY_NOTICES"
 	],
 	"scripts": {
 		"clean": "shx rm -rf dist",
@@ -106,7 +108,7 @@
 		"agent"
 	],
 	"author": "Relay",
-	"license": "MIT",
+	"license": "SEE LICENSE IN LICENSE",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/cicada0007/relay-harness.git",

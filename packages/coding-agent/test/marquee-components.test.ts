@@ -355,7 +355,8 @@ describe("marquee TUI components", () => {
 		const component = new AssistantMessageComponent(message);
 
 		const collapsed = stripAnsi(component.render(100).join("\n"));
-		expect(collapsed).toContain("Error: Provider request failed");
+		// A provider's traceback reads as one plain sentence; the traceback is one key away.
+		expect(collapsed).toContain("had a problem answering. Send your message again in a moment.");
 		expect(collapsed).toContain("Ctrl+O to expand");
 		expect(collapsed).not.toContain("error details collapsed");
 		expect(collapsed).not.toContain("/tmp/internal.py");
@@ -376,7 +377,7 @@ describe("marquee TUI components", () => {
 		};
 		const tracebackFirstComponent = new AssistantMessageComponent(tracebackFirstMessage);
 		const tracebackFirstCollapsed = stripAnsi(tracebackFirstComponent.render(100).join("\n"));
-		expect(tracebackFirstCollapsed).toContain("Error: RuntimeError: backend crashed");
+		expect(tracebackFirstCollapsed).toContain("had a problem answering. Send your message again in a moment.");
 		expect(tracebackFirstCollapsed).not.toContain("Traceback (most recent call last):");
 		expect(tracebackFirstCollapsed).not.toContain("/tmp/internal.py");
 
@@ -388,7 +389,7 @@ describe("marquee TUI components", () => {
 		};
 		const frameFirstComponent = new AssistantMessageComponent(frameFirstMessage);
 		const frameFirstCollapsed = stripAnsi(frameFirstComponent.render(100).join("\n"));
-		expect(frameFirstCollapsed).toContain("Error: RuntimeError: backend crashed");
+		expect(frameFirstCollapsed).toContain("had a problem answering. Send your message again in a moment.");
 		expect(frameFirstCollapsed).not.toContain("/tmp/internal.py");
 		expect(frameFirstCollapsed).not.toContain("line 12");
 
