@@ -78,7 +78,7 @@ describe("the /account login screen", () => {
 		const output = plain(screen.render(160));
 
 		expect(output).toContain("The code expired before it was approved.");
-		expect(output).toContain("link this machine to your GitHub account");
+		expect(output).toContain("link this machine to your Relay account");
 		expect(output).toContain("Get a new code");
 		expect(output).not.toContain("Try again");
 

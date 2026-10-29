@@ -11,6 +11,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CONNECT_AI_ELSEWHERE } from "../src/cli/command-registry.js";
 import { type LoginCommandOptions, runLoginCommand } from "../src/cli/login-command.js";
 import { runUpgradeCommand, type UpgradeCommandOptions } from "../src/cli/plan-command.js";
 import { signInAtTerminal, type TerminalKeys, type TerminalSignInOutcome } from "../src/cli/relay-sign-in-terminal.js";
@@ -278,7 +279,7 @@ describe("relay upgrade", () => {
 
 		expect(await runUpgradeCommand(["team", "--yearly"], run.options)).toBe(0);
 
-		expect(run.logs[0]).toBe("Sign in to Relay with GitHub first, so the plan reaches this machine.");
+		expect(run.logs[0]).toBe("Sign in to your Relay account first, so the plan reaches this machine.");
 		expect(run.logs).toContain("Starting Team:");
 		expect(run.opened).toEqual(["https://relayevals.com/upgrade?plan=team&interval=year"]);
 	});
@@ -307,7 +308,7 @@ describe("relay upgrade", () => {
 		expect(run.opened).toEqual([]);
 		expect(run.logs).toEqual([]);
 		expect(run.errors.join("\n")).toContain(`Run \`${APP_NAME} upgrade pro --yearly\` in a terminal`);
-		expect(run.errors.join("\n")).toContain("/account login");
+		expect(run.errors.join("\n")).toContain(`${APP_NAME} login`);
 	});
 
 	it("reads CI as nobody watching, even at a terminal", async () => {
@@ -362,7 +363,7 @@ describe("relay login", () => {
 		expect(run.logs).toEqual([
 			"Signed in to Relay as @octocat.",
 			`To use another account, run \`${APP_NAME} logout\`, then \`${APP_NAME} login\`.`,
-			`For a Claude Pro or Max plan, run \`${APP_NAME} login claude\`; for another model provider, use /login inside ${APP_NAME}.`,
+			CONNECT_AI_ELSEWHERE,
 		]);
 		expect(run.errors).toEqual([]);
 	});
@@ -380,8 +381,8 @@ describe("relay login", () => {
 		expect(await runLoginCommand([], run.options)).toBe(0);
 
 		expect(run.logs.slice(0, 3)).toEqual([
-			"Sign in to Relay",
-			`Free, and asked for once this machine has done $20 of work: this links this machine to your Relay account, so your plan and machines show up at relayevals.com. To connect a model, run ${APP_NAME} and use /login, or run \`${APP_NAME} login claude\` for a Claude Pro or Max plan.`,
+			"Sign in to your Relay account",
+			"Free, with GitHub, Google, Agent ID or an email link. It links this machine to your Relay account, so your plan and machines show up at relayevals.com, and Relay asks for it before your first task.",
 			"Signing in reports what each session costs to your account: counts and money, never your code.",
 		]);
 		expect(sign?.opened).toEqual(["https://relay.test/device?code=RLAY-A1B2-C3D4"]);
@@ -390,7 +391,7 @@ describe("relay login", () => {
 		expect(run.logs.slice(-3)).toEqual([
 			"Next:",
 			"  cd your-project",
-			`  ${APP_NAME}    connect a model and start coding`,
+			`  ${APP_NAME}    connect AI and start your first task`,
 		]);
 		expect(loadRelayAccount()).toMatchObject({ token: "cli-token", githubLogin: "octocat" });
 		expect(run.errors).toEqual([]);
@@ -420,7 +421,7 @@ describe("relay login", () => {
 		expect(run.logs).toEqual([]);
 		expect(run.errors).toEqual([
 			"Signing in to Relay needs a person at a terminal, to approve a code in the browser.",
-			`Run \`${APP_NAME} login\` in a terminal, or use /account login inside ${APP_NAME}.`,
+			`Run \`${APP_NAME} login\` in a terminal, then run this again.`,
 		]);
 	});
 
@@ -442,7 +443,7 @@ describe("relay login", () => {
 		expect(run.signIn).not.toHaveBeenCalled();
 	});
 
-	it("answers a word it does not know with the three sign-ins, and signs nothing in", async () => {
+	it("answers a word it does not know with what relay login is, and how to connect AI, and signs nothing in", async () => {
 		for (const args of [["octocat"], ["claude", "max"], ["codex"]]) {
 			const run = capture({ interactive: true });
 
@@ -450,11 +451,10 @@ describe("relay login", () => {
 
 			expect(run.signIn).not.toHaveBeenCalled();
 			expect(run.logs).toEqual([]);
-			expect(run.errors[0]).toBe(`${APP_NAME} login does not know "${args.join(" ")}". The sign-ins are:`);
-			const forms = run.errors.slice(1).join("\n");
-			expect(forms).toMatch(new RegExp(`^  ${APP_NAME} login {2,}Your Relay account`, "mu"));
-			expect(forms).toMatch(new RegExp(`^  ${APP_NAME} login claude {2,}Your Claude Pro or Max plan`, "mu"));
-			expect(forms).toMatch(new RegExp(`^  /login inside ${APP_NAME} {2,}A model provider`, "mu"));
+			expect(run.errors).toEqual([
+				`${APP_NAME} login does not know "${args.join(" ")}". ${APP_NAME} login signs this machine in to your Relay account.`,
+				`To connect AI, use /connect inside ${APP_NAME}, or run ${APP_NAME} login claude for a Claude Pro or Max plan.`,
+			]);
 		}
 	});
 });

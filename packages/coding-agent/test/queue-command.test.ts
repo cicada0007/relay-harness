@@ -307,13 +307,13 @@ describe("relay queue add, list and rm", () => {
 		logSpy.mockClear();
 
 		await expect(runQueueCommand(["add", "Big task", "--turns", "60"], repo)).rejects.toThrow(
-			"The turn budget 60 is above the organization ceiling of 50. Give 50 or fewer, or raise the ceiling with `relay policy --turns <n>` or in the panel's Budgets & Policies.",
+			"The turn budget 60 is above your limit on this computer of 50. Give 50 or fewer, or raise the limit with `relay policy --turns <n>`, or the spending limit in /settings.",
 		);
 		await expect(runQueueCommand(["add", "Pricey task", "--usd", "5"], repo)).rejects.toThrow(
-			"The spend budget of $5.00 is above the organization ceiling of $3.00 per task.",
+			"The spend budget of $5.00 is above your limit on this computer of $3.00 per task.",
 		);
 		await expect(runQueueCommand(["plan", "Split this up", "--turns", "60"], repo)).rejects.toThrow(
-			"above the organization ceiling of 50",
+			"above your limit on this computer of 50",
 		);
 
 		expect(await runQueueCommand(["policy", "--turns", "30", "--day-usd", "10"], repo)).toBe(0);
@@ -325,13 +325,13 @@ describe("relay queue add, list and rm", () => {
 		expect((await store.read()).policy).toEqual({ maxTurnsPerTask: 30, maxUsdPerDay: 10 });
 
 		await expect(runQueueCommand(["budget", "t0001", "--turns", "40"], repo)).rejects.toThrow(
-			"above the repository ceiling of 30. Give 30 or fewer, or raise the ceiling with `relay queue policy --turns <n>` or in the panel's Budgets & Policies.",
+			"above this repository's limit of 30. Give 30 or fewer, or raise the limit with `relay queue policy --turns <n>`.",
 		);
 		await expect(runQueueCommand(["retry", "t0001", "--turns", "40"], repo)).rejects.toThrow(
-			"above the repository ceiling of 30",
+			"above this repository's limit of 30",
 		);
 		await expect(runQueueCommand(["policy", "--turns", "80"], repo)).rejects.toThrow(
-			"The repository's turn ceiling of 80 turns is above the organization's ceiling of 50 turns.",
+			"The repository's turn ceiling of 80 turns is above your limit on this computer of 50 turns.",
 		);
 		await expect(runQueueCommand(["policy", "--autonomy", "merge"], repo)).rejects.toThrow("not enforced yet");
 		await expect(runQueueCommand(["policy", "--autonomy", "yolo"], repo)).rejects.toThrow("--autonomy takes");

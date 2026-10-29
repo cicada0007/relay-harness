@@ -99,11 +99,11 @@ describe("the release layer", () => {
 		expect(clampBudgets(policy, { turns: 50 })).toEqual({ turns: 50, usd: 20 });
 		expect(clampBudgets(policy, { turns: 50, usd: 35 })).toEqual({ turns: 50, usd: 20 });
 		expect(() => checkTaskBudgets(policy, { usd: 30 })).toThrow(
-			"The spend budget of $30.00 is above the Relay release ceiling of $20.00 per task. Give $20.00 or less: it is the highest this version of Relay allows, and no setting on this machine or the team's raises it.",
+			"The spend budget of $30.00 is above the Relay release's limit of $20.00 per task. Give $20.00 or less: it is the highest this version of Relay allows, and no setting on this machine or the team's raises it.",
 		);
 		const orgSet = effectivePolicy({ version: 1, maxUsdPerTask: 2 }, undefined, undefined, shipped());
 		expect(() => checkTaskBudgets(orgSet, { usd: 3 })).toThrow(
-			/or raise the ceiling with `relay policy --usd <amount>`/u,
+			/or raise the limit with `relay policy --usd <amount>`/u,
 		);
 	});
 

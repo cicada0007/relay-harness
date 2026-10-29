@@ -94,7 +94,7 @@ describe("a team policy may only restrict", () => {
 		// The budget is clamped rather than obeyed.
 		expect(clampBudgets(policy, { turns: 120, usd: 30 })).toEqual({ turns: 40, usd: 5 });
 		// And asking for it outright is refused, naming the layer that said no.
-		expect(() => checkTaskBudgets(policy, { turns: 120 })).toThrow("team ceiling of 40");
+		expect(() => checkTaskBudgets(policy, { turns: 120 })).toThrow("team's limit of 40");
 		expect(() => checkTaskBudgets(policy, { usd: 30 })).toThrow("ask an admin of your team");
 	});
 

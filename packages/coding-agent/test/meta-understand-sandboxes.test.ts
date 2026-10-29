@@ -222,7 +222,7 @@ describe("Relay's sandboxes for a signed-in machine without an E2B key (D-100, D
 	it("says in plain words why neither can be used: signed out, the plan, the setting", async () => {
 		const tail = ", so it could not be tried in a clean machine";
 		expect(await open({})).toEqual({
-			unavailable: `no E2B key is set (E2B_API_KEY) and this machine is not signed in to Relay, whose sandboxes it could use (/account login)${tail}`,
+			unavailable: `no E2B key is set (E2B_API_KEY) and this machine is not signed in to Relay, whose sandboxes it could use (relay login)${tail}`,
 		});
 		signIn();
 		expect(await open({}, FREE)).toEqual({

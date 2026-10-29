@@ -77,7 +77,7 @@ describe("relay remote", () => {
 
 	it("refuses to turn sync on before this machine is signed in to Relay, and says how to sign in", async () => {
 		await expect(runRemoteCommand(["on"], { agent })).rejects.toThrow(SIGN_IN_FIRST);
-		expect(SIGN_IN_FIRST).toContain("/account login");
+		expect(SIGN_IN_FIRST).toContain("relay login");
 		expect(SIGN_IN_FIRST).toContain("Sign in to Relay");
 		expect((await readRemoteSettings(agentDir)).enabled).toBe(false);
 		expect(calls).toEqual([]);

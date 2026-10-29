@@ -152,7 +152,7 @@ describe("sandboxChecks", () => {
 
 		expect(signedOut.runner).toBeUndefined();
 		expect(signedOut.note).toBe(
-			"checks run on this machine: sign in with /account login to run them in Relay sandboxes",
+			"checks run on this machine: sign in with relay login to run them in Relay sandboxes",
 		);
 		expect(turnedOff.runner).toBeUndefined();
 		expect(turnedOff.note).toBe("checks run on this machine: sandboxChecks is off in settings");

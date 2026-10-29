@@ -43,7 +43,7 @@ describe("a machine with no account", () => {
 
 		expect(status.rows).toEqual([{ label: "Account", value: "not signed in" }]);
 		expect(status.notes[0]).toBe("Relay runs the same whether or not this machine is signed in.");
-		expect(status.notes.at(-1)).toBe("Sign in with /account login.");
+		expect(status.notes.at(-1)).toBe("Sign in with relay login.");
 	});
 
 	it("says what signing in sends before anyone signs in", () => {

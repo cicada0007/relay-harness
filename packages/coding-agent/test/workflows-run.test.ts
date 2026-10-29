@@ -227,7 +227,7 @@ describe("a workflow's run", () => {
 			deps: {
 				...deps(),
 				checkBudgets: () => {
-					throw new Error("The spend budget of $9.00 is above the repository ceiling of $5.00 per task.");
+					throw new Error("The spend budget of $9.00 is above this repository's limit of $5.00 per task.");
 				},
 			},
 		});

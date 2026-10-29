@@ -239,7 +239,7 @@ describe("the contract before a queue's first task (REPO-12)", () => {
 			"Budget:     80 turns, which bind first; 12 h per attempt; $25.00 per task and $100.00 per day on your provider account",
 		);
 		expect(screen).toContain(
-			"The spend budget of $30.00 is above the organization ceiling of $25.00 per task. Give $25.00 or less, or raise the ceiling with `relay policy --usd <amount>` or in the panel's Budgets & Policies.",
+			"The spend budget of $30.00 is above your limit on this computer of $25.00 per task. Give $25.00 or less, or raise the limit with `relay policy --usd <amount>`, or the spending limit in /settings.",
 		);
 		expect(screen).toContain(
 			"Budget:     40 turns, which bind first; 12 h per attempt; $5.00 per task and $100.00 per day on your provider account",

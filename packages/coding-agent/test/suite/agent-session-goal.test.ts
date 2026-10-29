@@ -789,7 +789,7 @@ describe("AgentSession goals", () => {
 		expect(harness.session.goalState).toMatchObject({
 			active: false,
 			status: "error",
-			lastError: "invalid_api_key\n\nRun /login to update credentials.",
+			lastError: "invalid_api_key\n\nRun /connect to update credentials.",
 		});
 		expect(harness.getPendingResponseCount()).toBe(0);
 	});
