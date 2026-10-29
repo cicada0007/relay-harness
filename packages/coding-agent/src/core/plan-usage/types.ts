@@ -1,5 +1,5 @@
 /**
- * PLAN USAGE (D-104): how much of a person's Claude or ChatGPT plan is used, as the plan itself says it.
+ * PLAN USAGE (D-107): how much of a person's Claude or ChatGPT plan is used, as the plan itself says it.
  *
  * `PlanUsage` is the shape the redesign's shared contract (S0, `core/tasks/view.ts`) names. S0 had not landed on main
  * when this was built, so the same shape is defined here; once `core/tasks/view.ts` exists, this file re-exports its

@@ -129,7 +129,7 @@ async function* firstRequestEvents(
 				break;
 			case "rate_limit_event":
 				state.rateLimit = classifyRateLimitEvent(message) ?? state.rateLimit;
-				// D-104: a one-shot call on the plan keeps the plan meter current too.
+				// D-107: a one-shot call on the plan keeps the plan meter current too.
 				reportPlanReading(claudeReadingFromEvent(message, Date.now()));
 				break;
 			case "result":

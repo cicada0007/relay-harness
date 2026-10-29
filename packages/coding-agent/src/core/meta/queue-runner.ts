@@ -74,7 +74,7 @@
  * - **A lockfile an install made stays out of the change** (`bring`): one git does not track in the task's worktree, or
  *   that the attempt added, matching the verifier's lockfile rule, unless the task asked for dependency changes.
  *
- * AMENDED 30 Oct 2026 (D-104, the founder's decision 4):
+ * AMENDED 30 Oct 2026 (D-107, the founder's decision 4):
  * - **Plans, not dollars.** With the plan meter given (`MetaTaskRunnerOptions.plan`), a Claude Code or Codex arm on the
  *   person's plan runs on a share of it (`core/plan-usage/plan-arm.ts`), and every arm of the task on the same plan
  *   shares one 25% of the 5-hour window. With an API key, nothing changes.
@@ -235,11 +235,11 @@ export interface MetaTaskRunnerOptions {
 	switches?: NodeJS.ProcessEnv;
 	log?: (line: string) => void;
 	/**
-	 * Added 30 Oct 2026 (D-104). The plan meter and the tasks' shares: Claude Code and Codex arms on the person's plan
+	 * Added 30 Oct 2026 (D-107). The plan meter and the tasks' shares: Claude Code and Codex arms on the person's plan
 	 * run on it. Without it, every arm runs on dollars.
 	 */
 	plan?: Omit<PlanArmOptions, "onWait">;
-	/** Added 30 Oct 2026 (D-104). Held while a task works or waits, so the machine does not sleep. */
+	/** Added 30 Oct 2026 (D-107). Held while a task works or waits, so the machine does not sleep. */
 	keepAwake?: Pick<KeepAwake, "acquire">;
 }
 
@@ -279,7 +279,7 @@ export class MetaTaskRunner implements TaskRunner {
 		const steering = new ArmSteering();
 		const control = this.followControl(request.task.id, since, () => stopArms.abort(), steering);
 		const resume = new ArmResumeStore(this.armsDir, request.attempt);
-		// D-104: the machine stays awake while the task works, or waits for its plan to reset.
+		// D-107: the machine stays awake while the task works, or waits for its plan to reset.
 		const awake = this.options.keepAwake?.acquire();
 		const waiting: { task?: TaskWaiting } = {};
 		const spend: AttemptSpend = {
@@ -406,7 +406,7 @@ export class MetaTaskRunner implements TaskRunner {
 					...(options.callSlots ? { callSlots: options.callSlots } : {}),
 				}
 			: undefined;
-		// D-104: an arm on the person's plan waits out its plan's limit; the run's log and the task's note say so.
+		// D-107: an arm on the person's plan waits out its plan's limit; the run's log and the task's note say so.
 		const planArm: PlanArmOptions | undefined = options.plan
 			? {
 					...options.plan,

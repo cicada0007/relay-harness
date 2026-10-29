@@ -14,7 +14,7 @@
  * FAKE_CLAUDE_DELAY_MS before it ends, so a test can steer it meanwhile, and a round a person's message started also
  * writes `steered.txt`. Codex's "hang" mode starts its turn and never ends it, saying nothing of its spend.
  *
- * D-104 (30 Oct 2026), the plan meter: `auth status` says FAKE_CLAUDE_AUTH (default claude.ai) and, when set,
+ * D-107 (30 Oct 2026), the plan meter: `auth status` says FAKE_CLAUDE_AUTH (default claude.ai) and, when set,
  * FAKE_CLAUDE_API_KEY_SOURCE. Claude's "limit" mode, on its first call, writes `half.txt`, says its 5-hour window is at
  * 83% and then refuses (`rate_limit_event` rejected, resetting at FAKE_CLAUDE_RESETS_AT, epoch seconds) and fails as
  * Claude Code does; every later call writes `claude.txt` and says the new window is at 5%. "usage" says the window

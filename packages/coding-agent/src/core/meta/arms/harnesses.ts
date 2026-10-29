@@ -17,7 +17,7 @@
  *   is stopped on time instead (amended 25 Oct 2026): after as long as its budget lasts at `CODEX_MINUTE`'s tokens a
  *   minute at its model's price, and its cost is then counted as that budget.
  *
- * Amended 30 Oct 2026 (D-104, the founder's decision 4): on a Claude or ChatGPT plan a task's budget is a share of the
+ * Amended 30 Oct 2026 (D-107, the founder's decision 4): on a Claude or ChatGPT plan a task's budget is a share of the
  * plan, not dollars. `billing` asks the install how it pays; an arm on a plan gets no `--max-budget-usd` (its budget is
  * passed as unbounded) and Codex then runs without `--ephemeral` (`HarnessRun.keepSession`), so the session file it
  * writes says the plan's windows (`core/plan-usage/codex.ts`). With an API key both run exactly as before.
@@ -63,7 +63,7 @@ export interface HarnessRun {
 	model?: string;
 	budgetUsd: number;
 	/**
-	 * Added 30 Oct 2026 (D-104). Keep the harness's own session file, which says the plan's usage (Codex): an arm on a
+	 * Added 30 Oct 2026 (D-107). Keep the harness's own session file, which says the plan's usage (Codex): an arm on a
 	 * plan. Claude Code says its usage in its output, so it never needs one.
 	 */
 	keepSession?: boolean;
@@ -80,10 +80,10 @@ export interface CliHarness {
 	signIn: string;
 	/** Asks the install whether the person is signed in. Why not, in plain words; undefined when they are or it cannot tell. */
 	signedIn(path: string, env: NodeJS.ProcessEnv, cwd: string): Promise<string | undefined>;
-	/** Added 30 Oct 2026 (D-104). The plan its usage counts against, as the plan meter names it. */
+	/** Added 30 Oct 2026 (D-107). The plan its usage counts against, as the plan meter names it. */
 	planProvider: PlanProvider;
 	/**
-	 * Added 30 Oct 2026 (D-104). How the install pays for a run: the person's plan or an API key, as it says itself;
+	 * Added 30 Oct 2026 (D-107). How the install pays for a run: the person's plan or an API key, as it says itself;
 	 * undefined when it cannot tell, and the arm then runs on dollars as before.
 	 */
 	billing(path: string, env: NodeJS.ProcessEnv, cwd: string): Promise<Billing | undefined>;

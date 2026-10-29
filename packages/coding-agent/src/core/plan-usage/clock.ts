@@ -1,5 +1,5 @@
 /**
- * The clock a waiting arm reads (D-104): the time now, and a wait until a time that a stop ends early. Tests give a
+ * The clock a waiting arm reads (D-107): the time now, and a wait until a time that a stop ends early. Tests give a
  * fake one, so a wait for a 5-hour window's reset takes no time.
  */
 

@@ -1,5 +1,5 @@
 /**
- * TASKS WAITING FOR A PLAN TO RESET (D-104). While a task's arm waits out its plan's limit, a file beside the queue,
+ * TASKS WAITING FOR A PLAN TO RESET (D-107). While a task's arm waits out its plan's limit, a file beside the queue,
  * `<queue>/meta/waiting/<task>.json`, says which arms wait, on which plan, until when, and where their work is kept;
  * it goes once the arms go on or the task ends. The task's state reads "waiting" while every arm still working waits
  * (S0's `TaskView.state`); the run's log has the same as `meta.waiting` and `meta.resumed` events.

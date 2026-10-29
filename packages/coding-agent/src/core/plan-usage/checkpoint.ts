@@ -1,5 +1,5 @@
 /**
- * AN ARM'S WORK, KEPT AT A PLAN LIMIT (D-104, the canvas's T21: "checkpointed on relay/stream-exports-claude · picks up
+ * AN ARM'S WORK, KEPT AT A PLAN LIMIT (D-107, the canvas's T21: "checkpointed on relay/stream-exports-claude · picks up
  * from that commit after the reset · nothing is lost, nothing is redone").
  *
  * When an arm's plan refuses it, everything in its copy is committed on top of the task's base commit, without

@@ -1,5 +1,5 @@
 /**
- * D-104: Claude Code and Codex arms on the person's plan, with the fake `claude` and `codex` (fixtures/fake-harnesses.ts)
+ * D-107: Claude Code and Codex arms on the person's plan, with the fake `claude` and `codex` (fixtures/fake-harnesses.ts)
  * and a fake clock, so a wait for a 5-hour window's reset takes no time. Each arm stops at the task's share, pauses at a
  * plan limit with its work checkpointed on `relay/<task>-<arm>`, and goes on from there after the reset; never on
  * another model, and on dollars only with an API key. Last, the real supervisor works a task whose arm pauses and
@@ -102,7 +102,7 @@ class FakeClock implements PlanClock {
 	}
 }
 
-describe("arms on the person's plan (D-104)", () => {
+describe("arms on the person's plan (D-107)", () => {
 	let root: string;
 	let repo: string;
 	let home: string;
@@ -339,7 +339,7 @@ class CapturingPublisher implements TaskPublisher {
 	}
 }
 
-describe("a queue task that waits for its plan's reset, under the real supervisor (D-104)", () => {
+describe("a queue task that waits for its plan's reset, under the real supervisor (D-107)", () => {
 	let root: string;
 	let repo: string;
 	let home: string;

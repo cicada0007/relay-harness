@@ -2009,7 +2009,7 @@ async function runForeground(
 						}),
 						log,
 					}),
-					// D-104: Claude Code and Codex arms on the person's plan run on a share of it, readings go into the
+					// D-107: Claude Code and Codex arms on the person's plan run on a share of it, readings go into the
 					// machine's plan meter, and the machine is kept awake while a task works or waits for a reset.
 					plan: { store: planUsageStore(), shares: new PlanShares() },
 					keepAwake: sharedKeepAwake(log),
@@ -2735,7 +2735,7 @@ function log(line: string): void {
 
 let queuePlanUsage: PlanUsageStore | undefined;
 
-/** D-104: this process's plan meter, made once and installed as its sink for readings. */
+/** D-107: this process's plan meter, made once and installed as its sink for readings. */
 function planUsageStore(): PlanUsageStore {
 	if (!queuePlanUsage) {
 		queuePlanUsage = new PlanUsageStore(getAgentDir());

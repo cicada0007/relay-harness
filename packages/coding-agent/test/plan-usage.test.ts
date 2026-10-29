@@ -1,5 +1,5 @@
 /**
- * D-104: the plan meter's readers, its store, a task's share of the plan, the status line's meter and the keep-awake.
+ * D-107: the plan meter's readers, its store, a task's share of the plan, the status line's meter and the keep-awake.
  * The events are synthetic, in the exact shapes the installed Claude Code 2.1.303 (its Agent SDK 0.3.286) and Codex
  * 0.146 write; the Codex `token_count` line's fields are those of a real session file on the founder's machine, with
  * the numbers changed. Nothing here reaches a model, a plan or a person's files.
@@ -53,7 +53,7 @@ function reading(extra: Partial<PlanReading> = {}): PlanReading {
 	return { provider: "claude", fiveHourPct: 34, weekPct: 52, resetsAt: at(21), at: NOW, ...extra };
 }
 
-describe("Claude's plan, from its rate_limit_event (D-104)", () => {
+describe("Claude's plan, from its rate_limit_event (D-107)", () => {
 	it("reads both windows from unifiedWindows, as fractions and epoch seconds", () => {
 		const event = {
 			type: "rate_limit_event",
@@ -160,7 +160,7 @@ describe("Claude's plan, from its rate_limit_event (D-104)", () => {
 	});
 });
 
-describe("Codex's plan, from its session file and its words (D-104)", () => {
+describe("Codex's plan, from its session file and its words (D-107)", () => {
 	/** A `token_count` line as Codex 0.146 writes it in `rollout-*.jsonl`. */
 	const line = (primary: number, secondary: number) =>
 		JSON.stringify({
@@ -244,7 +244,7 @@ describe("Codex's plan, from its session file and its words (D-104)", () => {
 	});
 });
 
-describe("the meter's store (D-104)", () => {
+describe("the meter's store (D-107)", () => {
 	let dir: string;
 	beforeEach(() => {
 		dir = mkdtempSync(join(tmpdir(), "plan-store-"));
@@ -289,7 +289,7 @@ describe("the meter's store (D-104)", () => {
 	});
 });
 
-describe("a task's share of the plan (D-104, decision 4)", () => {
+describe("a task's share of the plan (D-107, decision 4)", () => {
 	it("is 25% of the 5-hour window, all the task's arms on that plan together, and keeps 20% of the week", () => {
 		expect(PLAN_TASK_SHARE_PCT).toBe(25);
 		expect(PLAN_WEEK_RESERVE_PCT).toBe(20);
@@ -340,7 +340,7 @@ describe("a task's share of the plan (D-104, decision 4)", () => {
 	});
 });
 
-describe("the plan meter on the status line (D-104, M03)", () => {
+describe("the plan meter on the status line (D-107, M03)", () => {
 	const claude = reading({ fiveHourPct: 34, weekPct: 52 });
 	const codex: PlanReading = { provider: "codex", fiveHourPct: 18, weekPct: 30, resetsAt: at(19, 40), at: NOW };
 
@@ -392,7 +392,7 @@ describe("the plan meter on the status line (D-104, M03)", () => {
 	});
 });
 
-describe("keeping the machine awake (D-104)", () => {
+describe("keeping the machine awake (D-107)", () => {
 	it("holds caffeinate on macOS and systemd-inhibit on Linux, and nothing elsewhere", () => {
 		expect(keepAwakeCommand("darwin", 4242, { PATH: "" })).toEqual({
 			command: "/usr/bin/caffeinate",
@@ -442,7 +442,7 @@ describe("keeping the machine awake (D-104)", () => {
 	});
 });
 
-describe("a task waiting for its plan (D-104)", () => {
+describe("a task waiting for its plan (D-107)", () => {
 	it("waits once every arm still working waits, and its note goes when it goes on", async () => {
 		const queue = mkdtempSync(join(tmpdir(), "plan-waiting-"));
 		try {
@@ -472,7 +472,7 @@ describe("a task waiting for its plan (D-104)", () => {
 	});
 });
 
-describe("the status line and first run on a plan (D-104, decision 4)", () => {
+describe("the status line and first run on a plan (D-107, decision 4)", () => {
 	const footer = {
 		getGitBranch: () => "main",
 		getExtensionStatuses: () => [],

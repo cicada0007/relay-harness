@@ -876,7 +876,7 @@ export class SdkConversation {
 					}
 					case "rate_limit_event":
 						rateLimit = classifyRateLimitEvent(frame) ?? rateLimit;
-						// D-104: the chat's own turns keep the plan meter current.
+						// D-107: the chat's own turns keep the plan meter current.
 						reportPlanReading(claudeReadingFromEvent(frame, Date.now()));
 						break;
 					case "result": {

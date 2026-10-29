@@ -1,5 +1,5 @@
 /**
- * KEEP THE MACHINE AWAKE WHILE TASKS RUN OR WAIT (D-104, the canvas's P2: "Leave it plugged in; Relay keeps it awake").
+ * KEEP THE MACHINE AWAKE WHILE TASKS RUN OR WAIT (D-107, the canvas's P2: "Leave it plugged in; Relay keeps it awake").
  *
  * While at least one task is working or waiting for its plan to reset, Relay holds one keep-awake for the whole
  * process: `caffeinate -i -w <pid>` on macOS (idle sleep is held off, and caffeinate ends by itself if Relay dies), and

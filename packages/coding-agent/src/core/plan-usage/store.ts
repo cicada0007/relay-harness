@@ -1,5 +1,5 @@
 /**
- * THE LATEST READING PER PROVIDER (D-104), kept in `<agent dir>/plan-usage.json` so every Relay process on the machine
+ * THE LATEST READING PER PROVIDER (D-107), kept in `<agent dir>/plan-usage.json` so every Relay process on the machine
  * (the chat, `relay queue run`, the daemon's runs) shows and budgets by the same numbers. Only the newest reading of
  * each provider is kept: a reading laid over an older one keeps the window it does not mention while that window has
  * not reset (`mergeReading`). Nothing in it is sent anywhere.

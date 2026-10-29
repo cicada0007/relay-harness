@@ -412,7 +412,7 @@ const HEARTBEAT_LEGACY_PROMPT_MIN_TOLERANCE_MS = 15_000;
 const HEARTBEAT_LEGACY_PROMPT_MAX_TOLERANCE_MS = 120_000;
 const MODEL_CATALOG_REFRESH_TTL_MS = 60_000;
 const FEATURE_HINT_DELAY_MS = 5_000;
-/** D-104: how often the plan meter looks at Codex's newest session file. */
+/** D-107: how often the plan meter looks at Codex's newest session file. */
 const PLAN_USAGE_REFRESH_MS = 60_000;
 const PROMPT_DRAFT_SAVE_DELAY_MS = 300;
 
@@ -1159,7 +1159,7 @@ export class InteractiveMode {
 	private goalTrayTimer: NodeJS.Timeout | undefined = undefined;
 	/** D-80: asks again every hour in a session left open, only while the switch-off list check is on. */
 	private withdrawnTimer: NodeJS.Timeout | undefined = undefined;
-	/** D-104: the machine's plan meter, which the status line's right side shows, and its look at Codex's sessions. */
+	/** D-107: the machine's plan meter, which the status line's right side shows, and its look at Codex's sessions. */
 	private planUsage: PlanUsageStore | undefined;
 	private planUsageTimer: NodeJS.Timeout | undefined;
 	private withdrawnShown = false;
@@ -1424,7 +1424,7 @@ export class InteractiveMode {
 			costUsd: () => this.sessionCostUsd,
 			// The Claude plan route bills the person's plan; its dollars are what the same tokens would cost on the API.
 			costEstimateLabel: () => (isClaudePlanModel(this.getCurrentModel()) ? CLAUDE_PLAN_COST_LABEL : undefined),
-			// D-104: the plan meter on the right, and no dollars at all for a person on a Claude or ChatGPT plan.
+			// D-107: the plan meter on the right, and no dollars at all for a person on a Claude or ChatGPT plan.
 			planMeter: (columns, room) => this.renderPlanMeter(columns, room),
 			onPlan: () => isPlanModel(this.getCurrentModel()),
 		});
@@ -2186,7 +2186,7 @@ export class InteractiveMode {
 	 * used to propose, keeping any ceiling already in policies.json. Never fails first run.
 	 */
 	private async setDefaultSpendCap(): Promise<void> {
-		// D-104 (the founder's decision 4): on a Claude or ChatGPT plan, a task's budget is 25% of the 5-hour window with
+		// D-107 (the founder's decision 4): on a Claude or ChatGPT plan, a task's budget is 25% of the 5-hour window with
 		// 20% of the week kept, so no dollar cap is written. A dollar cap is for an API key alone.
 		if (isPlanModel(this.getCurrentModel())) {
 			await this.refreshSpendCapLabel();
@@ -2230,7 +2230,7 @@ export class InteractiveMode {
 	}
 
 	/**
-	 * D-104: the machine's plan meter. The chat's own turns on the Claude plan report into it; Codex says its windows
+	 * D-107: the machine's plan meter. The chat's own turns on the Claude plan report into it; Codex says its windows
 	 * only in its session files, so the newest one is read at start and once a minute. Never fails the chat.
 	 */
 	private startPlanUsage(): void {
@@ -2278,7 +2278,7 @@ export class InteractiveMode {
 	/** Reads the per-task cap for the status line: "cap $25 a task", or nothing when there is none. */
 	private async refreshSpendCapLabel(): Promise<void> {
 		try {
-			// D-104: on a Claude or ChatGPT plan a task's budget is a share of the plan, never shown in dollars.
+			// D-107: on a Claude or ChatGPT plan a task's budget is a share of the plan, never shown in dollars.
 			if (isPlanModel(this.getCurrentModel())) {
 				this.spendCapLabel = undefined;
 				this.ui.requestRender();
@@ -2754,7 +2754,7 @@ export class InteractiveMode {
 					(policy) => policy.maxUsdPerTask,
 					() => undefined,
 				),
-			// D-104: on a Claude or ChatGPT plan, the plan says the task's share of the plan instead of dollars.
+			// D-107: on a Claude or ChatGPT plan, the plan says the task's share of the plan instead of dollars.
 			onPlan: () => isPlanModel(this.getCurrentModel()),
 			// The queue's own run, attached to this terminal (D-64): it stops, handing its attempt back, when Relay closes.
 			startRun: (input) => startUnattendedRun({ ...input, attachedTo: process.pid }),

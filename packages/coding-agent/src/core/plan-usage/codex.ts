@@ -1,5 +1,5 @@
 /**
- * CODEX'S PLAN, AS CODEX SAYS IT (D-104). Read from the installed Codex 0.146 and the session files it writes, never
+ * CODEX'S PLAN, AS CODEX SAYS IT (D-107). Read from the installed Codex 0.146 and the session files it writes, never
  * guessed:
  *
  * - **`codex exec --json` says no usage.** Its events are `thread.started` (with `thread_id`), `turn.started`,

@@ -18,7 +18,7 @@
  * because the useful order is not the reading order — how close the context is
  * to full matters at 40 columns, and the session's own name does not.
  *
- * Amended 30 Oct 2026 (D-104, the canvas's M03): the right side carries the plan meter, "claude 5h 34% · wk 52% │
+ * Amended 30 Oct 2026 (D-107, the canvas's M03): the right side carries the plan meter, "claude 5h 34% · wk 52% │
  * codex 5h 18% · wk 30%", in the room the left side leaves, narrowed by M03's own order (`core/plan-usage/status.ts`). On a
  * Claude or ChatGPT plan the strip shows no dollars: the plan's own numbers are what the person pays in.
  */
@@ -51,11 +51,11 @@ export interface SessionStripData {
 	/** Set when the spend is an estimate rather than a bill: the Claude plan route, at API list price. */
 	costEstimateLabel?: () => string | undefined;
 	/**
-	 * Added 30 Oct 2026 (D-104). The plan meter for the right side, at most `room` columns wide on a line `columns`
+	 * Added 30 Oct 2026 (D-107). The plan meter for the right side, at most `room` columns wide on a line `columns`
 	 * wide, already coloured; "" or undefined when there is none.
 	 */
 	planMeter?: (columns: number, room: number) => string | undefined;
-	/** Added 30 Oct 2026 (D-104). The chat runs on a Claude or ChatGPT plan: no dollars on the strip. */
+	/** Added 30 Oct 2026 (D-107). The chat runs on a Claude or ChatGPT plan: no dollars on the strip. */
 	onPlan?: () => boolean;
 }
 
@@ -77,7 +77,7 @@ export class SessionStripComponent {
 	render(width: number): string[] {
 		if (width < 12) return [];
 		const segments = this.buildSegments();
-		// D-104: room is kept on the right for the plan meter in its compact form ("claude 34%·52 │ codex 18%·30"), at
+		// D-107: room is kept on the right for the plan meter in its compact form ("claude 34%·52 │ codex 18%·30"), at
 		// most half the line; the left side fills the rest by its own priorities, and the meter then takes what is left,
 		// as wide as M03's order lets it be.
 		const compact = this.data.planMeter?.(Math.min(width, 75), width) ?? "";

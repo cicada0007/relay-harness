@@ -1,5 +1,5 @@
 /**
- * CLAUDE'S PLAN, AS CLAUDE SAYS IT (D-104). Two places say how much of a Claude plan is used, both read from the
+ * CLAUDE'S PLAN, AS CLAUDE SAYS IT (D-107). Two places say how much of a Claude plan is used, both read from the
  * installed Claude Code 2.1.303 and its Agent SDK 0.3.286, never guessed:
  *
  * - **`rate_limit_event`**, which the Agent SDK yields and `claude -p --output-format stream-json` prints, one line each:

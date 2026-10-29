@@ -1,5 +1,5 @@
 /**
- * A CLAUDE CODE OR CODEX ARM ON THE PERSON'S PLAN (D-104, the founder's decision 4; the canvas's T21 and P2).
+ * A CLAUDE CODE OR CODEX ARM ON THE PERSON'S PLAN (D-107, the founder's decision 4; the canvas's T21 and P2).
  *
  * On this machine, when the harness says it is signed in with a Claude or ChatGPT plan (`CliHarness.billing`), its arm
  * runs on the plan, not on dollars:

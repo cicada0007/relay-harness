@@ -191,7 +191,7 @@ export function formatFirstTaskPlan(input: {
 	setUp: boolean;
 	name: string;
 	perTaskUsd: number | undefined;
-	/** Added 30 Oct 2026 (D-104): the chat runs on a Claude or ChatGPT plan, so the budget is a share of it. */
+	/** Added 30 Oct 2026 (D-107): the chat runs on a Claude or ChatGPT plan, so the budget is a share of it. */
 	onPlan?: boolean;
 }): string[][] {
 	const proof = input.setUp
@@ -274,7 +274,7 @@ export interface FirstTaskHost {
 	supervisorHome: string;
 	/** The per-task cap in force (policies.json), for the plan. */
 	perTaskUsd: () => Promise<number | undefined>;
-	/** Added 30 Oct 2026 (D-104). The chat runs on a Claude or ChatGPT plan: the budget is a share of it, not dollars. */
+	/** Added 30 Oct 2026 (D-107). The chat runs on a Claude or ChatGPT plan: the budget is a share of it, not dollars. */
 	onPlan?: () => boolean;
 	/** Starts the queue's run for the repository, attached to this process (D-64). */
 	startRun: (input: { repoPath: string; queueDir: string; env?: NodeJS.ProcessEnv }) => Promise<UnattendedStart>;

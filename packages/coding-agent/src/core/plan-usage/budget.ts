@@ -1,5 +1,5 @@
 /**
- * A TASK'S BUDGET AS A SHARE OF THE PLAN (D-104, the founder's decision 4 of 30 Oct 2026). For a person on a Claude or
+ * A TASK'S BUDGET AS A SHARE OF THE PLAN (D-107, the founder's decision 4 of 30 Oct 2026). For a person on a Claude or
  * ChatGPT plan, a task may use up to 25% of each 5-hour window, and Relay keeps 20% of the week for the person: no
  * task starts or goes on once the week is at 80%. A dollar cap applies only where an API key pays, and is shown only
  * there.

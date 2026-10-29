@@ -1,5 +1,5 @@
 /**
- * THE PLAN METER ON THE STATUS LINE (D-104, the canvas's M03): its right side, "claude 5h 34% · wk 52% │ codex 5h 18%
+ * THE PLAN METER ON THE STATUS LINE (D-107, the canvas's M03): its right side, "claude 5h 34% · wk 52% │ codex 5h 18%
  * · wk 30%". It never names a model and never shows dollars.
  *
  * - **Escalation, each value on its own:** under 80% quiet, 80–94% amber, 95% and up red. The number is always printed,
