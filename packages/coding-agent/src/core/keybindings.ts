@@ -7,6 +7,7 @@ import {
 	KeybindingsManager as TuiKeybindingsManager,
 } from "@relay/tui";
 import { existsSync, readFileSync } from "fs";
+import { homedir } from "os";
 import { join } from "path";
 import { getAgentDir } from "../config.js";
 
@@ -66,6 +67,7 @@ export interface AppKeybindings {
 	"app.tree.filter.all": true;
 	"app.tree.filter.cycleForward": true;
 	"app.tree.filter.cycleBackward": true;
+	"app.leader": true;
 }
 
 export type AppKeybinding = keyof AppKeybindings;
@@ -94,7 +96,9 @@ export const KEYBINDINGS = {
 		description: "Toggle agent message expansion",
 		defaultKeyScope: "editor",
 	},
-	"app.edits.expand": { defaultKeys: "ctrl+j", description: "Toggle edit diffs", defaultKeyScope: "editor" },
+	/* alt+e, "edits". It was ctrl+j until ctrl+j became newline on every
+	   terminal (M04, M07 §03); the toggle itself is unchanged. */
+	"app.edits.expand": { defaultKeys: "alt+e", description: "Toggle edit diffs", defaultKeyScope: "editor" },
 	"app.thinking.toggle": {
 		defaultKeys: "ctrl+t",
 		description: "Toggle thinking blocks",
@@ -240,6 +244,13 @@ export const KEYBINDINGS = {
 		defaultKeys: "shift+ctrl+o",
 		description: "Tree filter: cycle backward",
 	},
+	/* Reserved for attaching to an agent (M06): ctrl+] then d detach, b board,
+	   n next, s stop, l log. Only an attached pane listens for it, so in the
+	   chat ctrl+] still jumps forward to a character. */
+	"app.leader": {
+		defaultKeys: "ctrl+]",
+		description: "Leader key while attached to an agent (d detach, b board, n next, s stop, l log)",
+	},
 } as const satisfies KeybindingDefinitions;
 
 const KEYBINDING_NAME_MIGRATIONS = {
@@ -378,23 +389,41 @@ function loadRawConfig(path: string): Record<string, unknown> | undefined {
 	}
 }
 
+/**
+ * `~/.relay/keys.json`: the short name the design gives the bindings file
+ * (T19, M07 §03). It is read as an alias of `~/.relay/agent/keybindings.json`:
+ * both are read, and where both bind the same action, keys.json wins.
+ * RELAY_KEYS_FILE moves it, for tests.
+ */
+export function getKeysAliasPath(): string {
+	return process.env.RELAY_KEYS_FILE || join(homedir(), ".relay", "keys.json");
+}
+
 export class KeybindingsManager extends TuiKeybindingsManager {
 	private configPath: string | undefined;
+	private aliasPath: string | undefined;
 
-	constructor(userBindings: KeybindingsConfig = {}, configPath?: string) {
+	constructor(userBindings: KeybindingsConfig = {}, configPath?: string, aliasPath?: string) {
 		super(KEYBINDINGS, userBindings);
 		this.configPath = configPath;
+		this.aliasPath = aliasPath;
 	}
 
-	static create(agentDir: string = getAgentDir()): KeybindingsManager {
+	static create(agentDir: string = getAgentDir(), aliasPath: string = getKeysAliasPath()): KeybindingsManager {
 		const configPath = join(agentDir, "keybindings.json");
-		const userBindings = KeybindingsManager.loadFromFile(configPath);
-		return new KeybindingsManager(userBindings, configPath);
+		const userBindings = KeybindingsManager.loadBoth(configPath, aliasPath);
+		return new KeybindingsManager(userBindings, configPath, aliasPath);
 	}
 
 	reload(): void {
 		if (!this.configPath) return;
-		this.setUserBindings(KeybindingsManager.loadFromFile(this.configPath));
+		this.setUserBindings(KeybindingsManager.loadBoth(this.configPath, this.aliasPath));
+	}
+
+	private static loadBoth(configPath: string, aliasPath: string | undefined): KeybindingsConfig {
+		const fromConfig = KeybindingsManager.loadFromFile(configPath);
+		if (!aliasPath || aliasPath === configPath) return fromConfig;
+		return { ...fromConfig, ...KeybindingsManager.loadFromFile(aliasPath) };
 	}
 
 	getEffectiveConfig(): KeybindingsConfig {

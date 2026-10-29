@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import {
 	bestAnsiColor,
@@ -11,14 +12,17 @@ import {
 	onDefaultTerminalColorsChange,
 	type Rgb,
 	rgbTo256,
+	rgbToHex,
 	type SelectListTheme,
+	setOutputStyle,
 } from "@relay/tui";
-import chalk from "chalk";
+import chalk, { chalkStderr } from "chalk";
 import { type Static, type TProperties, Type } from "typebox";
 import type { Validator } from "typebox/compile";
 import { getCustomThemesDir, getThemesDir } from "../../../config.js";
 import type { SourceInfo } from "../../../core/source-info.js";
 import { closeWatcher, watchWithErrorHandler } from "../../../utils/fs-watch.js";
+import type { DiffPalette, DisplayOptions } from "./display.js";
 
 // ============================================================================
 // Types & Schema
@@ -199,7 +203,8 @@ export type ThemeBg =
 	| "toolDiffRemovedBg"
 	| "toolPanelBg";
 
-type ColorMode = "truecolor" | "256color";
+/** "none" is colour off (NO_COLOR, --no-color): text attributes only, no SGR colour at all. */
+type ColorMode = "truecolor" | "256color" | "none";
 
 const ADAPTIVE_LIGHT_BG_ACCENT: Rgb = { r: 0, g: 95, b: 135 };
 const SURFACE_MIN_LUMINANCE_DELTA = 12;
@@ -319,6 +324,7 @@ function hexTo256(hex: string): number {
 }
 
 function fgAnsi(color: string | number, mode: ColorMode): string {
+	if (mode === "none") return "";
 	if (color === "") return "\x1b[39m";
 	if (typeof color === "number") return `\x1b[38;5;${color}m`;
 	if (color.startsWith("#")) {
@@ -334,6 +340,7 @@ function fgAnsi(color: string | number, mode: ColorMode): string {
 }
 
 function bgAnsi(color: string | number, mode: ColorMode): string {
+	if (mode === "none") return "";
 	if (color === "") return "\x1b[49m";
 	if (typeof color === "number") return `\x1b[48;5;${color}m`;
 	if (color.startsWith("#")) {
@@ -400,6 +407,68 @@ function resolveThemeColors<T extends Record<string, ColorValue>>(
 }
 
 // ============================================================================
+// Display options: colour per stream, ASCII, diff palette
+// ============================================================================
+
+const DEFAULT_DISPLAY_OPTIONS: DisplayOptions = {
+	color: true,
+	colorStderr: true,
+	ascii: false,
+	diffPalette: "default",
+};
+
+let displayOptions: DisplayOptions = { ...DEFAULT_DISPLAY_OPTIONS };
+
+/** The display options in force. Components read `ascii` to choose word markers over reverse. */
+export function getDisplayOptions(): DisplayOptions {
+	return { ...displayOptions };
+}
+
+/**
+ * Put display options into force: the terminal's output filter (colour off,
+ * ASCII), chalk on each stream, and the current theme rebuilt in the new mode.
+ * Called once at startup with resolveDisplayOptions(); tests call it directly.
+ */
+export function applyDisplayOptions(options: Partial<DisplayOptions>): void {
+	displayOptions = { ...displayOptions, ...options };
+	setOutputStyle({ color: displayOptions.color, ascii: displayOptions.ascii });
+	if (!displayOptions.color) chalk.level = 0;
+	if (!displayOptions.colorStderr) chalkStderr.level = 0;
+	const current = (globalThis as Record<symbol, Theme | undefined>)[THEME_KEY];
+	if (current && currentThemeName && currentThemeName !== "<in-memory>") {
+		try {
+			setGlobalTheme(loadTheme(currentThemeName));
+		} catch {
+			// Keep the theme already showing.
+		}
+		onThemeChangeCallback?.();
+	}
+}
+
+/** Back to the defaults: colour on, Unicode, default diff palette. For tests. */
+export function resetDisplayOptions(): void {
+	displayOptions = { ...DEFAULT_DISPLAY_OPTIONS };
+	setOutputStyle({ color: true, ascii: false });
+}
+
+/**
+ * Diff colours. The tint is this colour blended into the probed background at
+ * DIFF_TINT_ALPHA; the line colour is drawn on top. Light and dark get their own
+ * line colours so each pair holds 4.5:1 (tested in theme-display.test.ts).
+ */
+const DIFF_TINT_ALPHA = 0.15;
+const DIFF_BASE: Record<DiffPalette, { added: Rgb; removed: Rgb }> = {
+	default: { added: { r: 46, g: 160, b: 67 }, removed: { r: 248, g: 81, b: 73 } },
+	"colour-blind": { added: { r: 56, g: 139, b: 253 }, removed: { r: 240, g: 136, b: 62 } },
+};
+const COLOUR_BLIND_LINE: Record<"dark" | "light", { added: string; removed: string }> = {
+	dark: { added: "#79b8ff", removed: "#f0a35e" },
+	light: { added: "#0b4fb3", removed: "#9a3c00" },
+};
+
+export type DiffSide = "added" | "removed";
+
+// ============================================================================
 // Theme Class
 // ============================================================================
 
@@ -435,14 +504,59 @@ export class Theme {
 
 	fg(color: ThemeColor, text: string): string {
 		const ansi = this.fgColors.get(color);
-		if (!ansi) throw new Error(`Unknown theme color: ${color}`);
+		if (ansi === undefined) throw new Error(`Unknown theme color: ${color}`);
+		if (this.mode === "none") return text;
 		return `${ansi}${text}\x1b[39m`; // Reset only foreground color
 	}
 
 	bg(color: ThemeBg, text: string): string {
-		const ansi = this.bgColors.get(color);
-		if (!ansi) throw new Error(`Unknown theme background color: ${color}`);
+		const ansi = this.getBgAnsi(color);
+		if (this.mode === "none") return text;
 		return `${ansi}${text}\x1b[49m`; // Reset only background color
+	}
+
+	/**
+	 * The tint behind an added or removed diff line, or undefined for none.
+	 * Derived from the background the terminal reported (OSC 11), never a fixed
+	 * RGB: with no reply, no tint, and the line is told apart by its +/− and
+	 * its colour. Truecolor only, because a 256-colour cube flattens a 15%
+	 * blend into black or white.
+	 */
+	diffTintAnsi(side: DiffSide): string | undefined {
+		if (this.mode !== "truecolor") return undefined;
+		const background = getDefaultTerminalColors()?.background;
+		if (!background) return undefined;
+		const base = DIFF_BASE[displayOptions.diffPalette][side];
+		return bgAnsi(rgbToHex(blendColor(base, background, DIFF_TINT_ALPHA)), "truecolor");
+	}
+
+	/** The colour an added or removed line's +/− and text take: the theme's `diff.*` key, the palette, then the role. */
+	diffLine(side: DiffSide, text: string): string {
+		if (this.mode === "none") return text;
+		const custom = this.fgColors.get((side === "added" ? "diff.added" : "diff.removed") as ThemeColor);
+		if (custom !== undefined) return `${custom}${text}\x1b[39m`;
+		if (displayOptions.diffPalette === "colour-blind") {
+			const kind = getTerminalBackgroundKind() ?? (this.name === "light" ? "light" : "dark");
+			return `${fgAnsi(COLOUR_BLIND_LINE[kind][side], this.mode)}${text}\x1b[39m`;
+		}
+		return this.fg(side === "added" ? "toolDiffAdded" : "toolDiffRemoved", text);
+	}
+
+	/** Whether a custom theme set `diff.added` / `diff.removed`, which win over syntax colours on diff lines. */
+	hasDiffLineOverride(side: DiffSide): boolean {
+		return this.fgColors.has((side === "added" ? "diff.added" : "diff.removed") as ThemeColor);
+	}
+
+	/** A changed word inside a changed line: the theme's `diff.addedWord` / `diff.removedWord`, else reverse. */
+	diffWord(side: DiffSide, text: string): string {
+		const custom = this.fgColors.get((side === "added" ? "diff.addedWord" : "diff.removedWord") as ThemeColor);
+		if (custom !== undefined && this.mode !== "none") return `${custom}${this.bold(text)}\x1b[39m`;
+		return this.inverse(text);
+	}
+
+	/** High contrast: full foreground, no dim text, state words in bold. */
+	get highContrast(): boolean {
+		return this.name === "high-contrast";
 	}
 
 	/** Active color depth (truecolor vs 256color). */
@@ -463,6 +577,8 @@ export class Theme {
 	}
 
 	getSelectionBackgroundColor(): (str: string) => string {
+		// Without colour a selection is reverse video: it survives NO_COLOR.
+		if (this.mode === "none") return (str: string) => `\x1b[7m${str}\x1b[27m`;
 		const terminalBg = getDefaultTerminalColors()?.background;
 		const selectedBgValue = this.bgColorValues.get("selectedBg");
 		// Basic ANSI colors (0-15) are terminal-defined; their rendered color is
@@ -537,6 +653,7 @@ export class Theme {
 	}
 
 	private surfaceBackgroundColor(color: ThemeBg): (str: string) => string {
+		if (this.mode === "none") return (str: string) => str;
 		const terminalBg = getDefaultTerminalColors()?.background;
 		const surfaceRgb = colorValueToRgb(this.bgColorValues.get(color));
 		if (!terminalBg || !surfaceRgb) {
@@ -558,6 +675,7 @@ export class Theme {
 	}
 
 	getAdaptiveAccentColor(): (str: string) => string {
+		if (this.mode === "none") return (str: string) => `\x1b[1m${str}\x1b[22m`;
 		const ansi =
 			getTerminalBackgroundKind() === "light"
 				? fgAnsi(bestAnsiColor(ADAPTIVE_LIGHT_BG_ACCENT, this.mode), this.mode)
@@ -565,35 +683,44 @@ export class Theme {
 		return (str: string) => `${ansi}\x1b[1m${str}\x1b[22m\x1b[39m`;
 	}
 
+	/* With colour off, chalk is at level 0 and would drop these too; NO_COLOR
+	   removes colour only, so the attributes are written directly. */
 	bold(text: string): string {
-		return chalk.bold(text);
+		return this.mode === "none" ? `\x1b[1m${text}\x1b[22m` : chalk.bold(text);
 	}
 
 	italic(text: string): string {
-		return chalk.italic(text);
+		return this.mode === "none" ? `\x1b[3m${text}\x1b[23m` : chalk.italic(text);
 	}
 
 	underline(text: string): string {
-		return chalk.underline(text);
+		return this.mode === "none" ? `\x1b[4m${text}\x1b[24m` : chalk.underline(text);
 	}
 
 	inverse(text: string): string {
-		return chalk.inverse(text);
+		return this.mode === "none" ? `\x1b[7m${text}\x1b[27m` : chalk.inverse(text);
 	}
 
 	strikethrough(text: string): string {
-		return chalk.strikethrough(text);
+		return this.mode === "none" ? `\x1b[9m${text}\x1b[29m` : chalk.strikethrough(text);
 	}
 
 	getFgAnsi(color: ThemeColor): string {
 		const ansi = this.fgColors.get(color);
-		if (!ansi) throw new Error(`Unknown theme color: ${color}`);
+		if (ansi === undefined) throw new Error(`Unknown theme color: ${color}`);
 		return ansi;
 	}
 
 	getBgAnsi(color: ThemeBg): string {
 		const ansi = this.bgColors.get(color);
-		if (!ansi) throw new Error(`Unknown theme background color: ${color}`);
+		if (ansi === undefined) throw new Error(`Unknown theme background color: ${color}`);
+		// Diff backgrounds are derived from the probed background, never the theme's fixed RGB.
+		if (color === "toolDiffAddedBg" || color === "toolDiffRemovedBg") {
+			return (
+				this.diffTintAnsi(color === "toolDiffAddedBg" ? "added" : "removed") ??
+				(this.mode === "none" ? "" : "\x1b[49m")
+			);
+		}
 		return ansi;
 	}
 
@@ -643,21 +770,45 @@ function getBuiltinThemes(): Record<string, ThemeJson> {
 		const relayPath = path.join(themesDir, "relay.json");
 		const darkPath = path.join(themesDir, "dark.json");
 		const lightPath = path.join(themesDir, "light.json");
+		const highContrastPath = path.join(themesDir, "high-contrast.json");
 		BUILTIN_THEMES = {
 			relay: JSON.parse(fs.readFileSync(relayPath, "utf-8")) as ThemeJson,
 			dark: JSON.parse(fs.readFileSync(darkPath, "utf-8")) as ThemeJson,
 			light: JSON.parse(fs.readFileSync(lightPath, "utf-8")) as ThemeJson,
+			"high-contrast": JSON.parse(fs.readFileSync(highContrastPath, "utf-8")) as ThemeJson,
 		};
 	}
 	return BUILTIN_THEMES;
 }
 
+/**
+ * `~/.relay/themes`: the short home for a person's own themes (M05). A file
+ * here may set only the colours it changes and name the theme it builds on
+ * with `"extends"` (relay, dark, light or high-contrast; relay by default).
+ * RELAY_THEMES_DIR moves it, for tests.
+ */
+export function getUserThemesDir(): string {
+	return process.env.RELAY_THEMES_DIR || path.join(os.homedir(), ".relay", "themes");
+}
+
+/** Where a person's own themes live, the newest place first. */
+function getCustomThemeDirs(): string[] {
+	return [getUserThemesDir(), getCustomThemesDir()];
+}
+
+function findCustomThemeFile(name: string): string | undefined {
+	for (const dir of getCustomThemeDirs()) {
+		const file = path.join(dir, `${name}.json`);
+		if (fs.existsSync(file)) return file;
+	}
+	return undefined;
+}
+
 export function getAvailableThemes(): string[] {
 	const themes = new Set<string>(Object.keys(getBuiltinThemes()));
-	const customThemesDir = getCustomThemesDir();
-	if (fs.existsSync(customThemesDir)) {
-		const files = fs.readdirSync(customThemesDir);
-		for (const file of files) {
+	for (const customThemesDir of getCustomThemeDirs()) {
+		if (!fs.existsSync(customThemesDir)) continue;
+		for (const file of fs.readdirSync(customThemesDir)) {
 			if (file.endsWith(".json")) {
 				themes.add(file.slice(0, -5));
 			}
@@ -684,13 +835,14 @@ export function getAvailableThemesWithPaths(): ThemeInfo[] {
 		result.push({ name, path: path.join(themesDir, `${name}.json`) });
 	}
 
-	// Custom themes
-	if (fs.existsSync(customThemesDir)) {
-		for (const file of fs.readdirSync(customThemesDir)) {
+	// Custom themes, ~/.relay/themes first
+	for (const dir of [getUserThemesDir(), customThemesDir]) {
+		if (!fs.existsSync(dir)) continue;
+		for (const file of fs.readdirSync(dir)) {
 			if (file.endsWith(".json")) {
 				const name = file.slice(0, -5);
 				if (!result.some((t) => t.name === name)) {
-					result.push({ name, path: path.join(customThemesDir, file) });
+					result.push({ name, path: path.join(dir, file) });
 				}
 			}
 		}
@@ -784,17 +936,48 @@ function loadThemeJson(name: string): ThemeJson {
 	if (registeredTheme) {
 		throw new Error(`Theme "${name}" does not have a source path for export`);
 	}
-	const customThemesDir = getCustomThemesDir();
-	const themePath = path.join(customThemesDir, `${name}.json`);
-	if (!fs.existsSync(themePath)) {
+	const themePath = findCustomThemeFile(name);
+	if (!themePath) {
 		throw new Error(`Theme not found: ${name}`);
 	}
 	const content = fs.readFileSync(themePath, "utf-8");
-	return parseThemeJsonContent(name, content);
+	return parseThemeJsonContent(name, extendThemeContent(name, content, themePath));
+}
+
+/**
+ * Lay a short theme over the one it extends. A file in ~/.relay/themes extends
+ * relay unless it says otherwise; a file elsewhere extends only when it names
+ * `"extends"`, so a full theme written for the old place reads exactly as before.
+ */
+function extendThemeContent(name: string, content: string, themePath: string): string {
+	let json: Record<string, unknown>;
+	try {
+		json = JSON.parse(content) as Record<string, unknown>;
+	} catch {
+		return content; // parseThemeJsonContent reports the syntax error
+	}
+	if (!json || typeof json !== "object") return content;
+	const inUserDir = path.dirname(themePath) === getUserThemesDir();
+	const extendsName = typeof json.extends === "string" ? json.extends : inUserDir ? "relay" : undefined;
+	if (!extendsName) return content;
+	const builtins = getBuiltinThemes();
+	const base = builtins[extendsName];
+	if (!base || extendsName === name) {
+		throw new Error(`Theme "${name}" extends "${extendsName}", which is not a built-in theme`);
+	}
+	const { extends: _extends, ...rest } = json;
+	const merged = {
+		...base,
+		...rest,
+		name: typeof rest.name === "string" ? rest.name : name,
+		vars: { ...(base.vars ?? {}), ...((rest.vars as Record<string, unknown> | undefined) ?? {}) },
+		colors: { ...base.colors, ...((rest.colors as Record<string, unknown> | undefined) ?? {}) },
+	};
+	return JSON.stringify(merged);
 }
 
 function createTheme(themeJson: ThemeJson, mode?: ColorMode, sourcePath?: string): Theme {
-	const colorMode = mode ?? detectColorMode();
+	const colorMode = mode ?? (displayOptions.color ? detectColorMode() : "none");
 	const resolvedColors = resolveThemeColors(themeJson.colors, themeJson.vars);
 	const fgColors: Record<ThemeColor, string | number> = {} as Record<ThemeColor, string | number>;
 	const bgColors: Record<ThemeBg, string | number> = {} as Record<ThemeBg, string | number>;
@@ -824,7 +1007,8 @@ function createTheme(themeJson: ThemeJson, mode?: ColorMode, sourcePath?: string
 
 export function loadThemeFromPath(themePath: string, mode?: ColorMode): Theme {
 	const content = fs.readFileSync(themePath, "utf-8");
-	const themeJson = parseThemeJsonContent(themePath, content);
+	const name = path.basename(themePath, ".json");
+	const themeJson = parseThemeJsonContent(themePath, extendThemeContent(name, content, themePath));
 	return createTheme(themeJson, mode, themePath);
 }
 
@@ -1002,24 +1186,18 @@ function startThemeWatcher(): void {
 	stopThemeWatcher();
 
 	// Only watch if it's a custom theme (not built-in)
-	if (
-		!currentThemeName ||
-		currentThemeName === "relay" ||
-		currentThemeName === "dark" ||
-		currentThemeName === "light"
-	) {
+	if (!currentThemeName || currentThemeName in getBuiltinThemes()) {
 		return;
 	}
 
-	const customThemesDir = getCustomThemesDir();
 	const watchedThemeName = currentThemeName;
 	const watchedFileName = `${watchedThemeName}.json`;
-	const themeFile = path.join(customThemesDir, watchedFileName);
-
 	// Only watch if the file exists
-	if (!fs.existsSync(themeFile)) {
+	const themeFile = findCustomThemeFile(watchedThemeName);
+	if (!themeFile) {
 		return;
 	}
+	const customThemesDir = path.dirname(themeFile);
 
 	const scheduleReload = () => {
 		if (themeReloadTimer) {
@@ -1245,9 +1423,22 @@ function getCliHighlightTheme(t: Theme): CliHighlightTheme {
  * Highlight code with syntax coloring based on file extension or language.
  * Returns array of highlighted lines.
  */
+/** Past about 512 KB or 10k lines a file is drawn without syntax colours (M05); diff colours stay. */
+export const SYNTAX_HIGHLIGHT_MAX_BYTES = 512 * 1024;
+export const SYNTAX_HIGHLIGHT_MAX_LINES = 10_000;
+
+export function isTooLargeToHighlight(code: string): boolean {
+	if (code.length > SYNTAX_HIGHLIGHT_MAX_BYTES) return true;
+	let lines = 1;
+	for (let i = code.indexOf("\n"); i !== -1; i = code.indexOf("\n", i + 1)) {
+		if (++lines > SYNTAX_HIGHLIGHT_MAX_LINES) return true;
+	}
+	return false;
+}
+
 export function highlightCode(code: string, lang?: string): string[] {
 	// The highlighter loads lazily; until then render the block unhighlighted.
-	const highlighter = codeHighlighter;
+	const highlighter = isTooLargeToHighlight(code) ? undefined : codeHighlighter;
 	// Validate language before highlighting to avoid stderr spam from cli-highlight
 	const validLang = lang && highlighter?.supportsLanguage(lang) ? lang : undefined;
 	// Skip highlighting when no valid language is specified. cli-highlight's
@@ -1359,7 +1550,7 @@ export function getMarkdownTheme(): MarkdownTheme {
 		mathBlock: (text: string) => theme.fg("mdCodeBlock", text),
 		highlightCode: (code: string, lang?: string): string[] => {
 			// The highlighter loads lazily; until then render the block unhighlighted.
-			const highlighter = codeHighlighter;
+			const highlighter = isTooLargeToHighlight(code) ? undefined : codeHighlighter;
 			// Validate language before highlighting to avoid stderr spam from cli-highlight
 			const validLang = lang && highlighter?.supportsLanguage(lang) ? lang : undefined;
 			// Skip highlighting when no valid language is specified. cli-highlight's

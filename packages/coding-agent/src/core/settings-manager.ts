@@ -187,6 +187,7 @@ export interface Settings {
 	steeringMode?: "all" | "one-at-a-time";
 	followUpMode?: "all" | "one-at-a-time";
 	theme?: string;
+	diffColors?: "default" | "colour-blind"; // diff palette; colour-blind is blue added, orange removed; default: "default"
 	compaction?: CompactionSettings;
 	autoRefine?: AutoRefineSettings;
 	learning?: LearningSettings;
@@ -946,6 +947,11 @@ export class SettingsManager {
 
 	getTheme(): string | undefined {
 		return this.settings.theme;
+	}
+
+	/** The diff palette: green/red, or blue/orange for colour-blind safety (M05). */
+	getDiffColors(): "default" | "colour-blind" | undefined {
+		return this.settings.diffColors;
 	}
 
 	setTheme(theme: string): void {

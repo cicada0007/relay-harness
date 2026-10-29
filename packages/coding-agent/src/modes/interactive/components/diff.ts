@@ -1,6 +1,7 @@
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@relay/tui";
 import * as Diff from "diff";
-import { highlightCode, theme } from "../theme/theme.js";
+import { markAddedWord, markRemovedWord } from "../theme/glyphs.js";
+import { getDisplayOptions, highlightCode, theme } from "../theme/theme.js";
 
 /**
  * Parse diff line to extract prefix, line number, and content.
@@ -23,9 +24,14 @@ function replaceTabs(text: string): string {
  * Compute word-level diff and render with inverse on changed parts.
  * Uses diffWords which groups whitespace with adjacent words for cleaner highlighting.
  * Strips leading whitespace from inverse to avoid highlighting indentation.
+ * Under --ascii the changed words are marked [-old-] and {+new+} instead, so
+ * the change reads without colour or reverse video (M05).
  */
 function renderIntraLineDiff(oldContent: string, newContent: string): { removedLine: string; addedLine: string } {
 	const wordDiff = Diff.diffWords(oldContent, newContent);
+	const ascii = getDisplayOptions().ascii;
+	const removedWord = (value: string) => (ascii ? markRemovedWord(value) : theme.diffWord("removed", value));
+	const addedWord = (value: string) => (ascii ? markAddedWord(value) : theme.diffWord("added", value));
 
 	let removedLine = "";
 	let addedLine = "";
@@ -43,7 +49,7 @@ function renderIntraLineDiff(oldContent: string, newContent: string): { removedL
 				isFirstRemoved = false;
 			}
 			if (value) {
-				removedLine += theme.inverse(value);
+				removedLine += removedWord(value);
 			}
 		} else if (part.added) {
 			let value = part.value;
@@ -55,7 +61,7 @@ function renderIntraLineDiff(oldContent: string, newContent: string): { removedL
 				isFirstAdded = false;
 			}
 			if (value) {
-				addedLine += theme.inverse(value);
+				addedLine += addedWord(value);
 			}
 		} else {
 			removedLine += part.value;
@@ -122,20 +128,20 @@ export function renderDiff(diffText: string, _options: RenderDiffOptions = {}): 
 					replaceTabs(added.content),
 				);
 
-				result.push(theme.fg("toolDiffRemoved", `-${removed.lineNum} ${removedLine}`));
-				result.push(theme.fg("toolDiffAdded", `+${added.lineNum} ${addedLine}`));
+				result.push(theme.diffLine("removed", `-${removed.lineNum} ${removedLine}`));
+				result.push(theme.diffLine("added", `+${added.lineNum} ${addedLine}`));
 			} else {
 				// Show all removed lines first, then all added lines
 				for (const removed of removedLines) {
-					result.push(theme.fg("toolDiffRemoved", `-${removed.lineNum} ${replaceTabs(removed.content)}`));
+					result.push(theme.diffLine("removed", `-${removed.lineNum} ${replaceTabs(removed.content)}`));
 				}
 				for (const added of addedLines) {
-					result.push(theme.fg("toolDiffAdded", `+${added.lineNum} ${replaceTabs(added.content)}`));
+					result.push(theme.diffLine("added", `+${added.lineNum} ${replaceTabs(added.content)}`));
 				}
 			}
 		} else if (parsed.prefix === "+") {
 			// Standalone added line
-			result.push(theme.fg("toolDiffAdded", `+${parsed.lineNum} ${replaceTabs(parsed.content)}`));
+			result.push(theme.diffLine("added", `+${parsed.lineNum} ${replaceTabs(parsed.content)}`));
 			i++;
 		} else {
 			// Context line
@@ -148,7 +154,6 @@ export function renderDiff(diffText: string, _options: RenderDiffOptions = {}): 
 }
 
 type ThemeBg = Parameters<typeof theme.bg>[0];
-type ThemeColor = Parameters<typeof theme.fg>[0];
 
 // Rewrite full/background resets to foreground-only so a row's background block
 // survives the syntax-highlighted content.
@@ -171,12 +176,12 @@ function highlightContent(content: string, language: string | undefined): string
 interface DiffLineSpec {
 	bg: ThemeBg;
 	gutter: string;
-	gutterFg: ThemeColor;
+	gutterStyle: (text: string) => string;
 	content: string;
 	language: string | undefined;
 	width: number;
-	/** Flat content color instead of syntax highlighting (256-color fallback). */
-	contentFg?: ThemeColor;
+	/** Flat content colour instead of syntax highlighting (no tint, or a theme's diff.* override). */
+	contentStyle?: (text: string) => string;
 }
 
 function padToWidth(inner: string, width: number): string {
@@ -192,8 +197,8 @@ function padToWidth(inner: string, width: number): string {
 // One diff line as one-or-more full-width background rows. Content wider than the
 // row wraps onto continuation rows with a blank gutter, so nothing is truncated.
 function buildRichDiffLine(spec: DiffLineSpec): string[] {
-	const renderedContent = spec.contentFg
-		? theme.fg(spec.contentFg, spec.content)
+	const renderedContent = spec.contentStyle
+		? spec.contentStyle(spec.content)
 		: highlightContent(spec.content, spec.language);
 
 	const gutterWidth = visibleWidth(spec.gutter);
@@ -203,7 +208,7 @@ function buildRichDiffLine(spec: DiffLineSpec): string[] {
 		contentRows.push("");
 	}
 
-	const styledGutter = theme.fg(spec.gutterFg, spec.gutter);
+	const styledGutter = spec.gutterStyle(spec.gutter);
 	const styledCont = " ".repeat(gutterWidth);
 	return contentRows.map((row, index) => {
 		const gutter = index === 0 ? styledGutter : styledCont;
@@ -224,13 +229,25 @@ export function renderDiffSeparator(contentWidth: number): string {
 	return theme.bg("toolPanelBg", marker + " ".repeat(pad));
 }
 
-/** Render a unified diff as full-width rows: green/red blocks, syntax-highlighted. */
+/**
+ * Render a unified diff as full-width rows: tinted blocks, syntax-highlighted.
+ *
+ * The tint is blended from the background the terminal reported (OSC 11), in
+ * the default or the colour-blind palette. With no tint (no OSC 11 reply,
+ * 256-colour, or colour off) the line's text takes the diff colour instead, so
+ * +/− and colour still tell added from removed.
+ */
 export function renderRichDiff(diffText: string, contentWidth: number, options: RichDiffOptions = {}): string[] {
 	const width = Math.max(1, contentWidth);
 	const language = options.language;
 	// 256-color can't render subtle tints (a dark block quantizes to black), so
 	// color the text instead of the background there.
-	const useBlocks = theme.colorMode === "truecolor";
+	const useBlocks = theme.diffTintAnsi("added") !== undefined;
+	const contextStyle = (text: string) => theme.fg("toolDiffContext", text);
+	const sideStyle = (side: "added" | "removed") => (text: string) => theme.diffLine(side, text);
+	// A theme's diff.added / diff.removed wins over syntax colours on diff lines.
+	const flatContent = (side: "added" | "removed") =>
+		!useBlocks || theme.hasDiffLineOverride(side) ? sideStyle(side) : undefined;
 	const rows: string[] = [];
 
 	for (const rawLine of diffText.split("\n")) {
@@ -239,7 +256,7 @@ export function renderRichDiff(diffText: string, contentWidth: number, options: 
 			rows.push(
 				...buildRichDiffLine({
 					bg: "toolPanelBg",
-					gutterFg: "toolDiffContext",
+					gutterStyle: contextStyle,
 					// Leading space keeps the text off the edge while the bg still reaches it.
 					gutter: " ",
 					content: replaceTabs(rawLine),
@@ -256,31 +273,31 @@ export function renderRichDiff(diffText: string, contentWidth: number, options: 
 			rows.push(
 				...buildRichDiffLine({
 					bg: useBlocks ? "toolDiffAddedBg" : "toolPanelBg",
-					gutterFg: "toolDiffAdded",
+					gutterStyle: sideStyle("added"),
 					gutter,
 					content: text,
 					language,
 					width,
-					contentFg: useBlocks ? undefined : "toolDiffAdded",
+					contentStyle: flatContent("added"),
 				}),
 			);
 		} else if (prefix === "-") {
 			rows.push(
 				...buildRichDiffLine({
 					bg: useBlocks ? "toolDiffRemovedBg" : "toolPanelBg",
-					gutterFg: "toolDiffRemoved",
+					gutterStyle: sideStyle("removed"),
 					gutter,
 					content: text,
 					language,
 					width,
-					contentFg: useBlocks ? undefined : "toolDiffRemoved",
+					contentStyle: flatContent("removed"),
 				}),
 			);
 		} else {
 			rows.push(
 				...buildRichDiffLine({
 					bg: "toolPanelBg",
-					gutterFg: "toolDiffContext",
+					gutterStyle: contextStyle,
 					gutter,
 					content: text,
 					language,
