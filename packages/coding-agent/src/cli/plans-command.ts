@@ -50,7 +50,7 @@ import { planUsageFromEnv } from "../modes/interactive/onboarding-agents.js";
 import { freshnessLines, planJson, runUpgradeCommand } from "./plan-command.js";
 import { personAtTerminal } from "./relay-sign-in-here.js";
 import { stdinKeys, type TerminalKeys } from "./relay-sign-in-terminal.js";
-import { choiceLines, chooseInTerminal, type TerminalChoice } from "./terminal-choice.js";
+import { choiceLines, chooseInTerminal, fold, type TerminalChoice, wrap } from "./terminal-choice.js";
 
 /** The width the canvas draws at, and the one a pipe gets. */
 export const WIDE = 137;
@@ -106,6 +106,7 @@ export async function runPlansCommand(args: string[], options: PlansCommandOptio
 		keys: options.keys ?? stdinKeys(),
 		write,
 		hint: "enter choose · esc close",
+		width: columns,
 	});
 	if (picked !== 0) return 0;
 	log("");
@@ -137,6 +138,7 @@ export function plansFooter(state: PlanState, upgradable: boolean): string[] {
 		return ["", `Ask again: ${APP_NAME} plans --refresh`];
 	}
 	if (upgradable) return ["", `Upgrade: ${APP_NAME} upgrade · checkout opens in your browser`];
+	if (plan.source === "trial") return ["", `Keep Pro after the trial: ${APP_NAME} upgrade`];
 	if (plan.source === "team") return ["", `Your team: ${APP_NAME} team · its owner manages the plan`];
 	return ["", `Billing: ${APP_NAME} downgrade · a team: ${APP_NAME} upgrade team`];
 }
@@ -176,40 +178,45 @@ export function plansLines(
 function currentLines(state: PlanState, usage: readonly PlanUsage[], width: number): string[] {
 	const { plan } = state;
 	const reset = plan.sandbox ? resetsOn(plan.sandbox.periodStart) : undefined;
-	const lines = [`● You're on ${describePlan(state)} · this month so far${reset ? ` · resets ${reset}` : ""}`];
-	for (const line of freshnessLines(state)) lines.push(`  ${line}`);
-	const row = (label: string, text: string) => `    ${label.padEnd(18)}${text}`;
+	const lines = fold(
+		"● ",
+		[`You're on ${describePlan(state)}`, "this month so far", ...(reset ? [`resets ${reset}`] : [])],
+		width,
+	);
+	for (const line of freshnessLines(state)) lines.push(...wrap("  ", line, width));
+	// Each row's parts go onto as many lines as the width needs; nothing wraps mid-part.
+	const row = (label: string, ...parts: string[]) => fold(`    ${label.padEnd(18)}`, parts, width);
 	const limits = plan.limits;
 	lines.push(
-		row(
+		...row(
 			"queue",
 			limits.queueRepositories === null
 				? "any number of repositories at once"
 				: `${limits.queueRepositories} ${limits.queueRepositories === 1 ? "repository" : "repositories"} at a time`,
 		),
-		row(
-			"unattended runs",
-			limits.unattended ? "on · runs keep going after the terminal closes" : "needs an open terminal",
-		),
-		row(
-			"a model per task",
-			limits.router ? "on · one model plans and reviews, another works" : "one model for every task",
-		),
+		...(limits.unattended
+			? row("unattended runs", "on", "runs keep going after the terminal closes")
+			: row("unattended runs", "needs an open terminal")),
+		...(limits.router
+			? row("a model per task", "on", "one model plans and reviews, another works")
+			: row("a model per task", "one model for every task")),
 	);
 	if (plan.sandbox) {
 		const { usedMinutes, allowanceMinutes, availableMinutes } = plan.sandbox;
 		lines.push(
-			row(
+			...row(
 				"sandbox checks",
-				`${minutesWords(usedMinutes)} of ${minutesWords(allowanceMinutes)} used · ${minutesWords(availableMinutes)} left · after that, checks run on this laptop`,
+				`${minutesWords(usedMinutes)} of ${minutesWords(allowanceMinutes)} used`,
+				`${minutesWords(availableMinutes)} left`,
+				"after that, checks run on this laptop",
 			),
 		);
 	} else {
-		lines.push(row("sandbox checks", limits.sandboxChecks ? "in Relay sandboxes" : "on this laptop"));
+		lines.push(...row("sandbox checks", limits.sandboxChecks ? "in Relay sandboxes" : "on this laptop"));
 	}
-	if (limits.runners) lines.push(row("your own runners", "on · checks on the runners your blueprint names"));
+	if (limits.runners) lines.push(...row("your own runners", "on", "checks on the runners your blueprint names"));
 	const known = usage.filter((each) => each.fiveHourPct !== undefined || each.weekPct !== undefined);
-	lines.push(row("AI usage", "your own Claude and ChatGPT plans, as % · Relay never charges for it"));
+	lines.push(...row("AI usage", "your own Claude and ChatGPT plans, as %", "Relay never charges for it"));
 	if (known.length > 0) {
 		lines.push(...fold(" ".repeat(22), known.map(usageWords), width, "  │  "));
 	}
@@ -307,26 +314,6 @@ export function comparisonLines(current: RelayPlanName, width: number, origin?: 
 }
 
 /* ── shared ───────────────────────────────────────────────────────────────── */
-
-/** Items joined by `separator` after `prefix`, onto as many lines as `width` needs, each later one indented to match. */
-export function fold(prefix: string, items: readonly string[], width: number, separator = " · "): string[] {
-	const indent = " ".repeat(prefix.length);
-	const lines: string[] = [];
-	let current = prefix;
-	let empty = true;
-	for (const item of items) {
-		const next = empty ? `${current}${item}` : `${current}${separator}${item}`;
-		if (!empty && next.length > width) {
-			lines.push(current);
-			current = `${indent}${item}`;
-		} else {
-			current = next;
-		}
-		empty = false;
-	}
-	lines.push(current);
-	return lines;
-}
 
 /** What the plan meter last read of each plan, or the stand-in a capture sets (RELAY_PLAN_USAGE_FAKE). */
 export function meterUsage(agentDir: string, env: NodeJS.ProcessEnv): PlanUsage[] {

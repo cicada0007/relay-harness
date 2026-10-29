@@ -61,7 +61,7 @@ export function upgradeChoices(): { choices: TerminalChoice[]; picks: (UpgradePi
 			{ label: `Pro · ${dollars(pro.monthMinor ?? 0)} month to month` },
 			{
 				label: `Team · from ${dollars(teamMonth ?? 0)}/seat`,
-				detail: `${team.minSeats ?? 2} seats or more · the team's limits on every machine · ${minutesAsHours(team.sandboxMinutes)}/seat of sandbox checks, pooled · your own runners`,
+				detail: `${team.minSeats ?? 2} seats or more · ${minutesAsHours(team.sandboxMinutes)}/seat of sandbox checks, pooled · your own runners`,
 			},
 			{ label: "Not now" },
 		],
@@ -75,7 +75,7 @@ export function upgradeChoices(): { choices: TerminalChoice[]; picks: (UpgradePi
 }
 
 /** The quiet line under the picker. */
-export const UPGRADE_PICKER_HINT = `enter choose · esc close · an account that never had it gets the ${TRIAL_DAYS}-day Pro trial instead, no card`;
+export const UPGRADE_PICKER_HINT = `enter choose · esc close · no trial yet? ${TRIAL_DAYS} days of Pro first, no card`;
 
 /** What the wait reaches outside itself, so a test can stand in for each. */
 export interface UpgradeWaitPorts {
@@ -164,7 +164,7 @@ export async function waitForPlanChange(before: RelayPlan, ports: UpgradeWaitPor
 }
 
 /** "✓ Pro is on · $144 billed yearly · manage it in relay plans", then each limit that changed, before → after. */
-export function planOnLines(before: PlanState, after: PlanState, pick: UpgradePick | undefined): string[] {
+export function planOnLines(before: PlanState, after: PlanState, pick: UpgradePick | undefined, width = 137): string[] {
 	const plan = after.plan;
 	const label = PLAN_LABELS[plan.plan];
 	let head: string;
@@ -186,12 +186,13 @@ export function planOnLines(before: PlanState, after: PlanState, pick: UpgradePi
 				: undefined;
 		head = `✓ ${label} is on${billed ? ` · ${billed}` : ""} · manage it in ${APP_NAME} plans`;
 	}
-	return [head, ...limitsDiff(before.plan, plan)];
+	return [head, ...limitsDiff(before.plan, plan, width)];
 }
 
 /** One row per limit that changed: "    queue              1 repository at a time → any number". */
-export function limitsDiff(before: RelayPlan, after: RelayPlan): string[] {
-	const rows: [string, string, string][] = [];
+export function limitsDiff(before: RelayPlan, after: RelayPlan, width = 137): string[] {
+	/** Label, before, after, and what the after means; the meaning moves to its own line when the row is too wide. */
+	const rows: [string, string, string, string?][] = [];
 	const repos = (value: number | null) =>
 		value === null ? "any number" : `${value} ${value === 1 ? "repository" : "repositories"} at a time`;
 	const on = (value: boolean) => (value ? "✓" : "—");
@@ -202,14 +203,16 @@ export function limitsDiff(before: RelayPlan, after: RelayPlan): string[] {
 		rows.push([
 			"unattended runs",
 			on(before.limits.unattended),
-			`${on(after.limits.unattended)}${after.limits.unattended ? "  runs keep going after the terminal closes" : ""}`,
+			on(after.limits.unattended),
+			after.limits.unattended ? "runs keep going after the terminal closes" : undefined,
 		]);
 	}
 	if (before.limits.router !== after.limits.router) {
 		rows.push([
 			"a model per task",
 			on(before.limits.router),
-			`${on(after.limits.router)}${after.limits.router ? "  one model plans and reviews, another works" : ""}`,
+			on(after.limits.router),
+			after.limits.router ? "one model plans and reviews, another works" : undefined,
 		]);
 	}
 	if (
@@ -223,13 +226,18 @@ export function limitsDiff(before: RelayPlan, after: RelayPlan): string[] {
 					? "in Relay sandboxes"
 					: "—";
 		const left = after.sandbox
-			? `  ${minutesWords(after.sandbox.availableMinutes)} left${resetsOn(after.sandbox.periodStart) ? ` · resets ${resetsOn(after.sandbox.periodStart)}` : ""}`
-			: "";
-		rows.push(["sandbox checks", words(before), `${words(after)}${left}`]);
+			? `${minutesWords(after.sandbox.availableMinutes)} left${resetsOn(after.sandbox.periodStart) ? ` · resets ${resetsOn(after.sandbox.periodStart)}` : ""}`
+			: undefined;
+		rows.push(["sandbox checks", words(before), words(after), left]);
 	}
 	if (before.limits.runners !== after.limits.runners) {
 		rows.push(["your own runners", on(before.limits.runners), on(after.limits.runners)]);
 	}
-	const width = Math.max(0, ...rows.map(([, from]) => from.length));
-	return rows.map(([label, from, to]) => `    ${label.padEnd(19)}${from.padEnd(width)} → ${to}`);
+	const fromWidth = Math.max(0, ...rows.map(([, from]) => from.length));
+	return rows.flatMap(([label, from, to, meaning]) => {
+		const head = `    ${label.padEnd(19)}${from.padEnd(fromWidth)} → ${to}`;
+		if (!meaning) return [head];
+		const whole = `${head}  ${meaning}`;
+		return whole.length <= width ? [whole] : [head, `${" ".repeat(4 + 19)}${meaning}`];
+	});
 }

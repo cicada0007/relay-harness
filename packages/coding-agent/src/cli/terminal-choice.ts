@@ -21,13 +21,25 @@ export interface TerminalChoice {
 }
 
 /** The choice lines, with `❯` on the selected one: "❯ 1. Upgrade          same as relay upgrade". */
-export function choiceLines(choices: readonly TerminalChoice[], selected: number): string[] {
-	const width = Math.max(0, ...choices.map((choice, index) => `${index + 1}. ${choice.label}`.length));
+export function choiceLines(choices: readonly TerminalChoice[], selected: number, width?: number): string[] {
+	const labels = Math.max(0, ...choices.map((choice, index) => `${index + 1}. ${choice.label}`.length));
 	return choices.map((choice, index) => {
-		const head = `${index + 1}. ${choice.label}`;
-		const tail = [choice.detail, choice.note].filter((part) => part).join("   ");
-		return `${index === selected ? "❯" : " "} ${tail ? `${head.padEnd(width)}   ${tail}` : head}`.trimEnd();
+		const head = `${index === selected ? "❯" : " "} ${index + 1}. ${choice.label}`;
+		const parts = [choice.detail, choice.note]
+			.filter((part): part is string => !!part)
+			.join(" · ")
+			.split(" · ");
+		// A detail too wide loses its last parts, whole, until it fits, so the redraw always moves the same rows.
+		const tail = fitParts(parts.filter(Boolean), width === undefined ? undefined : width - labels - 5);
+		return (tail ? `${head.padEnd(labels + 2)}   ${tail}` : head).trimEnd();
 	});
+}
+
+/** The parts joined by " · ", dropping the last ones until the text is at most `room` wide. */
+export function fitParts(parts: readonly string[], room: number | undefined): string {
+	const kept = [...parts];
+	while (kept.length > 0 && room !== undefined && kept.join(" · ").length > room) kept.pop();
+	return kept.join(" · ");
 }
 
 export interface ChooseOptions {
@@ -35,6 +47,8 @@ export interface ChooseOptions {
 	write: (text: string) => void;
 	/** The line under the choices: "enter choose · esc close". */
 	hint?: string;
+	/** The terminal's width: longer lines are cut. */
+	width?: number;
 	selected?: number;
 }
 
@@ -52,8 +66,13 @@ export function chooseInTerminal(
 	const { write } = options;
 	let selected = Math.max(0, Math.min(choices.length - 1, options.selected ?? 0));
 	const draw = () => {
-		const lines = choiceLines(choices, selected);
-		if (options.hint) lines.push("", `  ${options.hint}`);
+		const lines = choiceLines(choices, selected, options.width);
+		if (options.hint) {
+			lines.push(
+				"",
+				`  ${fitParts(options.hint.split(" · "), options.width === undefined ? undefined : options.width - 2)}`,
+			);
+		}
 		return lines;
 	};
 	let drawn = draw();
@@ -100,4 +119,29 @@ export function chooseInTerminal(
 			}
 		});
 	});
+}
+
+/** Items joined by `separator` after `prefix`, onto as many lines as `width` needs, each later one indented to match. */
+export function fold(prefix: string, items: readonly string[], width: number, separator = " · "): string[] {
+	const indent = " ".repeat(prefix.length);
+	const lines: string[] = [];
+	let current = prefix;
+	let empty = true;
+	for (const item of items) {
+		const next = empty ? `${current}${item}` : `${current}${separator}${item}`;
+		if (!empty && next.length > width) {
+			lines.push(current);
+			current = `${indent}${item}`;
+		} else {
+			current = next;
+		}
+		empty = false;
+	}
+	lines.push(current);
+	return lines;
+}
+
+/** Plain words after `prefix`, onto as many lines as `width` needs. */
+export function wrap(prefix: string, words: string, width: number): string[] {
+	return fold(prefix, words.split(" "), width, " ");
 }

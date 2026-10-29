@@ -49,7 +49,7 @@ import { detectNoBrowser } from "../utils/headless.js";
 import { openUrl } from "../utils/open-url.js";
 import { personAtTerminal, signInHere } from "./relay-sign-in-here.js";
 import { stdinKeys, type TerminalKeys, type TerminalSignInOutcome } from "./relay-sign-in-terminal.js";
-import { chooseInTerminal } from "./terminal-choice.js";
+import { chooseInTerminal, fold } from "./terminal-choice.js";
 import { askInTerminal } from "./terminal-question.js";
 import {
 	planOnLines,
@@ -258,6 +258,8 @@ export interface UpgradeCommandOptions extends SyncOfferOptions {
 	now?: () => number;
 	pollMs?: number;
 	timeoutMs?: number;
+	/** The terminal's width, for the picker. */
+	columns?: number;
 }
 
 /**
@@ -307,7 +309,12 @@ export async function runUpgradeCommand(args: string[], options: UpgradeCommandO
 	const explicit = positionals.length > 0 || values.yearly === true || values.monthly === true || values.pack === true;
 	if (wait && !explicit) {
 		const { choices, picks } = upgradeChoices();
-		const picked = await chooseInTerminal(choices, { keys, write, hint: UPGRADE_PICKER_HINT });
+		const picked = await chooseInTerminal(choices, {
+			keys,
+			write,
+			hint: UPGRADE_PICKER_HINT,
+			width: options.columns ?? (process.stdout.isTTY ? process.stdout.columns : undefined),
+		});
 		pick = picked === undefined ? undefined : picks[picked];
 		if (pick === undefined) {
 			log("");
@@ -366,7 +373,9 @@ export async function runUpgradeCommand(args: string[], options: UpgradeCommandO
 	}
 	if (wait) {
 		log("● Opening checkout in your browser · relay never sees your card");
-		log(`  ${url}   didn't open? copy this link`);
+		const columns = options.columns ?? (process.stdout.isTTY ? process.stdout.columns : undefined) ?? 137;
+		// The link is never cut: a person copies it whole. Its note moves under it when both don't fit.
+		for (const line of fold("  ", [url, "didn't open? copy this link"], columns, "   ")) log(line);
 	} else {
 		log(what === "pack" ? "Buying 500 sandbox minutes:" : `Starting ${PLAN_LABELS[what as "pro" | "team"]}:`);
 		log(`  ${url}`);
@@ -391,7 +400,8 @@ export async function runUpgradeCommand(args: string[], options: UpgradeCommandO
 		});
 		log("");
 		if (outcome.kind === "changed") {
-			for (const line of planOnLines(state, outcome.state, pick)) log(line);
+			const columns = options.columns ?? (process.stdout.isTTY ? process.stdout.columns : undefined);
+			for (const line of planOnLines(state, outcome.state, pick, columns)) log(line);
 		} else if (outcome.kind === "cancelled") {
 			log(
 				`Stopped waiting. Nothing has changed on this machine yet; once checkout is done, ${APP_NAME} plans shows the new plan within a minute.`,
