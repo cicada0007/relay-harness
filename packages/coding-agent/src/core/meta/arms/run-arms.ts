@@ -29,9 +29,18 @@
  * Amended 30 Oct 2026 (the redesign's E8): **each arm working here has ports of its own** (`ports.ts`): a block of ten
  * taken before it starts and given back when it ends, `PORT` in its environment and one sentence in its prompt, so two
  * arms' dev servers never take the same port. The repair try's copy takes a block of its own.
+ *
+ * Amended 30 Oct 2026 (the redesign's E7, D-108): **an arm can ask the person, and nothing waits on it**
+ * (`questions.ts`, `question-desk.ts`). With a question desk (`RunArmsOptions.questions`) every arm is told how to ask
+ * (`QUESTION.md`) and the person's rules in place of "No one will answer questions". A round that ends with a question
+ * (the file, a permission Claude Code was refused, an approval Codex asked for) is parked on the task while the other
+ * arms keep working; the arm uses nothing while it waits. Answered, it goes on for one more round in the same copy,
+ * told the answer (a command the person allowed is run by Relay first); "stop" ends it `cancelled`; another attempt
+ * proven first closes the question and the arm ends `superseded`; unanswered in time, it ends with what it left.
  */
 
 import { join } from "node:path";
+import { harnessActor } from "@relay/supervisor";
 import { SANDBOX_REPO_DIR } from "../../sandbox/check-runner.js";
 import { worktreeTree } from "../../sandbox/task-sandbox.js";
 import { harnessLabel } from "../harness-ids.js";
@@ -50,6 +59,8 @@ import type {
 import { ArmActivity, type ArmReport } from "./activity.js";
 import { type ArmControl, type ArmSteering, steerText } from "./control.js";
 import { type ArmPortPool, type ArmPorts, processPortBlocks } from "./ports.js";
+import type { ArmQuestions } from "./question-desk.js";
+import { type ArmQuestion, answerSendBack, takeQuestionFile } from "./questions.js";
 import type { ArmResume, SavedArm } from "./resume.js";
 import { portWords } from "./sandbox.js";
 import { strategyText } from "./strategy.js";
@@ -87,6 +98,11 @@ export interface ArmRunInput {
 	 * edit and stall goes in the task's log as it happens.
 	 */
 	report?: ArmReport;
+	/**
+	 * Added 30 Oct 2026 (E7, D-108). What the arm is told about asking the person, for a harness that is not given
+	 * `prompt` (Relay's own worker adds it to its brief).
+	 */
+	questionContract?: string;
 }
 
 /** An arm's E2B sandbox, once it was killed: how long it ran and what that cost at E2B's prices. */
@@ -115,6 +131,11 @@ export interface ArmRunOutput {
 	model?: string;
 	/** Added 29 Oct 2026. The turns this round took, when its harness says. */
 	turns?: number;
+	/**
+	 * Added 30 Oct 2026 (E7, D-108). The round ended at a question for the person its harness's output asked (a
+	 * permission refused, an approval asked for), which the arm runner parks. A question in `QUESTION.md` is read there.
+	 */
+	question?: ArmQuestion;
 }
 
 /** Works one arm with one harness. Never throws for the arm's own failure: it ends `failed` with a reason. */
@@ -174,6 +195,11 @@ export interface RunArmsOptions {
 	 * (`ArmPortBlocks` with a folder). Default: this process's own blocks.
 	 */
 	ports?: ArmPortPool;
+	/**
+	 * Added 30 Oct 2026 (E7, D-108). Where an arm's question for the person waits while the others keep going. Without
+	 * it, arms are told nobody will answer, as before.
+	 */
+	questions?: ArmQuestions;
 }
 
 /** Added in round 3 (25 Oct 2026). Who watches the arms end, to check each attempt at once. */
@@ -209,6 +235,16 @@ async function runArms(
 	const watch = options.watch;
 	// Round 3: an arm stops with the task, and once another attempt is proven.
 	const signal = watch ? AbortSignal.any([taskSignal, watch.stop]) : taskSignal;
+	// E7: the arms still working, for a question's "let codex finish alone".
+	const working = new Set(plan.arms.map((arm) => arm.id));
+	const others = (self: ArmSpec): string[] => [
+		...new Set(
+			plan.arms
+				.filter((arm) => arm.id !== self.id && working.has(arm.id))
+				.map((arm) => harnessActor(arm.harness))
+				.filter((name) => name !== harnessActor(self.harness)),
+		),
+	];
 	return Promise.all(
 		plan.arms.map(async (arm, index): Promise<FinishedAttempt> => {
 			// E1: what the arm does, as it does it, for the task's log; its sandbox letter is its place in the plan.
@@ -219,7 +255,8 @@ async function runArms(
 				armWorktreeDir(options.dir, task.id, arm.id),
 				sandboxLetter(index),
 			);
-			const attempt = await runOneArm(options, task, profile, arm, signal, activity);
+			const attempt = await runOneArm(options, task, profile, arm, signal, activity, () => others(arm));
+			working.delete(arm.id);
 			const ended = watch ? supersededBy(attempt, taskSignal, watch) : undefined;
 			if (ended && watch) {
 				options.log?.(`${task.id} arm ${arm.id} (${describeArm(arm)}) was stopped: ${watch.stopReason()}`);
@@ -280,6 +317,7 @@ async function runOneArm(
 	arm: ArmSpec,
 	signal: AbortSignal,
 	activity?: ArmActivityHandle,
+	others: () => string[] = () => [],
 ): Promise<FinishedAttempt> {
 	const now = options.now ?? Date.now;
 	const worktree = armWorktreeDir(options.dir, task.id, arm.id);
@@ -340,7 +378,16 @@ async function runOneArm(
 			if (failure) return failed(`readying its copy of the repository failed: ${failure}`);
 		}
 		signal.throwIfAborted();
-		const prompt = armPrompt(task, profile, arm, arm.where === "e2b" ? SANDBOX_REPO_DIR : worktree, undefined, ports);
+		const contract = options.questions?.contract();
+		const prompt = armPrompt(
+			task,
+			profile,
+			arm,
+			arm.where === "e2b" ? SANDBOX_REPO_DIR : worktree,
+			undefined,
+			ports,
+			contract,
+		);
 		const control = driver.readsControl ? undefined : options.steering?.forArm();
 		const input: ArmRunInput = {
 			task,
@@ -352,6 +399,7 @@ async function runOneArm(
 			...(control ? { control } : {}),
 			...(ports ? { ports } : {}),
 			...(activity ? { report: activity.value } : {}),
+			...(contract ? { questionContract: contract } : {}),
 		};
 		if (activity) {
 			activity.begun = true;
@@ -360,7 +408,10 @@ async function runOneArm(
 		let output = await driver.run(input);
 		reportSandbox(options, arm, output.sandbox);
 		options.log?.(`${task.id} arm ${arm.id} (${describeArm(arm)}) ${endingWords(output)}`);
-		if (control) output = await steeredRounds(options, input, driver, control, output);
+		// E7: with a question desk, a person's messages and the arm's questions take turns (`answeredRounds`).
+		if (options.questions) {
+			output = await answeredRounds(options, options.questions, input, driver, control, output, activity, others);
+		} else if (control) output = await steeredRounds(options, input, driver, control, output);
 		const attempt = await finish(output);
 		if (!signal.aborted && (attempt.ending === "finished" || attempt.ending === "stopped-at-budget")) {
 			await options.resume
@@ -411,7 +462,8 @@ async function steeredRounds(
 ): Promise<ArmRunOutput> {
 	const { task, profile, arm, worktree, signal } = input;
 	let output = first;
-	while (output.ending === "finished" && !signal.aborted) {
+	// E7: a round that asked the person stops here, for the question to be parked first.
+	while (output.ending === "finished" && !signal.aborted && !output.question) {
 		const messages = control.takeMessages();
 		if (messages.length === 0) break;
 		const left = control.limitUsd(arm.budgetUsd) - finiteUsd(output.costUsd) - finiteUsd(output.sandbox?.usd ?? 0);
@@ -430,6 +482,7 @@ async function steeredRounds(
 			arm.where === "e2b" ? SANDBOX_REPO_DIR : worktree,
 			sendBack,
 			input.ports,
+			input.questionContract,
 		);
 		const round: ArmRunInput = { ...input, arm: roundArm, prompt };
 		for (const text of messages) options.onEvent?.({ type: "control.applied", action: "message", text, arm: arm.id });
@@ -444,21 +497,130 @@ async function steeredRounds(
 		options.log?.(
 			`${task.id} arm ${arm.id} (${describeArm(arm)}) had a round for a person's message: ${endingWords(next)}`,
 		);
-		output = {
-			steps: driver.followUp ? next.steps : [...output.steps, ...next.steps],
-			costUsd: finiteUsd(output.costUsd) + finiteUsd(next.costUsd),
-			ending: next.ending,
-			...(next.error ? { error: next.error } : {}),
-			...(output.sandbox || next.sandbox ? { sandbox: addSandbox(output.sandbox, next.sandbox) } : {}),
-			...((next.sessionFile ?? output.sessionFile) ? { sessionFile: next.sessionFile ?? output.sessionFile } : {}),
-			...((output.version ?? next.version) ? { version: output.version ?? next.version } : {}),
-			...((next.model ?? output.model) ? { model: next.model ?? output.model } : {}),
-			...(output.turns !== undefined || next.turns !== undefined
-				? { turns: (output.turns ?? 0) + (next.turns ?? 0) }
-				: {}),
-		};
+		output = withRound(output, next, driver.followUp !== undefined);
 	}
 	return output;
+}
+
+/** The arm's whole output after one more round: every round's steps and cost, and the last round's ending. */
+function withRound(output: ArmRunOutput, next: ArmRunOutput, followUp: boolean): ArmRunOutput {
+	return {
+		steps: followUp ? next.steps : [...output.steps, ...next.steps],
+		costUsd: finiteUsd(output.costUsd) + finiteUsd(next.costUsd),
+		ending: next.ending,
+		...(next.error ? { error: next.error } : {}),
+		...(output.sandbox || next.sandbox ? { sandbox: addSandbox(output.sandbox, next.sandbox) } : {}),
+		...((next.sessionFile ?? output.sessionFile) ? { sessionFile: next.sessionFile ?? output.sessionFile } : {}),
+		...((output.version ?? next.version) ? { version: output.version ?? next.version } : {}),
+		...((next.model ?? output.model) ? { model: next.model ?? output.model } : {}),
+		...(output.turns !== undefined || next.turns !== undefined
+			? { turns: (output.turns ?? 0) + (next.turns ?? 0) }
+			: {}),
+		...(next.question ? { question: next.question } : {}),
+	};
+}
+
+/**
+ * E7 (D-108): the rounds an arm's questions give it. Once a round ends, the question it asked (its output's, or
+ * `QUESTION.md` in its copy, which is removed either way) is parked on the desk while the other arms work; the arm's
+ * harness has stopped, and it is not watched for silence meanwhile. Then, by the answer:
+ * - an answer, or a command the person allowed (run by Relay first): one more round in the same copy, told it, held to
+ *   what is left of its budget; then its next question, if it asks;
+ * - "stop": it ends `cancelled`, with what it left;
+ * - closed because the arm must stop (another attempt proven first, the task stopped): it ends `timed-out`, which the
+ *   arm runner makes `superseded` when a proof stopped it;
+ * - closed unanswered in time: it ends as its round did, and what it left is checked.
+ * A round that asks nothing is followed by the rounds a person's messages give it (`steeredRounds`), any of which may
+ * ask in turn.
+ */
+async function answeredRounds(
+	options: RunArmsOptions,
+	questions: ArmQuestions,
+	input: ArmRunInput,
+	driver: ArmDriver,
+	control: ArmControl | undefined,
+	first: ArmRunOutput,
+	activity: ArmActivityHandle | undefined,
+	others: () => string[],
+): Promise<ArmRunOutput> {
+	const { task, profile, arm, worktree, signal } = input;
+	const agent = harnessActor(arm.harness);
+	let output = first;
+	for (;;) {
+		const { question: said, ...rest } = output;
+		// The file goes whatever happens next, so it is never part of the arm's change.
+		const filed = await takeQuestionFile(worktree);
+		const question = said ?? filed;
+		output = rest;
+		if (signal.aborted || output.ending !== "finished") return output;
+		if (!question) {
+			// No question: a person's messages sent meanwhile are its next rounds, and one of those may ask.
+			const steered = control ? await steeredRounds(options, input, driver, control, output) : output;
+			if (steered === output) return output;
+			output = steered;
+			continue;
+		}
+		activity?.value.stop();
+		const parked = await questions.park({
+			armId: arm.id,
+			agent,
+			others: others(),
+			question,
+			signal,
+			closeReason: () =>
+				options.watch?.stop.aborted ? options.watch.stopReason() : "the task was stopped before it was answered",
+		});
+		if ("closed" in parked) {
+			if (parked.aborted) {
+				return { ...output, ending: "timed-out", error: `its question closed unanswered: ${parked.closed}` };
+			}
+			options.log?.(`${task.id} arm ${arm.id} ends with what it left: its question closed, ${parked.closed}`);
+			return output;
+		}
+		const { answered } = parked;
+		if (answered.action === "stop") {
+			options.log?.(`${task.id} arm ${arm.id} (${describeArm(arm)}) was stopped by the person, at its question`);
+			return { ...output, ending: "cancelled", error: "a person stopped it at its question" };
+		}
+		const left =
+			(control?.limitUsd(arm.budgetUsd) ?? arm.budgetUsd) -
+			finiteUsd(output.costUsd) -
+			finiteUsd(output.sandbox?.usd ?? 0);
+		if (!(left > 0)) {
+			options.log?.(`${task.id} arm ${arm.id} has no budget left to go on with the person's answer`);
+			return output;
+		}
+		const ran =
+			answered.action === "allow" && question.command
+				? await questions.allow(question.command, worktree)
+				: undefined;
+		if (signal.aborted) return { ...output, ending: "timed-out", error: "the task was stopped before it went on" };
+		const sendBack = answerSendBack(question, answered.text, ran);
+		const roundArm: ArmSpec = { ...arm, budgetUsd: left };
+		const prompt = armPrompt(
+			task,
+			profile,
+			roundArm,
+			arm.where === "e2b" ? SANDBOX_REPO_DIR : worktree,
+			sendBack,
+			input.ports,
+			questions.contract(),
+		);
+		const round: ArmRunInput = { ...input, arm: roundArm, prompt };
+		activity?.value.resumed();
+		let next: ArmRunOutput;
+		try {
+			next = driver.followUp ? await driver.followUp(round, sendBack) : await driver.run(round);
+		} catch (error) {
+			signal.throwIfAborted();
+			next = { steps: [], costUsd: 0, ending: "failed", error: messageOf(error) };
+		}
+		reportSandbox(options, arm, next.sandbox);
+		options.log?.(
+			`${task.id} arm ${arm.id} (${describeArm(arm)}) went on with the person's answer: ${endingWords(next)}`,
+		);
+		output = withRound(output, next, driver.followUp !== undefined);
+	}
 }
 
 /** An arm's E2B sandbox in the run's log, as `attempt.sandbox` is for the queue's own attempts (D-89). */
@@ -673,7 +835,9 @@ function endingWords(output: ArmRunOutput): string {
  * What a Claude Code or Codex arm is asked. It always begins with words, so no request is ever read as a command-line
  * option. With `ports` (amended 30 Oct 2026, E8) it says which port is its own. Relay's own arm is asked the way the queue asks its worker (`buildAttemptPrompt`), with the strategy added.
  * With `sendBack` it is the follow-up of the verifier's one repair try (D-103): the arm's work is already in the copy
- * it is given (a copy of its first one, D-99's amendment), and it is told what failed instead of how to begin.
+ * it is given (a copy of its first one, D-99's amendment), and it is told what failed instead of how to begin. With
+ * `questions` (amended 30 Oct 2026, E7) it is told how to ask the person (`questionContract`) instead of that no one
+ * will answer.
  */
 export function armPrompt(
 	task: MetaTask,
@@ -682,6 +846,7 @@ export function armPrompt(
 	folder: string,
 	sendBack?: string,
 	ports?: ArmPorts,
+	questions?: string,
 ): string {
 	const checks = profile.runnable.checks;
 	const lines = [
@@ -689,8 +854,12 @@ export function armPrompt(
 		"",
 		task.request.trim(),
 		"",
-		`You are working unattended, in a copy of the repository at ${folder}. Work only there. No one will answer questions: make reasonable assumptions and check them.`,
+		questions
+			? `You are working unattended, in a copy of the repository at ${folder}. Work only there.`
+			: `You are working unattended, in a copy of the repository at ${folder}. Work only there. No one will answer questions: make reasonable assumptions and check them.`,
 	];
+	// Amended 30 Oct 2026 (E7, D-108): with a question desk, how to ask the person instead.
+	if (questions) lines.push("", questions);
 	// Amended 30 Oct 2026 (E8): its own port, so its servers never meet another arm's.
 	const port = portWords(ports);
 	if (port) lines.push(port);

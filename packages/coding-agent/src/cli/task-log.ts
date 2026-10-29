@@ -90,6 +90,8 @@ export function logLinesOfEvents(events: readonly TaskEvent[]): TaskLogLine[] {
 				return [line(`asks: ${event.question.text}`, event.question.arm)];
 			case "task.answered":
 				return [line(`answered: ${event.answer}`, "you")];
+			case "task.question.closed":
+				return [line(`question closed · ${event.reason}`)];
 			case "task.proven":
 				return [
 					line(
@@ -210,6 +212,16 @@ export function logLinesOfRecords(events: readonly LoggedTaskEvent[], taskId?: s
 				break;
 			case "control.applied":
 				push(`your ${stringOr(event.action, "command")} reached it`);
+				break;
+			// E7 (D-108): a question an agent parked, its answer, and a question that closed itself.
+			case "task.question":
+				push(`asks: ${stringOr(event.text, "a question")}`, arm(event.arm));
+				break;
+			case "task.answered":
+				push(`answered: ${stringOr(event.answer, "")}`, "you");
+				break;
+			case "task.question.closed":
+				push(`question closed · ${stringOr(event.reason, "it closed")}`);
 				break;
 		}
 	}

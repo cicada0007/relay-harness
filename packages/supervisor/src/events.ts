@@ -236,7 +236,7 @@ export class TaskLogWriter {
  *   `arm.edit`, `arm.plan`, `arm.usage`, `arm.stalled`, `arm.active`, `arm.said`, `arm.ended`; the worker's
  *   `attempt.progress` gives its tokens;
  * - the meta-harness's runner: `meta.route` (the arms), `meta.proven`, `meta.checks` and `meta.pick` (verdicts);
- * - E7, when it lands: `task.question` and `task.answered`.
+ * - the meta-harness's question desk (E7, D-108): `task.question`, `task.answered` and `task.question.closed`.
  * Anything else makes no line.
  */
 function taskLogLinesOf(event: TaskEvent, memory: TaskMemory): TaskLogDraft[] {
@@ -551,20 +551,33 @@ function taskLogLinesOf(event: TaskEvent, memory: TaskMemory): TaskLogDraft[] {
 				? event.choices.filter((choice): choice is string => typeof choice === "string")
 				: undefined;
 			const recommended = num(event.recommended);
+			const command = str(event.command);
+			const why = str(event.why);
+			const blockedBy = str(event.blockedBy);
 			return [
 				agent({
 					kind: "question",
 					text,
 					...(choices && choices.length > 0 ? { choices } : {}),
 					...(recommended === undefined ? {} : { recommended }),
+					...(command ? { command } : {}),
+					...(why ? { why } : {}),
+					...(blockedBy ? { blockedBy } : {}),
 				}),
 				state("needs-answer"),
 			];
 		}
 		case "task.answered": {
 			const text = str(event.answer);
-			return [{ ...base("you"), kind: "answer", text: text ?? "" }, state("running")];
+			const choice = num(event.choice);
+			return [
+				{ ...base("you"), kind: "answer", text: text ?? "", ...(choice === undefined ? {} : { choice }) },
+				state("running"),
+			];
 		}
+		case "task.question.closed":
+			// E7: it closed itself; the task's next line says where it went (running, proven, stopped).
+			return [relay({ kind: "closed", reason: str(event.reason) ?? "it closed" })];
 		default:
 			return [];
 	}
@@ -673,9 +686,11 @@ function columnsOf(entry: TaskLogEntry, options: TaskLogTextOptions): [string, s
 				joined([entry.why, entry.durationMs === undefined ? undefined : durationText(entry.durationMs)]),
 			];
 		case "question":
-			return ["asked", `"${entry.text}"`, ""];
+			return ["asked", `"${entry.text}"`, joined([entry.command, entry.blockedBy])];
 		case "answer":
 			return ["answer", `"${entry.text}"`, ""];
+		case "closed":
+			return ["closed", "question", entry.reason];
 	}
 }
 

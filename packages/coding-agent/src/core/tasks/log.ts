@@ -12,7 +12,7 @@
  *   the agent's change so far (C04's "+36").
  * - Relay's `check` lines and its clean `run` lines about an agent are `proof.check` on that agent (C07); a verdict
  *   marks the agent's end proven (and picked) or not.
- * - `question` and `answer` are `task.question` and `task.answered` (E7).
+ * - `question` and `answer` are `task.question` and `task.answered`, and `closed` is `task.question.closed` (E7).
  * - The task's own phase follows its agents: `verifying` once Relay checks, else `said-done` once one said done, else
  *   `stalled` while every agent still working is stalled (M02).
  * An agent's own `run` is on the record, and changes no view.
@@ -230,11 +230,23 @@ export class TaskLogReader {
 						...(entry.recommended === undefined ? {} : { recommended: entry.recommended }),
 						arm: entry.actor,
 						askedAt: at,
+						...(entry.blockedBy ? { blockedBy: entry.blockedBy } : {}),
+						...(entry.command ? { command: entry.command } : {}),
+						...(entry.why ? { reason: entry.why } : {}),
 					},
 				});
 				return out;
 			case "answer":
-				out.push({ type: "task.answered", taskId, at, answer: entry.text });
+				out.push({
+					type: "task.answered",
+					taskId,
+					at,
+					answer: entry.text,
+					...(entry.choice === undefined ? {} : { choice: entry.choice }),
+				});
+				return out;
+			case "closed":
+				out.push({ type: "task.question.closed", taskId, at, reason: entry.reason });
 				return out;
 		}
 		// The task's own phase follows its agents while it is worked.

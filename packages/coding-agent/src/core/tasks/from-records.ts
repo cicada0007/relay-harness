@@ -238,6 +238,9 @@ export function taskViewFromRecords(records: TaskRecords): TaskView {
 			...(task.question.recommended === undefined ? {} : { recommended: task.question.recommended }),
 			...(task.question.arm ? { arm: task.question.arm } : {}),
 			askedAt: task.question.askedAt,
+			...(task.question.blockedBy ? { blockedBy: task.question.blockedBy } : {}),
+			...(task.question.command ? { command: task.question.command } : {}),
+			...(task.question.why ? { reason: task.question.why } : {}),
 		};
 	}
 	if (state === "waiting" && task.waiting) {

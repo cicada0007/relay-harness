@@ -83,6 +83,12 @@
  *   and once every arm still working waits, `task.waiting` says the task waits. Another attempt proven meanwhile stops
  *   the wait, as it stops any arm.
  * - **Kept awake.** While a task works or waits, the machine is kept awake (`keepAwake`), and let go when it ends.
+ *
+ * AMENDED 30 Oct 2026 (E7, D-108): **parked questions.** Each attempt has a question desk (`arms/question-desk.ts`):
+ * an arm that asks the person (its `QUESTION.md`, a permission Claude Code was refused, an approval Codex asked for)
+ * parks its question on the task (`Task.question`, `task.question` in the logs, the person told once) while the other
+ * arms keep going; `relay answer` gives it back and the arm goes on; another attempt proven first closes it. Arms are
+ * told the person's rules from the repository's `.relay/config.toml`.
  */
 
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -107,6 +113,7 @@ import {
 	withoutAttemptsTable,
 } from "@relay/supervisor";
 import type { Slots } from "../../utils/slot-pool.js";
+import { getNotifyHub } from "../notify/index.js";
 import type { KeepAwake } from "../plan-usage/keep-awake.js";
 import type { PlanArmOptions } from "../plan-usage/plan-arm.js";
 import { TaskWaiting } from "../plan-usage/waiting.js";
@@ -121,6 +128,8 @@ import { CLAUDE_CODE, type CliHarness, CODEX } from "./arms/harnesses.js";
 import { keepBestAttempt } from "./arms/kept.js";
 import type { ArmPortPool } from "./arms/ports.js";
 import type { PricedProvider } from "./arms/pricing.js";
+import { QuestionDesk, type QuestionNotify } from "./arms/question-desk.js";
+import { readNeverRules } from "./arms/questions.js";
 import { RelayArmDriver } from "./arms/relay-arm.js";
 import { ArmResumeStore, removeTaskArms, tasksWithArms } from "./arms/resume.js";
 import { type ArmDriver, type ArmWatch, armTaskDir, createRunArms, describeArm, repairArm } from "./arms/run-arms.js";
@@ -249,6 +258,12 @@ export interface MetaTaskRunnerOptions {
 	plan?: Omit<PlanArmOptions, "onWait">;
 	/** Added 30 Oct 2026 (D-107). Held while a task works or waits, so the machine does not sleep. */
 	keepAwake?: Pick<KeepAwake, "acquire">;
+	/**
+	 * Added 30 Oct 2026 (E7, D-108). How an arm's parked question waits: how often answers are looked for, how long it
+	 * waits once shown, and who tells the person (default: the chat's notification hub, when this process has one;
+	 * `false` for nobody).
+	 */
+	questions?: { pollMs?: number; waitMs?: number; notify?: QuestionNotify | false };
 }
 
 /** What a task's last meta attempt picked, for its pull request. */
@@ -482,6 +497,28 @@ export class MetaTaskRunner implements TaskRunner {
 				onArmEnded?.(attempt);
 			},
 		};
+		// E7: an arm's question for the person waits here while the other arms keep going. A question an earlier run
+		// left on the task (it stopped while one waited) is not this attempt's: its arm asks again if it still needs to.
+		if (queueTask.question) {
+			await new QueueStore(options.queueDir)
+				.update(queueTask.id, (current) => {
+					delete current.question;
+				})
+				.catch(() => undefined);
+		}
+		const notify = questionNotify(options.questions?.notify);
+		const questions = new QuestionDesk({
+			queueDir: options.queueDir,
+			taskId: queueTask.id,
+			taskName: queueTask.source.kind === "issue" ? `#${queueTask.source.number}` : queueTask.slug,
+			emit: onEvent,
+			never: readNeverRules(options.repo),
+			...(options.env ? { env: options.env } : {}),
+			...(options.questions?.pollMs === undefined ? {} : { pollMs: options.questions.pollMs }),
+			...(options.questions?.waitMs === undefined ? {} : { waitMs: options.questions.waitMs }),
+			...(notify ? { notify } : {}),
+			...(log ? { log } : {}),
+		});
 		const runArms = createRunArms({
 			dir: this.armsDir,
 			drivers,
@@ -492,6 +529,7 @@ export class MetaTaskRunner implements TaskRunner {
 			onEvent,
 			watch,
 			...(options.ports ? { ports: options.ports } : {}),
+			questions,
 		});
 		// The profile and the budget the arms were given, for the one repair try, which the verifier asks for later.
 		let worked: { task: MetaTask; profile: TaskProfile } | undefined;
@@ -1196,4 +1234,17 @@ function tail(text: string): string {
 
 function messageOf(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * E7: who tells the person a question waits: the one given, nobody for `false`, else the chat's notification hub when
+ * this process has one (a queue run inside the chat). Read when told, so a hub installed later is used.
+ */
+function questionNotify(given: QuestionNotify | false | undefined): QuestionNotify | undefined {
+	if (given === false) return undefined;
+	if (given) return given;
+	return {
+		notify: (transition) => getNotifyHub()?.notify(transition),
+		observe: (task, state) => getNotifyHub()?.observe(task, state),
+	};
 }
