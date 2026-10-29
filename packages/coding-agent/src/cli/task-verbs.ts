@@ -1,0 +1,431 @@
+/**
+ * THE TASK VERBS (V1 of the redesign: Main §10, T11, T17, C11). One small command per thing a person does with a task:
+ *
+ *   relay status            the tasks here, by what they need          relay why <task>      the agents, the pick, the proof
+ *   relay log <task>        every line of it, with exit codes          relay watch [task]    follow it as it happens
+ *   relay answer <t> <text> answer a question an agent asked           relay open <task>     open its pull request
+ *   relay merge <task>      merge its proven pull request              relay diff <task>     its change, against the base
+ *   relay retry <task>      run a stopped task again                   relay stop <task>     stop it, its branch kept
+ *   relay snapshot          the clean machine its checks run in        relay lessons         what Relay learned here
+ *
+ * Each prints what it did in plain words, takes `--json` for the records instead, and exits 0 when it did it and 1
+ * when it did not. The chat's /status, /why, /log, … run the same code with the chat's print (`chat: true`), where
+ * /watch prints what is there and does not follow.
+ *
+ * Everything reads tasks as `TaskView`s (D-104) through `TaskVerbPorts`: `task-ports.ts` builds them from today's
+ * queue records, the tests from the canvas fixtures.
+ */
+
+import { parseArgs } from "node:util";
+import { APP_NAME } from "../config.js";
+import type { TaskAnswer } from "../core/tasks/answers.js";
+import type { PlanUsage, TaskView } from "../core/tasks/view.js";
+import type { TaskLogLine } from "./task-log.js";
+import {
+	boardOrder,
+	type Clock,
+	formatBoard,
+	formatDiff,
+	formatLessons,
+	formatLog,
+	formatLogLine,
+	formatRows,
+	formatWhy,
+	type LessonRow,
+	taskRef,
+	taskRow,
+	watchEndLine,
+} from "./task-words.js";
+
+export const TASK_VERBS = [
+	"status",
+	"log",
+	"why",
+	"watch",
+	"answer",
+	"open",
+	"merge",
+	"diff",
+	"retry",
+	"stop",
+	"snapshot",
+	"lessons",
+] as const;
+
+export type TaskVerb = (typeof TASK_VERBS)[number];
+
+/** The verbs the chat runs as slash commands (C11, T18): /status, /why, … */
+export const TASK_SLASH_VERBS: readonly TaskVerb[] = [
+	"why",
+	"log",
+	"watch",
+	"answer",
+	"retry",
+	"stop",
+	"diff",
+	"merge",
+	"status",
+	"lessons",
+];
+
+/** What `relay watch` prints of a task's log before it follows it. */
+export const WATCH_TAIL = 10;
+/** How often `relay watch` looks for new lines. */
+export const WATCH_POLL_MS = 1000;
+
+export interface TaskBoard {
+	/** How the repository is named on screen: "scriptonia". */
+	repo: string;
+	views: TaskView[];
+	/** The plan usage line (E2). Unset until the plan-usage meter fills it. */
+	planUsage?: PlanUsage[];
+}
+
+export interface TaskDiff {
+	branch: string;
+	base: string;
+	files: Array<{ path: string; added: number; removed: number }>;
+	patch: string;
+}
+
+export interface TaskLessons {
+	proposed: LessonRow[];
+	active: LessonRow[];
+}
+
+/** Everything a verb reads or changes. Real ones read the queue (`task-ports.ts`); tests give fixtures. */
+export interface TaskVerbPorts {
+	print(line: string): void;
+	now(): number;
+	clock: Clock;
+	/** The terminal's width, when output goes to one; rows never pass it. */
+	width?: number;
+	/** In the chat: /watch prints what is there instead of following. */
+	chat?: boolean;
+	/** The tasks of the repository here, or undefined when here is not a git repository. */
+	board(): Promise<TaskBoard | undefined>;
+	/** The log of one task, or of every task, oldest first. */
+	logLines(taskId?: string): Promise<TaskLogLine[]>;
+	/** The raw records a view was built from, for `why --json`. */
+	records?(view: TaskView): Promise<unknown>;
+	storeAnswer(answer: TaskAnswer): Promise<void>;
+	openUrl(url: string): void;
+	/** Merges the task's pull request; says into which branch and with which commit. */
+	merge(view: TaskView): Promise<{ base: string; sha?: string }>;
+	/** The task's change against the base, or undefined when its branch has nothing yet. */
+	diff(view: TaskView): Promise<TaskDiff | undefined>;
+	/** Puts a stopped task back in the queue; says which try it gets. */
+	retry(view: TaskView): Promise<{ try: string }>;
+	/** Stops a task: now when nothing is working it, else at the end of the agent's turn. Its branch is kept. */
+	stopTask(view: TaskView): Promise<"now" | "end-of-turn">;
+	/** `relay snapshot`: `queue runnable`'s answer, printed through `print`. */
+	snapshot(args: string[]): Promise<number>;
+	lessons(): Promise<TaskLessons>;
+	acceptLesson(id: string): Promise<string>;
+	removeLesson(id: string): Promise<string>;
+	sleep(ms: number): Promise<void>;
+}
+
+/** Runs one verb. Returns the exit code; a mistake the person can fix is thrown as an Error with the fix in it. */
+export async function runTaskVerb(verb: TaskVerb, args: string[], ports: TaskVerbPorts): Promise<number> {
+	const { values, positionals } = parseArgs({
+		args,
+		strict: true,
+		allowPositionals: true,
+		options: { json: { type: "boolean" } },
+	});
+	const json = values.json === true;
+	const printJson = (value: unknown) => ports.print(JSON.stringify(value, null, 2));
+	switch (verb) {
+		case "status": {
+			if (positionals.length > 0) throw usage("status [--json]");
+			const board = await boardHere(ports);
+			const views = boardOrder(board.views);
+			if (json) {
+				printJson({ repo: board.repo, tasks: views, ...(board.planUsage ? { planUsage: board.planUsage } : {}) });
+				return 0;
+			}
+			for (const line of formatBoard({
+				...board,
+				views,
+				now: ports.now(),
+				clock: ports.clock,
+				width: ports.width,
+			})) {
+				ports.print(line);
+			}
+			return 0;
+		}
+		case "log": {
+			const view = await oneTask(ports, positionals, "log <task> [--json]");
+			const lines = await ports.logLines(view.id);
+			if (json) {
+				printJson({ task: view.id, lines });
+				return 0;
+			}
+			for (const line of formatLog(view, lines, ports.clock)) ports.print(line);
+			return 0;
+		}
+		case "why": {
+			const view = await oneTask(ports, positionals, "why <task> [--json]");
+			if (json) {
+				const records = ports.records ? await ports.records(view) : undefined;
+				printJson({ task: view, ...(records === undefined ? {} : { records }) });
+				return 0;
+			}
+			for (const line of formatWhy(view)) ports.print(line);
+			return 0;
+		}
+		case "watch":
+			if (positionals.length > 1) throw usage("watch [task] [--json]");
+			return watch(ports, positionals[0], json);
+		case "answer":
+			return answer(ports, positionals, json);
+		case "open": {
+			const view = await oneTask(ports, positionals, "open <task> [--json]");
+			if (!view.pullRequest) {
+				throw new Error(
+					`${view.name} has no pull request yet: it is ${view.state}. A pull request opens once it is proven.`,
+				);
+			}
+			ports.openUrl(view.pullRequest.url);
+			if (json) printJson({ task: view.id, url: view.pullRequest.url });
+			else ports.print(`Opened PR #${view.pullRequest.number}  ${view.pullRequest.url}`);
+			return 0;
+		}
+		case "merge": {
+			const view = await oneTask(ports, positionals, "merge <task> [--json]");
+			const ref = taskRef(view);
+			if (view.state !== "proven") {
+				throw new Error(
+					`${view.name} is ${view.state}, not proven, so Relay won't merge it. ${APP_NAME} why ${ref} says where it is.`,
+				);
+			}
+			if (!view.pullRequest) {
+				throw new Error(
+					`${view.name} is proven but has no pull request to merge. Its work is on ${view.branch}: ${APP_NAME} diff ${ref}.`,
+				);
+			}
+			const merged = await ports.merge(view);
+			if (json) {
+				printJson({ task: view.id, pullRequest: view.pullRequest, merged: true, ...merged });
+				return 0;
+			}
+			ports.print(
+				`Merged PR #${view.pullRequest.number} into ${merged.base} (squash)${merged.sha ? ` · ${merged.sha.slice(0, 7)}` : ""}`,
+			);
+			return 0;
+		}
+		case "diff": {
+			const view = await oneTask(ports, positionals, "diff <task> [--json]");
+			const diff = await ports.diff(view);
+			if (!diff) {
+				throw new Error(`${view.name} has no work to show yet: ${view.branch} has no commits of its own.`);
+			}
+			if (json) {
+				printJson({ task: view.id, ...diff });
+				return 0;
+			}
+			for (const line of formatDiff({ view, ...diff })) ports.print(line);
+			return 0;
+		}
+		case "retry": {
+			const view = await oneTask(ports, positionals, "retry <task> [--json]");
+			if (view.state !== "stopped") {
+				throw new Error(
+					view.state === "proven"
+						? `${view.name} is already proven; there is nothing to retry.`
+						: `${view.name} is ${view.state}; only a stopped task runs again.`,
+				);
+			}
+			if (view.stop?.whose === "you") {
+				throw new Error(
+					`${view.name} was taken off the queue, so it does not run again. Hand it to Relay anew: ${APP_NAME} queue add "${view.title}"`,
+				);
+			}
+			const retried = await ports.retry(view);
+			if (json) printJson({ task: view.id, state: "queued", try: retried.try });
+			else ports.print(`${view.name} is back in the queue for its ${retried.try}  ${view.title}`);
+			return 0;
+		}
+		case "stop": {
+			const view = await oneTask(ports, positionals, "stop <task|agent> [--json]");
+			if (view.state === "stopped" || view.state === "proven") {
+				throw new Error(`${view.name} is already ${view.state}; nothing is working on it.`);
+			}
+			const when = await ports.stopTask(view);
+			if (json) {
+				printJson({ task: view.id, stopping: when });
+				return 0;
+			}
+			ports.print(
+				when === "now"
+					? `Stopped ${view.name}: it is off the queue.`
+					: `Stopping ${view.name}: each agent stops at the end of its turn, and its branch is kept.`,
+			);
+			return 0;
+		}
+		case "snapshot":
+			return ports.snapshot(args);
+		case "lessons":
+			return lessons(ports, positionals, json);
+	}
+	return 1;
+}
+
+/** A slash command's words, the way a shell would split them: "answer 230 \"UTC, please\"" is three. */
+export function splitSlashArgs(text: string): string[] {
+	return [...text.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/gu)].map((match) => match[1] ?? match[2] ?? match[3] ?? "");
+}
+
+/** Whether `ref` names a task of the repository here, for verbs that also take an agent (`stop`). */
+export async function namesTask(ports: Pick<TaskVerbPorts, "board">, ref: string): Promise<boolean> {
+	const board = await ports.board();
+	return board !== undefined && matchTask(board.views, ref) !== undefined;
+}
+
+/**
+ * The task a word names: its id, its name ("upload-limits", "#214", "214"), its pull request's number ("231", "#231")
+ * or its branch. Ids and names come first, so an issue number wins over the same pull request number.
+ */
+export function matchTask(views: readonly TaskView[], ref: string): TaskView | undefined {
+	const word = ref.trim();
+	const bare = word.replace(/^(PR\s*)?#/iu, "");
+	return (
+		views.find((view) => view.id === word) ??
+		views.find((view) => view.name === word || view.name === `#${bare}`) ??
+		views.find((view) => view.pullRequest !== undefined && String(view.pullRequest.number) === bare) ??
+		views.find((view) => view.branch === word || view.branch === `relay/${word}`)
+	);
+}
+
+async function boardHere(ports: Pick<TaskVerbPorts, "board">): Promise<TaskBoard> {
+	const board = await ports.board();
+	if (!board) {
+		throw new Error(
+			`Not a repo, so there are no tasks here. Run ${APP_NAME} inside a git repository, or set one up with ${APP_NAME} init.`,
+		);
+	}
+	return board;
+}
+
+async function oneTask(ports: TaskVerbPorts, positionals: readonly string[], shape: string): Promise<TaskView> {
+	if (positionals.length !== 1) throw usage(shape);
+	return findTask(await boardHere(ports), positionals[0]!);
+}
+
+function findTask(board: TaskBoard, ref: string): TaskView {
+	const view = matchTask(board.views, ref);
+	if (!view) {
+		throw new Error(`No task "${ref}" in ${board.repo}. ${APP_NAME} status lists them.`);
+	}
+	return view;
+}
+
+/** `relay watch [task]`: the task's row, its last lines, then each new line, until it needs you or is done. */
+async function watch(ports: TaskVerbPorts, ref: string | undefined, json: boolean): Promise<number> {
+	let board = await boardHere(ports);
+	let view = ref === undefined ? undefined : findTask(board, ref);
+	const names = (current: TaskBoard) => new Map(current.views.map((each) => [each.id, each.name] as const));
+	const emit = (line: TaskLogLine, current: TaskBoard) => {
+		if (json) ports.print(JSON.stringify({ type: "log", ...line }));
+		else ports.print(formatLogLine(line, ports.clock, view ? undefined : names(current).get(line.taskId)));
+	};
+	if (view && !json) {
+		for (const line of formatRows([taskRow(view, ports.now(), ports.clock)], ports.width)) ports.print(line);
+	}
+	let lines = await ports.logLines(view?.id);
+	for (const line of lines.slice(-WATCH_TAIL)) emit(line, board);
+	let seen = lines.length;
+	for (;;) {
+		if (view) {
+			const end = watchEndLine(view);
+			if (end) {
+				ports.print(json ? JSON.stringify({ type: "state", task: view }) : end);
+				return 0;
+			}
+		} else if (!board.views.some((each) => each.state === "running" || each.state === "waiting")) {
+			const queued = board.views.filter((each) => each.state === "queued").length;
+			if (!json) {
+				ports.print(
+					`Nothing is running in ${board.repo}${queued > 0 ? `; ${queued} queued, and ${APP_NAME} queue run starts them` : ""}.`,
+				);
+			}
+			return 0;
+		}
+		if (ports.chat) {
+			ports.print(`To follow it as it happens, run ${APP_NAME} watch${view ? ` ${taskRef(view)}` : ""} in a shell.`);
+			return 0;
+		}
+		await ports.sleep(WATCH_POLL_MS);
+		board = await boardHere(ports);
+		if (view) {
+			const id = view.id;
+			view = board.views.find((each) => each.id === id) ?? view;
+		}
+		lines = await ports.logLines(view?.id);
+		for (const line of lines.slice(seen)) emit(line, board);
+		seen = Math.max(seen, lines.length);
+	}
+}
+
+/** `relay answer <task> <text>`: keeps the answer for the agent that asked; a choice's number picks that choice. */
+async function answer(ports: TaskVerbPorts, positionals: readonly string[], json: boolean): Promise<number> {
+	const [ref, ...words] = positionals;
+	const text = words.join(" ").trim();
+	if (!ref || !text) throw usage("answer <task> <text> [--json]");
+	const view = findTask(await boardHere(ports), ref);
+	const question = view.state === "needs-answer" ? view.question : undefined;
+	const number = /^\d+$/u.test(text) ? Number(text) : undefined;
+	const choice =
+		question && number !== undefined && number >= 1 && number <= question.choices.length ? number - 1 : undefined;
+	const record: TaskAnswer = {
+		taskId: view.id,
+		at: ports.now(),
+		answer: choice === undefined ? text : question!.choices[choice]!.label,
+		...(choice === undefined ? {} : { choice }),
+		...(question ? { question: question.text } : {}),
+		...(question?.arm ? { arm: question.arm } : {}),
+	};
+	await ports.storeAnswer(record);
+	if (json) {
+		ports.print(JSON.stringify(record, null, 2));
+		return 0;
+	}
+	ports.print(
+		question
+			? `Answered ${view.name}: "${record.answer}". ${question.arm ?? "The agent that asked"} picks it up from here.`
+			: `${view.name} has no question waiting, so the answer "${record.answer}" is kept for the next one it asks.`,
+	);
+	return 0;
+}
+
+/** `relay lessons [accept|remove <n>]`. */
+async function lessons(ports: TaskVerbPorts, positionals: readonly string[], json: boolean): Promise<number> {
+	const [action, which, ...extra] = positionals;
+	if (action === undefined) {
+		const listed = await ports.lessons();
+		if (json) ports.print(JSON.stringify(listed, null, 2));
+		else for (const line of formatLessons(listed)) ports.print(line);
+		return 0;
+	}
+	if ((action !== "accept" && action !== "remove") || !which || extra.length > 0 || json) {
+		throw usage("lessons [accept <n> | remove <n>] [--json]");
+	}
+	const listed = await ports.lessons();
+	const rows = [...listed.proposed, ...listed.active];
+	const number = /^\d+$/u.test(which) ? Number(which) : undefined;
+	const row = number !== undefined ? rows[number - 1] : rows.find((each) => each.id === which);
+	if (!row) {
+		throw new Error(`No lesson ${which}. ${APP_NAME} lessons lists them, numbered.`);
+	}
+	if (action === "accept" && !listed.proposed.includes(row)) {
+		throw new Error(`Lesson ${which} is already active; only a proposed lesson waits to be accepted.`);
+	}
+	ports.print(action === "accept" ? await ports.acceptLesson(row.id) : await ports.removeLesson(row.id));
+	return 0;
+}
+
+function usage(shape: string): Error {
+	return new Error(`Usage: ${APP_NAME} ${shape}`);
+}
