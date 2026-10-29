@@ -1145,7 +1145,8 @@ describe("ENG-4603 worker recovery convergence", () => {
 		expect(exactProcessIsAlive(workerPid, workerStartId)).toBe(false);
 
 		const contracts = [
-			{ args: ["status", "--json"], json: [] },
+			// V1 (30 Oct 2026): `relay status` is the task board; the services' status is `relay service status`.
+			{ args: ["service", "status", "--json"], json: [] },
 			{ args: ["doctor", "--fix", "--json"], json: { reaped: [], skipped: [] } },
 			{ args: ["shutdown", "--force", "--json"], json: { stopped: [], failed: [] } },
 		];
@@ -1156,7 +1157,11 @@ describe("ENG-4603 worker recovery convergence", () => {
 			}
 			expect(JSON.parse(result.stdout)).toEqual(contract.json);
 		}
-		for (const args of [["status"], ["doctor", "--fix"], ["shutdown", "--force"]]) {
+		for (const args of [
+			["service", "status"],
+			["doctor", "--fix"],
+			["shutdown", "--force"],
+		]) {
 			const result = await runCli(paths, args, 60_000, lsofEnvironment);
 			expect(result.code).toBe(0);
 			expect(result.stdout).toBe("No background services found.\n");
