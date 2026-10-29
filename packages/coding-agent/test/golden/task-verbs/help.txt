@@ -1,0 +1,18 @@
+relay - coding agents that learn from every run and re-test every pull request. Free, on your machine, with your models.
+
+Usage:
+  relay                     Open the chat
+  relay <command> [args...]
+
+Commands:
+  init    Connect a repository and set it up
+  queue   Turn a backlog of tasks into verified branches and pull requests
+  status  What needs you here, then what runs, waits and is queued
+  watch   Follow a task's log as it happens, until it needs you or is done
+  answer  Answer the question an agent asked on a task
+  why     Why these agents and this pick; what was proven, what was not
+  merge   Merge a proven task's pull request, squashed
+  retry   Run a stopped task again
+
+Every command and option: relay help --all
+One command in detail:    relay help <command>

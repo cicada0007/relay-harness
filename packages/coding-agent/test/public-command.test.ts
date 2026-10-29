@@ -188,7 +188,9 @@ describe("public command routing", () => {
 		expect(mocks.logoutCommands).toEqual([[]]);
 		expect(process.exitCode).toBeUndefined();
 
-		expect(formatTopLevelHelp()).toMatch(/\n {2}logout\s+Sign this machine out of Relay and revoke its token/u);
+		expect(formatTopLevelHelp({ all: true })).toMatch(
+			/\n {2}logout\s+Sign this machine out of Relay and revoke its token/u,
+		);
 		const help = formatCommandHelp(["logout"]) ?? "";
 		expect(help).toContain(`${APP_NAME} logout`);
 		expect(help).toContain("Model providers stay signed in");
@@ -200,7 +202,7 @@ describe("public command routing", () => {
 		expect(mocks.loginCommands).toEqual([[]]);
 		expect(process.exitCode).toBeUndefined();
 
-		expect(formatTopLevelHelp()).toMatch(
+		expect(formatTopLevelHelp({ all: true })).toMatch(
 			/\n {2}login\s+Sign this machine in to your Relay account \(free; asked for before your first task\)/u,
 		);
 		await expect(handlePublicCommand(["help", "login"])).resolves.toMatchObject({ handled: true });
@@ -275,6 +277,35 @@ describe("public command routing", () => {
 		expect(mocks.daemonCommands).toEqual([
 			["daemon", "kill", "worker", "--daemon-socket", "/tmp/custom-daemon.sock"],
 		]);
+	});
+
+	it("starts a stopped agent again with relay resume, from its saved chat (V1)", async () => {
+		await expect(handlePublicCommand(["resume", "worker", "--json"])).resolves.toMatchObject({ handled: true });
+		expect(mocks.daemonCommands).toEqual([["daemon", "create", "--resume", "worker", "--json"]]);
+	});
+
+	it("shows the tasks with relay status, and the background service with relay service status (V1)", async () => {
+		await expect(handlePublicCommand(["service", "status", "--json"])).resolves.toMatchObject({ handled: true });
+		expect(mocks.psCalls).toEqual([true]);
+		mocks.psCalls.length = 0;
+		await expect(handlePublicCommand(["status"])).resolves.toMatchObject({ handled: true });
+		expect(mocks.psCalls).toEqual([]);
+		const printed = vi
+			.mocked(console.log)
+			.mock.calls.map((call) => String(call[0]))
+			.join("\n");
+		expect(printed).toContain("No tasks here yet.");
+		expect(printed).toContain(`Background service: ${APP_NAME} service status`);
+		expect(process.exitCode).toBeUndefined();
+	});
+
+	it("prints every command and option with relay help --all, and the core verbs with relay help (V1)", async () => {
+		await expect(handlePublicCommand(["help", "--all"])).resolves.toMatchObject({ handled: true });
+		await expect(handlePublicCommand(["help"])).resolves.toMatchObject({ handled: true });
+		const [all, core] = vi.mocked(console.log).mock.calls.map((call) => String(call[0]));
+		expect(all).toContain("Run options:");
+		expect(core).toContain(`Every command and option: ${APP_NAME} help --all`);
+		expect(core).not.toContain("Run options:");
 	});
 
 	it("forwards a custom daemon socket when renaming an agent", async () => {
@@ -507,8 +538,8 @@ describe("public command routing", () => {
 		});
 	});
 
-	it("formats complete top-level help, including autonomous options", () => {
-		const help = formatTopLevelHelp();
+	it("formats complete top-level help under --all, including autonomous options", () => {
+		const help = formatTopLevelHelp({ all: true });
 		expect(help).toContain("Options:");
 		expect(help).toContain("Run options:");
 		expect(help).toContain("--mode <text|json|rpc|acp|daemon>");
