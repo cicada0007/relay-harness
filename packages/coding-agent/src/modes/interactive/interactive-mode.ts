@@ -50,6 +50,8 @@ import {
 	resolveDaemonUpdateRestartSocketPath,
 } from "../../cli/daemon-update-restart.js";
 import { runMeCommand } from "../../cli/me-command.js";
+import { queueTaskPorts } from "../../cli/task-ports.js";
+import { runTaskVerb, splitSlashArgs, type TaskVerb } from "../../cli/task-verbs.js";
 import {
 	APP_NAME,
 	getAgentDir,
@@ -194,6 +196,7 @@ import {
 	parseSlashCommand,
 	resolveSlashCommand,
 	SLASH_COMMAND_SURFACE,
+	TASK_SLASH_COMMAND_NAMES,
 } from "../../core/slash-commands.js";
 import {
 	captureAgentCommandUsed,
@@ -5895,6 +5898,13 @@ export class InteractiveMode {
 					this.echoLocalCommand(text);
 					this.handleHotkeysCommand();
 					this.editor.setText("");
+					return;
+				}
+				// V1: the task verbs, /status, /why, /log, …: the same code as `relay status`, `relay why`, …
+				if (commandName && TASK_SLASH_COMMAND_NAMES.includes(commandName)) {
+					this.echoLocalCommand(text);
+					this.editor.setText("");
+					await this.handleTaskVerbCommand(commandName as TaskVerb, commandArgs);
 					return;
 				}
 				// D-96: "/me", what Relay knows about the person. It is a command only while the client model is on.
@@ -11634,6 +11644,28 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 		const [title, ...rest] = lines;
 		this.chatContainer.addChild(new Spacer(1));
 		this.chatContainer.addChild(new Text(`${theme.bold(title ?? "")}\n${rest.join("\n")}`, 1, 0));
+		this.ui.requestRender();
+	}
+
+	/** V1: a task verb in the chat. It prints what `relay <verb>` prints; /watch shows what is there and does not follow. */
+	private async handleTaskVerbCommand(verb: TaskVerb, args: string): Promise<void> {
+		const lines: string[] = [];
+		try {
+			await runTaskVerb(
+				verb,
+				splitSlashArgs(args),
+				queueTaskPorts(this.getCurrentCwd(), {
+					chat: true,
+					print: (line) => lines.push(line),
+					width: this.ui.terminal.columns,
+				}),
+			);
+		} catch (error) {
+			this.showError(error instanceof Error ? error.message : String(error));
+			return;
+		}
+		this.chatContainer.addChild(new Spacer(1));
+		this.chatContainer.addChild(new Text(lines.join("\n"), 1, 0));
 		this.ui.requestRender();
 	}
 

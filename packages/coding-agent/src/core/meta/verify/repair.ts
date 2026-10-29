@@ -17,7 +17,9 @@ export function repairSendBackText(failures: readonly VerifierCheck[]): string {
 						? `The requirement ${checkPhrase(check)} is not met`
 						: check.kind === "review"
 							? "A reviewer would not merge it as it is"
-							: `${checkPhrase(check)} failed`;
+							: check.kind === "integrity"
+								? "You changed, skipped or deleted existing tests. Put them back as they were and make the code pass them"
+								: `${checkPhrase(check)} failed`;
 				return `- ${what}: ${check.detail.replace(/\n/gu, "\n  ")}`;
 			})
 			.join("\n"),

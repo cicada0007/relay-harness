@@ -107,6 +107,40 @@ export interface TaskProfile {
 	languages?: string[];
 	/** Added by D-100's amendment of 25 Oct 2026 (round 3). How big the repository is at the task's commit. */
 	repoSize?: RepoSize;
+	/**
+	 * Added by D-100's amendment of 30 Oct 2026 (E4). What the finished change must do, R1 to Rn, written before any arm
+	 * starts: the contract the person sees and may edit on the task's card (C03, T06, T07) and the very list the verifier
+	 * holds every attempt to (D-99). Unset when none could be written; the verifier then writes its own, as before.
+	 */
+	requirements?: RequirementSpec[];
+	/** Added by D-100's amendment of 30 Oct 2026 (E4). What Understand took for granted: "the store is Redis". */
+	assumptions?: string[];
+	/** Added by D-100's amendment of 30 Oct 2026 (E4). Earlier tasks of the same kind in this repository (C03 "history"). */
+	similar?: SimilarTasks;
+	/** Added by D-100's amendment of 30 Oct 2026 (E4). The repository's accepted lessons that bear on this task. */
+	lessons?: string[];
+}
+
+/** Added by D-100's amendment of 30 Oct 2026 (E4). One requirement of a task, as Understand wrote it. */
+export interface RequirementSpec {
+	/** "R1", "R2", ... in order. */
+	id: string;
+	text: string;
+	/**
+	 * Set when Relay inferred it rather than the request saying it: where from, as `file:line` where it can
+	 * ("src/api/upload.ts:31"), else the file or "the repository". Unset for what the request states.
+	 */
+	inferred?: { source: string };
+}
+
+/** Added by D-100's amendment of 30 Oct 2026 (E4). Earlier tasks like this one, from the arm outcome store (D-101). */
+export interface SimilarTasks {
+	/** How many earlier tasks of the same kind this repository has. */
+	count: number;
+	/** How many of them had an attempt proven. */
+	proven: number;
+	/** Their task ids, the latest first, at most five. */
+	taskIds: string[];
 }
 
 /** How an arm goes about the task. */
@@ -200,11 +234,34 @@ export interface FinishedAttempt {
 /** One check the verifier ran on one attempt (D-99). */
 export interface VerifierCheck {
 	name: string;
-	kind: "reproduce" | "project" | "requirement" | "review";
+	/**
+	 * `integrity` was added by D-99's amendment of 30 Oct 2026 (E5): the deterministic check that no existing test was
+	 * changed, skipped or deleted. Like a project check, an attempt that fails it is not proven.
+	 */
+	kind: "reproduce" | "project" | "integrity" | "requirement" | "review";
 	/** null when the check could not run. */
 	passed: boolean | null;
 	/** What it ran and what it saw, short. */
 	detail: string;
+	/** Added by D-99's amendment of 30 Oct 2026 (E4). A requirement check's id, "R1", from the task's one list. */
+	requirement?: string;
+	/** Added by D-99's amendment of 30 Oct 2026 (E5). A review check's reviewer, the model as `provider/id`. */
+	by?: string;
+	/** Added by D-99's amendment of 30 Oct 2026 (E5). The integrity check's findings, one per test touched. */
+	touched?: TestTouch[];
+}
+
+/** Added by D-99's amendment of 30 Oct 2026 (E5). One existing test an attempt changed, skipped or deleted. */
+export interface TestTouch {
+	/** The test file, from the repository root. */
+	path: string;
+	how: "changed" | "skipped" | "deleted";
+	/** For `skipped`, the marker added: "it.skip", "@pytest.mark.skip". */
+	marker?: string;
+	/** For `changed`, how many lines of it were removed or rewritten. */
+	lines?: number;
+	/** Allowed by the task itself: a test task, or one whose request names the file. Counted, but it fails nothing. */
+	allowed?: boolean;
 }
 
 /** A test that fails on the base commit because of the bug, which the verifier ran on every attempt (D-99). */
@@ -265,6 +322,12 @@ export interface PickResult {
 	repairedAttempt?: FinishedAttempt;
 	/** Added by D-99. The reproducing tests every attempt was run against, for the pull request's proof. */
 	reproducingTests?: ReproducingTest[];
+	/**
+	 * Added by D-99's amendment of 30 Oct 2026 (E5). What the proof of the picked attempt (or, with none picked, the
+	 * closest one) does not cover, one plain phrase each: a check that did not run, a requirement nobody could judge,
+	 * what the reviewer said the checks cannot show. Empty when nothing is listed.
+	 */
+	notVerified?: string[];
 	/** Added by D-99's amendment of 25 Oct 2026. The one repair try, when one was made, picked or not. */
 	repairTry?: RepairTry;
 }

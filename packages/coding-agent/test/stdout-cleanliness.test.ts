@@ -89,7 +89,7 @@ describe("stdout cleanliness in non-interactive modes", () => {
 		expect(result.stderr).not.toContain("changed 1 package in 471ms");
 		expect(result.stderr).not.toContain("found 0 vulnerabilities");
 		expect(result.stderr).toContain("Usage:");
-		expect(result.stderr).toContain("Options:");
+		expect(result.stderr).toContain("relay help --all");
 		expect(result.stderr).toContain("Commands:");
 		expect(result.stderr).not.toContain("Environment Variables:");
 	});

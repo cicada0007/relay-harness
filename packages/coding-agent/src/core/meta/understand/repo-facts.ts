@@ -1,7 +1,7 @@
 /**
  * What Understand's rules read of a repository (D-100): its tracked files at one commit with their sizes, which of them
- * mention a name, and (amended 25 Oct 2026, round 3) each text file's lines, for the repository's size. All come from
- * git, so uncommitted files never count and nothing is checked out.
+ * mention a name, (amended 25 Oct 2026, round 3) each text file's lines, for the repository's size, and (amended 30 Oct
+ * 2026, E4) a file's text, for the task's requirements. All come from git, so uncommitted files never count and nothing is checked out.
  */
 
 import { execFile } from "node:child_process";
@@ -29,7 +29,22 @@ export function gitRepoFacts(repo: string, commit: string): RepoFacts {
 			counting ??= linesByFile(repo, commit);
 			return counting;
 		},
+		read: (path) => readFileAt(repo, commit, path),
 	};
+}
+
+/** A tracked file's text at the commit (`git show`), or undefined when git does not have it there. */
+async function readFileAt(repo: string, commit: string, path: string): Promise<string | undefined> {
+	try {
+		const { stdout } = await execFileAsync("git", ["show", `${commit}:${path}`], {
+			cwd: repo,
+			maxBuffer: MAX_BUFFER,
+			timeout: GREP_TIMEOUT_MS,
+		});
+		return stdout;
+	} catch {
+		return undefined;
+	}
 }
 
 /**

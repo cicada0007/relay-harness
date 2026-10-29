@@ -1,8 +1,8 @@
 {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 17,
-	"hash": "4899b9be99a75516727991fa9c9d855f0ca2c625a63701064d4d21ffb4246f20",
+	"version": 18,
+	"hash": "a8ba06771670af6123d9c52726347f1f1ee16f4234279930a7d04755cc280379",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -173,6 +173,14 @@
 			"sha256": "4d8359157df19547c29e0b719cacabf870339996be8d0329dbc07cf805752299"
 		},
 		{
+			"id": "understand.requirements",
+			"words": "Understand's requirements for a task, R1 to Rn with what it assumed, written before any arm starts; the verifier holds every attempt to them (D-100, amended 30 Oct 2026).",
+			"file": "packages/coding-agent/src/core/meta/understand/contract.ts",
+			"symbol": "CONTRACT_SYSTEM_PROMPT",
+			"chars": 1638,
+			"sha256": "4c4bde4afb495a948df5f81ca4c47f964a7ecb1cef512f15208291832e588f5a"
+		},
+		{
 			"id": "understand.repair",
 			"words": "Understand's one repair of a setup that failed in a clean machine (D-100).",
 			"file": "packages/coding-agent/src/core/meta/understand/model.ts",
@@ -297,8 +305,8 @@
 			"words": "Every attempt's change reviewed without being told which harness made it, and compared (D-99).",
 			"file": "packages/coding-agent/src/core/meta/verify/review.ts",
 			"symbol": "CROSS_REVIEW_SYSTEM_PROMPT",
-			"chars": 1016,
-			"sha256": "cf0cf201b2a103aa8358af495c70ce1d9e58fc2f57b61efd4eaaf6799f875ab2"
+			"chars": 1288,
+			"sha256": "ff327dec54bbab8464c992e6cf3a14b1d0eb6adff0ee9f61be5588e465a0d165"
 		},
 		{
 			"id": "meta.pick",
@@ -765,7 +773,7 @@
 	"verify": {
 		"tier": "strong",
 		"maxRequirements": 8,
-		"repairMaxFailures": 2,
+		"repairMaxFailures": 1,
 		"diffChars": 60000,
 		"sandboxCheckUsd": 0.05
 	},
