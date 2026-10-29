@@ -85,12 +85,35 @@ describe("what first run offers", () => {
 		const found = await readFirstTasks(repo, { supervisorHome: join(root, "home"), suggest: suggest(THREE) });
 		expect(found.kind).toBe("suggestions");
 		expect(formatFirstTaskOffer(found)).toEqual([
-			"Here are three things I can do in acme-api:",
-			"1  Fix the failing test in test/login.test.ts",
-			"2  Issue #12: dates show in UTC on the invoices page",
-			"3  The TODO in src/billing/round.ts",
-			"1–3 pick one   or just type what you want",
+			"● Try a small task first   ~6 min · proven by your tests, like every task",
+			"Relay read acme-api and found three good starters:",
+			"1. Fix the failing test in test/login.test.ts   ~6 min",
+			"   a TODO note",
+			"2. Issue #12: dates show in UTC on the invoices page   ~6 min",
+			"   a TODO note",
+			"3. The TODO in src/billing/round.ts   ~6 min",
+			"   a TODO note",
+			'Or type your own. Picking one shows what "done" means and what it will use, before anything runs.',
+			"› describe a task, or type 1–3 to pick one · @ to mention a file",
 		]);
+	});
+
+	it("O09: after first run, the stepper's last stage, % estimates for each agent connected, and the usage hint", async () => {
+		const repo = repoWithCode();
+		const found = await readFirstTasks(repo, { supervisorHome: join(root, "home"), suggest: suggest(THREE) });
+		const lines = formatFirstTaskOffer(found, {
+			agents: ["claude", "codex"],
+			setupMs: 130_000,
+			planUsageShown: true,
+		});
+		expect(lines[0]).toBe("✓ Sign in   ✓ Connect agents   ✓ Pick a repo   ● First task   Setup done in 2m 10s");
+		expect(lines[1]).toBe(
+			"● Try a small task first   ~6 min · ~3% of your Claude 5-hour window · proven by your tests, like every task",
+		);
+		expect(lines).toContain("1. Fix the failing test in test/login.test.ts   ~6 min · claude ~3% · codex ~2% of 5h");
+		expect(lines.at(-1)).toBe("new: your plan usage lives here from now on ↘");
+		const codexOnly = formatFirstTaskOffer(found, { agents: ["codex"] });
+		expect(codexOnly[0]).toContain("~2% of your ChatGPT 5-hour window");
 	});
 
 	it("says so in one line when there is nothing to suggest, or the suggester takes too long", async () => {
@@ -115,9 +138,11 @@ describe("what first run offers", () => {
 		const fresh = await readFirstTasks(empty, { supervisorHome: join(root, "home") });
 		expect(fresh).toMatchObject({ kind: "set-up", git: "none" });
 		expect(formatFirstTaskOffer(fresh)).toEqual([
+			"● Try a small task first   ~10 min · proven by your tests, like every task",
 			"This folder is empty. I can start a project in it:",
-			"1  Set up the project so I can test every change",
-			"1 pick it   or just type what you want to build",
+			"1. Set up the project so I can test every change   ~10 min",
+			'Or type what you want to build. Picking it shows what "done" means and what it will use, before anything runs.',
+			"› describe a task, or type 1 to pick one · @ to mention a file",
 		]);
 
 		const readmeOnly = join(root, "new-repo");
@@ -180,7 +205,7 @@ describe("the plan and the receipt", () => {
 		).toEqual([
 			"Task      T",
 			"Proof     I find how api is tested first, then the change must pass those checks",
-			"At most   no spending cap set (/settings sets one) · it works while this terminal is open",
+			"At most   up to 25% of a 5-hour window, then it pauses · it works while this terminal is open",
 		]);
 	});
 
@@ -303,8 +328,8 @@ describe("the first task in the chat, worked by the queue's supervisor", () => {
 		});
 		const controller = new FirstTaskController(chat.value);
 		await controller.offer();
-		expect(chat.screen()).toContain("Here are three things I can do in acme-api:");
-		expect(chat.screen()).toContain("1–3 pick one   or just type what you want");
+		expect(chat.screen()).toContain("Relay read acme-api and found three good starters:");
+		expect(chat.screen()).toContain("› describe a task, or type 1–3 to pick one");
 
 		expect(controller.isPick("1")).toBe(true);
 		await controller.pick("1");

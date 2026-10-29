@@ -123,30 +123,71 @@ describe("OnboardingMenuComponent", () => {
 		expect(menu.getConnectView()).toBe("question");
 	});
 
-	it("names the steps with one word for one thing: Relay account and Connect AI", async () => {
-		const today = await createMenu({ steps: onboardingSteps(false) });
-		expect(flat(today)).toContain("▶ 01 Connect AI");
-		expect(flat(today)).toContain("· 02 Relay account");
-		expect(flat(today)).not.toContain("spend cap");
-		expect(flat(today)).not.toContain("model provider");
-
+	it("shows the four-stage stepper (O03) on every step, with where it is and what is left", async () => {
 		const first = await createMenu({ steps: onboardingSteps(false, true), signInFirst: true, initialStep: "relay" });
-		expect(flat(first)).toContain("▶ 01 Relay account");
-		expect(flat(first)).toContain("· 02 Connect AI");
-
-		const signedIn = await createMenu({ steps: onboardingSteps(true) });
-		expect(flat(signedIn)).toContain("▶ 01 Connect AI");
-		expect(flat(signedIn)).not.toContain("Relay account");
+		expect(flat(first)).toContain("● Sign in ○ Connect agents ○ Pick a repo ○ First task step 1 of 4 · about 2 min");
+		const connect = await createMenu({ steps: onboardingSteps(false, true), signInFirst: true });
+		expect(flat(connect)).toContain(
+			"✓ Sign in ● Connect agents ○ Pick a repo ○ First task step 2 of 4 · about 1 min",
+		);
+		expect(flat(connect)).toContain("not now");
+		expect(flat(connect)).not.toContain("spend cap");
 	});
 
-	it("keeps Connect AI lit while the model is chosen, and marks it done after", async () => {
+	it("keeps Connect agents lit while the model is chosen", async () => {
 		const menu = await createMenu({ steps: onboardingSteps(false) });
 		menu.setActiveStep("choose");
-		expect(flat(menu)).toContain("▶ 01 Connect AI");
+		expect(flat(menu)).toContain("● Connect agents");
 		menu.markStepComplete("connect");
-		menu.setActiveStep("relay");
-		expect(flat(menu)).toContain("✓ 01 Connect AI");
-		expect(flat(menu)).toContain("▶ 02 Relay account");
+		expect(menu.isStepComplete("connect")).toBe(true);
+	});
+
+	it("plays the welcome banner only on a fresh first run, and any key settles it without acting", async () => {
+		vi.useFakeTimers();
+		try {
+			const picked: RelaySignInAction[] = [];
+			const harness = await createHarness({ models: [{ id: "faux-1", name: "Faux One", reasoning: true }] });
+			harnesses.push(harness);
+			const menu = new OnboardingMenuComponent({
+				tui: createFakeTui(),
+				authStorage: harness.session.modelRegistry.authStorage,
+				modelRegistry: harness.session.modelRegistry,
+				connectOptions: [],
+				allProviderOptions: [],
+				recommendedModels: [],
+				allAvailableModels: [],
+				configuredProviders: new Set(),
+				currentModel: undefined,
+				steps: onboardingSteps(false, true),
+				signInFirst: true,
+				initialStep: "relay",
+				showBanner: true,
+				motion: "full",
+				version: "0.6.122",
+				getRows: () => 40,
+				requestRender: () => {},
+				onSelectProvider: () => {},
+				onApiKey: () => {},
+				onUseFound: () => {},
+				onSelectModel: () => {},
+				onRelayAction: (action) => picked.push(action),
+				onBack: () => {},
+				onCancel: () => {},
+				onLeave: () => {},
+			});
+			const playing = flat(menu);
+			expect(playing).toContain("Welcome to Relay");
+			expect(playing).toContain("relay 0.6.122 · first run · any key skips");
+			expect(playing).toContain("→");
+			menu.handleInput("g");
+			expect(picked).toEqual([]);
+			expect(flat(menu)).toContain("this banner won't come back");
+			menu.handleInput("g");
+			expect(picked).toEqual(["sign-in"]);
+			menu.dispose();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	/* D-81, amended 24 Oct 2026: the first screen, four ways in, each with its key. */
@@ -159,7 +200,8 @@ describe("OnboardingMenuComponent", () => {
 			onRelayAction: (action, provider) => picked.push([action, provider]),
 		});
 		const output = stripAnsi(menu.render(120).join("\n"));
-		expect(output).toContain("Welcome to Relay. Sign in to start, free:");
+		expect(output).toContain("Sign in to Relay");
+		expect(output).toContain("It's separate from your Claude and ChatGPT logins.");
 		const machine = machineWord();
 		expect(output).toContain(
 			`We see this ${machine}'s name and what each session cost. Never your code or your prompts.`,
@@ -186,8 +228,11 @@ describe("OnboardingMenuComponent", () => {
 			["sign-in", "email"],
 			["sign-in", "github"],
 		]);
+		// Required (the founder's rule): Esc does not skip signing in, and there is no "Not now".
 		menu.handleInput("\x1b");
-		expect(picked.at(-1)).toEqual(["skip", undefined]);
+		expect(picked.at(-1)).toEqual(["sign-in", "github"]);
+		expect(output).not.toContain("Not now");
+		expect(output).not.toContain("not now");
 	});
 
 	it("shows the code in one line while the sign-in waits, and never the prefilled link", async () => {

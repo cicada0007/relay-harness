@@ -1,5 +1,8 @@
 /**
- * First run, end to end in the terminal (D-81, amended 24 Oct 2026; PROV-07, PROV-08): sign in to Relay first, with
+ * First run, end to end in the terminal, as redesigned on 30 Oct 2026 (O03–O08): sign in to Relay (required, no
+ * skip), connect claude and codex with stand-in CLIs, Connect AI for Relay's own chat only when it still has no AI,
+ * pick a repo and run its proof commands on main (stand-in ports), then the rules in .relay/config.toml and the one
+ * telemetry notice. Before that (D-81, amended 24 Oct 2026; PROV-07, PROV-08): sign in to Relay first, with
  * four ways in and the choice on the page the browser opens; Connect AI offers the AI this computer already has in one
  * question, or three choices and Other…; the model is chosen for the person; no spend-cap question, the cap lands in
  * policies.json by itself; finishing and "not now" settle first run, and a start after the terminal closed opens on the
@@ -14,8 +17,8 @@ import { join } from "node:path";
 import { type Component, type OverlayHandle, setKeybindings, type TUI } from "@relay/tui";
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ENV_AGENT_DIR, VERSION } from "../src/config.js";
-import { COUNTS_NOTICE } from "../src/core/counts/sender.js";
+import { ENV_AGENT_DIR } from "../src/config.js";
+import { COUNTS_NOTICE, countsNoticeShownAt } from "../src/core/counts/sender.js";
 import type { FoundAi } from "../src/core/found-ai.js";
 import { KeybindingsManager } from "../src/core/keybindings.js";
 import type { ModelRegistry } from "../src/core/model-registry.js";
@@ -29,6 +32,8 @@ import type { AuthSelectorProvider } from "../src/modes/interactive/components/o
 import type { OnboardingMenuComponent } from "../src/modes/interactive/components/onboarding-menu.js";
 import type { RelaySignInState } from "../src/modes/interactive/components/relay-sign-in.js";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.js";
+import type { AgentStatus, OnboardingAgentsPorts } from "../src/modes/interactive/onboarding-agents.js";
+import type { BaselineResult, OnboardingRepoPorts } from "../src/modes/interactive/onboarding-repo.js";
 import { firstRunPutOffLine } from "../src/modes/interactive/onboarding-steps.js";
 import { RelaySignInDriver } from "../src/modes/interactive/relay-sign-in-flow.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
@@ -59,6 +64,49 @@ interface FirstRunHost {
 		onLinked: (account: RelayAccount) => void,
 	): RelaySignInDriver;
 	findFirstRunAi(claudePlanActive: boolean): Promise<FoundAi | undefined>;
+	firstRunAgentsPorts(): OnboardingAgentsPorts;
+	firstRunRepoPorts(): OnboardingRepoPorts;
+}
+
+/** Stand-in claude and codex: claude signed in on Claude Max, codex not installed. Nothing is run. */
+function standInAgents(): OnboardingAgentsPorts {
+	const statuses: Record<string, AgentStatus> = {
+		claude: { name: "claude", installed: true, version: "2.1.3", signedIn: true, plan: "Claude Max" },
+		codex: { name: "codex", installed: false, signedIn: false },
+	};
+	return {
+		detect: async (name) => ({ ...(statuses[name] as AgentStatus) }),
+		install: async () => ({ ok: true, ms: 1000 }),
+		login: async () => {},
+		check: async () => ({ ok: true, model: "opus-5.5", ms: 1200 }),
+		planUsage: async (name) => ({ provider: name, fiveHourPct: 12, weekPct: 30 }),
+		envKey: () => undefined,
+	};
+}
+
+/** A stand-in repo picker: one repo, its proof command, and a run on main that is green unless `red`. */
+function standInRepo(path: string, red = false): OnboardingRepoPorts {
+	return {
+		scan: async () => [{ name: "acme-api", path, branch: "main", dirty: 0, lastCommitMs: Date.now() - 3_600_000 }],
+		proofCommands: async () => ({
+			commands: [{ kind: "test", command: "npm test", origin: "package.json scripts.test" }],
+			source: "package.json",
+		}),
+		baseline: async (_repo, commands, onRow): Promise<BaselineResult> => {
+			const rows = commands.map((command) => ({
+				command: command.command,
+				kind: command.kind,
+				state: red ? ("failed" as const) : ("passed" as const),
+				exitCode: red ? 1 : 0,
+				ms: 900,
+				passed: red ? 10 : 12,
+				failed: red ? 2 : 0,
+				...(red ? { failing: ["test/login.test.ts"] } : {}),
+			}));
+			onRow(rows);
+			return { base: "main", commit: "a41e1c", rows, green: !red, ms: 900 };
+		},
+	};
 }
 
 interface FakeResponse {
@@ -135,10 +183,13 @@ describe("first run in the terminal: sign in first, Connect AI, the cap without 
 		process.env[ENV_AGENT_DIR] = agentDir;
 		switchBefore = process.env.RELAY_SIGN_IN_FIRST;
 		delete process.env.RELAY_SIGN_IN_FIRST;
+		// The banner's frames would take the first key (any key skips it); onboarding-menu.test.ts covers them.
+		vi.stubEnv("RELAY_MOTION", "reduced");
 	});
 
 	afterEach(() => {
 		stopCounting();
+		vi.unstubAllEnvs();
 		if (switchBefore === undefined) delete process.env.RELAY_SIGN_IN_FIRST;
 		else process.env.RELAY_SIGN_IN_FIRST = switchBefore;
 		if (previousAgentDir === undefined) delete process.env[ENV_AGENT_DIR];
@@ -157,6 +208,7 @@ describe("first run in the terminal: sign in first, Connect AI, the cap without 
 		relay: { responses?: FakeResponse[]; hold?: boolean } = {},
 		countsNotice?: string,
 		found?: FoundAi,
+		repo: { red?: boolean } = {},
 	): Promise<Start> {
 		const harness = await createHarness();
 		harnesses.push(harness);
@@ -214,8 +266,9 @@ describe("first run in the terminal: sign in first, Connect AI, the cap without 
 			});
 		// What looking at this computer finds (core/found-ai.ts), stood in for: nothing unless the test says.
 		host.findFirstRunAi = async () => found;
-		// The anonymous counts' notice this start would show (D-72); InteractiveMode.run sets it before first run.
-		(host as unknown as { firstRunCountsNotice?: string }).firstRunCountsNotice = countsNotice;
+		host.firstRunAgentsPorts = standInAgents;
+		host.firstRunRepoPorts = () => standInRepo(projectDir, repo.red);
+		void countsNotice;
 		const opened = host.shouldRunOnboarding();
 		return {
 			host,
@@ -253,109 +306,122 @@ describe("first run in the terminal: sign in first, Connect AI, the cap without 
 		await vi.waitFor(() => expect(first.menu().getConnectView()).toBe("list"));
 	}
 
+	/** The agents step, with codex skipped: the summary, then on. */
+	async function throughAgents(first: Start): Promise<void> {
+		const menu = first.menu();
+		await vi.waitFor(() => expect(menu.getActiveStep()).toBe("agents"));
+		await vi.waitFor(() => expect(screen(first)).toContain("codex · not installed · how should codex sign in?"));
+		menu.handleInput("3"); // Skip codex for now
+		await vi.waitFor(() =>
+			expect(screen(first)).toContain("✓ claude · opus-5.5 · Claude Max · 5h 12% · wk 30% · answered in 1.2s"),
+		);
+		menu.handleInput("\r");
+	}
+
+	/** The repo step: pick it, run main, continue; then the rules and the notice. */
+	async function throughRepo(first: Start, telemetry: "1" | "2" = "1", counting = true): Promise<void> {
+		const menu = first.menu();
+		await vi.waitFor(() => expect(menu.getActiveStep()).toBe("repo"));
+		await vi.waitFor(() => expect(screen(first)).toContain("acme-api"));
+		menu.handleInput("\r"); // pick
+		await vi.waitFor(() => expect(screen(first)).toContain("Run them once on main to check they pass?"));
+		menu.handleInput("\r"); // Run them now
+		await vi.waitFor(() => expect(screen(first)).toContain("main is green · 12 tests passed"));
+		menu.handleInput("\r"); // Continue
+		await vi.waitFor(() => expect(menu.getActiveStep()).toBe("prefs"));
+		expect(screen(first)).toContain("a task may use up to 25% of a 5-hour window, then it pauses");
+		menu.handleInput("\r"); // save
+		// The notice and its one question come only while the counts are on (countInto) and it was not shown yet.
+		if (!counting) return;
+		await vi.waitFor(() =>
+			expect(screen(first)).toContain("One question, asked once: share anonymous usage with Relay?"),
+		);
+		menu.handleInput(telemetry);
+	}
+
 	describe("sign in first, the default", () => {
-		it("opens with the welcome and four ways in, signs in through the fake site, then connects and ends", async () => {
-			const first = await start(false, { responses: [CHALLENGE, STARTED, GRANTED] }, COUNTS_NOTICE);
+		it("walks the four stages: sign in, agents, Connect AI, the repo green on main, the rules and the notice", async () => {
+			const counts = countInto(agentDir);
+			const first = await start(false, { responses: [CHALLENGE, STARTED, GRANTED] });
 			const menu = first.menu();
 			expect(menu.getActiveStep()).toBe("relay");
 			const flat = screen(first);
-			expect(flat).toContain("Welcome to Relay. Sign in to start, free:");
-			expect(flat).toContain(COUNTS_NOTICE);
-			expect(flat).toContain("▶ 01 Relay account");
-			expect(flat).toContain("· 02 Connect AI");
+			expect(flat).toContain("● Sign in ○ Connect agents ○ Pick a repo ○ First task step 1 of 4 · about 2 min");
+			expect(flat).toContain("Sign in to Relay");
 			for (const way of ["GitHub", "Google", "Agent ID", "email"]) expect(flat).toContain(way);
-			expect(flat).not.toContain("spend cap");
+			expect(flat).not.toContain("Not now");
 			expect(savedStep()).toBe("relay");
 
 			menu.handleInput("G"); // Google
-			await vi.waitFor(() => expect(menu.getActiveStep()).toBe("connect"));
-			// The browser opened the page with the code filled in and the choice on it, so the site shows Google first.
+			await vi.waitFor(() => expect(menu.getActiveStep()).toBe("agents"));
 			expect(first.opened).toEqual(["https://relay.test/device?code=RLAY-A1B2-C3D4&via=google"]);
 			expect(loadRelayAccount()).toMatchObject({ githubLogin: "octocat" });
-			expect(menu.isStepComplete("relay")).toBe(true);
-			expect(first.statuses).toContain("Signed in to Relay as octocat.");
+			expect(screen(first)).toContain("claude ✓ installed 2.1.3 ✓ signed in · Claude Max");
+			expect(screen(first)).toContain("codex ✗ not installed");
+			await throughAgents(first);
 
+			// No Claude plan route in this stand-in: Relay's own chat still needs an AI, so Connect AI asks.
+			await vi.waitFor(() => expect(menu.getActiveStep()).toBe("connect"));
 			await shortList(first);
-			const connect = screen(first);
-			expect(connect).toContain("Connect AI");
-			expect(connect).not.toContain("Welcome to Relay");
-			expect(connect).not.toContain(COUNTS_NOTICE);
-			menu.handleInput("\r"); // ChatGPT, the first sign-in: its model is chosen for the person
+			menu.handleInput("\r"); // ChatGPT
+			await throughRepo(first);
 			await expect(first.run).resolves.toBe(true);
 			expect(first.loginProvider).toHaveBeenCalledWith(expect.objectContaining({ id: "openai-codex" }));
 			expect(first.settings.getOnboardingShown()).toBe(true);
 			expect(savedStep()).toBeUndefined();
-			// No question, and the cap is in policies.json.
-			expect(policy()).toMatchObject({ maxUsdPerTask: 25, maxUsdPerDay: 100 });
+			const config = readFileSync(join(projectDir, ".relay", "config.toml"), "utf8");
+			expect(config).toContain('commands = ["npm test"]');
+			expect(config).toContain("task_five_hour_pct = 25");
+			expect(countsNoticeShownAt({ agentDir })).toBeDefined();
+			expect(counts().filter((count) => count.startsWith("relay.first_run"))).toEqual([
+				"relay.first_run.step:RELAY",
+				"relay.first_run.step:CONNECT",
+				"relay.first_run.step:READY",
+				"relay.first_run.end:COMPLETED",
+			]);
 		});
 
-		it("asks one question when this computer already has an AI, and Enter uses it", async () => {
+		it("never skips signing in: Esc does nothing on the ways in, and only stops a wait", async () => {
+			const first = await start(false, { responses: [CHALLENGE, STARTED], hold: true });
+			const menu = first.menu();
+			menu.handleInput("\x1b");
+			expect(menu.getActiveStep()).toBe("relay");
+			menu.handleInput("\r"); // GitHub
+			await vi.waitFor(() => expect(screen(first)).toContain("Opened your browser · or use code RLAY-A1B2-C3D4"));
+			menu.handleInput("\x1b"); // stops the wait
+			await vi.waitFor(() => expect(screen(first)).toContain("GitHub"));
+			expect(menu.getActiveStep()).toBe("relay");
+			expect(loadRelayAccount()).toBeUndefined();
+			menu.handleInput("\x03");
+			await first.run;
+			expect(savedStep()).toBe("relay");
+		});
+
+		it("asks one question after the agents when this computer already has an AI, and Enter uses it", async () => {
 			signInToRelay();
 			const first = await start(false, {}, undefined, { kind: "chatgpt", source: "codex" });
-			const menu = first.menu();
-			expect(menu.getActiveStep()).toBe("connect");
+			await throughAgents(first);
 			await vi.waitFor(() => expect(screen(first)).toContain("Found ChatGPT (Codex) signed in on this computer."));
-			expect(screen(first)).toContain("Enter use it o other AI");
-			menu.handleInput("\r");
-			await expect(first.run).resolves.toBe(true);
-			expect(first.loginProvider).toHaveBeenCalledWith(expect.objectContaining({ id: "openai-codex" }));
-		});
-
-		it("opens for a machine whose model is ready but not signed in, and uses its key with no sign-in", async () => {
-			const first = await start(true, {}, undefined, {
-				kind: "key",
-				provider: "faux",
-				providerName: "Faux",
-				envVar: "FAUX_API_KEY",
-			});
-			// A key in the environment, but not signed in to Relay: first run opens on the sign-in, then finds the key.
-			expect(first.run).toBeDefined();
-			expect(first.menu().getActiveStep()).toBe("relay");
-			first.menu().handleInput("\x1b");
-			await vi.waitFor(() => expect(screen(first)).toContain("Found Faux in your environment (FAUX_API_KEY)."));
 			first.menu().handleInput("\r");
-			await expect(first.run).resolves.toBe(true);
-			expect(first.loginProvider).not.toHaveBeenCalled();
-			expect(first.runLogin).not.toHaveBeenCalled();
-		});
-
-		it("shows the other AIs on o: three choices and Other…", async () => {
-			signInToRelay();
-			const first = await start(false, {}, undefined, { kind: "claude-plan", plan: "Max" });
-			const menu = first.menu();
-			await vi.waitFor(() => expect(screen(first)).toContain("Found Claude Max signed in on this computer."));
-			menu.handleInput("o");
-			expect(menu.getConnectView()).toBe("list");
-			const flat = screen(first);
-			expect(flat.indexOf("API key")).toBeGreaterThan(flat.indexOf("GitHub Copilot"));
-			expect(flat.indexOf("Other…")).toBeGreaterThan(flat.indexOf("API key"));
-			expect(flat).not.toContain("Skip");
+			await vi.waitFor(() => expect(first.menu().getActiveStep()).toBe("repo"));
+			expect(first.loginProvider).toHaveBeenCalledWith(expect.objectContaining({ id: "openai-codex" }));
 			first.menu().handleInput("\x03");
 			await first.run;
 		});
 
-		it("goes on to Connect AI on Esc, before a sign-in and while one waits, and stops the wait", async () => {
-			const first = await start(false, { responses: [CHALLENGE, STARTED], hold: true });
-			const menu = first.menu();
-			menu.handleInput("\r"); // GitHub
-			await vi.waitFor(() => expect(screen(first)).toContain("Opened your browser · or use code RLAY-A1B2-C3D4"));
-			menu.handleInput("\x1b"); // stops the wait
-			await vi.waitFor(() => expect(menu.getActiveStep()).toBe("connect"));
-			expect(menu.isStepComplete("relay")).toBe(false);
-			expect(first.settings.getOnboardingShown()).toBe(false);
-			// Back from Connect AI is the sign-in again; Esc there goes on.
-			await shortList(first);
-			menu.handleInput("\x1b[D");
-			await vi.waitFor(() => expect(menu.getActiveStep()).toBe("relay"));
-			menu.handleInput("\x1b");
-			await vi.waitFor(() => expect(menu.getActiveStep()).toBe("connect"));
-			expect(loadRelayAccount()).toBeUndefined();
-			menu.handleInput("\r"); // the first sign-in
-			await expect(first.run).resolves.toBe(true);
-			// Not signed in: the chat says the first task will ask again.
-			expect(first.statuses.at(-1)).toBe(
-				"Not signed in to Relay yet. You'll be asked again before your first task.",
-			);
+		it("skips Connect AI when the chat's AI is ready, and goes from the agents to the repo", async () => {
+			signInToRelay();
+			const first = await start(true);
+			expect(first.run).toBeUndefined();
+			// Signed in with a model ready: no first run at all. Left on the agents, it resumes there and goes to the repo.
+			const settings = SettingsManager.create(projectDir, agentDir);
+			settings.setOnboardingStep("agents");
+			await settings.flush();
+			const resumed = await start(true);
+			await throughAgents(resumed);
+			await vi.waitFor(() => expect(resumed.menu().getActiveStep()).toBe("repo"));
+			resumed.menu().handleInput("\x03");
+			await resumed.run;
 		});
 
 		it("stays on the sign-in when relayevals.com cannot be reached, says so, and Try again uses the same way", async () => {
@@ -366,13 +432,15 @@ describe("first run in the terminal: sign in first, Connect AI, the cap without 
 			menu.handleInput("a"); // Agent ID
 			await vi.waitFor(() => expect(screen(first)).toContain("Try again"));
 			expect(screen(first)).toContain("Could not reach https://relay.test");
-			expect(menu.getActiveStep()).toBe("relay");
+			expect(screen(first)).not.toContain("Not now");
 			menu.handleInput("\r"); // Try again
-			await vi.waitFor(() => expect(menu.getActiveStep()).toBe("connect"));
+			await vi.waitFor(() => expect(menu.getActiveStep()).toBe("agents"));
 			expect(first.opened).toEqual(["https://relay.test/device?code=RLAY-A1B2-C3D4&via=agentid"]);
+			menu.handleInput("\x03");
+			await first.run;
 		});
 
-		it("opens on the sign-in again when the terminal closed there, and on Connect AI once signed in since", async () => {
+		it("opens on the sign-in again when the terminal closed there, and on the agents once signed in since", async () => {
 			const first = await start(false);
 			first.menu().handleInput("\x03");
 			await expect(first.run).resolves.toBe(true);
@@ -380,7 +448,7 @@ describe("first run in the terminal: sign in first, Connect AI, the cap without 
 			expect(savedStep()).toBe("relay");
 			expect((await start(false)).menu().getActiveStep()).toBe("relay");
 			signInToRelay();
-			expect((await start(false)).menu().getActiveStep()).toBe("connect");
+			expect((await start(false)).menu().getActiveStep()).toBe("agents");
 		});
 
 		it("is not shown at all to a machine signed in with a model ready", async () => {
@@ -388,10 +456,36 @@ describe("first run in the terminal: sign in first, Connect AI, the cap without 
 			expect((await start(true)).run).toBeUndefined();
 		});
 
-		it("keeps a cap somebody set, and settles on Esc (not now) with the cap set all the same", async () => {
+		it("stops on a red main when asked, says which tests fail, and opens on the repo next time", async () => {
+			signInToRelay();
+			const first = await start(false, {}, undefined, { kind: "chatgpt", source: "codex" }, { red: true });
+			await throughAgents(first);
+			await vi.waitFor(() => expect(screen(first)).toContain("Found ChatGPT"));
+			first.menu().handleInput("\r");
+			const menu = first.menu();
+			await vi.waitFor(() => expect(menu.getActiveStep()).toBe("repo"));
+			await vi.waitFor(() => expect(screen(first)).toContain("acme-api"));
+			menu.handleInput("\r");
+			await vi.waitFor(() => expect(screen(first)).toContain("Run them once on main"));
+			menu.handleInput("\r");
+			await vi.waitFor(() =>
+				expect(screen(first)).toContain("main is red · npm test failed (exit 1) · 2 tests failed"),
+			);
+			expect(screen(first)).toContain("✗ test/login.test.ts");
+			expect(screen(first)).toContain("It can't prove changes on a red main");
+			menu.handleInput("1"); // Stop here and fix main
+			await expect(first.run).resolves.toBe(true);
+			expect(first.statuses).toContain(
+				"Main is red in acme-api. Fix it, then run relay: setup opens at Pick a repo.",
+			);
+			expect(savedStep()).toBe("repo");
+		});
+
+		it("keeps a cap somebody set, and settles on Esc (not now) on Connect AI", async () => {
 			signInToRelay();
 			writeFileSync(orgPolicyPath(agentDir), JSON.stringify({ version: 1, maxUsdPerTask: 5 }));
 			const first = await start(false);
+			await throughAgents(first);
 			await shortList(first);
 			first.menu().handleInput("\x1b");
 			await expect(first.run).resolves.toBe(true);
@@ -401,87 +495,64 @@ describe("first run in the terminal: sign in first, Connect AI, the cap without 
 			expect((await start(false)).run).toBeUndefined();
 		});
 
-		it("opens the key providers, masked entry next, from the API-key row, and goes on as a sign-in does", async () => {
+		it("opens the key providers from the API-key row, and goes on as a sign-in does", async () => {
 			signInToRelay();
 			const first = await start(false);
+			await throughAgents(first);
 			await shortList(first);
 			const menu = first.menu();
-			// Two sign-in rows (ChatGPT, GitHub Copilot), then the API-key row.
 			for (let row = 0; row < 2; row++) menu.handleInput("\x1b[B");
 			menu.handleInput("\r");
-			await expect(first.run).resolves.toBe(true);
+			await vi.waitFor(() => expect(menu.getActiveStep()).toBe("repo"));
 			expect(first.loginProvider).not.toHaveBeenCalled();
 			expect(first.runLogin).toHaveBeenCalledWith(
 				expect.objectContaining({ authType: "api_key", modelProvidersOnly: true }),
 			);
+			menu.handleInput("\x03");
+			await first.run;
+		});
+
+		it("Don't share turns the anonymous counts off on this machine", async () => {
+			signInToRelay();
+			countInto(agentDir);
+			const first = await start(false, {}, undefined, { kind: "chatgpt", source: "codex" });
+			await throughAgents(first);
+			await vi.waitFor(() => expect(screen(first)).toContain("Found ChatGPT"));
+			first.menu().handleInput("\r");
+			await throughRepo(first, "2");
+			await expect(first.run).resolves.toBe(true);
+			expect(SettingsManager.create(projectDir, agentDir).getTelemetryEnabled()).toBe(false);
 		});
 	});
 
-	/* RELAY_SIGN_IN_FIRST=0: D-71 as it was. Connect AI first, the optional Relay account last ("Later"), and nothing
-	   asked about a spend cap. */
+	/* RELAY_SIGN_IN_FIRST=0: D-71's order. The agents and Connect AI first, the optional Relay account last ("Later"). */
 	describe("sign in first off", () => {
 		beforeEach(() => {
 			process.env.RELAY_SIGN_IN_FIRST = "0";
 		});
 
-		it("opens on Connect AI with the welcome, then the optional Relay account, and Later ends first run", async () => {
-			const first = await start(false, {}, COUNTS_NOTICE);
+		it("opens on the agents, then Connect AI, the repo and its rules, then the optional Relay account", async () => {
+			const first = await start(false);
 			const menu = first.menu();
-			expect(menu.getActiveStep()).toBe("connect");
+			await throughAgents(first);
 			await shortList(first);
-			expect(screen(first)).toContain(`Welcome to Relay v${VERSION}`);
-			expect(screen(first)).toContain(COUNTS_NOTICE);
-			expect(screen(first)).toContain("· 02 Relay account");
 			menu.handleInput("\r");
+			await throughRepo(first, "1", false);
 			await vi.waitFor(() => expect(menu.getActiveStep()).toBe("relay"));
 			expect(screen(first)).toContain("Sign in with GitHub now");
 			menu.handleInput("\x1b[B");
 			menu.handleInput("\r"); // Later
 			await expect(first.run).resolves.toBe(true);
 			expect(first.settings.getOnboardingShown()).toBe(true);
-			expect(policy()).toMatchObject({ maxUsdPerTask: 25, maxUsdPerDay: 100 });
 		});
 
 		it("leaves a machine whose model is already set up out of first run, as before", async () => {
 			expect((await start(true)).run).toBeUndefined();
 		});
-
-		it("signs in with GitHub when asked, with no choice of way on the page", async () => {
-			const first = await start(false, { responses: [CHALLENGE, STARTED, GRANTED] });
-			const menu = first.menu();
-			await shortList(first);
-			menu.handleInput("\r");
-			await vi.waitFor(() => expect(menu.getActiveStep()).toBe("relay"));
-			menu.handleInput("\r"); // Sign in with GitHub now
-			await expect(first.run).resolves.toBe(true);
-			expect(first.opened).toEqual(["https://relay.test/device?code=RLAY-A1B2-C3D4"]);
-			expect(loadRelayAccount()).toMatchObject({ githubLogin: "octocat" });
-		});
 	});
 
 	describe("anonymous counts (D-72)", () => {
-		it("counts each step reached once, and the end", async () => {
-			const counts = countInto(agentDir);
-			const first = await start(false, { responses: [CHALLENGE, STARTED, GRANTED] });
-			first.menu().handleInput("\r"); // GitHub
-			await vi.waitFor(() => expect(first.menu().getActiveStep()).toBe("connect"));
-			await shortList(first);
-			first.menu().handleInput("\r");
-			await expect(first.run).resolves.toBe(true);
-			expect(counts()).toEqual(
-				expect.arrayContaining([
-					"relay.first_run.step:RELAY",
-					"relay.first_run.step:CONNECT",
-					"relay.first_run.end:COMPLETED",
-				]),
-			);
-			expect(counts().filter((count) => count.startsWith("relay.first_run.step"))).toEqual([
-				"relay.first_run.step:RELAY",
-				"relay.first_run.step:CONNECT",
-			]);
-		});
-
-		it("leaving part-way is an end and a blocker; not now is too", async () => {
+		it("leaving part-way is an end and a blocker", async () => {
 			const counts = countInto(agentDir);
 			const first = await start(false);
 			first.menu().handleInput("\x03");
@@ -493,34 +564,13 @@ describe("first run in the terminal: sign in first, Connect AI, the cap without 
 			]);
 		});
 
-		it("a provider that could not be connected is ONBOARDING_CONNECT_FAILED; the ChatGPT plan counts its own", async () => {
-			signInToRelay();
-			const counts = countInto(agentDir);
-			const first = await start(false);
-			await shortList(first);
-			first.loginProvider.mockResolvedValueOnce({ status: "failed" });
-			first.menu().handleInput("\r"); // ChatGPT, whose sign-in counts CHATGPT_SIGNIN_FAILED where it fails
-			await vi.waitFor(() => expect(first.loginProvider).toHaveBeenCalledTimes(1));
-			first.loginProvider.mockResolvedValueOnce({ status: "failed" });
-			first.menu().handleInput("\x1b[B");
-			first.menu().handleInput("\r"); // GitHub Copilot
-			await vi.waitFor(() => expect(first.loginProvider).toHaveBeenCalledTimes(2));
-			await vi.waitFor(() => expect(counts()).toContain("relay.blocked:ONBOARDING_CONNECT_FAILED"));
-			expect(counts()).toEqual(["relay.first_run.step:CONNECT", "relay.blocked:ONBOARDING_CONNECT_FAILED"]);
-			first.menu().handleInput("\x03");
-			await first.run;
-		});
-
-		it("shows the notice under the welcome, word for word, only on the first step", async () => {
+		it("the notice is not on the sign-in any more; first run's last step shows it", async () => {
+			countInto(agentDir);
 			const first = await start(false, {}, COUNTS_NOTICE);
-			expect(screen(first)).toContain(COUNTS_NOTICE);
+			expect(screen(first)).not.toContain(COUNTS_NOTICE);
 			first.menu().handleInput("\x03");
 			await first.run;
-			signInToRelay();
-			const later = await start(false, {}, undefined);
-			expect(screen(later)).not.toContain(COUNTS_NOTICE);
-			later.menu().handleInput("\x03");
-			await later.run;
+			expect(countsNoticeShownAt({ agentDir })).toBeUndefined();
 		});
 	});
 });

@@ -183,47 +183,47 @@ describe("resumeOnboardingStep", () => {
 		}
 	});
 
-	it("opens on Connect AI when no provider is there any more, whatever was saved", () => {
-		for (const step of ONBOARDING_STEPS) {
-			expect(resumeOnboardingStep(step, false)).toBe("connect");
-		}
+	it("with no AI any more, the model opens on Connect AI; the agents, the repo and its rules need none", () => {
+		expect(resumeOnboardingStep("choose", false)).toBe("connect");
+		expect(resumeOnboardingStep("connect", false)).toBe("connect");
+		for (const step of ["agents", "repo", "prefs"] as const) expect(resumeOnboardingStep(step, false)).toBe(step);
 	});
 
-	it("opens on Connect AI when nothing was saved, where an AI already there is offered in one question", () => {
+	it("opens on the first step when nothing was saved", () => {
 		expect(resumeOnboardingStep(undefined, true)).toBe("connect");
-		expect(resumeOnboardingStep(undefined, false)).toBe("connect");
+		expect(resumeOnboardingStep(undefined, false, onboardingSteps(true))).toBe("agents");
 	});
 
-	it("reads an older first run's spend cap or last screen as past the model: the Relay account is what is left", () => {
-		expect(resumeOnboardingStep("cap", true, onboardingSteps(false))).toBe("relay");
-		expect(resumeOnboardingStep("ready", true, onboardingSteps(false))).toBe("relay");
-		expect(resumeOnboardingStep("cap", true, onboardingSteps(true))).toBe("choose");
-		expect(resumeOnboardingStep("account", false)).toBe("connect");
+	it("reads an older first run's spend cap or last screen as past the model: the repo is next", () => {
+		expect(resumeOnboardingStep("cap", true, onboardingSteps(false))).toBe("repo");
+		expect(resumeOnboardingStep("ready", true, onboardingSteps(true))).toBe("repo");
+		expect(resumeOnboardingStep("cap", false, onboardingSteps(true))).toBe("agents");
 	});
 
-	it("opens on Connect AI's model when it was left on the Relay account and the machine has signed in since", () => {
+	it("opens on the agents when it was left on the Relay account and the machine has signed in since", () => {
 		expect(resumeOnboardingStep("relay", true, onboardingSteps(false))).toBe("relay");
-		expect(resumeOnboardingStep("relay", true, onboardingSteps(true))).toBe("choose");
-		expect(resumeOnboardingStep("relay", false, onboardingSteps(true))).toBe("connect");
+		expect(resumeOnboardingStep("relay", true, onboardingSteps(true))).toBe("agents");
+		expect(resumeOnboardingStep("relay", false, onboardingSteps(true))).toBe("agents");
 	});
 });
 
 describe("onboardingSteps", () => {
 	it("with sign in first off, offers the Relay account last, only to a machine not signed in to Relay", () => {
-		expect(onboardingSteps(false)).toEqual(["connect", "choose", "relay"]);
-		expect(onboardingSteps(true)).toEqual(["connect", "choose"]);
+		expect(onboardingSteps(false)).toEqual(["agents", "connect", "choose", "repo", "prefs", "relay"]);
+		expect(onboardingSteps(true)).toEqual(["agents", "connect", "choose", "repo", "prefs"]);
 		const today = onboardingSteps(false);
-		expect(nextOnboardingStep(today, "choose")).toBe("relay");
+		expect(nextOnboardingStep(today, "prefs")).toBe("relay");
 		expect(nextOnboardingStep(today, "relay")).toBeUndefined();
-		expect(previousOnboardingStep(today, "relay")).toBe("choose");
+		expect(previousOnboardingStep(today, "relay")).toBe("prefs");
 	});
 
-	it("with sign in first (D-81), starts a machine not signed in with the Relay account, and asks no spend cap", () => {
-		expect(onboardingSteps(false, true)).toEqual(["relay", "connect", "choose"]);
-		expect(onboardingSteps(true, true)).toEqual(["connect", "choose"]);
+	it("with sign in first (D-81), starts a machine not signed in with the Relay account, then the agents, the repo and its rules", () => {
+		expect(onboardingSteps(false, true)).toEqual(["relay", "agents", "connect", "choose", "repo", "prefs"]);
+		expect(onboardingSteps(true, true)).toEqual(["agents", "connect", "choose", "repo", "prefs"]);
 		const first = onboardingSteps(false, true);
-		expect(nextOnboardingStep(first, "relay")).toBe("connect");
-		expect(nextOnboardingStep(first, "choose")).toBeUndefined();
+		expect(nextOnboardingStep(first, "relay")).toBe("agents");
+		expect(nextOnboardingStep(first, "choose")).toBe("repo");
+		expect(nextOnboardingStep(first, "prefs")).toBeUndefined();
 		expect(previousOnboardingStep(first, "relay")).toBeUndefined();
 	});
 

@@ -61,6 +61,7 @@ export class OnboardingHeaderComponent implements Component {
 
 	/** Whether the banner is still playing. */
 	isPlaying(): boolean {
+		if (this.timer !== undefined && this.options.getStage() !== 0) this.settle();
 		return this.timer !== undefined;
 	}
 

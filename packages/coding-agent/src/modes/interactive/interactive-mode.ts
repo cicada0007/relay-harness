@@ -362,9 +362,22 @@ import type {
 	InteractiveModeUiServices,
 } from "./interactive-mode-services.js";
 import { isOnboardingModelReady, type OnboardingStartupState, shouldRunOnboarding } from "./onboarding.js";
-import { type AgentName, connectedAgents, defaultAgentsPorts, OnboardingAgentsFlow } from "./onboarding-agents.js";
+import {
+	type AgentName,
+	connectedAgents,
+	defaultAgentsPorts,
+	OnboardingAgentsFlow,
+	type OnboardingAgentsPorts,
+} from "./onboarding-agents.js";
 import { DEFAULT_PREFS, renderRelayConfig, writeRelayConfig } from "./onboarding-prefs.js";
-import { defaultRepoPorts, displayPath, OnboardingRepoFlow, type RepoOutcome, readRepo } from "./onboarding-repo.js";
+import {
+	defaultRepoPorts,
+	displayPath,
+	OnboardingRepoFlow,
+	type OnboardingRepoPorts,
+	type RepoOutcome,
+	readRepo,
+} from "./onboarding-repo.js";
 import { motionFromEnv } from "./onboarding-stepper.js";
 import {
 	API_KEY_ROW,
@@ -2358,11 +2371,13 @@ export class InteractiveMode {
 			let menu: OnboardingMenuComponent;
 			this.rememberOnboardingStep(initialStep);
 			// D-72: each step reached, once per run of first run.
-			const countedSteps = new Set<OnboardingStep>();
+			// Several steps share a code (the agents and Connect AI are CONNECT): each code once.
+			const countedSteps = new Set<string>();
 			const countStep = (step: OnboardingStep) => {
-				if (countedSteps.has(step)) return;
-				countedSteps.add(step);
-				countFirstRunStep(firstRunStepCode(step));
+				const code = firstRunStepCode(step);
+				if (countedSteps.has(code)) return;
+				countedSteps.add(code);
+				countFirstRunStep(code);
 			};
 			countStep(initialStep);
 			// The counts notice is first run's last step now (O08, decision 6), not a line under the welcome.
@@ -2416,18 +2431,7 @@ export class InteractiveMode {
 
 			/* O05/O06: claude and codex, each with its own login, then a quick check. Relay's own chat needs an AI too:
 			   the Claude plan when claude signed in with one, else #244's Connect AI question. */
-			const npmCommand = this.settingsManager.getNpmCommand();
-			const agentsPorts = defaultAgentsPorts({
-				agentDir: getAgentDir(),
-				...(npmCommand ? { npmCommand } : {}),
-				runInTerminal: (run) => this.runWithTerminalHandedOver(run),
-				runOnTerminal: (file, args) =>
-					new Promise((resolveRun) => {
-						const child = spawn(file, args, { stdio: "inherit" });
-						child.on("error", () => resolveRun(null));
-						child.on("close", (code) => resolveRun(code));
-					}),
-			});
+			const agentsPorts = this.firstRunAgentsPorts();
 			const afterAgents = () => {
 				if (settled || !agentsFlow) return;
 				const state = agentsFlow.state;
@@ -2493,7 +2497,7 @@ export class InteractiveMode {
 			};
 			const openRepo = () => {
 				repoFlow?.dispose();
-				const flow: OnboardingRepoFlow = new OnboardingRepoFlow(defaultRepoPorts(this.getCurrentCwd()), {
+				const flow: OnboardingRepoFlow = new OnboardingRepoFlow(this.firstRunRepoPorts(), {
 					onChange: requestRender,
 					onContinue: afterRepo,
 					onStop: () => {
@@ -2733,9 +2737,12 @@ export class InteractiveMode {
 						return;
 					case "cancel":
 						relayDriver?.cancel();
-						afterRelay();
+						// Signing in first is required (the founder's rule): stopping a wait goes back to the ways in.
+						if (!relayFirst) afterRelay();
 						return;
 					case "skip":
+						if (!relayFirst) afterRelay();
+						return;
 					case "continue":
 						afterRelay();
 						return;
@@ -2758,7 +2765,8 @@ export class InteractiveMode {
 				steps,
 				...(relayFirst ? { signInFirst: true } : {}),
 				initialStep,
-				showBanner: freshRun,
+				// The banner is the welcome on the first screen, the sign-in (O03); not on a later step.
+				showBanner: freshRun && relayFirst,
 				motion: motionFromEnv(),
 				getStepperNote: () => (lastStep === "prefs" ? "step 3 of 4 · your rules · about 30s left" : undefined),
 				getRows: () => this.ui.terminal.rows,
@@ -2813,6 +2821,27 @@ export class InteractiveMode {
 			// Last statement: the overlay must mount synchronously (ENG-4658).
 			handle = this.showFullPaneOverlay(menu, 96);
 		});
+	}
+
+	/** The agents step's ports (O05/O06): the real CLIs, their own logins on this terminal. Tests stand in for them. */
+	private firstRunAgentsPorts(): OnboardingAgentsPorts {
+		const npmCommand = this.settingsManager.getNpmCommand();
+		return defaultAgentsPorts({
+			agentDir: getAgentDir(),
+			...(npmCommand ? { npmCommand } : {}),
+			runInTerminal: (run) => this.runWithTerminalHandedOver(run),
+			runOnTerminal: (file, args) =>
+				new Promise((resolveRun) => {
+					const child = spawn(file, args, { stdio: "inherit" });
+					child.on("error", () => resolveRun(null));
+					child.on("close", (code) => resolveRun(code));
+				}),
+		});
+	}
+
+	/** The repo step's ports (O07): ~/code, the repo's own proof commands, a clean copy of main. Tests stand in. */
+	private firstRunRepoPorts(): OnboardingRepoPorts {
+		return defaultRepoPorts(this.getCurrentCwd());
 	}
 
 	/**
