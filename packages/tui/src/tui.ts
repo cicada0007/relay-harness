@@ -11,6 +11,7 @@ import { withFullscreenImageFallback } from "./components/image.js";
 import { FullscreenViewport, type ScrollInfo, type SelectionScrollDirection } from "./fullscreen.js";
 import { getKeybindings } from "./keybindings.js";
 import { isKeyRelease, matchesKey } from "./keys.js";
+import { LinearWriter, pickLiveLine } from "./linear.js";
 import { isMouseSequence, isWheelDown, isWheelUp, MOUSE_BUTTON_LEFT, parseSgrMouseEvent } from "./mouse.js";
 import type { TableCellSelectionRegion } from "./selection-metadata.js";
 import type { Terminal } from "./terminal.js";
@@ -88,6 +89,35 @@ export interface FullscreenOptions {
 	dock: Component;
 	mouse?: boolean;
 	viewportControls?: boolean;
+}
+
+/**
+ * The most rows a steady-state frame should rewrite: running rows, the
+ * composer and the status line (M07 §01). Everything above is finalized
+ * output that already sits in scrollback.
+ */
+export const LIVE_REGION_MAX_ROWS = 12;
+
+const SYNC_BEGIN = "\x1b[?2026h";
+const SYNC_END = "\x1b[?2026l";
+
+export interface RenderStats {
+	/** Frames written. */
+	frames: number;
+	/** Repaints of the whole visible window (resize, shrink, a change above the window). */
+	fullRedraws: number;
+	/** Frames that contained CSI 2J or CSI 3J. 0 for an inline session. */
+	fullClears: number;
+	/** The most rows of an earlier frame one differential frame rewrote. */
+	maxLiveRows: number;
+	lastLiveRows: number;
+}
+
+export interface LinearOptions {
+	/** Components whose lines are printed once, in order, and never redrawn. */
+	scroll: Component[];
+	/** The input: shown as the one live line under the printed output. */
+	dock: Component;
 }
 
 interface ExitFullscreenOptions {
@@ -330,6 +360,20 @@ export class TUI extends Container {
 	private maxLinesRendered = 0; // Track terminal's working area (max lines ever rendered)
 	private previousViewportTop = 0; // Track previous viewport top for resize-aware cursor moves
 	private fullRedrawCount = 0;
+	// Frames that contained CSI 2J or CSI 3J. Inline rendering never emits
+	// either, so this stays 0 for a whole session (M07 §09's quality gate).
+	private fullClearCount = 0;
+	private frameCount = 0;
+	// The most rows of an earlier frame that one steady-state frame rewrote:
+	// the live region. M07 §01 keeps it at LIVE_REGION_MAX_ROWS or fewer.
+	private maxLiveRows = 0;
+	private lastLiveRows = 0;
+	// Whether frames are wrapped in DEC mode 2026 (synchronized output). The
+	// startup probe turns it off for terminals that say they lack it.
+	private syncOutput = true;
+	// Append-only output for screen readers; see enterLinear().
+	private linear: { writer: LinearWriter; scroll: Component[]; dock: Component; settleTimer?: NodeJS.Timeout } | null =
+		null;
 	private preserveViewportOnNextRender = false; // One-shot: repaint visible viewport in place instead of replaying scrollback
 	private stopped = false;
 	private fullscreenLeftMouseDragged = false;
@@ -383,6 +427,60 @@ export class TUI extends Container {
 
 	get fullRedraws(): number {
 		return this.fullRedrawCount;
+	}
+
+	/** Frames that cleared the screen (CSI 2J) or scrollback (CSI 3J). Inline rendering keeps this at 0. */
+	get fullClears(): number {
+		return this.fullClearCount;
+	}
+
+	/** What the renderer has done so far, for quality gates and tests. */
+	get renderStats(): RenderStats {
+		return {
+			frames: this.frameCount,
+			fullRedraws: this.fullRedrawCount,
+			fullClears: this.fullClearCount,
+			maxLiveRows: this.maxLiveRows,
+			lastLiveRows: this.lastLiveRows,
+		};
+	}
+
+	resetRenderStats(): void {
+		this.frameCount = 0;
+		this.fullRedrawCount = 0;
+		this.fullClearCount = 0;
+		this.maxLiveRows = 0;
+		this.lastLiveRows = 0;
+	}
+
+	/** Wrap frames in synchronized output (DEC mode 2026). On by default; the startup probe may turn it off. */
+	setSyncOutput(enabled: boolean): void {
+		this.syncOutput = enabled;
+	}
+
+	getSyncOutput(): boolean {
+		return this.syncOutput;
+	}
+
+	/** Every frame goes out through here: one write, counted. */
+	private emit(data: string): void {
+		this.frameCount += 1;
+		if (data.includes("\x1b[2J") || data.includes("\x1b[3J")) {
+			this.fullClearCount += 1;
+		}
+		this.terminal.write(this.syncOutput ? data : data.replaceAll(SYNC_BEGIN, "").replaceAll(SYNC_END, ""));
+	}
+
+	private noteLiveRows(rows: number): void {
+		this.lastLiveRows = rows;
+		if (rows > this.maxLiveRows) this.maxLiveRows = rows;
+		if (rows > LIVE_REGION_MAX_ROWS && (process.env.RELAY_DEBUG_REDRAW ?? process.env.PI_DEBUG_REDRAW) === "1") {
+			const logPath = path.join(os.homedir(), ".relay", "agent", "relay-debug.log");
+			fs.appendFileSync(
+				logPath,
+				`[${new Date().toISOString()}] live region ${rows} rows > ${LIVE_REGION_MAX_ROWS}\n`,
+			);
+		}
 	}
 
 	getShowHardwareCursor(): boolean {
@@ -607,6 +705,13 @@ export class TUI extends Container {
 		const preserveAltScreen = options.preserveAltScreen === true && this.terminal.altScreenActive;
 		const flushFullscreen = options.flushFullscreen ?? !preserveAltScreen;
 		this.exitFullscreen({ flush: flushFullscreen, leaveAltScreen: !preserveAltScreen });
+		if (this.linear) {
+			const linear = this.linear;
+			if (linear.settleTimer) clearTimeout(linear.settleTimer);
+			this.linear = null;
+			const width = this.terminal.columns;
+			this.terminal.write(linear.writer.finish(this.applyLineResets(linear.scroll.flatMap((c) => c.render(width)))));
+		}
 		this.stopped = true;
 		if (this.renderTimer) {
 			clearTimeout(this.renderTimer);
@@ -682,7 +787,7 @@ export class TUI extends Container {
 	 * answers DECRQM) and unsupporting terminals ignore the mode-sets.
 	 */
 	enterFullscreen(options: FullscreenOptions): void {
-		if (this.fullscreen) return;
+		if (this.fullscreen || this.linear) return;
 		this.fullscreenLeftMouseDragged = false;
 		this.fullscreenPressedHyperlink = null;
 		this.fullscreen = {
@@ -737,6 +842,64 @@ export class TUI extends Container {
 
 	isFullscreen(): boolean {
 		return this.fullscreen !== null;
+	}
+
+	/**
+	 * Append-only output for screen readers: `scroll` is printed once, line by
+	 * line, and only `dock`'s input line is rewritten, on the cursor's own row.
+	 * No cursor-up, no screen clear and no sync markers are ever written.
+	 */
+	enterLinear(options: LinearOptions): void {
+		if (this.linear) return;
+		this.exitFullscreen({ flush: false });
+		this.linear = { writer: new LinearWriter(), scroll: options.scroll, dock: options.dock };
+		this.requestRender();
+	}
+
+	/** Leave append-only output: what is still pending is printed, then the inline renderer starts on a fresh line. */
+	exitLinear(): void {
+		const linear = this.linear;
+		if (!linear) return;
+		if (linear.settleTimer) clearTimeout(linear.settleTimer);
+		this.linear = null;
+		const width = this.terminal.columns;
+		const transcript = linear.scroll.flatMap((component) => component.render(width));
+		this.terminal.write(linear.writer.finish(this.applyLineResets(transcript)));
+		this.previousLines = [];
+		this.previousWidth = 0;
+		this.previousHeight = 0;
+		this.cursorRow = 0;
+		this.hardwareCursorRow = 0;
+		this.maxLinesRendered = 0;
+		this.previousViewportTop = 0;
+		if (!this.stopped) this.requestRender();
+	}
+
+	isLinear(): boolean {
+		return this.linear !== null;
+	}
+
+	private renderLinear(): void {
+		const linear = this.linear;
+		if (!linear) return;
+		const width = this.terminal.columns;
+		const transcript = this.applyLineResets(linear.scroll.flatMap((component) => component.render(width)));
+		const dock = linear.dock.render(width);
+		for (const overlay of this.overlayStack) {
+			if (!overlay.hidden) dock.push(...overlay.component.render(width));
+		}
+		const live = pickLiveLine(dock, CURSOR_MARKER);
+		const { output, settleAt } = linear.writer.frame(transcript, live, width, Date.now());
+		if (output) {
+			this.frameCount += 1;
+			this.terminal.write(output);
+		}
+		if (linear.settleTimer) clearTimeout(linear.settleTimer);
+		linear.settleTimer = undefined;
+		if (settleAt !== undefined) {
+			linear.settleTimer = setTimeout(() => this.requestRender(), Math.max(0, settleAt - Date.now()) + 5);
+			linear.settleTimer.unref?.();
+		}
 	}
 
 	/** Scroll the fullscreen transcript window (negative = up). */
@@ -1527,7 +1690,7 @@ export class TUI extends Container {
 		const cursorPos = this.extractCursorPosition(frame, height);
 		fullscreen.viewport.applyFrameSelection(frame, height, this.overlaySelectionRegions);
 		this.applyLineResets(frame);
-		fullscreen.viewport.paint((data) => this.terminal.write(data), frame, width, height, cursorPos);
+		fullscreen.viewport.paint((data) => this.emit(data), frame, width, height, cursorPos);
 		if (cursorPos && this.showHardwareCursor) {
 			this.terminal.showCursor();
 		} else {
@@ -1537,6 +1700,10 @@ export class TUI extends Container {
 
 	private doRender(): void {
 		if (this.stopped) return;
+		if (this.linear) {
+			this.renderLinear();
+			return;
+		}
 		if (this.fullscreen) {
 			this.preserveViewportOnNextRender = false;
 			this.renderFullscreen();
@@ -1573,65 +1740,67 @@ export class TUI extends Container {
 
 		newLines = this.applyLineResets(newLines);
 
-		// Helper to clear the viewport and repaint the current screen. Do not
-		// clear terminal scrollback: users rely on it to read long prior messages.
+		// Helper to repaint the screen without ever clearing it. Relay draws
+		// inline: finalized output lives in the terminal's own scrollback and is
+		// written there exactly once, so no repaint emits CSI 2J or CSI 3J (M07
+		// §01). A resize repaints the last screenful from the top of the screen;
+		// every other repaint rewrites the rows the previous frame occupied, in
+		// place, leaving scrollback untouched.
 		const fullRender = (clear: boolean, preserveViewport = false): void => {
 			this.fullRedrawCount += 1;
 			let buffer = "\x1b[?2026h"; // Begin synchronized output
+			const resized = widthChanged || heightChanged;
 
-			// Viewport-preserving repaint: rewrite only the visible viewport in
-			// place, leaving terminal scrollback untouched. Keeps the user
-			// anchored at their current focus instead of replaying the whole
-			// (now-resized) transcript from the top. Only meaningful when there
-			// is a previous frame on screen to paint over.
-			if (preserveViewport && this.previousLines.length > 0) {
-				const windowStart = Math.max(0, newLines.length - height);
-				const visibleCount = newLines.length - windowStart;
+			// In-place repaint, relative to where the previous frame sits. It is
+			// how every steady-state redraw works: content above the visible
+			// window changed, the transcript shrank, or a caller asked to keep
+			// the user anchored.
+			if (clear && this.previousLines.length > 0 && (preserveViewport || !resized)) {
 				// Rows the previous frame occupied on screen.
-				const prevScreenRows = Math.min(height, this.previousLines.length);
+				const prevScreenRows = Math.max(1, Math.min(height, this.previousLines.length - prevViewportTop));
+				// Start at the previous top row when the content grew, so lines
+				// that scroll off the top reach scrollback exactly once; when it
+				// shrank, show its last screenful.
+				const windowStart = Math.max(0, Math.min(prevViewportTop, newLines.length - height));
+				const paintCount = newLines.length - windowStart;
 				// Only delete Kitty images within the repainted viewport. Images that
 				// live in scrollback above the visible slice are never redrawn here, so
 				// deleting them would leave broken history when the user scrolls up.
 				buffer += this.deleteChangedKittyImages(prevViewportTop, prevViewportTop + prevScreenRows - 1);
-				// Move the hardware cursor up to the top of the visible screen.
-				// Use the local prevViewportTop (height-adjusted earlier in doRender)
+				// Move the hardware cursor up to the top of the previous frame. Use
+				// the local prevViewportTop (height-adjusted earlier in doRender)
 				// rather than the field, so the move stays consistent with the rest
 				// of the render when the terminal height changed this frame.
 				const screenRow = Math.max(0, Math.min(prevScreenRows - 1, this.hardwareCursorRow - prevViewportTop));
 				if (screenRow > 0) buffer += `\x1b[${screenRow}A`;
 				buffer += "\r";
-				// Clear the top row up front: the loop below clears it on its first
-				// iteration, but when there is no content (visibleCount === 0) the
-				// loop never runs and the leftover-clear moves down before clearing,
-				// which would leave row 0 stale.
-				if (visibleCount === 0) buffer += "\x1b[2K";
-				for (let i = 0; i < visibleCount; i++) {
+				// Clear the top row up front when there is no content to paint over it.
+				if (paintCount === 0) buffer += "\x1b[2K";
+				for (let i = 0; i < paintCount; i++) {
 					if (i > 0) buffer += "\r\n";
 					buffer += "\x1b[2K"; // Clear current line
 					buffer += newLines[windowStart + i];
 				}
 				// Clear any rows the previous frame used below the new content.
-				// Row 0 is already occupied (by content, or by the visibleCount === 0
-				// clear above), so only clear the rows below it — clamping with
-				// max(visibleCount, 1) avoids emitting a newline past the last screen
-				// row, which would scroll the terminal.
-				if (visibleCount < prevScreenRows) {
-					const leftover = prevScreenRows - Math.max(visibleCount, 1);
+				// Row 0 is already occupied (by content, or by the clear above), so
+				// only clear the rows below it — clamping with max(paintCount, 1)
+				// avoids emitting a newline past the last screen row.
+				if (paintCount < prevScreenRows) {
+					const leftover = prevScreenRows - Math.max(paintCount, 1);
 					for (let i = 0; i < leftover; i++) {
 						buffer += "\r\n\x1b[2K";
 					}
 					if (leftover > 0) buffer += `\x1b[${leftover}A`; // Back up to the last content row
 				}
 				buffer += "\x1b[?2026l"; // End synchronized output
-				this.terminal.write(buffer);
+				this.emit(buffer);
 				this.cursorRow = Math.max(0, newLines.length - 1);
 				this.hardwareCursorRow = this.cursorRow;
-				// Reset (not just grow) the high-water mark to the repainted content,
-				// mirroring the full-redraw path. Otherwise a preserving collapse
-				// leaves maxLinesRendered inflated, and the next plain render would
-				// re-trigger clearOnShrink.
+				// Reset (not just grow) the high-water mark to the repainted content.
+				// Otherwise a collapse leaves maxLinesRendered inflated, and the next
+				// plain render would re-trigger clearOnShrink.
 				this.maxLinesRendered = newLines.length;
-				this.previousViewportTop = windowStart;
+				this.previousViewportTop = Math.max(0, newLines.length - height);
 				this.positionHardwareCursor(cursorPos, newLines.length);
 				this.previousLines = newLines;
 				this.previousKittyImageIds = this.collectKittyImageIds(newLines);
@@ -1640,22 +1809,34 @@ export class TUI extends Container {
 				return;
 			}
 
-			const renderStart = clear && this.previousLines.length > 0 ? Math.max(0, newLines.length - height) : 0;
-			if (clear) {
+			if (clear && this.previousLines.length > 0) {
+				// A resize (or a forced redraw, which is treated as one): the
+				// terminal has reflowed what it shows, so relative moves can no
+				// longer be trusted. Home the cursor, repaint the last screenful
+				// and erase below it. Scrollback is neither cleared nor replayed,
+				// and nothing on screen is pushed into it, so history never doubles.
 				const previousVisibleTop = Math.min(prevViewportTop, Math.max(0, this.previousLines.length - height));
 				const previousVisibleBottom = Math.min(this.previousLines.length - 1, previousVisibleTop + height - 1);
 				buffer += this.deleteChangedKittyImages(previousVisibleTop, previousVisibleBottom);
-				buffer += "\x1b[2J\x1b[H"; // Clear screen and home while preserving scrollback
-			}
-			for (let i = renderStart; i < newLines.length; i++) {
-				if (i > renderStart) buffer += "\r\n";
-				buffer += newLines[i];
+				buffer += "\x1b[H";
+				const renderStart = Math.max(0, newLines.length - height);
+				for (let i = renderStart; i < newLines.length; i++) {
+					if (i > renderStart) buffer += "\r\n";
+					buffer += "\x1b[2K";
+					buffer += newLines[i];
+				}
+				buffer += "\x1b[J"; // Erase below the repainted rows (not the whole screen)
+			} else {
+				for (let i = 0; i < newLines.length; i++) {
+					if (i > 0) buffer += "\r\n";
+					buffer += newLines[i];
+				}
 			}
 			buffer += "\x1b[?2026l"; // End synchronized output
-			this.terminal.write(buffer);
+			this.emit(buffer);
 			this.cursorRow = Math.max(0, newLines.length - 1);
 			this.hardwareCursorRow = this.cursorRow;
-			// Reset max lines when clearing, otherwise track growth
+			// Reset max lines when repainting, otherwise track growth
 			if (clear) {
 				this.maxLinesRendered = newLines.length;
 			} else {
@@ -1779,7 +1960,8 @@ export class TUI extends Container {
 					buffer += `\x1b[${extraLines}A`;
 				}
 				buffer += "\x1b[?2026l";
-				this.terminal.write(buffer);
+				this.emit(buffer);
+				this.noteLiveRows(extraLines);
 				this.cursorRow = targetRow;
 				this.hardwareCursorRow = targetRow;
 			}
@@ -1935,7 +2117,13 @@ export class TUI extends Container {
 		}
 
 		// Write entire buffer at once
-		this.terminal.write(buffer);
+		this.emit(buffer);
+		// Rows of the previous frame this one rewrote or cleared: the live region.
+		const lastTouchedOld =
+			this.previousLines.length > newLines.length
+				? this.previousLines.length - 1
+				: Math.min(renderEnd, this.previousLines.length - 1);
+		this.noteLiveRows(Math.max(0, lastTouchedOld - firstChanged + 1));
 
 		// Track cursor position for next render
 		// cursorRow tracks end of content (for viewport calculation)
