@@ -268,7 +268,10 @@ export interface TaskWaiting {
 	reason: string;
 }
 
-/** E1's slot for E7: a question an agent parked, as the queue keeps it. */
+/**
+ * E1's slot for E7: a question an agent parked, as the queue keeps it. Set by the meta-harness's question desk while
+ * the question waits (D-108), and cleared once it is answered or closes itself.
+ */
 export interface TaskQuestion {
 	/** "Can I run pnpm add -D ioredis-mock?" */
 	text: string;
@@ -279,6 +282,12 @@ export interface TaskQuestion {
 	choices?: string[];
 	/** Index into `choices` of the one it recommends. */
 	recommended?: number;
+	/** Added 30 Oct 2026 (D-108). What it wants to run: "pnpm add -D ioredis-mock". */
+	command?: string;
+	/** Added 30 Oct 2026 (D-108). The reason it gave: "mock Redis in the limit tests". */
+	why?: string;
+	/** Added 30 Oct 2026 (D-108). The person's rule it ran into: "never: add packages". */
+	blockedBy?: string;
 }
 
 /**
@@ -430,10 +439,27 @@ export type TaskLogLine =
 	  }
 	/** An agent's run ended (`ArmEnding`), with why when it did not finish. */
 	| { kind: "ended"; ending: string; why?: string; durationMs?: number; change?: TaskLogChange }
-	/** An agent parked a question (E7). */
-	| { kind: "question"; text: string; choices?: string[]; recommended?: number }
-	/** The person answered the parked question (E7). */
-	| { kind: "answer"; text: string };
+	/**
+	 * An agent parked a question (E7, D-108): asked in its own words (`QUESTION.md`), or a permission Claude Code was
+	 * refused or an approval Codex asked for. `command` is what it wanted to run, `why` the reason it gave, and
+	 * `blockedBy` the person's rule it ran into ("never: add packages").
+	 */
+	| {
+			kind: "question";
+			text: string;
+			choices?: string[];
+			recommended?: number;
+			command?: string;
+			why?: string;
+			blockedBy?: string;
+	  }
+	/** The person answered the parked question (E7). `choice` is the 0-based choice they picked by its number. */
+	| { kind: "answer"; text: string; choice?: number }
+	/**
+	 * E7 (D-108): the parked question closed without an answer: another attempt was proven first, the task stopped, or
+	 * nobody answered in time. Relay's line; the task goes on as it was.
+	 */
+	| { kind: "closed"; reason: string };
 
 /** One line of a task's log. */
 export type TaskLogEntry = TaskLogBase & TaskLogLine;
