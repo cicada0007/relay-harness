@@ -436,6 +436,8 @@ describe("arms on this machine (D-98)", () => {
 			"workspace-write",
 			"-c",
 			"sandbox_workspace_write.network_access=false",
+			"-c",
+			'web_search="disabled"',
 			"--ephemeral",
 			"-m",
 			"gpt-5.6-sol",

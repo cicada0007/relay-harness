@@ -20,8 +20,8 @@
  * Amended 30 Oct 2026 (E8, `sandbox.ts`): Claude Code also gets `--disallowedTools WebFetch WebSearch` and
  * `--settings` with its own sandbox on (its commands write only in its copy, reach no domain, may listen on their own
  * port) and the person's credential files and any `.env` refused to read; Codex's
- * `sandbox_workspace_write.network_access` is `false` unless the person's `meta.armNetwork` says otherwise
- * (`HarnessRun.network`).
+ * `sandbox_workspace_write.network_access` is `false` and its web search tool off (`web_search="disabled"`) unless the
+ * person's `meta.armNetwork` says otherwise (`HarnessRun.network`).
  *
  * In E2B (`cli-arm.ts`), each is installed from npm at the version installed here and runs behind the model proxy with
  * a stand-in key; the sandbox is the run's isolation, so there it asks for no permission (`bypassPermissions`, and
@@ -205,8 +205,9 @@ export const CODEX: CliHarness = {
 			"--sandbox",
 			"workspace-write",
 			"-c",
-			// E8: no network unless the person's own setting says so.
+			// E8: no network unless the person's own setting says so, and then no web search either.
 			`sandbox_workspace_write.network_access=${run.network === true}`,
+			...(run.network === true ? [] : ["-c", 'web_search="disabled"']),
 			"--ephemeral",
 			...(run.model ? ["-m", run.model] : []),
 			run.prompt,
