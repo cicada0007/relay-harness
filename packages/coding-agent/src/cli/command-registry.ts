@@ -738,7 +738,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		usage: "agents list [--json]",
 		summary: "The agent CLIs Relay can race here: claude, codex and your own",
 		description:
-			"Lists claude and codex, installed or not and signed in or not, with each plan's usage as %, and every CLI you declared (meta.harnesses). Relay never reads, stores or proxies these logins. A bare relay agents still opens the sessions view.",
+			"Lists claude and codex, installed or not and signed in or not, with each plan's usage as %, and every CLI you declared (meta.harnesses). Relay never reads, stores or proxies these logins. `agents` on its own still opens the sessions view.",
 		examples: ["agents list", "agents list --json"],
 	},
 	{
