@@ -513,7 +513,7 @@ describe("the meta-harness on the real path, against the end-to-end run's six bu
 	it("2. never picks a single arm's wrong fix that passes the project's checks but fails the confirmed reproducing test", async () => {
 		alwaysMet = true;
 		await addTask({ turns: 5 });
-		const worker = relayWorker([{ content: WRONG }]);
+		const worker = relayWorker([{ content: WRONG, turns: 4 }]);
 		const result = await run(worker);
 
 		expect(result.summary.verified).toBe(0);
@@ -538,6 +538,8 @@ describe("the meta-harness on the real path, against the end-to-end run's six bu
 		const outcomes = readOutcomes(queueDir);
 		expect(outcomes.length).toBeGreaterThan(0);
 		expect(outcomes.every((line) => !line.picked && line.proven === false)).toBe(true);
+		// 4: with nothing picked, the attempt's turns are its arm's, both rounds of it, not 0.
+		expect(task?.history[0]?.turns).toBe(8);
 		// The work is kept, never pushed, on a local branch.
 		expect(git(repo, "branch", "--list", "relay/t0001/best-attempt")).toContain("relay/t0001/best-attempt");
 	});

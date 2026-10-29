@@ -69,7 +69,8 @@
  *   provider's pool (`callSlots`); one that finds none free waits, and the log says so.
  *
  * AMENDED 29 Oct 2026 (D-98, D-103), after a real end-to-end run:
- * - **The attempt's turns are the picked arm's** (`FinishedAttempt.turns`), so the task's report counts them.
+ * - **The attempt's turns are the picked arm's** (`FinishedAttempt.turns`), so the task's report counts them; with
+ *   none picked, every arm's together.
  * - **A lockfile an install made stays out of the change** (`bring`): one git does not track in the task's worktree, or
  *   that the attempt added, matching the verifier's lockfile rule, unless the task asked for dependency changes.
  */
@@ -661,6 +662,8 @@ export class MetaTaskRunner implements TaskRunner {
 			};
 		}
 		this.picks.delete(queueTask.id);
+		// With none picked, the attempt's turns are every arm's together: all of them were its work.
+		const turns = turnsOf(final);
 		const blocked = final.find(
 			(attempt) =>
 				(attempt.ending === "finished" || attempt.ending === "stopped-at-budget") &&
@@ -669,14 +672,15 @@ export class MetaTaskRunner implements TaskRunner {
 		if (blocked) {
 			// D-38: the queue reads BLOCKED.md in the task's branch, and parks or retries the task as it always has.
 			await this.bring(blocked, task, cwd);
-			return { blocked: true };
+			return { blocked: true, ...turns };
 		}
 		const limit = [...relay.results.values()].find((result) => result.providerLimit)?.providerLimit;
 		if (limit) {
-			return { providerLimit: limit, error: `the model provider's usage limit: ${limit.message}` };
+			return { providerLimit: limit, error: `the model provider's usage limit: ${limit.message}`, ...turns };
 		}
 		return {
 			error: `no attempt was good enough to hand over: ${pick.reason}${kept ? ` ${kept.sentence}` : ""}`,
+			...turns,
 		};
 	}
 
@@ -1034,6 +1038,12 @@ export function difficultyOf(task: Task): TaskDifficulty | undefined {
 		default:
 			return undefined;
 	}
+}
+
+/** Every arm's turns together, when any arm said how many it took. */
+function turnsOf(attempts: readonly FinishedAttempt[]): { turns?: number } {
+	const said = attempts.filter((attempt) => attempt.turns !== undefined);
+	return said.length > 0 ? { turns: said.reduce((sum, attempt) => sum + (attempt.turns ?? 0), 0) } : {};
 }
 
 function summaryOf(attempt: FinishedAttempt): MetaPick["attempts"][number] {
