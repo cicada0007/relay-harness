@@ -655,6 +655,10 @@ async function runAttempt(
 			// TEAM-14: the task horizon sizes a task from what its branch changes and the turns it took. A count git
 			// cannot give is no reason to fail the attempt; its record just goes without one.
 			diff = await diffSizeBetween(options.repo, base, head).catch(() => undefined);
+			// E1: the worker says it is done. A claim, not a proof: the checks below decide. Only the task's own log keeps it.
+			await options.events
+				?.note({ type: "attempt.said", taskId: task.id, attempt, commit: head, ...(diff ? { diff } : {}) })
+				.catch((error: unknown) => log(`${task.id} could not write its claim in its log: ${errorMessage(error)}`));
 			if (changedFiles.includes(BLOCKED_NOTE)) {
 				// D-38: the agent says something outside the worktree stops it.
 				outcome = "blocked";
@@ -965,9 +969,20 @@ async function holdForProviderLimit(
 	limit: ProviderLimit,
 	held: AttemptRecord,
 ): Promise<void> {
+	// E1: at a provider's usage limit (not something else that stopped the run, `what`), the task waits for it to lift.
+	const waiting: Task["waiting"] =
+		limit.what === undefined
+			? {
+					since: Date.now(),
+					reason: limit.message,
+					...(limit.retryAt === undefined ? {} : { resumesAt: limit.retryAt }),
+					...(limit.provider ? { provider: limit.provider } : {}),
+				}
+			: undefined;
 	const saved = await options.store.update(task.id, (current) => {
 		current.status = "queued";
 		current.history.push(held);
+		if (waiting) current.waiting = waiting;
 	});
 	summary.interrupted++;
 	summary.stopReason = "provider_limit";
@@ -976,6 +991,13 @@ async function holdForProviderLimit(
 	await emit(options, log, saved, {
 		type: "task.requeued",
 		reason: `${limit.what ?? "the model provider's usage limit"}: ${limit.message}`,
+		...(waiting
+			? {
+					waiting: true,
+					...(waiting.resumesAt === undefined ? {} : { resumesAt: waiting.resumesAt }),
+					...(waiting.provider ? { provider: waiting.provider } : {}),
+				}
+			: {}),
 	});
 	log(`${task.id} back in the queue, and the run stops: ${limit.message}`);
 }

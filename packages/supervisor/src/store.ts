@@ -232,6 +232,8 @@ export class QueueStore {
 					continue;
 				}
 				task.status = "running";
+				// E1: a task waiting at a plan limit is no longer waiting once its next attempt starts.
+				delete task.waiting;
 				task.startedAt = now;
 				task.updatedAt = now;
 				return { task: structuredClone(task), parked, rebased };
