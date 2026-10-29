@@ -565,13 +565,25 @@ export class ArmBlocks implements Component {
 		const colour = state.glyph === "stalled" ? "warning" : state.glyph === "proven" ? "success" : "text";
 		const head = `  ${theme.fg("muted", padTo(arm.name, 8))} ${glyphOf(state, this.tick, offset)} ${theme.fg(colour, padTo(state.word, 14))}${elapsed === undefined ? "" : theme.fg("muted", elapsedSlot(elapsed))}`;
 		const last = activity.tools.at(-1);
-		const optional = [
-			last ? theme.fg("text", padTo(toolText(last), 36)) : "",
-			arm.step ? theme.fg("muted", padTo(`${arm.step.index}/${arm.step.of} · ${arm.step.text}`, 30)) : "",
-			arm.tokens === undefined ? "" : theme.fg("muted", `${counterSlot(arm.tokens)} tok`),
-		].filter(Boolean);
-		while (optional.length > 0 && visibleWidth([head, ...optional].join("  ")) > width) optional.pop();
-		return cutTo([head, ...optional].join("  "), width);
+		// Columns, each with its width; the last one shown is not padded, so a row never ends in spaces.
+		const columns: Array<{ text: string; width: number; colour: "text" | "muted" }> = [];
+		if (last) columns.push({ text: toolText(last), width: 36, colour: "text" });
+		if (arm.step)
+			columns.push({ text: `${arm.step.index}/${arm.step.of} · ${arm.step.text}`, width: 30, colour: "muted" });
+		if (arm.tokens !== undefined)
+			columns.push({ text: `${counterSlot(arm.tokens)} tok`, width: 10, colour: "muted" });
+		const draw = (shown: typeof columns) =>
+			[
+				head,
+				...shown.map((column, index) =>
+					theme.fg(
+						column.colour,
+						index === shown.length - 1 ? cutTo(column.text, column.width) : padTo(column.text, column.width),
+					),
+				),
+			].join("  ");
+		while (columns.length > 0 && visibleWidth(draw(columns)) > width) columns.pop();
+		return cutTo(draw(columns), width);
 	}
 
 	private keysLine(width: number): string {

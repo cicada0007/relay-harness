@@ -227,7 +227,7 @@ export class ArmTranscript implements Component, Focusable {
 			...shown,
 			...Array.from({ length: Math.max(0, bodyRows - shown.length) }, () => ""),
 			theme.fg("dim", "─".repeat(Math.max(0, width))),
-			this.keysLine(above, this.fromEnd),
+			this.keysLine(above, this.fromEnd, width),
 		];
 		return lines.slice(0, rows).map((line) => cut(line, width));
 	}
@@ -282,17 +282,18 @@ export class ArmTranscript implements Component, Focusable {
 		return selected ? theme.bold(theme.fg("accent", text)) : theme.fg("muted", text);
 	}
 
-	private keysLine(above: number, fromEnd: number): string {
+	private keysLine(above: number, fromEnd: number, width: number): string {
 		const key = (label: string, verb: string) => `${theme.fg("muted", label)} ${theme.fg("dim", verb)}`;
 		const where =
 			fromEnd > 0
-				? theme.fg("dim", `${above} lines above · ${fromEnd} below · End follows`)
+				? theme.fg("dim", `${above} above · ${fromEnd} below · End follows`)
 				: above > 0
-					? theme.fg("dim", `${above} lines above`)
+					? theme.fg("dim", `${above} above`)
 					: "";
-		return [key("tab", "next"), key("↑↓", "scroll"), key("esc", "back to the chat"), where]
-			.filter(Boolean)
-			.join("   ");
+		const line = (esc: string) =>
+			[key("tab", "next"), key("↑↓", "scroll"), key("esc", esc), where].filter(Boolean).join("   ");
+		const full = line("back to the chat");
+		return visibleWidth(full) <= width ? full : line("back");
 	}
 }
 
