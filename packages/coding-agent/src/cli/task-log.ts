@@ -8,8 +8,9 @@
  */
 
 import { tryWord } from "@relay/supervisor";
+import type { HarnessId } from "../core/meta/types.js";
 import { armName, type LoggedTaskEvent, modelId } from "../core/tasks/from-records.js";
-import type { ProofCheck, TaskEvent, TaskPhase } from "../core/tasks/view.js";
+import type { ProofCheck, TaskEvent, TaskPhase, TaskState } from "../core/tasks/view.js";
 
 /** One line of a task's log. */
 export interface TaskLogLine {
@@ -23,9 +24,18 @@ export interface TaskLogLine {
 	exit?: number | null;
 }
 
+const STATE_WORDS: Record<TaskState, string> = {
+	queued: "queued",
+	running: "working",
+	waiting: "waiting for a plan's limit to reset",
+	"needs-answer": "needs your answer",
+	stopped: "stopped",
+	proven: "proven",
+};
+
 const PHASE_WORDS: Record<TaskPhase, string> = {
 	"said-done": "said done · not verified yet",
-	verifying: "Relay is checking it on a clean copy",
+	verifying: "verifying · Relay checks the work on a clean copy",
 	stalled: "no output for a while",
 };
 
@@ -42,7 +52,7 @@ export function logLinesOfEvents(events: readonly TaskEvent[]): TaskLogLine[] {
 		});
 		switch (event.type) {
 			case "task.state":
-				return [line(`${event.state}${event.phase ? ` · ${PHASE_WORDS[event.phase]}` : ""}`)];
+				return [line(event.phase ? PHASE_WORDS[event.phase] : STATE_WORDS[event.state])];
 			case "task.requirements":
 				return event.requirements.map((requirement) => line(`${requirement.id}  ${requirement.text}`));
 			case "arm.started":
@@ -133,7 +143,7 @@ export function logLinesOfRecords(events: readonly LoggedTaskEvent[], taskId?: s
 				const chosen: string[] = [];
 				for (const item of arms) {
 					if (!isRecord(item) || typeof item.id !== "string" || typeof item.harness !== "string") continue;
-					const name = armName(item.harness as never);
+					const name = armName(item.harness as HarnessId);
 					armNames.set(`${event.taskId}\u0000${item.id}`, name);
 					chosen.push(typeof item.model === "string" ? `${name} (${modelId(item.model)})` : name);
 				}

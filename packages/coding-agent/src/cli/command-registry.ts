@@ -14,6 +14,8 @@ export interface CommandSpec {
 	path: readonly string[];
 	usage: string;
 	summary: string;
+	/** A shorter summary for the core help, when `summary` would pass 80 columns there. */
+	brief?: string;
 	description?: string;
 	options?: readonly string[];
 	examples?: readonly string[];
@@ -210,6 +212,7 @@ export const TASK_VERB_SPECS: readonly CommandSpec[] = [
 		path: ["status"],
 		usage: "status [--json]",
 		summary: "Show this repository's tasks: what needs you, then what runs, waits and is queued",
+		brief: "What needs you here, then what runs, waits and is queued",
 		description: `One row per task, the ones that need you first, each with the command that moves it on. The background service moved to ${APP_NAME} service status.`,
 	},
 	{
@@ -235,6 +238,7 @@ export const TASK_VERB_SPECS: readonly CommandSpec[] = [
 		path: ["why"],
 		usage: "why <task> [--json]",
 		summary: "Say why these agents, why this pick, and what was proven and what was not",
+		brief: "Why these agents and this pick; what was proven, what was not",
 		description: `${TASK_NAMES} Every line comes from the task's records; --json prints them.`,
 	},
 	{
@@ -379,6 +383,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		path: ["init"],
 		usage: "init [--repo <owner/name | url>] [--blueprint] [--yes]",
 		summary: "Connect a repository, cloning a public GitHub one when asked, then set it up",
+		brief: "Connect a repository and set it up",
 		description:
 			"At a terminal it asks which repository: this directory, when it is a git repository, or a clone from GitHub. A clone goes to ~/.relay/agent/repos/<owner>/<name>: the latest commit first, the rest of its history fetched in the background. A clone already there is used as it is, and a folder there that is not that repository is refused. Then it offers to set the repository up as the first queue run does: work out how to install, test, lint and build it, try each command once, and write .relay/blueprint.yaml. Only public repositories on github.com can be cloned for now.",
 		options: [
@@ -1141,7 +1146,7 @@ Usage:
   ${APP_NAME} <command> [args...]
 
 Commands:
-${core.map((spec) => `  ${spec.path[0]!.padEnd(width)}  ${spec.summary}`).join("\n")}
+${core.map((spec) => `  ${spec.path[0]!.padEnd(width)}  ${spec.brief ?? spec.summary}`).join("\n")}
 
 Every command and option: ${APP_NAME} help --all
 One command in detail:    ${APP_NAME} help <command>`;

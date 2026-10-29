@@ -394,7 +394,7 @@ describe("relay panel and relay dashboard", () => {
 		expect(dashboardHelp).toContain(`Another name for ${APP_NAME} panel`);
 		const options = (help: string) => help.slice(help.indexOf("Options:"));
 		expect(options(dashboardHelp)).toBe(options(panelHelp));
-		expect(formatTopLevelHelp()).toMatch(/\n {2}dashboard\s+The same as panel/u);
+		expect(formatTopLevelHelp({ all: true })).toMatch(/\n {2}dashboard\s+The same as panel/u);
 	});
 
 	it("opens the running panel from a second start, with no second server, and starts a new one over a stale note", async () => {

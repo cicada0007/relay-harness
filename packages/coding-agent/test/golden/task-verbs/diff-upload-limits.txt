@@ -1,0 +1,9 @@
+upload-limits · relay/upload-limits against main · 4 files +74 −2
+
+  src/middleware/rateLimit.ts     +41 −0
+  src/routes/upload.ts            +5 −2
+  tests/api/upload.limit.test.ts  +24 −0
+  config/limits.ts                +4 −0
+
+diff --git a/config/limits.ts b/config/limits.ts
++export const LIMITS = { uploadPerMinute: 10 };

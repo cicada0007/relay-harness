@@ -25,6 +25,9 @@ export type Clock = (at: number, seconds?: boolean) => string;
 
 const NAME_COLUMN = 14;
 const TITLE_COLUMN = 30;
+const NARROW_TITLE_COLUMN = 20;
+/** Below this many columns a row keeps its glyph, name, title and words, and drops the agents column (T23). */
+const NARROW_WIDTH = 100;
 
 const GLYPH: Record<TaskState, string> = {
 	"needs-answer": "?",
@@ -102,10 +105,9 @@ export function taskRow(view: TaskView, now: number, clock: Clock): TaskRow {
 	switch (view.state) {
 		case "needs-answer": {
 			const question = view.question;
-			const asker = question?.arm ? `${question.arm} asks ` : "";
 			return row(
 				GLYPH[view.state],
-				question ? `needs your answer · ${asker}"${question.text}"` : "needs your answer",
+				question ? `needs your answer · "${question.text}"` : "needs your answer",
 				`${APP_NAME} answer ${ref} <answer>`,
 			);
 		}
@@ -160,21 +162,24 @@ export function taskRow(view: TaskView, now: number, clock: Clock): TaskRow {
 	return row("·", view.state);
 }
 
-/** Lays rows out in columns; when a line would pass `width`, the next command drops, then the title, then it is cut. */
+/**
+ * Lays rows out in shared columns. When a line would pass `width`, the next command drops first, then the line is cut,
+ * so the glyph, name and title always show (T23). Below 100 columns the title column narrows and the agents go.
+ */
 export function formatRows(rows: readonly TaskRow[], width?: number): string[] {
 	if (rows.length === 0) return [];
+	const narrow = width !== undefined && width < NARROW_WIDTH;
+	const titleColumn = narrow ? NARROW_TITLE_COLUMN : TITLE_COLUMN;
 	const nameWidth = Math.min(NAME_COLUMN, Math.max(...rows.map((row) => row.name.length)));
-	const titleWidth = Math.min(TITLE_COLUMN, Math.max(...rows.map((row) => row.title.length)));
-	const agentsWidth = Math.max(...rows.map((row) => row.agents.length));
+	const titleWidth = Math.min(titleColumn, Math.max(...rows.map((row) => row.title.length)));
+	// Narrow, the agents column goes before the words do: they say what is happening.
+	const agentsWidth = narrow ? 0 : Math.max(...rows.map((row) => row.agents.length));
 	return rows.map((row) => {
-		const head = `  ${row.glyph} ${cut(row.name, nameWidth).padEnd(nameWidth)}  `;
-		const agents = agentsWidth > 0 ? `${row.agents.padEnd(agentsWidth)}  ` : "";
-		const title = `${cut(row.title, titleWidth).padEnd(titleWidth)}  `;
-		const full = `${head}${title}${agents}${row.detail}${row.next ? `   ${row.next}` : ""}`;
+		const head = `  ${row.glyph} ${cut(row.name, nameWidth).padEnd(nameWidth)}  ${cut(row.title, titleWidth).padEnd(titleWidth)}  `;
+		const line = `${head}${agentsWidth > 0 ? `${row.agents.padEnd(agentsWidth)}  ` : ""}${row.detail}`;
+		const full = row.next ? `${line}   ${row.next}` : line;
 		if (width === undefined || full.length <= width) return full;
-		const noNext = `${head}${title}${agents}${row.detail}`;
-		if (noNext.length <= width) return noNext;
-		return cut(`${head}${agents}${row.detail}`, width);
+		return cut(line, width);
 	});
 }
 
@@ -194,13 +199,18 @@ export function formatBoard(input: {
 	if (views.length === 0) {
 		lines.push("", `No tasks here yet. Hand one to Relay: ${APP_NAME} queue add "<what to do>"`);
 	}
-	for (const section of SECTIONS) {
-		const rows = views
-			.filter((view) => section.states.includes(view.state))
-			.map((view) => taskRow(view, input.now, input.clock));
-		if (rows.length === 0) continue;
-		lines.push("", section.title, ...formatRows(rows, input.width));
-	}
+	// One set of columns for the whole board, so every section lines up.
+	const sections = SECTIONS.map((section) => views.filter((view) => section.states.includes(view.state)));
+	const rows = formatRows(
+		sections.flat().map((view) => taskRow(view, input.now, input.clock)),
+		input.width,
+	);
+	let next = 0;
+	sections.forEach((section, index) => {
+		if (section.length === 0) return;
+		lines.push("", SECTIONS[index]!.title, ...rows.slice(next, next + section.length));
+		next += section.length;
+	});
 	if (input.planUsage && input.planUsage.length > 0) {
 		lines.push("", planUsageLine(input.planUsage));
 	}
@@ -293,16 +303,17 @@ function pickLines(view: TaskView): string[] {
 	const proof = view.proof;
 	if (view.state === "proven" && proof) {
 		const passed = proof.checks.filter((check) => check.passed === true).length;
+		const checks = passed === proof.checks.length ? `all ${passed}` : `${passed} of ${proof.checks.length}`;
 		const lines = [
-			`  ${(proof.by ?? "it").padEnd(8)} proven ✓${proof.level ? ` ${proof.level}` : ""}   ${passed} of ${proof.checks.length} of Relay's checks passed${proof.commit ? ` on ${proof.commit}` : ""}   ← settled here`,
+			`  ${(proof.by ?? "it").padEnd(8)} proven ✓${proof.level ? ` ${proof.level}` : ""}   ${checks} of Relay's checks passed${proof.commit ? ` on ${proof.commit}` : ""}   ← settled here`,
 		];
-		for (const arm of view.arms) {
-			if (arm.name === proof.by || !arm.ended) continue;
-			lines.push(`  ${arm.name.padEnd(8)} ${armResult(view, arm)}`);
-		}
 		for (const check of proof.checks) {
 			const mark = check.passed === true ? "✓" : check.passed === false ? "✗" : "…";
 			lines.push(`           ${mark} ${check.name}${check.detail ? `  ${check.detail}` : ""}`);
+		}
+		for (const arm of view.arms) {
+			if (arm.name === proof.by || !arm.ended) continue;
+			lines.push(`  ${arm.name.padEnd(8)} ${armResult(view, arm)}`);
 		}
 		return lines;
 	}
