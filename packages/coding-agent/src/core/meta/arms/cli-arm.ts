@@ -430,7 +430,8 @@ function ended(
 	costUsd: number,
 	exit: { code: number | null; stderr: string[]; atBudget: boolean; aborted: boolean },
 ): ArmRunOutput {
-	const base = { steps: stream.steps, costUsd };
+	// Amended 29 Oct 2026: the model the harness ran on and the turns it took, as its own output says them.
+	const base = { steps: stream.steps, costUsd, ...ranWith(stream) };
 	if (exit.aborted) {
 		return { ...base, ending: "timed-out", error: "the task was stopped before this arm finished" };
 	}
@@ -449,6 +450,14 @@ function ended(
 		};
 	}
 	return { ...base, ending: "finished" };
+}
+
+/** The model and turns a harness's output named, for its attempt. */
+function ranWith(stream: HarnessStream): Pick<ArmRunOutput, "model" | "turns"> {
+	return {
+		...(stream.model ? { model: stream.model } : {}),
+		...(stream.turns !== undefined ? { turns: stream.turns } : {}),
+	};
 }
 
 /** The harness's npm package, at the version the person has here, in a folder of its own in the sandbox. */

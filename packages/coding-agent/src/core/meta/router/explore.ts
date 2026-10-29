@@ -16,6 +16,9 @@
  *   arm swapped for another), whose arms can be used here and that has too few results here: the one with the fewest,
  *   and among those that have as few, the one the task's id draws. An arm that reproduces the problem first is tried
  *   only on bug fixes and test tasks, and a set never holds the same arm twice.
+ * - **Never in place of the only arm** (amended 29 Oct 2026). A chosen set of one arm only ever gets a second arm
+ *   added, within the budget, so the task is never left to a harness that has proven nothing here; when the budget
+ *   cannot give that second arm, the task does not explore. Only a set of two or more may have an arm swapped.
  * - **Said.** The plan's reason says the task explores, what it adds or swaps, and why.
  */
 
@@ -95,7 +98,10 @@ export function explorationFor(input: ExploreInput): Exploration | undefined {
 	if (chosen.length < MAX_META_ATTEMPTS) {
 		for (const arm of others) consider([...chosen, arm], { added: arm });
 	}
+	// Amended 29 Oct 2026: the only arm of a set is never swapped out. An arm never proven here would then work the task
+	// alone, so exploring adds a second arm to it instead, or does not happen when the budget cannot give one.
 	chosen.forEach((out, index) => {
+		if (chosen.length < 2) return;
 		for (const arm of others) {
 			consider(
 				chosen.map((each, at) => (at === index ? arm : each)),

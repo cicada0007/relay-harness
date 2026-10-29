@@ -19,6 +19,10 @@
  * there were, and whether it was proven by the verifier's rule (`provenBy`, D-99). A line may name a harness the person
  * declared (`cli:aider`). All four fields are optional, so a line written before them, or imported without them, is
  * read as before.
+ *
+ * Amended 29 Oct 2026: an arm with no spend limit (the queue's default) is written without `budgetUsd`, and a line
+ * without it, or with null as lines written before then have, is read as no limit. Such lines were refused before, so
+ * the router learned from none of them.
  */
 
 import { createHash } from "node:crypto";
@@ -182,20 +186,23 @@ export function outcomesOf(
 	now: number,
 ): ArmOutcome[] {
 	const at = new Date(now).toISOString();
-	return attempts.map(({ arm, ending, costUsd, durationMs, harnessVersion }) => {
+	return attempts.map(({ arm, ending, costUsd, durationMs, harnessVersion, model }) => {
 		const requirements = armRequirements(pick, arm.id);
 		// Round 3: the version it ran at, Relay's own for a Relay arm that did not say.
 		const version = harnessVersion ?? (arm.harness === "relay" ? relayVersion() : undefined);
-		return outcomeLine(at, task, profile, arm, {
+		// Amended 29 Oct 2026: an arm that failed (a stuck session among them) is never proven, verified or picked.
+		const failed = ending === "failed";
+		// Amended 29 Oct 2026: the model that ran, as its session or stream said, in place of "default".
+		return outcomeLine(at, task, profile, model ? { ...arm, model } : arm, {
 			ending,
 			costUsd,
 			durationMs,
 			...(version ? { version } : {}),
 			requirementsMet: requirements.met,
 			requirements: requirements.of,
-			proven: armProven(pick, arm.id),
-			verified: armVerified(pick, arm.id),
-			picked: pick.picked === arm.id,
+			proven: !failed && armProven(pick, arm.id),
+			verified: !failed && armVerified(pick, arm.id),
+			picked: !failed && pick.picked === arm.id,
 		});
 	});
 }
@@ -263,7 +270,17 @@ export function writeJsonFile(file: string, dir: string, value: unknown): void {
 }
 
 export function appendOutcomes(queueDir: string, outcomes: readonly ArmOutcome[]): void {
-	appendLines(outcomesPath(queueDir), routerDir(queueDir), outcomes);
+	appendLines(outcomesPath(queueDir), routerDir(queueDir), outcomes.map(outcomeJson));
+}
+
+/**
+ * An outcome as its line holds it (amended 29 Oct 2026). An arm with no spend limit (`budgetUsd` infinite, what a task
+ * with none gives its arms) has no `budgetUsd` in its line: JSON has no infinity, and wrote it as null.
+ */
+export function outcomeJson(outcome: ArmOutcome): object {
+	if (Number.isFinite(outcome.arm.budgetUsd)) return outcome;
+	const { budgetUsd: _unlimited, ...arm } = outcome.arm;
+	return { ...outcome, arm };
 }
 
 /** The meta-harness's Record part (D-101): every arm's outcome, appended to its repository's store. */
@@ -298,7 +315,10 @@ export function parseArmOutcome(value: unknown): ArmOutcome | string {
 	}
 	if (typeof armLine.model !== "string" || armLine.model === "") return "arm.model is missing";
 	if (!oneOf(armLine, "strategy", STRATEGIES)) return `arm.strategy is not one of ${STRATEGIES.join(", ")}`;
-	if (!amount(armLine, "budgetUsd")) return "arm.budgetUsd is not an amount";
+	// Amended 29 Oct 2026: no limit is a line without `budgetUsd`; a line written before then says null, read the same.
+	const limit = armLine.budgetUsd;
+	const unlimited = limit === undefined || limit === null || limit === "unlimited";
+	if (!unlimited && !amount(armLine, "budgetUsd")) return "arm.budgetUsd is not an amount";
 	if (!oneOf(armLine, "where", ["local", "e2b"])) return "arm.where is not local or e2b";
 	if (!oneOf(line, "ending", ENDINGS)) return `ending is not one of ${ENDINGS.join(", ")}`;
 	if (typeof line.verified !== "boolean") return "verified is not true or false";
@@ -340,7 +360,7 @@ export function parseArmOutcome(value: unknown): ArmOutcome | string {
 			harness: armLine.harness as HarnessId,
 			model: armLine.model as string,
 			strategy: armLine.strategy as ArmStrategy,
-			budgetUsd: armLine.budgetUsd as number,
+			budgetUsd: unlimited ? Number.POSITIVE_INFINITY : (limit as number),
 			where: armLine.where as "local" | "e2b",
 		},
 		ending: line.ending as ArmEnding,
@@ -512,7 +532,9 @@ export function readSharedOutcomes(agentDir: string): ArmOutcome[] {
 }
 
 function lineHash(outcome: ArmOutcome): string {
-	return createHash("sha256").update(canonicalJson(outcome)).digest("hex");
+	return createHash("sha256")
+		.update(canonicalJson(outcomeJson(outcome)))
+		.digest("hex");
 }
 
 export interface SharedImport {
@@ -533,6 +555,6 @@ export function importSharedOutcomes(agentDir: string, text: string): SharedImpo
 		seen.add(hash);
 		fresh.push(outcome);
 	}
-	appendLines(sharedOutcomesPath(agentDir), machineRouterDir(agentDir), fresh);
+	appendLines(sharedOutcomesPath(agentDir), machineRouterDir(agentDir), fresh.map(outcomeJson));
 	return { added: fresh.length, already: outcomes.length - fresh.length, problems };
 }

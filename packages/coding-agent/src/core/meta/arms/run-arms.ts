@@ -97,6 +97,10 @@ export interface ArmRunOutput {
 	sessionFile?: string;
 	/** Added 25 Oct 2026 (round 3). The harness and its version as it ran: `claude-code@2.1.300`. */
 	version?: string;
+	/** Added 29 Oct 2026. The model it actually ran on, `provider/id`, when its session or output says. */
+	model?: string;
+	/** Added 29 Oct 2026. The turns this round took, when its harness says. */
+	turns?: number;
 }
 
 /** Works one arm with one harness. Never throws for the arm's own failure: it ends `failed` with a reason. */
@@ -233,6 +237,8 @@ async function runOneArm(
 			...(output.error ? { error: output.error } : {}),
 			...(sandboxUsd > 0 ? { sandboxUsd } : {}),
 			...(output.version ? { harnessVersion: output.version } : {}),
+			...(output.model ? { model: output.model } : {}),
+			...(output.turns !== undefined ? { turns: output.turns } : {}),
 		};
 	};
 	const failed = (error: string): Promise<FinishedAttempt> =>
@@ -338,6 +344,10 @@ async function steeredRounds(
 			...(output.sandbox || next.sandbox ? { sandbox: addSandbox(output.sandbox, next.sandbox) } : {}),
 			...((next.sessionFile ?? output.sessionFile) ? { sessionFile: next.sessionFile ?? output.sessionFile } : {}),
 			...((output.version ?? next.version) ? { version: output.version ?? next.version } : {}),
+			...((next.model ?? output.model) ? { model: next.model ?? output.model } : {}),
+			...(output.turns !== undefined || next.turns !== undefined
+				? { turns: (output.turns ?? 0) + (next.turns ?? 0) }
+				: {}),
 		};
 	}
 	return output;
@@ -467,6 +477,10 @@ export async function repairArm(
 		ending: output.ending,
 		...(output.error ? { error: output.error } : {}),
 		...(sandboxUsd > 0 ? { sandboxUsd } : {}),
+		...((output.model ?? attempt.model) ? { model: output.model ?? attempt.model } : {}),
+		...(attempt.turns !== undefined || output.turns !== undefined
+			? { turns: (attempt.turns ?? 0) + (output.turns ?? 0) }
+			: {}),
 	};
 }
 

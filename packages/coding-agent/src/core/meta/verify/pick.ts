@@ -257,12 +257,17 @@ export function neutralSteps(steps: readonly ArmStep[]): ArmStep[] {
  * Files a patch changes that say nothing about whether the work is right: lockfiles and a harness's own notes. The bench
  * dropped a harness's folder at the root only; here it is dropped at any depth, since it names the harness.
  */
-const NOISE_PATH =
-	/(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|poetry\.lock)$|(^|\/)\.(relay|claude|codex)\//u;
+const LOCKFILE_PATH = /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|poetry\.lock)$/u;
+const NOISE_PATH = new RegExp(`${LOCKFILE_PATH.source}|(^|\\/)\\.(relay|claude|codex)\\/`, "u");
 
 /** Whether a path is one of the noise files a picker or reviewer is never shown. */
 export function isNoisePath(path: string): boolean {
 	return NOISE_PATH.test(path);
+}
+
+/** Whether a path is a lockfile, as the noise files name them (amended 29 Oct 2026). */
+export function isLockfilePath(path: string): boolean {
+	return LOCKFILE_PATH.test(path);
 }
 
 /** A git patch with the noise files removed, within `budget` characters (each file's diff kept whole while it fits). */

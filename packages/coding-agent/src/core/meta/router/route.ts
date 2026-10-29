@@ -18,7 +18,8 @@
  *   the arms split the rest evenly; a share under `router.minArmUsd` drops the extra arm.
  * - **Exploring** (amended 25 Oct 2026, `explore.ts`). On `router.exploreShare` of tasks (one in ten), chosen by the
  *   task's id, one arm is added to the chosen set or swapped, for a set with too few results here, so the sets that do
- *   not lead still gather evidence. Never a task worked one attempt at a time, nor one too small for the extra arm.
+ *   not lead still gather evidence. Never a task worked one attempt at a time, nor one too small for the extra arm,
+ *   and never in place of the only arm (amended 29 Oct 2026): a one-arm set only ever gets a second arm added.
  *
  * - **Declared harnesses and harness watch** (amended 25 Oct 2026, round 3). A command-line harness the person declared
  *   (`arms/declared.ts`) is one more harness the router may start, under the same rule as Codex (`harnesses.ts`), and

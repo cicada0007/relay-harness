@@ -18,6 +18,9 @@
  *
  * Amended in round 3 on 25 Oct 2026: the runner it is given is told the repository's runnable snapshot (D-100) from the
  * arm's profile, so an arm in E2B starts its sandbox from it when it is current (`Runnable.snapshotId`).
+ *
+ * Amended 29 Oct 2026: its output says the model its session actually ran on (`provider/id`, from the session's
+ * replies), not the arm's "default", and the turns the run took, for the router's record and the task's report.
  */
 
 import { readFile } from "node:fs/promises";
@@ -25,7 +28,7 @@ import type { RetryBrief, RunRequest, RunResult, Task, TaskRunner } from "@relay
 import type { ArmSpec, Runnable } from "../types.js";
 import type { SavedArm } from "./resume.js";
 import type { ArmDriver, ArmRunInput, ArmRunOutput, ArmSandboxUse } from "./run-arms.js";
-import { stepsFromRelaySession } from "./steps.js";
+import { modelFromRelaySession, stepsFromRelaySession } from "./steps.js";
 import { strategyText } from "./strategy.js";
 import { attemptPaths } from "./worktrees.js";
 
@@ -127,15 +130,18 @@ export class RelayArmDriver implements ArmDriver {
 			...(request.onDeciderCost ? { onDeciderCost: request.onDeciderCost } : {}),
 		});
 		this.results.set(arm.id, result);
-		const steps = result.sessionFile
-			? stepsFromRelaySession(await readFile(result.sessionFile, "utf8").catch(() => ""))
-			: [];
+		const session = result.sessionFile ? await readFile(result.sessionFile, "utf8").catch(() => "") : "";
+		const steps = stepsFromRelaySession(session);
+		// Amended 29 Oct 2026: the model its session's replies came from, and the turns this run took.
+		const model = modelFromRelaySession(session);
 		return {
 			steps,
 			costUsd,
 			...ending(result, signal),
 			...(sandbox ? { sandbox } : {}),
 			...(result.sessionFile ? { sessionFile: result.sessionFile } : {}),
+			...(model ? { model } : {}),
+			...(result.turns !== undefined ? { turns: result.turns } : {}),
 		};
 	}
 }

@@ -14,6 +14,9 @@
  * The verifier's one repair try (D-99, D-103, amended 25 Oct 2026) works in a copy of the arm's worktree
  * (`copyArmWorktree`), so the attempt as it first finished is still there when the repair does worse; should the repair
  * have changed the first copy all the same, it is put back as it was (`restoreArmFiles`).
+ *
+ * Amended 29 Oct 2026: the picked change can be applied with paths left out (`applyAttempt`'s `leaveOut`), so a
+ * lockfile an install made, which the repository did not have, stays out of the task's change.
  */
 
 import { execFile, spawn } from "node:child_process";
@@ -136,10 +139,15 @@ export async function attemptPaths(worktree: string, base: string): Promise<stri
 
 /**
  * Applies the change from `base` to `commit` to the files of `target`, a worktree whose files are `base` (the task's
- * worktree). Binary files and deletions included, the arm's own notes left out; the target's index and HEAD are not
- * touched.
+ * worktree). Binary files and deletions included, the arm's own notes and the paths in `leaveOut` left out; the
+ * target's index and HEAD are not touched.
  */
-export async function applyAttempt(target: string, base: string, commit: string): Promise<void> {
+export async function applyAttempt(
+	target: string,
+	base: string,
+	commit: string,
+	leaveOut: readonly string[] = [],
+): Promise<void> {
 	const patch = await gitBuffer(target, [
 		"diff",
 		"--binary",
@@ -148,9 +156,22 @@ export async function applyAttempt(target: string, base: string, commit: string)
 		base,
 		commit,
 		...CHANGE_PATHS,
+		...leaveOut.map((path) => `:(exclude,literal)${path}`),
 	]);
 	if (patch.length === 0) return;
 	await gitWithInput(target, ["apply", "--binary", "--whitespace=nowarn", "-"], patch);
+}
+
+/** The files of a worktree git does not track and does not ignore. */
+export async function untrackedPaths(worktree: string): Promise<string[]> {
+	const listed = await git(worktree, ["ls-files", "--others", "--exclude-standard", "-z"]);
+	return listed.split("\0").filter((path) => path.length > 0);
+}
+
+/** The files the change from `base` to `commit` adds: new paths, not in `base`. */
+export async function addedPaths(cwd: string, base: string, commit: string): Promise<string[]> {
+	const listed = await git(cwd, ["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", base, commit]);
+	return listed.split("\0").filter((path) => path.length > 0);
 }
 
 /**

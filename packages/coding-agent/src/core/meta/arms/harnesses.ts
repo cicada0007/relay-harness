@@ -43,6 +43,10 @@ export interface HarnessStream {
 	readonly failure: string | undefined;
 	/** The harness said it was done (its result, or the end of its turn). */
 	readonly ended: boolean;
+	/** Added 29 Oct 2026. The model it ran on, `provider/id`, as its output names it; undefined when it names none. */
+	readonly model?: string | undefined;
+	/** Added 29 Oct 2026. The turns it took, as its output says them; undefined when it does not. */
+	readonly turns?: number | undefined;
 }
 
 export interface HarnessRun {
@@ -245,12 +249,19 @@ export class ClaudeStream implements HarnessStream {
 	private readonly reader = new ClaudeStepReader();
 	private readonly messageCosts = new Map<string, number>();
 	private reported: number | undefined;
+	private ranOn: string | undefined;
 	atBudget = false;
 	failure: string | undefined;
 	ended = false;
+	turns: number | undefined;
 
 	get steps(): ArmStep[] {
 		return this.reader.steps;
+	}
+
+	/** The model its replies came from, else the one its start named. */
+	get model(): string | undefined {
+		return this.ranOn ? `anthropic/${this.ranOn}` : undefined;
 	}
 
 	get costUsd(): number {
@@ -265,6 +276,12 @@ export class ClaudeStream implements HarnessStream {
 		if (!entry) return;
 		this.reader.add(entry);
 		const message = entry.message;
+		if (entry.type === "system" && typeof entry.model === "string" && entry.model && !this.ranOn) {
+			this.ranOn = entry.model;
+		}
+		if (entry.type === "assistant" && isRecord(message) && typeof message.model === "string" && message.model) {
+			this.ranOn = message.model;
+		}
 		if (entry.type === "assistant" && isRecord(message) && typeof message.id === "string") {
 			const usage = anthropicUsage(message.usage);
 			if (usage) {
@@ -275,6 +292,9 @@ export class ClaudeStream implements HarnessStream {
 		}
 		if (entry.type === "result") {
 			this.ended = true;
+			if (typeof entry.num_turns === "number" && Number.isInteger(entry.num_turns) && entry.num_turns >= 0) {
+				this.turns = entry.num_turns;
+			}
 			if (typeof entry.total_cost_usd === "number" && Number.isFinite(entry.total_cost_usd)) {
 				this.reported = Math.max(0, entry.total_cost_usd);
 			}
@@ -297,8 +317,16 @@ export class CodexStream implements HarnessStream {
 	ended = false;
 	private turnFailure: string | undefined;
 	private lastError: string | undefined;
+	private said: string | undefined;
+	turns: number | undefined;
 
-	constructor(private readonly model: string | undefined) {}
+	constructor(private readonly configured: string | undefined) {}
+
+	/** The model an event names, else the one it was started with or the person's config names: what it runs on. */
+	get model(): string | undefined {
+		const model = this.said ?? this.configured;
+		return model ? `openai/${model}` : undefined;
+	}
 
 	get failure(): string | undefined {
 		if (this.turnFailure) return `Codex said: ${this.turnFailure}`;
@@ -310,10 +338,12 @@ export class CodexStream implements HarnessStream {
 		if (!entry) return;
 		const step = codexStep(entry);
 		if (step) this.steps.push(step);
+		if (typeof entry.model === "string" && entry.model) this.said = entry.model;
 		if (entry.type === "turn.completed") {
 			this.ended = true;
+			this.turns = (this.turns ?? 0) + 1;
 			const usage = openaiUsage(entry.usage);
-			if (usage) this.costUsd += usageCostUsd("openai", this.model, usage);
+			if (usage) this.costUsd += usageCostUsd("openai", this.said ?? this.configured, usage);
 		} else if (entry.type === "turn.failed") {
 			const error = isRecord(entry.error) ? entry.error.message : entry.error;
 			this.turnFailure = typeof error === "string" && error ? error : "its turn failed";
