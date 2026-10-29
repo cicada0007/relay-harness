@@ -205,6 +205,9 @@ export async function readApproval(
 /** How long a new pull request's CI has to show up before "no CI" is taken as the answer. */
 export const CI_GRACE_MS = 3 * 60_000;
 
+/** How long after a task finished its pull request is still read again for a level that can rise. */
+export const REFRESH_MAX_AGE_MS = 14 * 24 * 60 * 60_000;
+
 /** One read of a task's pull request: its CI on its head commit and its approval, with the level they make. */
 export async function checkProofLevel(
 	source: GitHubSource,
@@ -383,17 +386,23 @@ export function withProofLevels(
 export async function refreshProofLevels(input: {
 	source: GitHubSource;
 	queueDir: string;
-	tasks: readonly Pick<Task, "id" | "status" | "pullRequest" | "commit">[];
+	tasks: readonly Pick<Task, "id" | "status" | "pullRequest" | "commit" | "finishedAt">[];
+	/** Tasks finished longer ago than this are passed over. 14 days by default. */
+	maxAgeMs?: number;
 	now?: () => number;
 	signal?: AbortSignal;
 	log?: (line: string) => void;
 }): Promise<ProofLevelRecord[]> {
 	const records: ProofLevelRecord[] = [];
+	const now = input.now ?? Date.now;
 	for (const task of input.tasks) {
 		if (!task.pullRequest || task.status !== "verified") continue;
+		if (task.finishedAt !== undefined && now() - task.finishedAt > (input.maxAgeMs ?? REFRESH_MAX_AGE_MS)) continue;
 		const kept = await readProofLevel(input.queueDir, task.id);
-		if (kept && kept.pullRequest.number === task.pullRequest.number && kept.level === "L3") {
-			records.push(kept);
+		const same = kept && kept.pullRequest.number === task.pullRequest.number ? kept : undefined;
+		// Nothing more can come: approved at L3, or merged with its CI ended.
+		if (same && (same.level === "L3" || (same.approval.merged && same.ciSettled))) {
+			records.push(same);
 			continue;
 		}
 		try {

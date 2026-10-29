@@ -86,6 +86,18 @@ export interface TaskRequirement {
 	inferred?: { source: string };
 }
 
+/** What Understand wrote down besides the requirements (E4). C03, T06. */
+export interface TaskUnderstanding {
+	/** "store is Redis (already a dependency)". C03 "assumed". */
+	assumptions: string[];
+	/** Earlier tasks of the same kind here: C03 "2 similar tasks here". Unset when there are none. */
+	similar?: { count: number; proven: number };
+	/** The repository's accepted lessons that bear on it: C03 "lesson: Redis only through lib/redis". */
+	lessons: string[];
+	/** The person edited the requirements on the card (T07). */
+	edited: boolean;
+}
+
 /** One step of an agent's own plan: C04's "plan 4/6 · running the API tests for R1–R3". */
 export interface ArmPlanStep {
 	/** 1-based. */
@@ -250,6 +262,11 @@ export interface TaskView {
 	profile?: { kind: string; difficulty: string };
 	/** What Relay will test, in order (E4). C03, C07, C08. Empty until the task is understood. */
 	requirements: TaskRequirement[];
+	/**
+	 * What else Understand wrote down before any arm started (E4): C03's "assumed", "history" and "lesson" lines, T06's
+	 * History and Lesson. Unset until the task is understood.
+	 */
+	understanding?: TaskUnderstanding;
 	/** Every agent on the task, in start order. Empty before any started. */
 	arms: ArmView[];
 	/** Set from the first check Relay runs: C07 while verifying, C08 once proven, C10 when proof failed. */

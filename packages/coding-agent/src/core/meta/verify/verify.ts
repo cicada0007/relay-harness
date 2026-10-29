@@ -983,7 +983,8 @@ function standingOf(checks: readonly VerifierCheck[]): Standing {
 	return {
 		proven: provenBy(checks),
 		complete: soft.every((check) => check.passed !== false),
-		passed: checks.filter((check) => check.passed === true).length,
+		// The integrity check passes for every attempt that leaves the tests alone, so it shows nothing was checked.
+		passed: checks.filter((check) => check.passed === true && check.kind !== "integrity").length,
 		hardFailed: hard.some((check) => check.passed === false),
 		failures: [...hard, ...soft].filter((check) => check.passed === false),
 	};
@@ -1136,7 +1137,8 @@ async function choose(ctx: VerifyContext, verified: readonly Verified[]): Promis
 function evidenceOf(entry: Verified): string {
 	let test = 0;
 	const checks = counted(entry)
-		.filter((check) => isHard(check) && check.passed !== null)
+		// Every attempt the picker sees passed test integrity, so it tells them nothing apart.
+		.filter((check) => (check.kind === "project" || check.kind === "reproduce") && check.passed !== null)
 		.map((check) => {
 			const name = check.kind === "reproduce" ? `a test that fails on the base commit (${++test})` : check.name;
 			return `${name}: ${check.passed ? "passed" : "failed"}`;

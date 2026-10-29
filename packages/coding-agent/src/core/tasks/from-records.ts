@@ -5,7 +5,11 @@
  *   - the task's lines of the queue run's event log, where the meta-harness writes `meta.route` (the arms it chose),
  *     `meta.proven` (an attempt proven as its arm ended) and `meta.pick` (a row for every arm, and the kept work);
  *   - the verifier's checks for the attempt (`PickResult.checks`), while the runner still holds them;
- *   - the task's lines of the arm outcome store (`<queue>/meta/arm-outcomes.jsonl`, D-101).
+ *   - the task's lines of the arm outcome store (`<queue>/meta/arm-outcomes.jsonl`, D-101);
+ *   - (E4) what Understand wrote down before any arm started (`<queue>/meta/understanding/<task>.json`): the
+ *     requirements with their inferred marks, as the person left them, the assumptions, similar tasks and lessons;
+ *   - (E5) the proof level read from the task's pull request (`<queue>/meta/proof-levels/<task>.json`): its CI and
+ *     the approval.
  *
  * It reads nothing from disk and never throws on a malformed record: a field the records cannot fill is left unset,
  * and the `TODO(<lane>)` beside it names the lane of the redesign that will fill it. It changes no behaviour; nothing
@@ -15,6 +19,8 @@
 import type { QueueFile, Task } from "@relay/supervisor";
 import { bestAttemptBranch } from "../meta/arms/kept.js";
 import type { ArmEnding, ArmOutcome, ArmSpec, HarnessId, PickResult, VerifierCheck } from "../meta/types.js";
+import type { StoredUnderstanding } from "../meta/understand/understanding.js";
+import { levelGaps, type ProofLevelRecord } from "../meta/verify/levels.js";
 import type {
 	ArmView,
 	PlanProvider,
@@ -43,10 +49,14 @@ export interface TaskRecords {
 	repo: Pick<QueueFile["repo"], "name">;
 	/** The task's lines of the queue run's event log, oldest first. Lines of other tasks are ignored. */
 	events?: readonly LoggedTaskEvent[];
-	/** The verifier's checks for the task's latest attempt, while the runner holds its pick. */
-	pick?: Pick<PickResult, "picked" | "checks">;
+	/** The verifier's checks for the task's latest attempt, while the runner holds its pick, and what they left out (E5). */
+	pick?: Pick<PickResult, "picked" | "checks" | "notVerified">;
 	/** The task's lines of the arm outcome store (D-101). Lines of other tasks are ignored. */
 	outcomes?: readonly ArmOutcome[];
+	/** What Understand wrote down for the task before any arm started (E4). Another task's is ignored. */
+	understanding?: StoredUnderstanding;
+	/** What was read of the task's pull request: its CI and approval (E5). One for another pull request is ignored. */
+	proofLevel?: ProofLevelRecord;
 }
 
 /** The supervisor's five statuses, as the six states (M02). */
@@ -137,7 +147,8 @@ export function taskViewFromRecords(records: TaskRecords): TaskView {
 		return arm;
 	});
 
-	const requirements = requirementsOf(task, records.pick, picked);
+	const understanding = records.understanding?.taskId === task.id ? records.understanding : undefined;
+	const requirements = requirementsOf(task, records.pick, picked, understanding);
 	const view: TaskView = {
 		id: task.id,
 		name: task.source.kind === "issue" ? `#${task.source.number}` : task.slug,
@@ -154,12 +165,29 @@ export function taskViewFromRecords(records: TaskRecords): TaskView {
 			...(task.finishedAt === undefined ? {} : { finishedAt: task.finishedAt }),
 		},
 	};
+	if (understanding) {
+		view.understanding = {
+			assumptions: [...understanding.assumptions],
+			...(understanding.similar
+				? { similar: { count: understanding.similar.count, proven: understanding.similar.proven } }
+				: {}),
+			lessons: [...understanding.lessons],
+			edited: understanding.writtenBy === "person",
+		};
+	}
 	const phase = state === "running" ? phaseOf(events) : undefined;
 	if (phase) view.phase = phase;
 	if (route && typeof route.kind === "string" && typeof route.difficulty === "string") {
 		view.profile = { kind: route.kind, difficulty: route.difficulty };
 	}
-	const proof = proofOf(task, state, records.pick, picked, requirements, specs);
+	const level =
+		records.proofLevel &&
+		records.proofLevel.taskId === task.id &&
+		task.pullRequest &&
+		records.proofLevel.pullRequest.number === task.pullRequest.number
+			? records.proofLevel
+			: undefined;
+	const proof = proofOf(task, state, records.pick, picked, requirements, specs, level);
 	if (proof) view.proof = proof;
 	const stop = stopOf(task, kept);
 	if (stop) view.stop = stop;
@@ -186,11 +214,24 @@ function phaseOf(events: readonly LoggedTaskEvent[]): TaskPhase | undefined {
 }
 
 /**
- * The requirements: the Decider's done criteria when the task has them, else the ones the verifier wrote from the
- * request inside verify (its `requirement` checks), in order.
- * TODO(E4): Understand v2 writes them before any arm starts, with `inferred` marks, and verify reads the same list.
+ * The requirements (E4): the list Understand wrote before any arm started, as the person left it on the card, with its
+ * inferred marks; the verifier holds every attempt to that same list. Without one (Understand off, or none could be
+ * written), the Decider's done criteria when the task has them, else the ones the verifier wrote inside verify (its
+ * `requirement` checks), in order.
  */
-function requirementsOf(task: Task, pick: TaskRecords["pick"], picked: string | undefined): TaskRequirement[] {
+function requirementsOf(
+	task: Task,
+	pick: TaskRecords["pick"],
+	picked: string | undefined,
+	understanding: StoredUnderstanding | undefined,
+): TaskRequirement[] {
+	if (understanding && understanding.requirements.length > 0) {
+		return understanding.requirements.map((requirement) => ({
+			id: requirement.id,
+			text: requirement.text,
+			...(requirement.inferred ? { inferred: { source: requirement.inferred.source } } : {}),
+		}));
+	}
 	const texts =
 		task.doneCriteria && task.doneCriteria.length > 0
 			? task.doneCriteria
@@ -215,8 +256,11 @@ function provenOf(checks: VerifierCheck[] | undefined): boolean | undefined {
 
 /**
  * What Relay proved: the verifier's checks on the picked attempt when it is held, else the supervisor's own gates on
- * the verified commit. Today a proven task is at L1: Relay ran the checks itself, on a clean checkout.
- * TODO(E5): L2 (the person's CI) and L3 (their approval), `notVerified`, `testsTouched`, the test counts and the review.
+ * the verified commit. A proven task is at L1 (Relay ran the checks itself, on a clean checkout); with its pull
+ * request read (E5), L2 once its CI passed and L3 once it is approved or merged. `notVerified` is what the verifier
+ * listed, then what the level still waits for; `testsTouched` is the test integrity check's count; the review is the
+ * picked attempt's reviewer and its words.
+ * TODO(E5): the test counts (`tests`: passed, failed, new) need the project's test output read per runner.
  */
 function proofOf(
 	task: Task,
@@ -225,6 +269,7 @@ function proofOf(
 	picked: string | undefined,
 	requirements: readonly TaskRequirement[],
 	specs: readonly ArmSpec[],
+	level: ProofLevelRecord | undefined,
 ): ProofView | undefined {
 	const verifierChecks = picked ? pick?.checks[picked] : undefined;
 	const last = task.history.at(-1);
@@ -239,8 +284,19 @@ function proofOf(
 				detail: gate.timedOut ? "timed out" : `exit ${gate.exitCode ?? "none"}`,
 			}));
 	const pickedSpec = specs.find((spec) => spec.id === picked);
-	const proof: ProofView = { checks, notVerified: [] };
-	if (state === "proven") proof.level = "L1";
+	const proof: ProofView = { checks, notVerified: [...(verifierChecks ? (pick?.notVerified ?? []) : [])] };
+	if (state === "proven") {
+		proof.level = level?.level ?? "L1";
+		proof.notVerified.push(
+			...(level ? levelGaps(level) : task.pullRequest ? ["your CI hasn't run yet (L2)", "your approval (L3)"] : []),
+		);
+	}
+	const integrity = verifierChecks?.find((check) => check.kind === "integrity");
+	if (integrity && integrity.passed !== null) proof.testsTouched = (integrity.touched ?? []).length;
+	const review = verifierChecks?.find((check) => check.kind === "review" && check.passed !== null);
+	if (review?.by) {
+		proof.review = { by: modelId(review.by), quote: review.detail.replace(/^would (not )?merge: /u, "") };
+	}
 	if (pickedSpec) proof.by = armName(pickedSpec.harness);
 	if (task.commit) proof.commit = task.commit.slice(0, 7);
 	if (state === "proven" && last?.diff) {
@@ -250,8 +306,14 @@ function proofOf(
 }
 
 function proofCheck(check: VerifierCheck, requirements: readonly TaskRequirement[]): ProofCheck {
+	// E4: the verifier's check names its requirement's id on the task's one list; an older check is matched by its words.
 	const requirement =
-		check.kind === "requirement" ? requirements.find((item) => item.text === check.name)?.id : undefined;
+		check.kind === "requirement"
+			? (requirements.find((item) => item.text === check.name)?.id ??
+				(check.requirement && requirements.some((item) => item.id === check.requirement)
+					? check.requirement
+					: undefined))
+			: undefined;
 	return {
 		name: requirement ?? check.name,
 		kind: check.kind,

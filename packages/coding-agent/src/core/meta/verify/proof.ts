@@ -10,6 +10,10 @@
  * be wrong itself), shows each arm as it stands after the repair try, and counts the repair once. The meta run keeps
  * the last proof of each task beside its queue (`saveProof`), so a pull request opened later from that verified attempt
  * (the GitHub worker's, D-102) carries it too (`readProof`).
+ *
+ * Amended 30 Oct 2026 (E4, E5): the proof opens with its level ("Proven L1 of 3", L2 once the person's CI passes, L3
+ * their approval, `levels.ts`), names each requirement by its id on the task's card (R1, R2, ...), shows the test
+ * integrity check, says who reviewed each change, and lists what was not verified.
  */
 
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -19,6 +23,7 @@ import { armRows, armTable } from "../arms/table.js";
 import type { FinishedAttempt, PickResult, ReproducingTest, VerifierCheck } from "../types.js";
 import { reproducingTestName } from "./reproduce.js";
 import { metaVerifyEnabled } from "./switch.js";
+import { provenBy } from "./verify.js";
 import { checkWord, harnessName } from "./words.js";
 
 const MAX_TEST_SHOWN_CHARS = 20_000;
@@ -43,8 +48,9 @@ export function renderProof(pick: PickResult, attempts: readonly FinishedAttempt
 				? pick.repairTry.attempt
 				: attempt,
 	);
-	const lines = ["## Proof", "", pick.reason, ""];
+	const lines = ["## Proof", "", ...levelLine(pick), pick.reason, ""];
 	lines.push(...checksTable(pick, shown));
+	lines.push(...notVerified(pick));
 	lines.push(...reproducingTests(pick));
 	lines.push(...costTable(pick, shown));
 	lines.push(...checkDetails(pick, shown));
@@ -83,10 +89,38 @@ function checksTable(pick: PickResult, attempts: readonly FinishedAttempt[]): st
 	];
 }
 
+/**
+ * "**Proven L1 of 3** ...": the picked attempt passed every check Relay ran on a clean copy (E5). L2 and L3 come after
+ * the pull request is open, so the body says what they will take. Nothing when no attempt was proven.
+ */
+function levelLine(pick: PickResult): string[] {
+	if (!pick.picked) return [];
+	const suspect = new Set(
+		(pick.reproducingTests ?? []).filter((test) => test.suspect).map((test) => reproducingTestName(test)),
+	);
+	const counted = (pick.checks[pick.picked] ?? []).filter(
+		(check) => check.kind !== "reproduce" || !suspect.has(check.name),
+	);
+	if (!provenBy(counted)) return [];
+	return [
+		"**Proven L1 of 3**: Relay ran every check itself on a clean copy of the change. L2 when your CI passes on this pull request; L3 is your approval.",
+		"",
+	];
+}
+
+/** What the proof does not cover (E5). */
+function notVerified(pick: PickResult): string[] {
+	const items = pick.notVerified ?? [];
+	if (items.length === 0) return [];
+	return ["### Not verified", "", ...items.map((item) => `- ${item}`), ""];
+}
+
 function rowLabel(check: VerifierCheck, pick: PickResult): string {
 	switch (check.kind) {
 		case "requirement":
-			return `Requirement: "${check.name}"`;
+			return `${check.requirement ?? "Requirement"}: "${check.name}"`;
+		case "integrity":
+			return "Test integrity: no existing test changed, skipped or deleted";
 		case "review":
 			return "Review, not told which harness made it";
 		case "reproduce": {
@@ -166,7 +200,8 @@ function checkDetails(pick: PickResult, attempts: readonly FinishedAttempt[]): s
 			const breakAt = detail.indexOf("\n");
 			const said = breakAt < 0 ? detail : detail.slice(0, breakAt);
 			const printed = breakAt < 0 ? "" : detail.slice(breakAt + 1);
-			const line = `- ${attempt.arm.id}, ${rowLabel(check, pick)}: ${said.replace(/<\/?details>/giu, "")}`;
+			const by = check.kind === "review" && check.by ? ` (reviewed by ${check.by})` : "";
+			const line = `- ${attempt.arm.id}, ${rowLabel(check, pick)}: ${said.replace(/<\/?details>/giu, "")}${by}`;
 			return printed.trim() ? `${line}\n\n${indent(fence(printed))}\n` : line;
 		}),
 	);
