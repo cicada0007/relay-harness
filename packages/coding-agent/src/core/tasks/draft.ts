@@ -120,23 +120,25 @@ export async function understandRequest(request: string, ports: DraftPorts): Pro
 	const now = ports.now ?? Date.now;
 	const started = now();
 	const text = request.trim();
-	const kind = kindByRules(text).value;
-	const sized = await difficultyByRules(text, kind, ports.facts).catch(() => undefined);
+	// "@src/api/upload.ts" is the prompt's file completion; the rules and the model read the path.
+	const read = withoutAtSigns(text);
+	const kind = kindByRules(read).value;
+	const sized = await difficultyByRules(read, kind, ports.facts).catch(() => undefined);
 	const difficulty = sized?.value ?? "medium";
 	const area: TouchedArea | undefined = sized?.area;
-	const lessons = ports.facts ? relevantLessons(await repositoryLessons(ports.facts), text, area?.files ?? []) : [];
+	const lessons = ports.facts ? relevantLessons(await repositoryLessons(ports.facts), read, area?.files ?? []) : [];
 	const similar = ports.similar?.(kind);
 	let requirements: TaskRequirement[] = [];
 	let assumptions: string[] = [];
 	let writtenBy: TaskDraft["writtenBy"] = "understand";
 	let model: string | undefined;
 	let costUsd: number | undefined;
-	let read: string[] = [];
+	let shown: string[] = [];
 	if (ports.requirements) {
 		const files = ports.facts ? await contractFiles(area, ports.facts).catch(() => []) : [];
-		read = files.map((file) => file.path);
+		shown = files.map((file) => file.path);
 		const reply = await ports
-			.requirements({ request: text, lessons, files, max: ports.max })
+			.requirements({ request: read, lessons, files, max: ports.max })
 			.catch((error: unknown): ModelReply<ContractAnswer> => ({ error: String(error), costUsd: 0 }));
 		if (reply.costUsd > 0) costUsd = reply.costUsd;
 		if (reply.value && reply.value.requirements.length > 0) {
@@ -165,7 +167,7 @@ export async function understandRequest(request: string, ports: DraftPorts): Pro
 			edited: false,
 		},
 		writtenBy,
-		read,
+		read: shown,
 		tookMs: Math.max(0, now() - started),
 		...(model ? { model } : {}),
 		...(costUsd !== undefined ? { costUsd } : {}),
@@ -234,9 +236,12 @@ export function requirementsFromRequest(request: string, max: number): TaskRequi
 		.map((text, index) => ({ id: `R${index + 1}`, text }));
 }
 
+function withoutAtSigns(text: string): string {
+	return text.replace(/(^|\s)@(?=[\w./-])/gu, "$1");
+}
+
 function clauses(request: string): string[] {
-	return request
-		.replace(/(^|\s)@(?=[\w./-])/gu, "$1")
+	return withoutAtSigns(request)
 		.split(/[;\n]+|,\s+|\.\s+/u)
 		.map((part) => stripFiller(part.trim().replace(/[.,;]+$/u, "")))
 		.filter((part) => part.length > 0);

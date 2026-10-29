@@ -201,7 +201,7 @@ export class TaskCard implements Component, Focusable {
 	/** The card's body: T06's fields, C03's wording. */
 	private cardLines(draft: TaskDraft, width: number): string[] {
 		const wide = width >= CARD_WIDE;
-		const label = wide ? 14 : 12;
+		const label = 14;
 		const indent = "  ";
 		const lines: string[] = [];
 		const field = (name: string, value: string, aside?: string) => {
@@ -245,11 +245,16 @@ export class TaskCard implements Component, Focusable {
 			}
 		}
 		lines.push("");
-		lines.push(...this.routeLines(draft, width, label));
-		field("Scope", `works on its own branch relay/${draft.name}, never on your main branch`);
+		lines.push(...this.routeLines(draft, width, label, wide));
+		field(
+			"Scope",
+			wide
+				? `works on its own branch relay/${draft.name}, never on your main branch`
+				: "its own branch, never your main branch",
+		);
 		lines.push(
 			cut(
-				`${indent}${" ".repeat(label)}${theme.fg("dim", "proven when Relay's own run of these passes; until then it is not verified")}`,
+				`${indent}${" ".repeat(label)}${theme.fg("dim", wide ? "proven when Relay's own run of these passes; until then it is not verified" : "proven only when Relay's own run passes")}`,
 				width,
 			),
 		);
@@ -267,20 +272,19 @@ export class TaskCard implements Component, Focusable {
 		return lines;
 	}
 
-	/** "Understood in 6s · Read src/api/upload.ts, src/lib/redis.ts +3", when Understand read files. */
+	/** "Understood in 6s · Read src/api/upload.ts, src/lib/redis.ts +3" when a model wrote the list; else whose words. */
 	private readLine(draft: TaskDraft): string | undefined {
-		const seconds = Math.max(1, Math.round(draft.tookMs / 1000));
-		if (draft.read.length === 0) {
-			return draft.writtenBy === "criteria"
-				? "  from your words · Relay adds what the code needs only while Understand is on"
-				: undefined;
+		if (draft.writtenBy === "criteria") {
+			return "  from your own words · no model wrote these, so none is inferred from the code";
 		}
+		if (draft.read.length === 0) return undefined;
+		const seconds = Math.max(1, Math.round(draft.tookMs / 1000));
 		const shown = draft.read.slice(0, 2).join(", ");
 		const more = draft.read.length > 2 ? ` +${draft.read.length - 2}` : "";
 		return `  Understood in ${seconds}s · Read ${shown}${more}`;
 	}
 
-	private routeLines(draft: TaskDraft, width: number, label: number): string[] {
+	private routeLines(draft: TaskDraft, width: number, label: number, wide: boolean): string[] {
 		const indent = "  ";
 		const lines: string[] = [];
 		const rows = draft.route;
@@ -306,13 +310,13 @@ export class TaskCard implements Component, Focusable {
 			const first = rows.length > 1 ? " · the first proven stops the other" : "";
 			lines.push(
 				cut(
-					`${indent}${" ".repeat(label)}${theme.fg("dim", `up to ${PLAN_TASK_SHARE_PCT}% of a 5-hour window${each}, then it pauses${first}`)}`,
+					`${indent}${" ".repeat(label)}${theme.fg("dim", wide ? `up to ${PLAN_TASK_SHARE_PCT}% of a 5-hour window${each}, then it pauses${first}` : `up to ${PLAN_TASK_SHARE_PCT}% of a 5h window${each}, then it pauses`)}`,
 					width,
 				),
 			);
 			lines.push(
 				cut(
-					`${indent}${" ".repeat(label)}${theme.fg("dim", `keeps ${PLAN_WEEK_RESERVE_PCT}% of each weekly limit for you · estimates for a ${draft.profile.difficulty} task, ~${draft.minutes} min`)}`,
+					`${indent}${" ".repeat(label)}${theme.fg("dim", wide ? `keeps ${PLAN_WEEK_RESERVE_PCT}% of each weekly limit for you · estimates for ${draft.profile.difficulty === "easy" ? "an" : "a"} ${draft.profile.difficulty} task, ~${draft.minutes} min` : `keeps ${PLAN_WEEK_RESERVE_PCT}% of each week for you · ~${draft.minutes} min, estimated`)}`,
 					width,
 				),
 			);
@@ -349,7 +353,7 @@ export class TaskCard implements Component, Focusable {
 	private editLines(phase: Extract<Phase, { kind: "editing" }>, width: number): string[] {
 		const lines: string[] = [
 			cut(
-				`${theme.inverse("?")} ${theme.fg("text", "Requirements")}  ${theme.fg("dim", "editing · each line is one thing Relay will test itself, on a clean copy")}`,
+				`${theme.inverse("?")} ${theme.fg("text", "Requirements")}  ${theme.fg("dim", width >= CARD_WIDE ? "editing · each line is one thing Relay will test itself, on a clean copy" : "editing · one line, one thing Relay tests")}`,
 				width,
 			),
 			"",
@@ -614,6 +618,18 @@ export function taskCardPart(options: TaskCardPartOptions = {}): ChatSurfacePart
 					run: async () => (await real()).run(),
 				};
 			};
+			// T06/T07: the status line's left side says the task waits on the person while the card asks.
+			const stopSegment = surface.addStatusSegment({
+				id: "task-card.state",
+				side: "left",
+				order: 40,
+				render: () => {
+					const state = open?.state();
+					if (state === "gate") return theme.fg("text", "not started, your call");
+					if (state === "editing") return theme.fg("text", "editing requirements");
+					return undefined;
+				},
+			});
 			const stopKeys = surface.addKeyHandler({
 				id: "task-card.detect",
 				handle(data, context) {
@@ -639,6 +655,7 @@ export function taskCardPart(options: TaskCardPartOptions = {}): ChatSurfacePart
 			});
 			return () => {
 				stopKeys();
+				stopSegment();
 				open?.dispose();
 			};
 		},
