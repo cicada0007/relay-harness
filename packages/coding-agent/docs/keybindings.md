@@ -1,6 +1,6 @@
 # Keybindings
 
-All keyboard shortcuts can be customized via `~/.relay/agent/keybindings.json`. Each action can be bound to one or more keys.
+All keyboard shortcuts can be customized via `~/.relay/agent/keybindings.json`, or its short alias `~/.relay/keys.json`. Each action can be bound to one or more keys. Relay reads both files; where both bind the same action, `keys.json` wins.
 
 The config file uses the same namespaced keybinding ids that Relay uses internally and that extension authors use in `keyHint()` and injected `keybindings` managers.
 
@@ -54,7 +54,7 @@ Modifier combinations: `ctrl+shift+x`, `alt+ctrl+x`, `ctrl+shift+alt+x`, `ctrl+1
 
 | Keybinding id | Default | Description |
 |--------|---------|-------------|
-| `tui.input.newLine` | `shift+enter` | Insert new line |
+| `tui.input.newLine` | `shift+enter`, `ctrl+j` | Insert new line. `ctrl+j` works on every terminal, including ones where `shift+enter` looks like `enter` |
 | `tui.input.submit` | `enter` | Submit input |
 | `tui.input.tab` | `tab` | Tab / autocomplete |
 
@@ -92,8 +92,8 @@ Modifier combinations: `ctrl+shift+x`, `alt+ctrl+x`, `ctrl+shift+alt+x`, `ctrl+1
 | Keybinding id | Default | Description |
 |--------|---------|-------------|
 | `app.interrupt` | *(none)* | Interrupt current operation |
-| `app.clear` | `ctrl+c` | Interrupt current operation, then exit |
-| `app.input.clear` | `escape` | Clear input |
+| `app.clear` | `ctrl+c` | One step per press: cancel the running work (the draft stays), else clear the prompt into history (`up` brings it back), else arm exit for one second, then exit. Presses within one second of an interrupt are absorbed. It never stops a background agent |
+| `app.input.clear` | `escape` | Interrupt running work like the first `ctrl+c`; otherwise twice clears input or opens the tree |
 | `app.exit` | `ctrl+d` | Exit (when editor empty) |
 | `app.suspend` | `ctrl+z` (none on Windows) | Suspend to background |
 | `app.editor.external` | `ctrl+g` | Open in external editor (`$VISUAL` or `$EDITOR`) |
@@ -131,7 +131,7 @@ Use `tab` to cycle forward and `shift+tab` to cycle backward through Providers, 
 |--------|---------|-------------|
 | `app.tools.expand` | `ctrl+o` | Collapse or expand tool output |
 | `app.messages.expand` | `ctrl+p` | Collapse or expand agent-to-agent messages |
-| `app.edits.expand` | `ctrl+j` | Collapse or expand edit diffs |
+| `app.edits.expand` | `alt+e` | Collapse or expand edit diffs (was `ctrl+j`, which is now a newline) |
 | `app.message.followUp` | `alt+enter` | Queue follow-up message |
 | `app.message.navigateOlder` | `alt+up` | Select the next older pending message |
 | `app.message.navigateNewer` | `alt+down` | Select the next newer pending message or restore the draft |
@@ -166,6 +166,12 @@ Used inside the scoped models selector (opened via `/scoped-models`).
 | `app.models.toggleProvider` | `ctrl+p` | Toggle all models for the current provider |
 | `app.models.reorderUp` | `alt+up` | Move the selected model up in the cycle order |
 | `app.models.reorderDown` | `alt+down` | Move the selected model down in the cycle order |
+
+### Attached Agents
+
+| Keybinding id | Default | Description |
+|--------|---------|-------------|
+| `app.leader` | `ctrl+]` | Reserved for attaching to an agent: then `d` detach, `b` board, `n` next agent, `s` stop, `l` log; `ctrl+]` twice sends one `ctrl+]` to the agent. Only an attached pane listens for it, so in the chat `ctrl+]` still jumps forward to a character |
 
 ## Custom Configuration
 

@@ -53,6 +53,10 @@ export interface Args {
 	listModels?: string | true;
 	offline?: boolean;
 	verbose?: boolean;
+	/** Colour off on every stream (also NO_COLOR). Read from argv by the theme's display options. */
+	noColor?: boolean;
+	/** ASCII only: no box drawing or Unicode marks. Read from argv by the theme's display options. */
+	ascii?: boolean;
 	messages: string[];
 	fileArgs: string[];
 	/** Unknown flags (potentially extension flags) - map of flag name to value */
@@ -294,6 +298,10 @@ export function parseArgs(args: string[]): Args {
 			result.verbose = true;
 		} else if (arg === "--offline") {
 			result.offline = true;
+		} else if (arg === "--no-color") {
+			result.noColor = true;
+		} else if (arg === "--ascii") {
+			result.ascii = true;
 		} else if (arg.startsWith("@")) {
 			result.fileArgs.push(arg.slice(1)); // Remove @ prefix
 		} else if (arg.startsWith("--")) {

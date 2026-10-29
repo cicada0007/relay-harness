@@ -2738,3 +2738,31 @@ Decided 30 Oct 2026, slice S0 of the harness redesign (redesign SPEC §5, Wave 0
 - A word after `log`, `why`, `open`, … that used to reach the chat as a prompt is now a command.
 
 **Amendment, 30 Oct 2026 (E4, E5).** `taskViewFromRecords` fills the E4 and E5 fields: `TaskRecords` gains the optional `understanding` (Understand's kept list, D-100's amendment of today) and `proofLevel` (the pull request's CI and approval, D-99's amendment of today), and `pick` may carry `notVerified`. The requirements are Understand's list as the person left it, with its inferred marks, ahead of the Decider's done criteria and the verifier's own; a requirement check is matched to its id by its words, then by the id it carries. `TaskView` gains the optional `understanding` (assumptions, similar count and proven, lessons, whether the person edited the list; C03, T06). `ProofView.level` is L1 when proven, L2 or L3 from the pull request's record; `notVerified` is the verifier's list, then what the level still waits for ("your CI hasn't run yet (L2)", "your approval (L3)", "your CI failed: e2e (L2)", "no CI ran on the pull request (L2)"); `testsTouched` is the integrity check's count; `review` is the picked attempt's reviewer (its model id) and its words. Still a TODO(E5): the test counts (`tests`).
+
+### D-105 The terminal's colour, title, notifications and control keys
+
+Decided 30 Oct 2026, slices R3, R4 and R5 of the harness redesign (canvas M03, M04, M05, T00, T19), on the founder's "go" for SPEC.md §6.
+
+**Context.** Relay drew colour whatever NO_COLOR said, its diff backgrounds were fixed RGB per theme, it set the window title with OSC 0 to "relay - session - folder", it never rang the bell or sent a desktop notification, and ctrl+c interrupted and then exited on a second press, so a burst of taps while an agent worked closed the chat. ctrl+j toggled edit diffs, so the composer's "ctrl+j newline" was false on every terminal where shift+enter looks like enter.
+
+**Decision: colour and theme** (`modes/interactive/theme/display.ts`, `theme.ts`, `glyphs.ts`; `tui/output-filter.ts`).
+- Colour is off for a stream with NO_COLOR set and not empty, `--no-color`, TERM=dumb, or that stream not a TTY; stdout and stderr are decided apart. Off removes colour only: the terminal's write strips colour from every SGR sequence, so bold, underline and reverse survive in every component, including ones that write their own codes.
+- `--ascii` (or RELAY_ASCII=1) folds box drawing, the braille spinner and the state marks to ASCII at the same write, one cell for one cell, and diffs mark changed words `[-old-]` and `{+new+}`.
+- Diff tints are blended at 15% from the background the terminal reports (OSC 11) into green and red, or blue and orange with `diffColors: "colour-blind"`; with no reply, in 256 colours or with colour off, there is no tint and the line takes the diff colour. The OSC 11 question is asked again on focus-in, so an OS light/dark switch follows.
+- `high-contrast` is a built-in theme: the terminal's own palette, full foreground, no dim text, state words in bold.
+- `~/.relay/themes` holds short themes laid over a built-in (`"extends"`, relay by default), with `diff.added`, `diff.removed`, `diff.addedWord`, `diff.removedWord` winning over syntax colours on diff lines.
+- The light theme's green, red, yellow, grey and three syntax colours were darkened so every diff, syntax and state pair reads at 4.5:1 or better on its background; a test holds it.
+- Not done here: ANSI 16 as the default palette (the relay theme stays truecolor), and the live preview in `/theme`.
+
+**Decision: title and notifications** (`core/notify/*`, `tui/terminal.ts`, `tui/terminal-focus.ts`).
+- The title is OSC 2, counts only ("2 need you · 1 working — scriptonia — relay"), written when it changes and never while RELAY_MOTION=off; the person's own title is saved with XTWINOPS 22 before the first write and put back on exit.
+- Focus reports (`CSI ?1004h`) are on while Relay runs. A notifying transition (needs your answer, proven, stopped or proof failed, limit reached) rings BEL every time, once per transition, and sends OSC 9 or OSC 777, picked per terminal, only while unfocused (or after three idle minutes with no focus reports), wrapped for tmux passthrough inside tmux. RELAY_NOTIFY=osc9|osc777|bell|off overrides.
+- After three minutes away, the hub fires "While you were away" with how long and what happened meanwhile; the chat draws the line. The phone push hook is called at the same point and does nothing yet.
+- The task lanes report transitions through `getNotifyHub()`. Until they do, only the title's working count is wired.
+
+**Decision: control keys** (`modes/interactive/control/*`, `core/keybindings.ts`, `tui/keybindings.ts`).
+- ctrl+c is one step per press: cancel this chat's running work and keep the draft; else clear the prompt into history (up brings it back); else arm exit for 1000 ms (any other key disarms); armed, exit. esc is the first step too. A ctrl+c or esc within 1000 ms of an interrupt is absorbed. It never stops a background agent.
+- ctrl+j is a newline beside shift+enter; toggling edit diffs moved to alt+e. No binding was removed.
+- `~/.relay/keys.json` is read as an alias of `~/.relay/agent/keybindings.json`; where both bind an action, keys.json wins.
+- ctrl+] is reserved as `app.leader` for attaching to an agent (d detach, b board, n next, s stop, l log; twice sends one ctrl+]), with a tested state machine; only an attached pane will listen, so in the chat ctrl+] still jumps to a character.
+- The Kitty keyboard flags, focus reports and bracketed paste are popped on exit even when the process ends without stopping the terminal.

@@ -1012,6 +1012,8 @@ const TOP_LEVEL_OPTION_GROUPS: ReadonlyArray<{ heading: string; options: readonl
 			["--cwd <dir>", "Use a specific working directory"],
 			["--offline", "Disable startup network operations"],
 			["--verbose", "Force verbose startup"],
+			["--no-color", "No colour on any output (also NO_COLOR)"],
+			["--ascii", "ASCII only: no box drawing or Unicode marks"],
 			["--daemon-socket <path>", "Use a specific daemon socket"],
 		],
 	},
