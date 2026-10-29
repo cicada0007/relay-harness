@@ -113,6 +113,7 @@ import { TaskWaiting } from "../plan-usage/waiting.js";
 import { taskText } from "../queue/task-text.js";
 import { sandboxUsd } from "../sandbox/e2b-pricing.js";
 import type { FetchLike } from "../sandbox/envd.js";
+import { verdictFields } from "./arms/activity.js";
 import { type CliArmOptions, cliArmDriver, type OpenArmSandbox } from "./arms/cli-arm.js";
 import { ArmSteering } from "./arms/control.js";
 import { type DeclaredHarness, declaredArmDrivers } from "./arms/declared.js";
@@ -704,7 +705,10 @@ export class MetaTaskRunner implements TaskRunner {
 					...(log ? { log } : {}),
 				});
 		if (kept) log?.(`${task.id} ${kept.sentence}`);
+		// E1: every check the verifier ran on each attempt, for the task's log, before the verdict they decided.
+		if (Object.keys(pick.checks).length > 0) request.onEvent?.({ type: "meta.checks", checks: pick.checks });
 		// D-98's amendment: a row for every arm, in words, which the task's report shows as a table (`arms/table.ts`).
+		// E1: and what failed for each attempt not picked, and the requirements the picked one proves, for the task's log.
 		request.onEvent?.({
 			type: "meta.pick",
 			picked: pick.picked,
@@ -712,6 +716,7 @@ export class MetaTaskRunner implements TaskRunner {
 			reason: pick.reason,
 			attempts: armRows(shownAttempts(final, pick), pick.picked),
 			...(kept ? { kept: kept.sentence } : {}),
+			...verdictFields(pick),
 		});
 		log?.(`${task.id} ${pick.picked ? `keeps ${pick.picked}` : "keeps no attempt"}: ${pick.reason}`);
 		const picked = pick.picked

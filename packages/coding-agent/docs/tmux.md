@@ -2,6 +2,18 @@
 
 Relay works inside tmux, but tmux strips modifier information from certain keys by default. Without configuration, `Shift+Enter` and `Ctrl+Enter` are usually indistinguishable from plain `Enter`.
 
+## What Relay Checks
+
+Inside tmux, Relay checks three options once and, if any is off, prints the lines to add, once ever:
+
+```tmux
+set -g allow-passthrough on
+set -g extended-keys on
+set -g focus-events on
+```
+
+`allow-passthrough` lets notifications and OSC 52 copies reach your terminal (Relay wraps them in tmux's passthrough), `extended-keys` lets modified keys such as `Shift+Enter` through, and `focus-events` lets Relay know when you look away. `/copy` inside tmux also fills tmux's own buffer when no system clipboard tool answers.
+
 ## Recommended Configuration
 
 Add to `~/.tmux.conf`:
@@ -19,6 +31,17 @@ tmux
 ```
 
 Relay requests extended key reporting automatically when Kitty keyboard protocol is not available. With `extended-keys-format csi-u`, tmux forwards modified keys in CSI-u format, which is the most reliable configuration.
+
+## Notifications and focus
+
+Relay rings the bell when a task needs your answer, is proven, stops or reaches a plan limit, and sends a desktop notification (OSC 9 or OSC 777) while the terminal is unfocused. Inside tmux the notification is wrapped for passthrough, and the "While you were away" line needs focus reports. Add:
+
+```tmux
+set -g allow-passthrough on
+set -g focus-events on
+```
+
+Without `focus-events`, Relay counts three idle minutes as away instead. `RELAY_NOTIFY=osc9|osc777|bell|off` overrides the choice of notification.
 
 ## Why `csi-u` Is Recommended
 

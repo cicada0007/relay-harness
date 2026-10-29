@@ -109,6 +109,8 @@ const STDERR_LINES = 5;
 export function cliArmDriver(options: CliArmOptions): ArmDriver {
 	return {
 		run: (input) => (input.arm.where === "e2b" ? runInE2B(options, input) : runHere(options, input)),
+		// E1: every line the harness prints goes to the arm runner as it comes (`ArmRunInput.report`).
+		reportsLines: true,
 	};
 }
 
@@ -189,6 +191,7 @@ async function runInstalled(options: CliArmOptions, input: ArmRunInput, ready: s
 		env,
 		onLine: (line) => {
 			stream.add(line);
+			input.report?.line(line);
 			if (stream.costUsd >= limit) atLimit();
 			else if (minuteUsd > 0 && stream.costUsd !== knownUsd) {
 				knownUsd = stream.costUsd;
@@ -376,7 +379,10 @@ async function runInSandbox(
 		...(fetchImpl ? { fetch: fetchImpl } : {}),
 		signal,
 		...(slots ? { slots, what: `${input.task.id}'s arm ${input.arm.id}` } : {}),
-		onLine: (line) => stream.add(line),
+		onLine: (line) => {
+			stream.add(line);
+			input.report?.line(line);
+		},
 		onStderr: (line) => {
 			stderr.push(line);
 			if (stderr.length > 50) stderr.shift();

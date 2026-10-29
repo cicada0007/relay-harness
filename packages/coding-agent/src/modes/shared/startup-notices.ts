@@ -8,7 +8,9 @@
  */
 
 import { spawn } from "node:child_process";
+import { missingTmuxOptions, TMUX_REQUIRED_OPTIONS, type TmuxOptionReader } from "@relay/tui";
 import { DefaultPackageManager } from "../../core/package-manager.js";
+import { readTerminalState, terminalStatePath, updateTerminalState } from "../../core/screen/terminal-state.js";
 import type { SettingsManager } from "../../core/settings-manager.js";
 import { checkForNewPiVersion } from "../../utils/version-check.js";
 import {
@@ -75,51 +77,64 @@ export async function checkForPackageUpdates(options: {
 	}
 }
 
-export async function checkTmuxKeyboardSetup(): Promise<string | undefined> {
-	if (!process.env.TMUX) return undefined;
+/**
+ * The tmux hint (M07 §04), printed once, ever: inside tmux, Relay needs
+ * `allow-passthrough` (notifications and OSC 52 reach the terminal),
+ * `extended-keys` (shift+enter and other modified keys) and `focus-events`
+ * (focus reports). When any is off, the hint names the lines to add. tmux
+ * that will not answer gets no hint. The extended-keys-format check stays,
+ * since xterm-format keys are misread.
+ */
+export async function checkTmuxKeyboardSetup(
+	options: { env?: NodeJS.ProcessEnv; read?: TmuxOptionReader; statePath?: string } = {},
+): Promise<string | undefined> {
+	const env = options.env ?? process.env;
+	if (!env.TMUX) return undefined;
+	const statePath = options.statePath ?? terminalStatePath();
+	if (readTerminalState(statePath).tmuxHintShown) return undefined;
+	const read = options.read ?? runTmuxShow;
 
-	const runTmuxShow = (option: string): Promise<string | undefined> => {
-		return new Promise((resolve) => {
-			const proc = spawn("tmux", ["show", "-gv", option], {
-				stdio: ["ignore", "pipe", "ignore"],
-			});
-			let stdout = "";
-			const timer = setTimeout(() => {
-				proc.kill();
-				resolve(undefined);
-			}, 2000);
-
-			proc.stdout?.on("data", (data) => {
-				stdout += data.toString();
-			});
-			proc.on("error", () => {
-				clearTimeout(timer);
-				resolve(undefined);
-			});
-			proc.on("close", (code) => {
-				clearTimeout(timer);
-				resolve(code === 0 ? stdout.trim() : undefined);
-			});
-		});
-	};
-
-	const [extendedKeys, extendedKeysFormat] = await Promise.all([
-		runTmuxShow("extended-keys"),
-		runTmuxShow("extended-keys-format"),
-	]);
-
+	const answers = await Promise.all(TMUX_REQUIRED_OPTIONS.map((option) => read(option.name)));
 	// If we couldn't query tmux (timeout, sandbox, etc.), don't warn
-	if (extendedKeys === undefined) return undefined;
+	if (answers.every((answer) => answer === undefined)) return undefined;
 
-	if (extendedKeys !== "on" && extendedKeys !== "always") {
-		return "tmux extended-keys is off. Modified Enter keys may not work. Add `set -g extended-keys on` to ~/.tmux.conf and restart tmux.";
+	let hint: string | undefined;
+	const missing = await missingTmuxOptions(
+		async (name) => answers[TMUX_REQUIRED_OPTIONS.findIndex((o) => o.name === name)],
+	);
+	if (missing.length > 0) {
+		hint = `tmux needs ${missing.join(", ")}. Add to ~/.tmux.conf and restart tmux: ${missing.map((name) => `set -g ${name} on`).join(" · ")}`;
+	} else if ((await read("extended-keys-format")) === "xterm") {
+		hint =
+			"tmux extended-keys-format is xterm. Modified keys may be misread. Add `set -g extended-keys-format csi-u` to ~/.tmux.conf and restart tmux.";
 	}
+	if (hint) updateTerminalState({ tmuxHintShown: true }, statePath);
+	return hint;
+}
 
-	if (extendedKeysFormat === "xterm") {
-		return "tmux extended-keys-format is xterm. Modified keys may be misread. Add `set -g extended-keys-format csi-u` to ~/.tmux.conf and restart tmux.";
-	}
+function runTmuxShow(option: string): Promise<string | undefined> {
+	return new Promise((resolve) => {
+		const proc = spawn("tmux", ["show", "-gv", option], {
+			stdio: ["ignore", "pipe", "ignore"],
+		});
+		let stdout = "";
+		const timer = setTimeout(() => {
+			proc.kill();
+			resolve(undefined);
+		}, 2000);
 
-	return undefined;
+		proc.stdout?.on("data", (data) => {
+			stdout += data.toString();
+		});
+		proc.on("error", () => {
+			clearTimeout(timer);
+			resolve(undefined);
+		});
+		proc.on("close", (code) => {
+			clearTimeout(timer);
+			resolve(code === 0 ? stdout.trim() : undefined);
+		});
+	});
 }
 
 export function formatUpdateAvailableNotice(newVersion: string): string {

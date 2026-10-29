@@ -1,0 +1,294 @@
+/**
+ * THE TASK VERBS ON TODAY'S RECORDS (V1). `queueTaskPorts` gives `task-verbs.ts` the repository here: its queue's
+ * tasks as `TaskView`s through `taskViewFromRecords` (D-104), built from the queue file, every run's event log
+ * (`<queue>/runs/<run>/events.jsonl`) and the arm outcome store (`<queue>/meta/arm-outcomes.jsonl`). Changes go through
+ * the same calls as `relay queue`: `retry` is `queue retry`, `stop` is `queue cancel`, and a stop of a running task
+ * reaches its run on the control channel. Nothing here creates a queue: a repository without one has no tasks.
+ *
+ * `merge` asks GitHub to squash-merge the pull request with the token `relay queue` already uses (GH_TOKEN, GITHUB_TOKEN
+ * or the GitHub CLI's).
+ */
+
+import { execFile } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { promisify } from "node:util";
+import {
+	QueueStore,
+	queueDirFor,
+	type RepoIdentity,
+	resolveGitHubToken,
+	resolveRepoIdentity,
+	runningSupervisor,
+	sendControl,
+	tryWord,
+} from "@relay/supervisor";
+import { APP_NAME, getAgentDir } from "../config.js";
+import { forgetProposal, keepProposal } from "../core/learning/proposals.js";
+import { lessonLines } from "../core/learning/view.js";
+import { readOutcomes } from "../core/meta/router/store.js";
+import { understandEnabled } from "../core/meta/understand/switch.js";
+import { forgetLearningEntry, listLearning } from "../core/refinement/learning-store.js";
+import { getGlobalHarnessStateDir } from "../core/refinement/refinement.js";
+import { storeAnswer } from "../core/tasks/answers.js";
+import { type LoggedTaskEvent, taskViewFromRecords } from "../core/tasks/from-records.js";
+import { openUrl } from "../utils/open-url.js";
+import { logLinesOfRecords } from "./task-log.js";
+import type { TaskBoard, TaskDiff, TaskLessons, TaskVerbPorts } from "./task-verbs.js";
+import { cut } from "./task-words.js";
+
+const execFileAsync = promisify(execFile);
+const GITHUB_API = "https://api.github.com";
+const KINDS = ["prompt", "memory", "skill", "subagent"] as const;
+
+/** Where every repository's queue lives: the same folder `relay queue` uses. */
+function supervisorHome(): string {
+	return join(getAgentDir(), "supervisor");
+}
+
+interface Here {
+	identity: RepoIdentity;
+	dir: string;
+	store: QueueStore;
+}
+
+/** The ports for the repository at `cwd`, printing with `print`. */
+export function queueTaskPorts(
+	cwd: string,
+	options: { print?: (line: string) => void; chat?: boolean; width?: number } = {},
+): TaskVerbPorts {
+	let here: Promise<Here | undefined> | undefined;
+	const repoHere = () => {
+		here ??= (async () => {
+			try {
+				const identity = await resolveRepoIdentity(cwd);
+				const dir = queueDirFor(supervisorHome(), identity);
+				return { identity, dir, store: new QueueStore(dir) };
+			} catch {
+				return undefined;
+			}
+		})();
+		return here;
+	};
+	const needRepo = async (): Promise<Here> => {
+		const found = await repoHere();
+		if (!found) throw new Error(`${cwd} is not inside a git repository.`);
+		return found;
+	};
+	const print = options.print ?? ((line: string) => console.log(line));
+	const harnessDir = () => getGlobalHarnessStateDir(getAgentDir());
+
+	return {
+		print,
+		now: () => Date.now(),
+		clock: localClock,
+		...(options.width === undefined ? {} : { width: options.width }),
+		...(options.chat ? { chat: true } : {}),
+		async board() {
+			const found = await repoHere();
+			if (!found) return undefined;
+			return readBoard(found);
+		},
+		async logLines(taskId) {
+			const found = await repoHere();
+			return found ? logLinesOfRecords(readRunEvents(found.dir), taskId) : [];
+		},
+		async records(view) {
+			const { dir, store } = await needRepo();
+			const queue = (await store.exists()) ? await store.read() : undefined;
+			return {
+				task: queue?.tasks.find((task) => task.id === view.id),
+				events: readRunEvents(dir).filter((event) => event.taskId === view.id),
+				outcomes: readOutcomes(dir).filter((outcome) => outcome.taskId === view.id),
+			};
+		},
+		async storeAnswer(answer) {
+			storeAnswer((await needRepo()).dir, answer);
+		},
+		openUrl,
+		async merge(view) {
+			const { identity, store } = await needRepo();
+			if (!view.pullRequest) throw new Error(`${view.name} has no pull request.`);
+			if (!identity.github)
+				throw new Error(`${identity.path} is not a GitHub repository, so there is nothing to merge.`);
+			const token = await resolveGitHubToken();
+			if (!token) {
+				throw new Error("Merging needs GitHub: sign in with gh auth login, or set GH_TOKEN, then run this again.");
+			}
+			const base = (await store.read()).baseBranch;
+			return { base, ...(await mergePullRequest(token.token, identity.github, view.pullRequest.number)) };
+		},
+		async diff(view) {
+			const { identity, store } = await needRepo();
+			const base = (await store.read()).baseBranch;
+			const branch = view.state === "stopped" && view.stop?.branch ? view.stop.branch : view.branch;
+			return branchDiff(identity.path, base, branch);
+		},
+		async retry(view) {
+			const { store } = await needRepo();
+			const task = await store.retryTask(view.id);
+			return { try: tryWord(task.attempts + 1) };
+		},
+		async stopTask(view) {
+			const { dir, store } = await needRepo();
+			const task = (await store.read()).tasks.find((each) => each.id === view.id);
+			if (task?.status !== "running") {
+				await store.cancelTask(view.id);
+				return "now";
+			}
+			if (!(await runningSupervisor(dir))) {
+				throw new Error(
+					`${view.name} is marked running, but no run is working the queue. The next run puts it back in the queue; stop it then.`,
+				);
+			}
+			await sendControl(dir, { action: "cancel", taskId: view.id });
+			return "end-of-turn";
+		},
+		async snapshot(args) {
+			if (!understandEnabled()) {
+				print(
+					`The snapshot comes with Understand, which is off on this machine. Try it once with RELAY_META_UNDERSTAND=1 ${APP_NAME} snapshot.`,
+				);
+				return 0;
+			}
+			const { runQueueRunnable } = await import("./queue-runnable.js");
+			return runQueueRunnable(args, cwd, { print });
+		},
+		async lessons() {
+			return readLessons(harnessDir());
+		},
+		async acceptLesson(id) {
+			const kept = keepProposal(harnessDir(), id);
+			return `Accepted "${kept.title}". Every session that starts from now on sees it.`;
+		},
+		async removeLesson(id) {
+			const [kind, entry] = splitKey(id);
+			if (kind && entry) {
+				await forgetLearningEntry(kind, entry);
+				return `Removed ${id}. Sessions that start from now on no longer see it.`;
+			}
+			const forgotten = forgetProposal(harnessDir(), id);
+			return `Removed "${forgotten.title}". It changes nothing.`;
+		},
+		sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+	};
+}
+
+/** The time of day on this machine: "09:14", or "09:14:05". */
+export function localClock(at: number, seconds = false): string {
+	const date = new Date(at);
+	const two = (value: number) => String(value).padStart(2, "0");
+	return `${two(date.getHours())}:${two(date.getMinutes())}${seconds ? `:${two(date.getSeconds())}` : ""}`;
+}
+
+async function readBoard({ identity, dir, store }: Here): Promise<TaskBoard> {
+	const repo = identity.github ? identity.name : basename(identity.path);
+	if (!(await store.exists())) return { repo, views: [] };
+	const queue = await store.read();
+	const events = readRunEvents(dir);
+	const outcomes = readOutcomes(dir);
+	return {
+		repo,
+		views: queue.tasks.map((task) => taskViewFromRecords({ task, repo: { name: repo }, events, outcomes })),
+	};
+}
+
+/** Every line of every run's event log, runs in the order they started (their ids begin with the start time). */
+export function readRunEvents(queueDir: string): LoggedTaskEvent[] {
+	let runs: string[];
+	try {
+		runs = readdirSync(join(queueDir, "runs")).sort();
+	} catch {
+		return [];
+	}
+	return runs.flatMap((run) => {
+		let text: string;
+		try {
+			text = readFileSync(join(queueDir, "runs", run, "events.jsonl"), "utf8");
+		} catch {
+			return [];
+		}
+		return text.split("\n").flatMap((line): LoggedTaskEvent[] => {
+			if (!line.trim()) return [];
+			try {
+				const value: unknown = JSON.parse(line);
+				return typeof value === "object" && value !== null && typeof (value as { type?: unknown }).type === "string"
+					? [value as LoggedTaskEvent]
+					: [];
+			} catch {
+				return [];
+			}
+		});
+	});
+}
+
+/** The change on `branch` since it left `base`, or undefined when the branch is not here or has no commits of its own. */
+export async function branchDiff(repo: string, base: string, branch: string): Promise<TaskDiff | undefined> {
+	const git = (...args: string[]) =>
+		execFileAsync("git", args, { cwd: repo, maxBuffer: 64 * 1024 * 1024 }).then((result) => result.stdout);
+	try {
+		await git("rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`);
+	} catch {
+		return undefined;
+	}
+	const range = `${base}...${branch}`;
+	const numstat = await git("diff", "--numstat", range);
+	const files = numstat
+		.split("\n")
+		.filter(Boolean)
+		.map((line) => {
+			const [added, removed, ...path] = line.split("\t");
+			// A binary file is "-": it counts as a file with no lines.
+			return { path: path.join("\t"), added: Number(added) || 0, removed: Number(removed) || 0 };
+		});
+	return { branch, base, files, patch: files.length > 0 ? await git("diff", range) : "" };
+}
+
+/** Squash-merges a pull request; GitHub's own reason when it will not. */
+export async function mergePullRequest(
+	token: string,
+	fullName: string,
+	number: number,
+	fetchImpl: typeof fetch = fetch,
+): Promise<{ sha?: string }> {
+	const response = await fetchImpl(`${GITHUB_API}/repos/${fullName}/pulls/${number}/merge`, {
+		method: "PUT",
+		headers: {
+			Accept: "application/vnd.github+json",
+			Authorization: `Bearer ${token}`,
+			"User-Agent": "relay-queue",
+			"X-GitHub-Api-Version": "2022-11-28",
+			"Content-Type": "application/json",
+		},
+		body: JSON.stringify({ merge_method: "squash" }),
+	});
+	const body = (await response.json().catch(() => ({}))) as { sha?: unknown; message?: unknown };
+	if (!response.ok) {
+		const reason = typeof body.message === "string" ? body.message : `it answered ${response.status}`;
+		throw new Error(`GitHub did not merge PR #${number}: ${reason}.`);
+	}
+	return typeof body.sha === "string" ? { sha: body.sha } : {};
+}
+
+/** Lessons waiting for the person (D-90's held proposals), then the ones every session uses. */
+async function readLessons(harnessDir: string): Promise<TaskLessons> {
+	const proposed = lessonLines(harnessDir)
+		.filter((line) => line.status === "held")
+		.map((line) => ({ id: line.id, text: `"${line.title}"`, source: `from ${line.source} · ${line.gate}` }));
+	const { entries } = await listLearning();
+	const active = entries
+		.filter((entry) => entry.inUse !== false)
+		.map((entry) => ({
+			id: `${entry.kind}:${entry.id}`,
+			text: entry.title,
+			source: cut(entry.content.replace(/\s+/gu, " ").trim(), 100),
+		}));
+	return { proposed, active };
+}
+
+function splitKey(id: string): [(typeof KINDS)[number] | undefined, string | undefined] {
+	const at = id.indexOf(":");
+	if (at < 0) return [undefined, undefined];
+	const kind = KINDS.find((each) => each === id.slice(0, at));
+	return [kind, kind ? id.slice(at + 1) : undefined];
+}

@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { visibleWidth } from "@relay/tui";
+import { clearDefaultTerminalColors, setDefaultTerminalColors, visibleWidth } from "@relay/tui";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { renderRichDiff } from "../src/modes/interactive/components/diff.js";
 import { IPythonCellComponent } from "../src/modes/interactive/components/ipython-cell.js";
@@ -470,12 +470,20 @@ describe("renderRichDiff syntax highlighting", () => {
 		} else {
 			process.env.WT_SESSION = previousWtSession;
 		}
+		clearDefaultTerminalColors();
 		initTheme("dark");
 	});
 
+	/* Diff tints are blended from the background the terminal reports (OSC 11),
+	   so a truecolor run here also stands in that reply. */
 	function useTruecolor(themeName: "dark" | "light" = "dark"): void {
 		process.env.COLORTERM = "truecolor";
 		process.env.TERM = "xterm-256color";
+		setDefaultTerminalColors(
+			themeName === "light"
+				? { foreground: { r: 0, g: 0, b: 0 }, background: { r: 255, g: 255, b: 255 } }
+				: { foreground: { r: 230, g: 230, b: 230 }, background: { r: 20, g: 20, b: 20 } },
+		);
 		initTheme(themeName);
 	}
 
@@ -502,6 +510,22 @@ describe("renderRichDiff syntax highlighting", () => {
 			expect(row).toContain(fgAnsi("syntaxNumber"));
 			expect(row).not.toContain(fgAnsi("toolDiffText"));
 		}
+	});
+
+	it("draws no tint without an OSC 11 reply: the line takes the diff colour instead", () => {
+		useTruecolor();
+		clearDefaultTerminalColors();
+		const rows = renderRichDiff("-1 const answer: number = 1;\n+1 const answer: number = 2;", 72, {
+			language: "typescript",
+		});
+		const removed = changedRow(rows, "-");
+		const added = changedRow(rows, "+");
+
+		expect(removed).toContain(bgAnsi("toolPanelBg"));
+		expect(added).toContain(bgAnsi("toolPanelBg"));
+		expect(removed).toContain(fgAnsi("toolDiffRemoved"));
+		expect(added).toContain(fgAnsi("toolDiffAdded"));
+		expect(added).not.toContain(fgAnsi("syntaxKeyword"));
 	});
 
 	it("uses the code-block foreground when the language is unknown", () => {

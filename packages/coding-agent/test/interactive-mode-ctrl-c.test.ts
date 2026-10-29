@@ -5,9 +5,11 @@ import { InteractiveMode } from "../src/modes/interactive/interactive-mode.js";
 
 type FakeEditor = {
 	text: string;
+	history: string[];
 	getText: () => string;
 	getExpandedText: () => string;
 	setText: (text: string) => void;
+	addToHistory: (text: string) => void;
 };
 
 type FakeInteractiveMode = {
@@ -39,6 +41,7 @@ type FakeInteractiveMode = {
 	ui: { requestRender: Mock; onDebug?: () => void };
 	updatePendingMessagesDisplay: Mock;
 	showError: Mock;
+	showStatus: Mock;
 	showTreeSelector: Mock;
 	shutdown: Mock;
 	updateEditorBorderColor: Mock;
@@ -60,6 +63,7 @@ type FakeInteractiveMode = {
 function createEditor(text = ""): FakeEditor {
 	const editor: FakeEditor = {
 		text,
+		history: [],
 		getText() {
 			return this.text;
 		},
@@ -68,6 +72,9 @@ function createEditor(text = ""): FakeEditor {
 		},
 		setText(nextText: string) {
 			this.text = nextText;
+		},
+		addToHistory(entry: string) {
+			this.history.unshift(entry);
 		},
 	};
 	return editor;
@@ -111,6 +118,7 @@ function createInteractiveFake(options: {
 		queueSelection: { isBrowsing: false, reset: () => "" },
 		updatePendingMessagesDisplay: vi.fn(),
 		showError: vi.fn(),
+		showStatus: vi.fn(),
 		showTreeSelector: vi.fn(),
 		shutdown: vi.fn().mockResolvedValue(undefined),
 		updateEditorBorderColor: vi.fn(),
@@ -131,16 +139,14 @@ describe("InteractiveMode interrupt shortcuts", () => {
 		vi.useRealTimers();
 	});
 
-	it("interrupts streaming and shows the exit hint on first Ctrl+C", () => {
+	it("interrupts streaming on the first Ctrl+C without arming exit (rung 1)", () => {
 		const mode = createInteractiveFake({ streaming: true });
 
 		Reflect.get(InteractiveMode.prototype, "handleCtrlC").call(mode);
 
 		expect(mode.agentConnection.abort).toHaveBeenCalledTimes(1);
 		expect(mode.shutdown).not.toHaveBeenCalled();
-		expect(Reflect.get(InteractiveMode.prototype, "getTrayOverrideLabel").call(mode)).toBe(
-			"Press Ctrl+C again to exit",
-		);
+		expect(Reflect.get(InteractiveMode.prototype, "getTrayOverrideLabel").call(mode)).toBeUndefined();
 	});
 
 	it("interrupts bash and streaming on the same Ctrl+C", () => {
@@ -185,40 +191,99 @@ describe("InteractiveMode interrupt shortcuts", () => {
 		});
 	});
 
-	it("exits on the second Ctrl+C while the hint is visible", () => {
+	it("absorbs a second Ctrl+C within a second of the interrupt, so a burst cannot exit", () => {
 		const mode = createInteractiveFake({ streaming: true });
 		const handleCtrlC = Reflect.get(InteractiveMode.prototype, "handleCtrlC");
 
 		handleCtrlC.call(mode);
 		handleCtrlC.call(mode);
+		handleCtrlC.call(mode);
 
 		expect(mode.agentConnection.abort).toHaveBeenCalledTimes(1);
-		expect(mode.shutdown).toHaveBeenCalledTimes(1);
+		expect(mode.shutdown).not.toHaveBeenCalled();
 	});
 
-	it("clears the exit hint after two seconds", async () => {
-		const mode = createInteractiveFake({ editorText: "draft" });
+	it("arms exit on an empty prompt and lets it lapse after one second (rung 3)", async () => {
+		const mode = createInteractiveFake({});
 
 		Reflect.get(InteractiveMode.prototype, "handleCtrlC").call(mode);
-		expect(mode.editor.getText()).toBe("draft");
 		expect(Reflect.get(InteractiveMode.prototype, "getTrayOverrideLabel").call(mode)).toBe(
 			"Press Ctrl+C again to exit",
 		);
 
-		await vi.advanceTimersByTimeAsync(2000);
+		await vi.advanceTimersByTimeAsync(1000);
 
 		expect(Reflect.get(InteractiveMode.prototype, "getTrayOverrideLabel").call(mode)).toBeUndefined();
 		expect(mode.subagentSummaryLine.invalidate).toHaveBeenCalled();
 		expect(mode.ui.requestRender).toHaveBeenCalled();
+		Reflect.get(InteractiveMode.prototype, "handleCtrlC").call(mode);
+		expect(mode.shutdown).not.toHaveBeenCalled();
 	});
 
-	it("preserves idle draft input on first Ctrl+C", () => {
+	it("clears an idle draft into history on Ctrl+C, so up brings it back (rung 2)", () => {
 		const mode = createInteractiveFake({ editorText: "draft" });
 
 		Reflect.get(InteractiveMode.prototype, "handleCtrlC").call(mode);
 
-		expect(mode.editor.getText()).toBe("draft");
+		expect(mode.editor.getText()).toBe("");
+		expect(mode.editor.history[0]).toBe("draft");
+		expect(mode.showStatus).toHaveBeenCalledWith(expect.stringContaining("input cleared"));
 		expect(mode.agentConnection.abort).not.toHaveBeenCalled();
+		expect(mode.shutdown).not.toHaveBeenCalled();
+	});
+
+	it("M07 acceptance: four presses reach exit, presses within 1 s of the interrupt are absorbed, the draft survives", async () => {
+		const mode = createInteractiveFake({ editorText: "and the 429 header too", streaming: true });
+		const press = () => Reflect.get(InteractiveMode.prototype, "handleCtrlC").call(mode);
+
+		press(); // 1: work running, cancel it, the draft stays
+		expect(mode.agentConnection.abort).toHaveBeenCalledTimes(1);
+		expect(mode.editor.getText()).toBe("and the 429 header too");
+		mode.connectionState.isStreaming = false;
+
+		await vi.advanceTimersByTimeAsync(300);
+		press(); // within 1 s of the interrupt: absorbed
+		expect(mode.editor.getText()).toBe("and the 429 header too");
+
+		await vi.advanceTimersByTimeAsync(800);
+		press(); // 2: text in the prompt, clear it into history
+		expect(mode.editor.getText()).toBe("");
+		expect(mode.editor.history[0]).toBe("and the 429 header too");
+
+		press(); // 3: empty prompt, arm exit
+		expect(mode.shutdown).not.toHaveBeenCalled();
+		expect(Reflect.get(InteractiveMode.prototype, "getTrayOverrideLabel").call(mode)).toBe(
+			"Press Ctrl+C again to exit",
+		);
+
+		press(); // 4: armed, exit
+		expect(mode.shutdown).toHaveBeenCalledTimes(1);
+		expect(mode.agentConnection.abort).toHaveBeenCalledTimes(1);
+	});
+
+	it("absorbs an Escape within a second of a Ctrl+C interrupt", () => {
+		const mode = createInteractiveFake({ editorText: "draft", streaming: true });
+
+		Reflect.get(InteractiveMode.prototype, "handleCtrlC").call(mode);
+		Reflect.get(InteractiveMode.prototype, "handleEscape").call(mode);
+
+		expect(mode.agentConnection.abort).toHaveBeenCalledTimes(1);
+		expect(mode.showTreeSelector).not.toHaveBeenCalled();
+		expect(mode.editor.getText()).toBe("draft");
+	});
+
+	it("disarms exit when anything else is typed", () => {
+		const mode = createInteractiveFake({});
+		const defaultEditor: NonNullable<FakeInteractiveMode["defaultEditor"]> = { onAction: vi.fn() };
+		Object.assign(mode, { defaultEditor, keybindings: new KeybindingsManager(), handleDebugCommand: vi.fn() });
+		Reflect.get(InteractiveMode.prototype, "setupKeyHandlers").call(mode);
+
+		Reflect.get(InteractiveMode.prototype, "handleCtrlC").call(mode);
+		mode.editor.setText("x");
+		defaultEditor.onChange?.("x");
+		mode.editor.setText("");
+		Reflect.get(InteractiveMode.prototype, "handleCtrlC").call(mode);
+
 		expect(mode.shutdown).not.toHaveBeenCalled();
 	});
 
@@ -327,14 +392,14 @@ describe("InteractiveMode interrupt shortcuts", () => {
 		["compaction", { compacting: true }],
 		["a bash command", { bashRunning: true }],
 	] as const) {
-		it(`opens the tree after cancelling ${label} without clearing the draft`, () => {
+		it(`absorbs a second Escape after cancelling ${label}, and keeps the draft`, () => {
 			const mode = createInteractiveFake({ editorText: "draft", ...options });
 			const handleEscape = Reflect.get(InteractiveMode.prototype, "handleEscape");
 
 			handleEscape.call(mode);
 			handleEscape.call(mode);
 
-			expect(mode.showTreeSelector).toHaveBeenCalledTimes(1);
+			expect(mode.showTreeSelector).not.toHaveBeenCalled();
 			expect(mode.editor.getText()).toBe("draft");
 		});
 	}

@@ -1,7 +1,7 @@
 import { execSync, spawn } from "child_process";
 import { platform } from "os";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { copyToClipboard } from "../src/utils/clipboard.js";
+import { copyToClipboard, describeCopy } from "../src/utils/clipboard.js";
 
 const mocks = vi.hoisted(() => {
 	return {
@@ -57,6 +57,7 @@ beforeEach(() => {
 	vi.stubEnv("SSH_CONNECTION", "");
 	vi.stubEnv("SSH_CLIENT", "");
 	vi.stubEnv("MOSH_CONNECTION", "");
+	vi.stubEnv("TMUX", "");
 	stdoutWrites = [];
 	nativeResolved = false;
 	mocks.clipboard.setText.mockReset();
@@ -73,7 +74,7 @@ beforeEach(() => {
 	originalWrite = process.stdout.write.bind(process.stdout);
 	process.stdout.write = ((...args: Parameters<typeof process.stdout.write>) => {
 		const [chunk] = args;
-		if (typeof chunk === "string" && chunk.startsWith("\x1b]52;c;")) {
+		if (typeof chunk === "string" && (chunk.startsWith("\x1b]52;c;") || chunk.startsWith("\x1bPtmux;"))) {
 			stdoutWrites.push(chunk);
 			return true;
 		}
@@ -145,5 +146,44 @@ describe("copyToClipboard", () => {
 
 		await expect(copyToClipboard("x".repeat(80_000))).rejects.toThrow("Failed to copy to clipboard");
 		expect(osc52Writes()).toHaveLength(0);
+	});
+});
+
+describe("clipboard chain (M07 §05)", () => {
+	test("inside tmux with no native tool, the copy lands in the tmux buffer", async () => {
+		vi.stubEnv("TMUX", "/tmp/tmux-1/default,1,0");
+		mocks.clipboard.setText.mockRejectedValue(new Error("native failed"));
+		mockedExecSync.mockImplementation(((command: string) => {
+			if (command === "tmux load-buffer -w -") return Buffer.alloc(0);
+			throw new Error(`${command} failed`);
+		}) as typeof execSync);
+
+		await expect(copyToClipboard("hello")).resolves.toBe("tmux");
+		expect(mockedExecSync).toHaveBeenCalledWith("tmux load-buffer -w -", expect.objectContaining({ input: "hello" }));
+		expect(stdoutWrites).toHaveLength(0);
+	});
+
+	test("inside tmux, OSC 52 goes through tmux's passthrough when the buffer fails", async () => {
+		vi.stubEnv("TMUX", "/tmp/tmux-1/default,1,0");
+		mocks.clipboard.setText.mockRejectedValue(new Error("native failed"));
+		mockedExecSync.mockImplementation(() => {
+			throw new Error("failed");
+		});
+
+		await expect(copyToClipboard("hi")).resolves.toBe("terminal");
+		expect(stdoutWrites).toEqual([`\x1bPtmux;\x1b\x1b]52;c;${Buffer.from("hi").toString("base64")}\x07\x1b\\`]);
+	});
+
+	test("a local native copy never reaches tmux or OSC 52", async () => {
+		vi.stubEnv("TMUX", "/tmp/tmux-1/default,1,0");
+		await expect(copyToClipboard("hello")).resolves.toBe("system");
+		expect(mockedExecSync).not.toHaveBeenCalled();
+		expect(stdoutWrites).toHaveLength(0);
+	});
+
+	test("the toast names the path", () => {
+		expect(describeCopy("a\nb\n", "system")).toBe("copied 2 lines · system clipboard");
+		expect(describeCopy("one", "tmux")).toBe("copied 1 line · tmux buffer");
+		expect(describeCopy("x\ny", "terminal")).toBe("copied 2 lines · OSC 52");
 	});
 });

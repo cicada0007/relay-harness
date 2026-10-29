@@ -34,8 +34,10 @@ import {
 	type LoaderIndicatorOptions,
 	Markdown,
 	matchesKey,
+	motionClock,
 	ProcessTerminal,
 	Spacer,
+	STALL_AFTER_MS,
 	setKeybindings,
 	Text,
 	TruncatedText,
@@ -50,9 +52,10 @@ import {
 	resolveDaemonUpdateRestartSocketPath,
 } from "../../cli/daemon-update-restart.js";
 import { runMeCommand } from "../../cli/me-command.js";
+import { queueTaskPorts } from "../../cli/task-ports.js";
+import { runTaskVerb, splitSlashArgs, type TaskVerb } from "../../cli/task-verbs.js";
 import {
 	APP_NAME,
-	APP_TITLE,
 	getAgentDir,
 	getAgentTracesLogPath,
 	getDebugLogPath,
@@ -160,6 +163,7 @@ import { getModelCatalogCachePath, type ModelCatalogUpdater } from "../../core/m
 import { catalogUnavailableReason, describeUnavailableModel } from "../../core/model-registry.js";
 import { findExactModelReferenceMatch, resolveModelScopeFromModels } from "../../core/model-resolver.js";
 import { parseNewSessionCommand } from "../../core/new-session-command.js";
+import { disposeNotifyHub, formatWindowTitle, getNotifyHub, installNotifyHub } from "../../core/notify/index.js";
 import { isPlanModel } from "../../core/plan-usage/budget.js";
 import { latestCodexReading } from "../../core/plan-usage/codex.js";
 import { formatPlanMeter, type MeterRole } from "../../core/plan-usage/status.js";
@@ -183,6 +187,7 @@ import {
 	type RelayAccountStatus,
 	USAGE_REPORT_CONTENTS,
 } from "../../core/relay-account/summary.js";
+import { ChatScreen, type ChatScreenFlags } from "../../core/screen/chat-screen.js";
 import { formatMissingSessionCwdPrompt, MissingSessionCwdError } from "../../core/session-cwd.js";
 import { SessionImportFileNotFoundError } from "../../core/session-import-errors.js";
 import { resolveSessionPath, SessionSelectorError, SessionSelectorNotFoundError } from "../../core/session-resolver.js";
@@ -198,6 +203,7 @@ import {
 	parseSlashCommand,
 	resolveSlashCommand,
 	SLASH_COMMAND_SURFACE,
+	TASK_SLASH_COMMAND_NAMES,
 } from "../../core/slash-commands.js";
 import {
 	captureAgentCommandUsed,
@@ -209,7 +215,7 @@ import { type TruncationResult, truncateTail } from "../../core/tools/truncate.j
 import { isSelfUpdateSource } from "../../package-manager-cli.js";
 import { RELAY_MARK } from "../../themes/relay-mark.js";
 import { getChangelogPath, parseChangelog } from "../../utils/changelog.js";
-import { copyToClipboard } from "../../utils/clipboard.js";
+import { copyToClipboard, describeCopy } from "../../utils/clipboard.js";
 import { readClipboardImage } from "../../utils/clipboard-image.js";
 import { copyDeviceCode } from "../../utils/device-code-clipboard.js";
 import { parseGitUrl } from "../../utils/git.js";
@@ -345,6 +351,7 @@ import { UserMessageComponent } from "./components/user-message.js";
 import { UserMessageSelectorComponent } from "./components/user-message-selector.js";
 import { USER_PROMPT_PREFIX } from "./components/user-row.js";
 import { findSessionToContinue, formatContinueHint } from "./continue-hint.js";
+import { CtrlCLadder, LADDER_ARM_MS } from "./control/ctrl-c-ladder.js";
 import { FeatureHintDeck } from "./feature-hints.js";
 import { FirstTaskController } from "./first-task.js";
 import { scopeHeartbeatsToSession } from "./heartbeat-scope.js";
@@ -380,7 +387,9 @@ import { QueueSelection, type QueueSelectionItem } from "./queue-selection.js";
 import { RelaySignInDriver } from "./relay-sign-in-flow.js";
 import { formatResumeHint } from "./resume-hint.js";
 import { SpendGateController } from "./spend-gate.js";
+import { resolveDisplayOptions } from "./theme/display.js";
 import {
+	applyDisplayOptions,
 	getAvailableThemes,
 	getAvailableThemesWithPaths,
 	getEditorTheme,
@@ -396,7 +405,7 @@ import {
 	type ThemeColor,
 	theme,
 } from "./theme/theme.js";
-import { setWorkingPulseFrame, WORKING_ICON_INTERVAL_MS } from "./theme/working-icon.js";
+import { setWorkingPulseFrame } from "./theme/working-icon.js";
 
 interface Expandable {
 	setExpanded(expanded: boolean): void;
@@ -1007,6 +1016,8 @@ export interface InteractiveModeOptions {
 	returnToAgentsView?: boolean;
 	/** Enter fullscreen regardless of the persisted fullscreen preference. */
 	forceFullscreen?: boolean;
+	/** `--fullscreen`, `--screen-reader`, `--motion` and `--reduced-motion` from the command line. */
+	screenFlags?: ChatScreenFlags;
 	/**
 	 * The agents view already surfaced global startup notices (app/extension updates, tmux setup),
 	 * so this session must not repeat them in its chat stream. Distinct from `returnToAgentsView`,
@@ -1042,7 +1053,7 @@ export function formatAgentDepthLabel(depth: number | undefined, hasChildren: bo
 }
 
 export class InteractiveMode {
-	private static readonly EXIT_HINT_DURATION_MS = 2000;
+	private static readonly EXIT_HINT_DURATION_MS = LADDER_ARM_MS;
 	private static readonly ESCAPE_REPEAT_WINDOW_MS = 500;
 
 	private uiServices: InteractiveModeUiServices;
@@ -1118,7 +1129,10 @@ export class InteractiveMode {
 	private featureHintComponent: FeatureHintComponent | undefined;
 	private featureHintRunPending = false;
 	private featureHintSuppressedByQueue = false;
-	private pulseTimer: NodeJS.Timeout | undefined = undefined;
+	private pulseTimer: (() => void) | undefined = undefined;
+	// Inline by default, fullscreen opt-in, linear for screen readers; also owns motion and the startup probe.
+	private chatScreen: ChatScreen | undefined;
+	private screenNotice: string | undefined;
 	private pulseFrame = 0;
 	private readonly activityTracker = new AgentActivityTracker();
 	// activityTracker token count already folded into the context snapshot; only output beyond
@@ -1436,7 +1450,20 @@ export class InteractiveMode {
 		this.thinkingDisplay = this.settingsManager.getThinkingDisplay();
 
 		setRegisteredThemes(this.uiServices.getThemes());
+		// NO_COLOR / --no-color per stream, --ascii, and the diff palette, before the first frame.
+		applyDisplayOptions(resolveDisplayOptions({}, this.settingsManager.getDiffColors()));
 		initTheme(this.settingsManager.getTheme(), true);
+		// Title (OSC 2, counts only), bell and desktop notifications, and the "While you were away" trigger.
+		installNotifyHub({
+			write: (data) => this.ui.terminal.write(data),
+			setTitle: (title) => this.ui.terminal.setTitle(title),
+			// Until the motion setting lands (M01), RELAY_MOTION=off is the only way to say "off".
+			motionOff: () => process.env.RELAY_MOTION === "off",
+		});
+		this.ui.addInputListener(() => {
+			getNotifyHub()?.noteKey();
+			return undefined;
+		});
 	}
 
 	private get promptStash(): PromptStash | undefined {
@@ -1782,8 +1809,7 @@ export class InteractiveMode {
 			const hint = (keybinding: AppKeybinding, description: string) => keyHint(keybinding, description);
 			const verboseInstructions = this.options.verbose
 				? [
-						hint("app.clear", "to interrupt"),
-						rawKeyHint(`${keyText("app.clear")} twice`, "to exit"),
+						hint("app.clear", "to interrupt, then clear, then exit"),
 						hint("app.input.clear", "to clear input"),
 						hint("app.exit", "to exit (empty)"),
 						hint("app.suspend", "to suspend"),
@@ -1848,17 +1874,32 @@ export class InteractiveMode {
 		this.setupEditorSubmitHandler();
 
 		this.ui.start();
-		this.fullscreenEnabled =
-			(this.options.forceFullscreen === true || this.settingsManager.getFullscreen()) &&
-			process.stdout.isTTY === true;
-		if (this.fullscreenEnabled) {
-			this.applyFullscreen(true);
-		}
+		this.chatScreen = new ChatScreen(
+			{
+				isTTY: process.stdout.isTTY === true,
+				settings: this.settingsManager,
+				enterFullscreen: () => this.applyFullscreen(true),
+				exitFullscreen: () => this.applyFullscreen(false),
+				enterLinear: () =>
+					this.ui.enterLinear({ scroll: [this.headerContainer, this.chatContainer], dock: this.editorContainer }),
+				probe: (cachePath) => this.ui.probeCapabilities({ cachePath }),
+			},
+			{
+				...this.options.screenFlags,
+				fullscreen: this.options.forceFullscreen === true || this.options.screenFlags?.fullscreen === true,
+			},
+		);
+		this.screenNotice = this.chatScreen.start();
+		this.fullscreenEnabled = this.chatScreen.mode === "fullscreen";
 		this.isInitialized = true;
 
 		await this.rebindCurrentSession();
 
 		await this.renderInitialMessages();
+		if (this.screenNotice) {
+			this.showStatus(this.screenNotice);
+			this.screenNotice = undefined;
+		}
 
 		onThemeChange(() => {
 			this.ui.invalidate();
@@ -1873,13 +1914,20 @@ export class InteractiveMode {
 		await this.updateAvailableProviderCount();
 	}
 
-	private updateTerminalTitle(): void {
-		const cwdBasename = path.basename(this.getCurrentCwd());
-		const sessionName = this.getCurrentSessionName();
-		if (sessionName) {
-			this.ui.terminal.setTitle(`${APP_TITLE} - ${sessionName} - ${cwdBasename}`);
+	/**
+	 * "1 working — scriptonia — relay" (M03): static counts, written only when
+	 * they change, never a spinner. `working` is passed at a turn's start and end,
+	 * where the connection state may not have caught up yet.
+	 */
+	private updateTerminalTitle(working: boolean = this.isAgentStreaming()): void {
+		const place = path.basename(this.getCurrentCwd());
+		const counts = { working: working ? 1 : 0 };
+		const hub = getNotifyHub();
+		if (hub) {
+			hub.setTitle(place, counts);
 		} else {
-			this.ui.terminal.setTitle(`${APP_TITLE} - ${cwdBasename}`);
+			// Before init (and in a bare test double) there is no terminal yet.
+			this.ui?.terminal?.setTitle(formatWindowTitle(place, counts));
 		}
 	}
 
@@ -4289,13 +4337,16 @@ export class InteractiveMode {
 	}
 
 	private createWorkingLoader(): Loader {
-		return new Loader(
+		const loader = new Loader(
 			this.ui,
 			(spinner) => theme.fg("accent", spinner),
 			(text) => theme.fg("muted", text),
 			this.getWorkingLoaderMessage(),
 			this.workingIndicatorOptions,
 		);
+		// M02: 90 s without output and the row reads "◌ no output for 1m30s", in the attention colour.
+		loader.setStall({ stallAfterMs: STALL_AFTER_MS, stalledColorFn: (glyph) => theme.fg("warning", glyph) });
+		return loader;
 	}
 
 	/** Kept as a method because tests reach it through the prototype. */
@@ -4469,8 +4520,10 @@ export class InteractiveMode {
 			return;
 		}
 		if (!this.pulseTimer) {
-			this.pulseTimer = setInterval(() => this.tickWorkingPulse(), WORKING_ICON_INTERVAL_MS);
-			this.pulseTimer.unref?.();
+			// The one shared clock (M01): tool markers turn with every other spinner, and not at all under reduced motion.
+			this.pulseTimer = motionClock.subscribe(({ mode }) => {
+				if (mode === "full") this.tickWorkingPulse();
+			});
 		}
 	}
 
@@ -4482,7 +4535,7 @@ export class InteractiveMode {
 
 	private stopWorkingPulse(): void {
 		if (this.pulseTimer) {
-			clearInterval(this.pulseTimer);
+			this.pulseTimer();
 			this.pulseTimer = undefined;
 		}
 	}
@@ -5948,6 +6001,13 @@ export class InteractiveMode {
 					this.editor.setText("");
 					return;
 				}
+				// V1: the task verbs, /status, /why, /log, …: the same code as `relay status`, `relay why`, …
+				if (commandName && TASK_SLASH_COMMAND_NAMES.includes(commandName)) {
+					this.echoLocalCommand(text);
+					this.editor.setText("");
+					await this.handleTaskVerbCommand(commandName as TaskVerb, commandArgs);
+					return;
+				}
 				// D-96: "/me", what Relay knows about the person. It is a command only while the client model is on.
 				if (commandName === "me" && clientModelEnabled()) {
 					this.echoLocalCommand(text);
@@ -6058,6 +6118,19 @@ export class InteractiveMode {
 						return;
 					}
 					await this.handleUpdateCommand(commandArgs);
+					return;
+				}
+				if (commandName === "screen" || commandName === "motion") {
+					this.editor.setText("");
+					if (!this.chatScreen) return;
+					const result =
+						commandName === "screen"
+							? this.chatScreen.screenCommand(commandArgs)
+							: this.chatScreen.motionCommand(commandArgs);
+					this.fullscreenEnabled = this.chatScreen.mode === "fullscreen";
+					if (result.error) this.showError(result.text);
+					else this.showStatus(result.text);
+					this.ui.requestRender();
 					return;
 				}
 				if (commandName === "fullscreen") {
@@ -6560,6 +6633,7 @@ export class InteractiveMode {
 		}
 
 		this.footer.invalidate();
+		this.loadingAnimation?.markActivity();
 		this.updateConnectionStateFromEvent(event);
 		// A new user message resets the activity tracker to 0, so the in-flight baseline must
 		// reset with it. (agent_start on auto-retry does not reset the tracker.)
@@ -6579,6 +6653,7 @@ export class InteractiveMode {
 			case "agent_start":
 				this.featureHintRunPending = this.getRetryAttempt() === 0;
 				this.resetPendingToolState();
+				this.updateTerminalTitle(true);
 				this.renderRecap();
 				if (this.settingsManager.getShowTerminalProgress()) {
 					this.ui.terminal.setProgress(true);
@@ -6852,6 +6927,7 @@ export class InteractiveMode {
 				if (this.settingsManager.getShowTerminalProgress()) {
 					this.ui.terminal.setProgress(false);
 				}
+				this.updateTerminalTitle(false);
 				this.turnStartedAt = undefined;
 				this.showRelaySignInExpiryOnce();
 				// D-71: the heads-up and the grace reminder wait for a reply to end, never mid-answer.
@@ -7577,8 +7653,7 @@ export class InteractiveMode {
 
 	private async copyFullscreenSelection(text: string): Promise<void> {
 		try {
-			await copyToClipboard(text);
-			this.showStatus("Copied selection to clipboard");
+			this.showStatus(describeCopy(text, await copyToClipboard(text)));
 		} catch (error) {
 			this.showError(`Failed to copy selection: ${error instanceof Error ? error.message : String(error)}`);
 		}
@@ -8031,6 +8106,12 @@ export class InteractiveMode {
 
 	private handleEscape(): void {
 		this.clearCtrlCExitHint();
+		// esc is rung 1 of the ladder, and is absorbed within a second of an interrupt.
+		const step = this.getCtrlCLadder().press("escape", {
+			working: this.hasInterruptibleWork(),
+			hasText: (this.editor?.getText().length ?? 0) > 0,
+		});
+		if (step === "absorb") return;
 		if (this.sideQuestionEvent) {
 			this.clearEscapeRepeat();
 			this.clearSideQuestion({ abort: true });
@@ -8079,19 +8160,54 @@ export class InteractiveMode {
 		this.escapeRepeatExpiresAt = 0;
 	}
 
+	/** The ctrl+c ladder (M04); the instance is made on first use so a bare prototype works too. */
+	private getCtrlCLadder(): CtrlCLadder {
+		const self = this as unknown as { ctrlCLadder?: CtrlCLadder };
+		self.ctrlCLadder ??= new CtrlCLadder();
+		return self.ctrlCLadder;
+	}
+
+	/**
+	 * ctrl+c, one rung per press (M04): cancel the running work and keep the
+	 * draft; else clear the prompt into history (↑ restores it); else arm exit
+	 * for a second; armed, exit. Presses within a second of an interrupt are
+	 * absorbed. Background agents are never stopped by it.
+	 */
 	private handleCtrlC(): void {
 		this.clearEscapeRepeat();
-		if (this.isCtrlCExitHintVisible()) {
-			void this.shutdown();
-			return;
+		const step = this.getCtrlCLadder().press("ctrl+c", {
+			working: this.hasInterruptibleWork(),
+			hasText: this.editor.getText().length > 0,
+		});
+		switch (step) {
+			case "absorb":
+				return;
+			case "exit":
+				void this.shutdown();
+				return;
+			case "interrupt":
+				this.clearCtrlCExitHint();
+				this.interruptOrClearInput();
+				return;
+			case "clear":
+				this.clearPromptIntoHistory();
+				return;
+			default:
+				this.showCtrlCExitHint();
 		}
-		this.handleInterruptKey();
 	}
 
 	private handleInterruptKey(): void {
 		this.clearEscapeRepeat();
 		this.interruptOrClearInput();
-		this.showCtrlCExitHint();
+	}
+
+	/** Rung 2: the draft goes into prompt history, so ↑ brings it back. */
+	private clearPromptIntoHistory(): void {
+		const text = this.editor.getExpandedText?.() ?? this.editor.getText();
+		this.editor.addToHistory?.(text);
+		this.clearInputBar();
+		this.showStatus(`input cleared · ${keyText("tui.editor.cursorUp") || "up"} brings it back`);
 	}
 
 	private interruptOrClearInput(): void {
@@ -8137,6 +8253,8 @@ export class InteractiveMode {
 	}
 
 	private clearCtrlCExitHint(options: { render?: boolean } = {}): void {
+		// Any other key disarms exit, not just the hint.
+		(this as unknown as { ctrlCLadder?: CtrlCLadder }).ctrlCLadder?.disarm();
 		if (!this.ctrlCExitHintTimer && this.ctrlCExitHintExpiresAt === 0) {
 			return;
 		}
@@ -8637,14 +8755,24 @@ export class InteractiveMode {
 	}
 
 	private setFullscreenMode(enabled: boolean): void {
-		this.settingsManager.setFullscreen(enabled);
 		if (enabled && !process.stdout.isTTY) {
+			this.settingsManager.setFullscreen(enabled);
 			this.fullscreenEnabled = false;
 			this.showStatus("Fullscreen rendering requires an interactive terminal");
 			return;
 		}
-		this.fullscreenEnabled = enabled;
-		this.applyFullscreen(enabled);
+		if (this.chatScreen) {
+			const result = this.chatScreen.setScreen(enabled ? "fullscreen" : "inline");
+			this.fullscreenEnabled = this.chatScreen.mode === "fullscreen";
+			if (result.error) {
+				this.showError(result.text);
+				return;
+			}
+		} else {
+			this.settingsManager.setFullscreen(enabled);
+			this.fullscreenEnabled = enabled;
+			this.applyFullscreen(enabled);
+		}
 		const followKey = this.getEditorKeyDisplay("tui.viewport.follow");
 		this.showStatus(
 			enabled
@@ -10746,8 +10874,7 @@ export class InteractiveMode {
 		}
 
 		try {
-			await copyToClipboard(text);
-			this.showStatus("Copied last agent message to clipboard");
+			this.showStatus(describeCopy(text, await copyToClipboard(text)));
 		} catch (error) {
 			this.showError(error instanceof Error ? error.message : String(error));
 		}
@@ -11643,6 +11770,28 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 		this.ui.requestRender();
 	}
 
+	/** V1: a task verb in the chat. It prints what `relay <verb>` prints; /watch shows what is there and does not follow. */
+	private async handleTaskVerbCommand(verb: TaskVerb, args: string): Promise<void> {
+		const lines: string[] = [];
+		try {
+			await runTaskVerb(
+				verb,
+				splitSlashArgs(args),
+				queueTaskPorts(this.getCurrentCwd(), {
+					chat: true,
+					print: (line) => lines.push(line),
+					width: this.ui.terminal.columns,
+				}),
+			);
+		} catch (error) {
+			this.showError(error instanceof Error ? error.message : String(error));
+			return;
+		}
+		this.chatContainer.addChild(new Spacer(1));
+		this.chatContainer.addChild(new Text(lines.join("\n"), 1, 0));
+		this.ui.requestRender();
+	}
+
 	/** D-96: learns what a message says about the person, and says so in one dim line. Never in the way. */
 	private noteClientWords(text: string): void {
 		if (!clientModelEnabled() || text.trimStart().startsWith("/")) return;
@@ -11817,6 +11966,7 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 	}
 
 	stop(options: { preserveAltScreen?: boolean } = {}): void {
+		disposeNotifyHub();
 		this.connectionNotices?.close();
 		this.connectionNotices = undefined;
 		this.savePromptDraftNow();
@@ -11830,6 +11980,7 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 		this.discardRefineLoader();
 		this.endFeatureHintRun();
 		this.stopWorkingPulse();
+		this.chatScreen?.stop();
 		this.stopGoalTrayTimer();
 		if (this.withdrawnTimer) {
 			clearInterval(this.withdrawnTimer);

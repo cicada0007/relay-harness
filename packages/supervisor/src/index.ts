@@ -144,7 +144,26 @@ export {
 	proposeBlueprint,
 	unsafeReason,
 } from "./detect.js";
-export { newRunId, RunEventLog, runDirFor } from "./events.js";
+export {
+	durationText,
+	formatTaskLog,
+	formatTaskLogLine,
+	harnessActor,
+	newRunId,
+	parseTaskLog,
+	parseTaskLogLine,
+	RunEventLog,
+	readTaskLog,
+	readTaskLogFile,
+	runDirFor,
+	streamTaskLog,
+	TASK_LOG_TOKEN_STEP,
+	TaskLog,
+	type TaskLogDraft,
+	type TaskLogTextOptions,
+	TaskLogWriter,
+	taskLogFile,
+} from "./events.js";
 export {
 	describeNothingToSuggest,
 	type ExcludedSuggestion,

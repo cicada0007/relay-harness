@@ -1,0 +1,157 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`canvas fixtures > render as plain text (a debugging aid, not a design) 1`] = `
+"── uploadLimitsUnderstood
+○ upload-limits  Per-user rate limit on POST /api/upload  [queued]
+  scriptonia ⎇ relay/upload-limits · feature · hard
+  R1  11th POST /api/upload in 60s from one user returns 429
+  R2  the 429 carries Retry-After between 1 and 60 seconds
+  R3  two users are limited independently
+  R4  anonymous uploads are limited by IP, 5 per minute  (from upload.ts:31 · your earlier message)
+  times created 09:13 · updated 09:13
+
+── uploadLimitsRacing
+⠹ upload-limits  Per-user rate limit on POST /api/upload  [running]
+  scriptonia ⎇ relay/upload-limits · feature · hard
+  R1  11th POST /api/upload in 60s from one user returns 429
+  R2  the 429 carries Retry-After between 1 and 60 seconds
+  R3  two users are limited independently
+  R4  anonymous uploads are limited by IP, 5 per minute  (from upload.ts:31 · your earlier message)
+  arm  codex gpt-6.1-sol · ChatGPT Pro plan · sandbox a · 4% of 5h · 31200 tok · plan 4/6 · running the API tests for R1–R3 · 2 files +57 −0
+  arm  claude opus-5.5 · Claude Max plan · sandbox b · 5% of 5h · 27900 tok · plan 3/7 · writing the test for R2 · 1 files +41 −0
+  times created 09:13 · started 09:14 · updated 09:18
+
+── uploadLimitsQuestion
+? upload-limits  Per-user rate limit on POST /api/upload  [needs-answer · said done · not verified yet]
+  scriptonia ⎇ relay/upload-limits · feature · hard
+  R1  11th POST /api/upload in 60s from one user returns 429
+  R2  the 429 carries Retry-After between 1 and 60 seconds
+  R3  two users are limited independently
+  R4  anonymous uploads are limited by IP, 5 per minute  (from upload.ts:31 · your earlier message)
+  arm  codex gpt-6.1-sol · ChatGPT Pro plan · sandbox a · 8% of 5h · verifying · 4 files +72 −2
+  arm  claude opus-5.5 · Claude Max plan · sandbox b · 7% of 5h · 2 files +63 −0
+  ? claude: "Can I run pnpm add -D ioredis-mock?"  blocked by never: add packages
+    1. No, use the Redis that's already in the sandbox  it picks up in ~1 minute  (recommended)
+    2. Allow ioredis-mock for this task only
+    3. No, and tell it what to do instead…  or just type below
+    4. Stop claude and let codex finish alone
+  times created 09:13 · started 09:14 · updated 09:21
+
+── uploadLimitsVerifying
+⠹ upload-limits  Per-user rate limit on POST /api/upload  [running · verifying]
+  scriptonia ⎇ relay/upload-limits · feature · hard
+  R1  11th POST /api/upload in 60s from one user returns 429
+  R2  the 429 carries Retry-After between 1 and 60 seconds
+  R3  two users are limited independently
+  R4  anonymous uploads are limited by IP, 5 per minute  (from upload.ts:31 · your earlier message)
+  arm  codex gpt-6.1-sol · ChatGPT Pro plan · sandbox a · 11% of 5h · verifying · 4 files +74 −2
+         ✓ Reproduce  R1–R4 fail on main a41e1c
+         ✓ pnpm test  exit 0 · 419 passed · 0 failed · 41.0s
+         ✓ lint · types  exit 0 · clean
+         ✓ Test integrity  0 existing tests changed, skipped or deleted
+         ✓ R1  429 on the 11th request
+         ✓ R2  Retry-After between 1 and 60s
+         ✓ R3  users limited independently
+         ○ R4  Running tests › limits anonymous uploads by IP · 3s
+         ○ Cross-review by opus-5.5
+  arm  claude opus-5.5 · Claude Max plan · sandbox b · 9% of 5h · verifying · 3 files +71 −0
+         ✓ Reproduce  R1–R4 fail on main a41e1c
+         ○ pnpm test  302/418 passed · 0 failed · 31s
+         ○ lint · types
+         ○ Test integrity
+         ○ R1–R4
+         ○ Cross-review by gpt-6.1-sol
+  times created 09:13 · started 09:14 · updated 09:22
+
+── uploadLimitsProven
+✓ upload-limits  Per-user rate limit on POST /api/upload  [proven]
+  scriptonia ⎇ relay/upload-limits · feature · hard
+  R1  11th POST /api/upload in 60s from one user returns 429
+  R2  the 429 carries Retry-After between 1 and 60 seconds
+  R3  two users are limited independently
+  R4  anonymous uploads are limited by IP, 5 per minute  (from upload.ts:31 · your earlier message)
+  arm  codex gpt-6.1-sol · ChatGPT Pro plan · sandbox a · 11% of 5h · 4 files +74 −2 · ended finished · picked · proven
+  arm  claude opus-5.5 · Claude Max plan · sandbox b · 9% of 5h · 3 files +71 −0 · ended superseded · stopped when codex was proven · 1 of 7 checks done · branch relay/upload-limits-claude
+  proof L1 by codex on a4c9e12 · 0 existing tests touched
+    tests 419 passed · 0 failed · 4 new
+    ✓ Reproduce  R1–R4 fail on main a41e1c
+    ✓ pnpm test  exit 0 · 419 passed · 0 failed · 41.0s
+    ✓ lint · types  exit 0 · clean
+    ✓ Test integrity  0 existing tests changed, skipped or deleted
+    ✓ R1  429 on the 11th request  → upload.limit.test.ts › rejects the 11th request
+    ✓ R2  Retry-After between 1 and 60s  → upload.limit.test.ts › sets Retry-After
+    ✓ R3  users limited independently  → upload.limit.test.ts › limits users independently
+    ✓ R4  anonymous limited by IP  → upload.limit.test.ts › limits anonymous uploads by IP
+    ✓ Cross-review by opus-5.5  would merge
+    not verified: behaviour against your production Redis
+    not verified: traffic above 50 requests/second
+    scope 4 files +74 −2 · all in the plan · 0 new packages
+    review opus-5.5: "Clean, uses lib/redis as the lesson says. 60 could be a named constant."
+  PR #231 · draft
+  times created 09:13 · started 09:14 · updated 09:23 · finished 09:23
+
+── pr231
+✓ upload-limits  Per-user rate limit on POST /api/upload  [proven]
+  scriptonia ⎇ relay/upload-limits · feature · hard
+  R1  11th POST /api/upload in 60s from one user returns 429
+  R2  the 429 carries Retry-After between 1 and 60 seconds
+  R3  two users are limited independently
+  R4  anonymous uploads are limited by IP, 5 per minute  (from upload.ts:31 · your earlier message)
+  arm  codex gpt-6.1-sol · ChatGPT Pro plan · sandbox a · 11% of 5h · 4 files +74 −2 · ended finished · picked · proven
+  arm  claude opus-5.5 · Claude Max plan · sandbox b · 9% of 5h · 3 files +71 −0 · ended superseded · stopped when codex was proven · 1 of 7 checks done · branch relay/upload-limits-claude
+  proof L2 by codex on a4c9e12 · 0 existing tests touched
+    tests 419 passed · 0 failed · 4 new
+    ✓ Reproduce  R1–R4 fail on main a41e1c
+    ✓ pnpm test  exit 0 · 419 passed · 0 failed · 41.0s
+    ✓ lint · types  exit 0 · clean
+    ✓ Test integrity  0 existing tests changed, skipped or deleted
+    ✓ R1  429 on the 11th request  → upload.limit.test.ts › rejects the 11th request
+    ✓ R2  Retry-After between 1 and 60s  → upload.limit.test.ts › sets Retry-After
+    ✓ R3  users limited independently  → upload.limit.test.ts › limits users independently
+    ✓ R4  anonymous limited by IP  → upload.limit.test.ts › limits anonymous uploads by IP
+    ✓ Cross-review by opus-5.5  would merge
+    not verified: behaviour against your production Redis
+    not verified: traffic above 50 requests/second
+    scope 4 files +74 −2 · all in the plan · 0 new packages
+    review opus-5.5: "Clean, uses lib/redis as the lesson says. 60 could be a named constant."
+  PR #231
+  times created 09:13 · started 09:14 · updated 09:26 · finished 09:23
+
+── issue214
+✗ #214  Login loops on Safari  [stopped]
+  scriptonia ⎇ relay/214 · bug · medium
+  R1  logging in on Safari lands on the dashboard, not back on /login
+  arm  codex gpt-6.1-sol · ChatGPT Pro plan · sandbox a · 7% of 5h · 1 files +3 −1 · ended finished · not proven · 1 failed: reproduce R1 · branch relay/214-codex
+  arm  claude opus-5.5 · Claude Max plan · sandbox b · 8% of 5h · 2 files +14 −9 · ended finished · not proven · 1 failed: reproduce R1 · branch relay/214-claude
+  proof none · 0 existing tests touched
+    ✗ Reproduce  R1 has no failing test: no WebKit in the sandbox
+    ✓ pnpm test  exit 0
+    not verified: the Safari login loop itself
+  stop  Relay's sandbox has no WebKit, so R1 couldn't be reproduced · whose: relay
+    next: relay sandbox --add webkit && relay retry 214
+    closest work: relay/214-codex
+  times created 09:14 · started 08:14 · updated 08:28 · finished 08:28
+
+── issue224
+◷ #224  CSV unicode  [waiting]
+  scriptonia ⎇ relay/224 · bug · medium
+  R1  a CSV export with non-ASCII names opens correctly in Excel
+  arm  claude opus-5.5 · Claude Max plan · sandbox a · 25% of 5h · 2 files +30 −4
+  resumes 11:40
+  times created 07:14 · started 07:44 · updated 08:54
+
+── issue230
+? #230  Export timezones  [needs-answer]
+  scriptonia ⎇ relay/230 · feature · medium
+  arm  claude opus-5.5 · Claude Max plan · sandbox a · 4% of 5h
+  ? claude: "Should exported dates use UTC or the viewer's timezone?"
+    1. UTC
+    2. Viewer's timezone  Matches what each person sees on screen.
+  times created 08:14 · started 08:29 · updated 08:54
+
+── issue229
+⠹ #229  PDF render  [running · no output]
+  scriptonia ⎇ relay/229
+  arm  codex gpt-6.1-sol · ChatGPT Pro plan · sandbox a · 3% of 5h · no output
+  times created 09:04 · started 09:09 · updated 09:12"
+`;

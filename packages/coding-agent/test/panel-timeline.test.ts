@@ -134,6 +134,18 @@ const SAMPLES: Record<string, PanelEvent> = {
 		...onTask,
 	}),
 	"attempt.handoff": at("attempt.handoff", { handoff: 1, turn: 12, ...onTask }),
+	// E1: what the agent did as it did it, which the task's own log keeps too.
+	"arm.command": at("arm.command", {
+		actor: "relay",
+		command: "npm test",
+		exitCode: 0,
+		summary: "3 passed",
+		...onTask,
+	}),
+	"arm.edit": at("arm.edit", { actor: "relay", path: "src/a.ts", added: 2, removed: 1, ...onTask }),
+	"arm.stalled": at("arm.stalled", { actor: "relay", quietMs: 90_000, ...onTask }),
+	"arm.active": at("arm.active", { actor: "relay", quietMs: 95_000, ...onTask }),
+	"attempt.said": at("attempt.said", { commit: "a4c9e12f00", diff: { files: 1, added: 2, deleted: 0 }, ...onTask }),
 	"consult.request": at("consult.request", {
 		reason: "check_failed_twice",
 		turn: 9,

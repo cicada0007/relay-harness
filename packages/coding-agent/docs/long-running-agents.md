@@ -59,7 +59,7 @@ Other lifecycle commands are:
 relay agents                  # Open the agents view
 relay rename <agent> <name>   # Give an agent a stable readable name
 relay stop <agent>            # Stop one agent
-relay status                  # Inspect background services
+relay service status          # Inspect background services
 relay doctor [--fix]          # Diagnose or repair service state
 relay shutdown [--all] [--force]  # Stop this Relay's agents and services
 ```

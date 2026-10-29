@@ -17,6 +17,17 @@ The interface has four main areas:
 
 The editor can be replaced temporarily by built-in UI such as `/settings` or by custom extension UI.
 
+### Screen and motion
+
+Relay draws inline: on your terminal's normal screen, so everything it prints goes into your scrollback and stays there. A redraw never clears the screen or the scrollback, and only the last few rows (the working line, the input and the status line, 12 rows at most) are ever redrawn.
+
+- **Fullscreen is opt-in.** `/screen fullscreen`, `--fullscreen` or `RELAY_SCREEN=fullscreen` (the older `/fullscreen on`, `RELAY_FULLSCREEN=1` and `terminal.fullscreen` are the same switch). `/screen inline` goes back. If fullscreen fails to start twice in a row, Relay goes back to inline by itself and says so in one line.
+- **Motion.** One clock drives everything that moves: the spinner turns at up to 10 frames a second, elapsed timers tick once a second and counters twice a second. `/motion reduced` (or `--reduced-motion`, `RELAY_MOTION=reduced`, `terminal.motion`, or macOS Reduce motion) shows a still `●` instead of the spinner and keeps every timer counting. `/motion off` also drops the terminal progress bar. A flag beats `RELAY_MOTION`, which beats the setting, which beats the OS.
+- **Stalled.** A working line that hears nothing for 90 seconds swaps its spinner for `◌` and says `no output for 1m30s`, still counting.
+- **Screen readers.** `--screen-reader` (or `RELAY_SCREEN_READER=1`) prints the chat line by line and never moves the cursor up; only the input line is rewritten, in place. Motion is off.
+- **Your terminal.** At start Relay asks the terminal what it supports (synchronized output, grapheme clusters, the kitty keyboard, the background colour) in one write, waits at most 200 ms, and remembers the answer per terminal and version. Inside tmux it prints, once ever, the `~/.tmux.conf` lines it needs (see [tmux](tmux.md)).
+- **Copying.** `/copy` tries the system clipboard tool first, then tmux's buffer, then OSC 52, and the message names the one that worked: `copied 42 lines · system clipboard`.
+
 ### Editor Features
 
 | Feature | How |
@@ -70,6 +81,8 @@ The rest are off the front page but complete and run exactly the same:
 | `/update [source\|--self\|--extensions]` | Update Relay and installed packages |
 | `/reload` | Reload keybindings, extensions, skills, prompts, and themes |
 | `/fullscreen [on\|off]` | Draw over the whole terminal, with a scrollable transcript |
+| `/screen [inline\|fullscreen]` | Inline (the default) or fullscreen; inline keeps everything in your scrollback |
+| `/motion [full\|reduced\|off]` | How much moves; reduced freezes the spinner, never timers |
 | `/rlm-max-depth [<int> [--global]]` | Set or view this chat's RLM max depth |
 
 ### Older names still work
@@ -207,11 +220,13 @@ relay [options] [@files...] [messages...]
 relay agents
 relay list [--all]
 relay attach <agent>
-relay stop <agent>
+relay stop <task|agent>
+relay resume <agent>
 relay rename <agent> <name>
 relay send <agent> <message>
 relay schedule <list|add|edit|cancel>
 relay status
+relay service status
 relay doctor [--fix] [--all]
 relay shutdown [--all] [--force]
 relay login
@@ -228,6 +243,31 @@ relay config
 ```
 
 See [Relay Packages](packages.md) for package sources and security notes.
+
+`relay help` shows the eight commands of a task's whole life: `init`, `queue`, `status`, `watch`, `answer`, `why`, `merge` and `retry`. `relay help --all` shows every command and option.
+
+### Tasks from the shell
+
+One small command for each thing you do with a task. Each prints what it did in plain words, exits 0 when it did it and 1 when it did not, and takes `--json` for the records instead, so the same commands work in a terminal, a script or CI. A task is named by its id, its name, its issue number or its pull request's number, as `relay status` shows it.
+
+```bash
+relay status                 # The tasks here: what needs you, then what runs, waits and is queued
+relay watch [task]           # Follow a task's log until it needs you or is done (every running task without one)
+relay log <task>             # Everything it did, with every command Relay ran and its exit code
+relay answer <task> <text>   # Answer the question an agent asked; a number picks that choice
+relay why <task>             # Why these agents, why this pick, what was proven and what was not
+relay diff <task>            # Its change against the base branch (a stopped task: the closest work kept)
+relay open <task>            # Open its pull request
+relay merge <task>           # Squash-merge a proven task's pull request, with your GitHub sign-in
+relay retry <task>           # Run a stopped task again
+relay stop <task>            # Stop it at the end of its agents' turns; its branch is kept
+relay snapshot [--rebuild]   # The clean machine its checks run in (relay queue runnable)
+relay lessons [accept|remove <n>]  # What Relay learned: proposed lessons first, then the active ones
+```
+
+Inside the chat, `/status`, `/watch`, `/log`, `/answer`, `/why`, `/diff`, `/merge`, `/retry`, `/stop` and `/lessons` print the same lines: `/why 231` is `relay why 231`. `/watch` shows what is there; following a task as it happens is `relay watch` in a shell. `relay stop` and `relay resume` still take an agent: a word that names no task here is an agent, as before. Answers are kept beside the queue, in `answers.jsonl`, on this machine.
+
+The background service's state moved from `relay status` to `relay service status`; `relay status` ends with one line saying so.
 
 ### Modes
 
@@ -348,6 +388,10 @@ Goals are separate from autonomous mode: `--goal <objective>` starts a persisten
 | `--append-system-prompt <text>` | Append to system prompt |
 | `--verbose` | Force verbose startup |
 | `--offline` | Disable startup network operations |
+| `--fullscreen` | Draw on the whole terminal for this run (inline is the default) |
+| `--motion <full\|reduced\|off>` | How much moves; reduced freezes the spinner, never timers |
+| `--reduced-motion` | The same as `--motion reduced` |
+| `--screen-reader` | Append-only output for screen readers, with no motion |
 | `-h`, `--help` | Show help |
 | `-v`, `--version` | Show version |
 | `--` | End option parsing and treat all following arguments as messages |
@@ -407,6 +451,9 @@ relay --tools ipython -p "Review the code"
 | `RELAY_TRACES_API_KEY` | API key used only for opt-in trace sharing |
 | `RELAY_TRACES_BASE_URL` | Override the Relay trace upload API base URL |
 | `RELAY_KERNEL_PYTHON` | Use an existing Python environment with `relay-runtime` instead of bootstrapping `~/.relay/agent/kernel-venv` |
+| `RELAY_SCREEN` | `inline` or `fullscreen`; outranks `RELAY_FULLSCREEN` and `terminal.fullscreen`, and `--fullscreen` outranks it |
+| `RELAY_MOTION` | `full`, `reduced` or `off`; outranks `terminal.motion` and macOS Reduce motion, and `--motion` outranks it |
+| `RELAY_SCREEN_READER` | `1` is the same as `--screen-reader` |
 | `VISUAL`, `EDITOR` | External editor for Ctrl+G |
 
 The remaining `PI_*` variables are compatibility names still read by the current runtime. They do not change the application name, command, or default `~/.relay/agent` configuration path.

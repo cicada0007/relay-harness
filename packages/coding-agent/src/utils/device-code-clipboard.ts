@@ -47,5 +47,9 @@ export async function copyDeviceCode(
  * (OSC 52) that some terminals ignore, so it says where it went rather than claiming it arrived.
  */
 export function describeCodeCopy(target: ClipboardTarget): string {
-	return target === "system" ? "Code copied to the clipboard." : "Code sent to your terminal's clipboard.";
+	return target === "system"
+		? "Code copied to the clipboard."
+		: target === "tmux"
+			? "Code copied to the tmux buffer."
+			: "Code sent to your terminal's clipboard.";
 }

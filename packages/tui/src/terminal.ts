@@ -2,20 +2,32 @@ import * as fs from "node:fs";
 import { createRequire } from "node:module";
 import * as path from "node:path";
 import { setKittyProtocolActive } from "./keys.js";
+import { getMotionMode } from "./motion.js";
+import { applyOutputStyle } from "./output-filter.js";
 import { StdinBuffer } from "./stdin-buffer.js";
 import {
+	getDefaultTerminalColors,
 	parseOscColorResponse,
 	QUERY_DEFAULT_BACKGROUND,
 	QUERY_DEFAULT_FOREGROUND,
 	type Rgb,
 	setDefaultTerminalColors,
 } from "./terminal-colors.js";
+import {
+	DISABLE_FOCUS_REPORTING,
+	ENABLE_FOCUS_REPORTING,
+	parseFocusReport,
+	setTerminalFocus,
+} from "./terminal-focus.js";
 
 const cjsRequire = createRequire(import.meta.url);
 
 const TERMINAL_PROGRESS_KEEPALIVE_MS = 1000;
 const TERMINAL_PROGRESS_ACTIVE_SEQUENCE = "\x1b]9;4;3\x07";
 const TERMINAL_PROGRESS_CLEAR_SEQUENCE = "\x1b]9;4;0;\x07";
+// XTWINOPS 22/23: save the window title on the terminal's stack, and put it back on exit.
+const PUSH_TITLE_SEQUENCE = "\x1b[22;2t";
+const POP_TITLE_SEQUENCE = "\x1b[23;2t";
 
 // A preserved alternate screen is adopted by the next ProcessTerminal during in-process handoff.
 let pendingAltScreenHandoff: symbol | undefined;
@@ -72,6 +84,15 @@ function cancelInputHandoff(token: symbol): void {
 	if (process.stdin.setRawMode) {
 		process.stdin.setRawMode(handoff.wasRaw);
 	}
+}
+
+function sameRgb(a: Rgb, b: Rgb): boolean {
+	return a.r === b.r && a.g === b.g && a.b === b.b;
+}
+
+/** A title is one line of printable text: control bytes would end the OSC early. */
+function sanitizeTitle(title: string): string {
+	return title.replace(/[\x00-\x1f\x7f]/g, " ");
 }
 
 /**
@@ -154,6 +175,9 @@ export class ProcessTerminal implements Terminal {
 	private stdinDataHandler?: (data: string) => void;
 	private keyboardProtocolFallbackTimer?: ReturnType<typeof setTimeout>;
 	private progressInterval?: ReturnType<typeof setInterval>;
+	private titlePushed = false;
+	private focusReportingActive = false;
+	private exitSafetyNet?: () => void;
 	private defaultColorProbe?: {
 		foreground?: Rgb;
 		background?: Rgb;
@@ -194,6 +218,12 @@ export class ProcessTerminal implements Terminal {
 		// Enable bracketed paste mode - terminal will wrap pastes in \x1b[200~ ... \x1b[201~
 		process.stdout.write("\x1b[?2004h");
 
+		// Focus reports (CSI I / CSI O): desktop notifications only while unfocused,
+		// the "While you were away" recap, and a colour re-probe on focus-in.
+		process.stdout.write(ENABLE_FOCUS_REPORTING);
+		this.focusReportingActive = true;
+		this.installExitSafetyNet();
+
 		// Set up resize handler immediately
 		process.stdout.on("resize", this.resizeHandler);
 
@@ -233,6 +263,13 @@ export class ProcessTerminal implements Terminal {
 		this.stdinBuffer.on("data", (sequence) => {
 			if (this.handleDefaultColorProbeResponse(sequence)) {
 				return;
+			}
+			const focusReport = parseFocusReport(sequence);
+			if (focusReport) {
+				setTerminalFocus(focusReport === "in" ? "focused" : "unfocused");
+				// An OS light/dark switch while away shows up here, without a restart.
+				if (focusReport === "in") this.queryDefaultTerminalColors();
+				return; // Focus reports are not keys.
 			}
 
 			// Check for Kitty protocol response (only if not already enabled)
@@ -344,6 +381,16 @@ export class ProcessTerminal implements Terminal {
 		const { foreground, background, timeout } = this.defaultColorProbe;
 		clearTimeout(timeout);
 		this.defaultColorProbe = undefined;
+		const known = getDefaultTerminalColors();
+		if (
+			known &&
+			foreground &&
+			background &&
+			sameRgb(known.foreground, foreground) &&
+			sameRgb(known.background, background)
+		) {
+			return; // A focus-in re-probe that found nothing new redraws nothing.
+		}
 		if (foreground && background) {
 			setDefaultTerminalColors({ foreground, background });
 			this.resizeHandler?.();
@@ -445,6 +492,16 @@ export class ProcessTerminal implements Terminal {
 		// Disable bracketed paste mode
 		process.stdout.write("\x1b[?2004l");
 
+		if (this.focusReportingActive) {
+			process.stdout.write(DISABLE_FOCUS_REPORTING);
+			this.focusReportingActive = false;
+		}
+		if (this.titlePushed) {
+			process.stdout.write(POP_TITLE_SEQUENCE);
+			this.titlePushed = false;
+		}
+		this.removeExitSafetyNet();
+
 		// Disable Kitty keyboard protocol if not already done by drainInput()
 		if (this._kittyProtocolActive) {
 			process.stdout.write("\x1b[<u");
@@ -489,6 +546,8 @@ export class ProcessTerminal implements Terminal {
 	}
 
 	write(data: string): void {
+		// NO_COLOR / --no-color and --ascii apply here, to every component at once.
+		data = applyOutputStyle(data);
 		process.stdout.write(data);
 		if (this.writeLogPath) {
 			try {
@@ -585,11 +644,48 @@ export class ProcessTerminal implements Terminal {
 	}
 
 	setTitle(title: string): void {
-		// OSC 0;title BEL - set terminal window title
-		process.stdout.write(`\x1b]0;${title}\x07`);
+		// Save the person's own title once, so stop() can put it back.
+		if (!this.titlePushed) {
+			process.stdout.write(PUSH_TITLE_SEQUENCE);
+			this.titlePushed = true;
+		}
+		// OSC 2;title BEL - the window title only (OSC 0 also renamed the icon).
+		process.stdout.write(`\x1b]2;${sanitizeTitle(applyOutputStyle(title))}\x07`);
+	}
+
+	/**
+	 * Put the terminal back if the process exits without stop(): an uncaught
+	 * error, or a process.exit() from deep inside. A Kitty keyboard flag left
+	 * pushed would turn every key in the person's shell into escape codes.
+	 */
+	private installExitSafetyNet(): void {
+		this.removeExitSafetyNet();
+		const handler = () => {
+			if (!this.started) return;
+			let restore = "\x1b[?2004l";
+			if (this.focusReportingActive) restore += DISABLE_FOCUS_REPORTING;
+			if (this._kittyProtocolActive) restore += "\x1b[<u";
+			if (this._modifyOtherKeysActive) restore += "\x1b[>4;0m";
+			if (this.titlePushed) restore += POP_TITLE_SEQUENCE;
+			try {
+				fs.writeSync(1, restore);
+			} catch {
+				// stdout already gone: nothing to restore on.
+			}
+		};
+		this.exitSafetyNet = handler;
+		process.once("exit", handler);
+	}
+
+	private removeExitSafetyNet(): void {
+		if (!this.exitSafetyNet) return;
+		process.removeListener("exit", this.exitSafetyNet);
+		this.exitSafetyNet = undefined;
 	}
 
 	setProgress(active: boolean): void {
+		// Motion off (M01): no terminal progress bar at all.
+		if (active && getMotionMode() === "off") return;
 		if (active) {
 			// OSC 9;4;3 - indeterminate progress
 			process.stdout.write(TERMINAL_PROGRESS_ACTIVE_SEQUENCE);
