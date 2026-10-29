@@ -52,9 +52,10 @@ import {
 	resolveDaemonUpdateRestartSocketPath,
 } from "../../cli/daemon-update-restart.js";
 import { runMeCommand } from "../../cli/me-command.js";
+import { queueTaskPorts } from "../../cli/task-ports.js";
+import { runTaskVerb, splitSlashArgs, type TaskVerb } from "../../cli/task-verbs.js";
 import {
 	APP_NAME,
-	APP_TITLE,
 	getAgentDir,
 	getAgentTracesLogPath,
 	getDebugLogPath,
@@ -162,6 +163,7 @@ import { getModelCatalogCachePath, type ModelCatalogUpdater } from "../../core/m
 import { catalogUnavailableReason, describeUnavailableModel } from "../../core/model-registry.js";
 import { findExactModelReferenceMatch, resolveModelScopeFromModels } from "../../core/model-resolver.js";
 import { parseNewSessionCommand } from "../../core/new-session-command.js";
+import { disposeNotifyHub, formatWindowTitle, getNotifyHub, installNotifyHub } from "../../core/notify/index.js";
 import { parseCommandArgs } from "../../core/prompt-templates.js";
 import { checkProviderConnection } from "../../core/provider-check.js";
 import { startUnattendedRun } from "../../core/queue/control.js";
@@ -197,6 +199,7 @@ import {
 	parseSlashCommand,
 	resolveSlashCommand,
 	SLASH_COMMAND_SURFACE,
+	TASK_SLASH_COMMAND_NAMES,
 } from "../../core/slash-commands.js";
 import {
 	captureAgentCommandUsed,
@@ -344,6 +347,7 @@ import { UserMessageComponent } from "./components/user-message.js";
 import { UserMessageSelectorComponent } from "./components/user-message-selector.js";
 import { USER_PROMPT_PREFIX } from "./components/user-row.js";
 import { findSessionToContinue, formatContinueHint } from "./continue-hint.js";
+import { CtrlCLadder, LADDER_ARM_MS } from "./control/ctrl-c-ladder.js";
 import { FeatureHintDeck } from "./feature-hints.js";
 import { FirstTaskController } from "./first-task.js";
 import { scopeHeartbeatsToSession } from "./heartbeat-scope.js";
@@ -379,7 +383,9 @@ import { QueueSelection, type QueueSelectionItem } from "./queue-selection.js";
 import { RelaySignInDriver } from "./relay-sign-in-flow.js";
 import { formatResumeHint } from "./resume-hint.js";
 import { SpendGateController } from "./spend-gate.js";
+import { resolveDisplayOptions } from "./theme/display.js";
 import {
+	applyDisplayOptions,
 	getAvailableThemes,
 	getAvailableThemesWithPaths,
 	getEditorTheme,
@@ -1041,7 +1047,7 @@ export function formatAgentDepthLabel(depth: number | undefined, hasChildren: bo
 }
 
 export class InteractiveMode {
-	private static readonly EXIT_HINT_DURATION_MS = 2000;
+	private static readonly EXIT_HINT_DURATION_MS = LADDER_ARM_MS;
 	private static readonly ESCAPE_REPEAT_WINDOW_MS = 500;
 
 	private uiServices: InteractiveModeUiServices;
@@ -1431,7 +1437,20 @@ export class InteractiveMode {
 		this.thinkingDisplay = this.settingsManager.getThinkingDisplay();
 
 		setRegisteredThemes(this.uiServices.getThemes());
+		// NO_COLOR / --no-color per stream, --ascii, and the diff palette, before the first frame.
+		applyDisplayOptions(resolveDisplayOptions({}, this.settingsManager.getDiffColors()));
 		initTheme(this.settingsManager.getTheme(), true);
+		// Title (OSC 2, counts only), bell and desktop notifications, and the "While you were away" trigger.
+		installNotifyHub({
+			write: (data) => this.ui.terminal.write(data),
+			setTitle: (title) => this.ui.terminal.setTitle(title),
+			// Until the motion setting lands (M01), RELAY_MOTION=off is the only way to say "off".
+			motionOff: () => process.env.RELAY_MOTION === "off",
+		});
+		this.ui.addInputListener(() => {
+			getNotifyHub()?.noteKey();
+			return undefined;
+		});
 	}
 
 	private get promptStash(): PromptStash | undefined {
@@ -1777,8 +1796,7 @@ export class InteractiveMode {
 			const hint = (keybinding: AppKeybinding, description: string) => keyHint(keybinding, description);
 			const verboseInstructions = this.options.verbose
 				? [
-						hint("app.clear", "to interrupt"),
-						rawKeyHint(`${keyText("app.clear")} twice`, "to exit"),
+						hint("app.clear", "to interrupt, then clear, then exit"),
 						hint("app.input.clear", "to clear input"),
 						hint("app.exit", "to exit (empty)"),
 						hint("app.suspend", "to suspend"),
@@ -1883,13 +1901,20 @@ export class InteractiveMode {
 		await this.updateAvailableProviderCount();
 	}
 
-	private updateTerminalTitle(): void {
-		const cwdBasename = path.basename(this.getCurrentCwd());
-		const sessionName = this.getCurrentSessionName();
-		if (sessionName) {
-			this.ui.terminal.setTitle(`${APP_TITLE} - ${sessionName} - ${cwdBasename}`);
+	/**
+	 * "1 working — scriptonia — relay" (M03): static counts, written only when
+	 * they change, never a spinner. `working` is passed at a turn's start and end,
+	 * where the connection state may not have caught up yet.
+	 */
+	private updateTerminalTitle(working: boolean = this.isAgentStreaming()): void {
+		const place = path.basename(this.getCurrentCwd());
+		const counts = { working: working ? 1 : 0 };
+		const hub = getNotifyHub();
+		if (hub) {
+			hub.setTitle(place, counts);
 		} else {
-			this.ui.terminal.setTitle(`${APP_TITLE} - ${cwdBasename}`);
+			// Before init (and in a bare test double) there is no terminal yet.
+			this.ui?.terminal?.setTitle(formatWindowTitle(place, counts));
 		}
 	}
 
@@ -5903,6 +5928,13 @@ export class InteractiveMode {
 					this.editor.setText("");
 					return;
 				}
+				// V1: the task verbs, /status, /why, /log, …: the same code as `relay status`, `relay why`, …
+				if (commandName && TASK_SLASH_COMMAND_NAMES.includes(commandName)) {
+					this.echoLocalCommand(text);
+					this.editor.setText("");
+					await this.handleTaskVerbCommand(commandName as TaskVerb, commandArgs);
+					return;
+				}
 				// D-96: "/me", what Relay knows about the person. It is a command only while the client model is on.
 				if (commandName === "me" && clientModelEnabled()) {
 					this.echoLocalCommand(text);
@@ -6548,6 +6580,7 @@ export class InteractiveMode {
 			case "agent_start":
 				this.featureHintRunPending = this.getRetryAttempt() === 0;
 				this.resetPendingToolState();
+				this.updateTerminalTitle(true);
 				this.renderRecap();
 				if (this.settingsManager.getShowTerminalProgress()) {
 					this.ui.terminal.setProgress(true);
@@ -6821,6 +6854,7 @@ export class InteractiveMode {
 				if (this.settingsManager.getShowTerminalProgress()) {
 					this.ui.terminal.setProgress(false);
 				}
+				this.updateTerminalTitle(false);
 				this.turnStartedAt = undefined;
 				this.showRelaySignInExpiryOnce();
 				// D-71: the heads-up and the grace reminder wait for a reply to end, never mid-answer.
@@ -7999,6 +8033,12 @@ export class InteractiveMode {
 
 	private handleEscape(): void {
 		this.clearCtrlCExitHint();
+		// esc is rung 1 of the ladder, and is absorbed within a second of an interrupt.
+		const step = this.getCtrlCLadder().press("escape", {
+			working: this.hasInterruptibleWork(),
+			hasText: (this.editor?.getText().length ?? 0) > 0,
+		});
+		if (step === "absorb") return;
 		if (this.sideQuestionEvent) {
 			this.clearEscapeRepeat();
 			this.clearSideQuestion({ abort: true });
@@ -8047,19 +8087,54 @@ export class InteractiveMode {
 		this.escapeRepeatExpiresAt = 0;
 	}
 
+	/** The ctrl+c ladder (M04); the instance is made on first use so a bare prototype works too. */
+	private getCtrlCLadder(): CtrlCLadder {
+		const self = this as unknown as { ctrlCLadder?: CtrlCLadder };
+		self.ctrlCLadder ??= new CtrlCLadder();
+		return self.ctrlCLadder;
+	}
+
+	/**
+	 * ctrl+c, one rung per press (M04): cancel the running work and keep the
+	 * draft; else clear the prompt into history (↑ restores it); else arm exit
+	 * for a second; armed, exit. Presses within a second of an interrupt are
+	 * absorbed. Background agents are never stopped by it.
+	 */
 	private handleCtrlC(): void {
 		this.clearEscapeRepeat();
-		if (this.isCtrlCExitHintVisible()) {
-			void this.shutdown();
-			return;
+		const step = this.getCtrlCLadder().press("ctrl+c", {
+			working: this.hasInterruptibleWork(),
+			hasText: this.editor.getText().length > 0,
+		});
+		switch (step) {
+			case "absorb":
+				return;
+			case "exit":
+				void this.shutdown();
+				return;
+			case "interrupt":
+				this.clearCtrlCExitHint();
+				this.interruptOrClearInput();
+				return;
+			case "clear":
+				this.clearPromptIntoHistory();
+				return;
+			default:
+				this.showCtrlCExitHint();
 		}
-		this.handleInterruptKey();
 	}
 
 	private handleInterruptKey(): void {
 		this.clearEscapeRepeat();
 		this.interruptOrClearInput();
-		this.showCtrlCExitHint();
+	}
+
+	/** Rung 2: the draft goes into prompt history, so ↑ brings it back. */
+	private clearPromptIntoHistory(): void {
+		const text = this.editor.getExpandedText?.() ?? this.editor.getText();
+		this.editor.addToHistory?.(text);
+		this.clearInputBar();
+		this.showStatus(`input cleared · ${keyText("tui.editor.cursorUp") || "up"} brings it back`);
 	}
 
 	private interruptOrClearInput(): void {
@@ -8105,6 +8180,8 @@ export class InteractiveMode {
 	}
 
 	private clearCtrlCExitHint(options: { render?: boolean } = {}): void {
+		// Any other key disarms exit, not just the hint.
+		(this as unknown as { ctrlCLadder?: CtrlCLadder }).ctrlCLadder?.disarm();
 		if (!this.ctrlCExitHintTimer && this.ctrlCExitHintExpiresAt === 0) {
 			return;
 		}
@@ -11620,6 +11697,28 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 		this.ui.requestRender();
 	}
 
+	/** V1: a task verb in the chat. It prints what `relay <verb>` prints; /watch shows what is there and does not follow. */
+	private async handleTaskVerbCommand(verb: TaskVerb, args: string): Promise<void> {
+		const lines: string[] = [];
+		try {
+			await runTaskVerb(
+				verb,
+				splitSlashArgs(args),
+				queueTaskPorts(this.getCurrentCwd(), {
+					chat: true,
+					print: (line) => lines.push(line),
+					width: this.ui.terminal.columns,
+				}),
+			);
+		} catch (error) {
+			this.showError(error instanceof Error ? error.message : String(error));
+			return;
+		}
+		this.chatContainer.addChild(new Spacer(1));
+		this.chatContainer.addChild(new Text(lines.join("\n"), 1, 0));
+		this.ui.requestRender();
+	}
+
 	/** D-96: learns what a message says about the person, and says so in one dim line. Never in the way. */
 	private noteClientWords(text: string): void {
 		if (!clientModelEnabled() || text.trimStart().startsWith("/")) return;
@@ -11794,6 +11893,7 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 	}
 
 	stop(options: { preserveAltScreen?: boolean } = {}): void {
+		disposeNotifyHub();
 		this.connectionNotices?.close();
 		this.connectionNotices = undefined;
 		this.savePromptDraftNow();

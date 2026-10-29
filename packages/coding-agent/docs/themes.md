@@ -12,13 +12,15 @@ Themes are JSON files that define colors for the TUI.
 - [Theme Format](#theme-format)
 - [Color Tokens](#color-tokens)
 - [Color Values](#color-values)
+- [Colour off, ASCII and colour-blind diffs](#colour-off-ascii-and-colour-blind-diffs)
 - [Tips](#tips)
 
 ## Locations
 
 Relay loads themes from:
 
-- Built-in: `dark`, `light`
+- Built-in: `relay`, `dark`, `light`, `high-contrast`
+- Yours: `~/.relay/themes/*.json` (see below; a short file is enough)
 - Global: `~/.relay/agent/themes/*.json`
 - Project: `.relay/agent/themes/*.json`
 - Packages: `themes/` directories or `pi.themes` entries in `package.json`
@@ -275,6 +277,36 @@ Check truecolor support:
 ```bash
 echo $COLORTERM  # Should output "truecolor" or "24bit"
 ```
+
+## Your own themes in ~/.relay/themes
+
+A theme in `~/.relay/themes` needs only the colours it changes. It builds on `relay` unless it names another built-in with `"extends"`:
+
+```json
+{
+  "name": "mine",
+  "extends": "light",
+  "colors": {
+    "diff.added": "#0b4fb3",
+    "diff.removed": "#9a3c00",
+    "diff.addedWord": "#003a8c",
+    "diff.removedWord": "#6e2a00"
+  }
+}
+```
+
+`diff.added` and `diff.removed` colour added and removed lines and win over syntax colours on them. `diff.addedWord` and `diff.removedWord` colour the changed words inside a changed line (bold); without them the words are drawn in reverse. A theme anywhere else may use `"extends"` too. Edits are picked up live.
+
+## Colour off, ASCII and colour-blind diffs
+
+- **Colour off.** Relay draws no colour when `NO_COLOR` is set and not empty, with `--no-color`, with `TERM=dumb`, or when the stream is not a terminal. stdout and stderr are decided separately. Bold, underline and reverse stay: "needs your answer" is drawn in reverse.
+- **ASCII.** `--ascii` (or `RELAY_ASCII=1`) draws no box drawing or Unicode marks: the spinner is `| / - \`, `✓` is `v`, `✗` is `x`, `○` is `o`, `│` is `|`, `─` is `-`. Changed words in a diff read `[-old-]` and `{+new+}`.
+- **Diff colours.** `"diffColors": "colour-blind"` in settings (or `RELAY_DIFF_COLORS=colour-blind`) draws added lines in blue and removed lines in orange, in light and dark.
+- **Diff tints.** The background behind a changed line is blended from your terminal's own background (the OSC 11 reply) at about 15%, never a fixed colour. With no reply, or in 256 colours, there is no tint and the line's text takes the diff colour. Relay asks again when the window regains focus, so an OS light/dark switch follows without a restart.
+- **High contrast.** `"theme": "high-contrast"` uses your terminal's own palette with full foreground text, no dim text, and state words in bold.
+- **Large files.** Syntax highlighting stops past about 512 KB or 10,000 lines; the diff keeps its `+`/`-` and colours.
+
+The light theme is checked so every diff, syntax and state colour reads at 4.5:1 or better on its background.
 
 ## Tips
 

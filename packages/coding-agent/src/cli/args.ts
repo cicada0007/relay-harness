@@ -53,6 +53,10 @@ export interface Args {
 	listModels?: string | true;
 	offline?: boolean;
 	verbose?: boolean;
+	/** Colour off on every stream (also NO_COLOR). Read from argv by the theme's display options. */
+	noColor?: boolean;
+	/** ASCII only: no box drawing or Unicode marks. Read from argv by the theme's display options. */
+	ascii?: boolean;
 	/** `--fullscreen`: draw this run on the alternate screen (opt-in; inline is the default). */
 	fullscreen?: boolean;
 	/** `--screen-reader`: append-only output with no motion. */
@@ -302,6 +306,10 @@ export function parseArgs(args: string[]): Args {
 			result.verbose = true;
 		} else if (arg === "--offline") {
 			result.offline = true;
+		} else if (arg === "--no-color") {
+			result.noColor = true;
+		} else if (arg === "--ascii") {
+			result.ascii = true;
 		} else if (arg === "--fullscreen") {
 			result.fullscreen = true;
 		} else if (arg === "--screen-reader") {

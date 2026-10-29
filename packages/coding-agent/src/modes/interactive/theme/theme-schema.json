@@ -3,7 +3,10 @@
 	"title": "Relay Theme",
 	"description": "Colour scheme for the Relay coding agent's terminal UI",
 	"type": "object",
-	"required": ["name", "colors"],
+	"required": [
+		"name",
+		"colors"
+	],
 	"properties": {
 		"$schema": {
 			"type": "string",
@@ -335,6 +338,22 @@
 				"prompt": {
 					"$ref": "#/$defs/colorValue",
 					"description": "The chevron marking what you typed (falls back to accent)"
+				},
+				"diff.added": {
+					"$ref": "#/$defs/colorValue",
+					"description": "Added diff lines; wins over syntax colours on those lines"
+				},
+				"diff.removed": {
+					"$ref": "#/$defs/colorValue",
+					"description": "Removed diff lines; wins over syntax colours on those lines"
+				},
+				"diff.addedWord": {
+					"$ref": "#/$defs/colorValue",
+					"description": "Changed words inside an added line (bold); reverse when unset"
+				},
+				"diff.removedWord": {
+					"$ref": "#/$defs/colorValue",
+					"description": "Changed words inside a removed line (bold); reverse when unset"
 				}
 			},
 			"additionalProperties": false
@@ -357,6 +376,10 @@
 				}
 			},
 			"additionalProperties": false
+		},
+		"extends": {
+			"type": "string",
+			"description": "A built-in theme (relay, dark, light, high-contrast) this file builds on; it then sets only the colours it changes. Themes in ~/.relay/themes extend relay by default."
 		}
 	},
 	"additionalProperties": false,

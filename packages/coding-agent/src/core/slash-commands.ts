@@ -148,6 +148,56 @@ const ME_SLASH_COMMAND: BuiltinSlashCommand = {
 	takesArgument: true,
 };
 
+/**
+ * The task verbs (V1 of the redesign, C11 and T18): each runs the shell verb of the same name, so /why 231 is
+ * `relay why 231`. Kept off the front page; /help lists them, and C11's palette will group them.
+ */
+const TASK_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
+	{ name: "status", description: "This repository's tasks: what needs you, runs, waits" },
+	{
+		name: "watch",
+		description: "A task's log so far; relay watch follows it",
+		argumentHint: "[task]",
+		takesArgument: true,
+	},
+	{
+		name: "log",
+		description: "Every command a task ran, with exit codes",
+		argumentHint: "<task>",
+		takesArgument: true,
+	},
+	{
+		name: "answer",
+		description: "Answer a question an agent asked",
+		argumentHint: "<task> <answer>",
+		takesArgument: true,
+	},
+	{
+		name: "why",
+		description: "Why these agents and this pick, with Relay's checks",
+		argumentHint: "<task>",
+		takesArgument: true,
+	},
+	{
+		name: "diff",
+		description: "A task's change against the base branch",
+		argumentHint: "<task>",
+		takesArgument: true,
+	},
+	{ name: "merge", description: "Merge a proven task's pull request", argumentHint: "<task>", takesArgument: true },
+	{ name: "retry", description: "Run a stopped task again", argumentHint: "<task>", takesArgument: true },
+	{ name: "stop", description: "Stop a task; its branch is kept", argumentHint: "<task>", takesArgument: true },
+	{
+		name: "lessons",
+		description: "Accept or remove what Relay learned",
+		argumentHint: "[accept <n>|remove <n>]",
+		takesArgument: true,
+	},
+];
+
+/** The names of the task verbs' slash commands: /status, /watch, … */
+export const TASK_SLASH_COMMAND_NAMES: readonly string[] = TASK_SLASH_COMMANDS.map((command) => command.name);
+
 const CANONICAL_BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	{
 		name: "new",
@@ -273,6 +323,7 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		takesArgument: true,
 	},
 	...(CLIENT_MODEL_ON ? [ME_SLASH_COMMAND] : []),
+	...TASK_SLASH_COMMANDS,
 ];
 
 /**
@@ -351,6 +402,7 @@ const SLASH_COMMAND_MORE: ReadonlyArray<string> = [
 	"copy",
 	"name",
 	...(CLIENT_MODEL_ON ? ["me"] : []),
+	...TASK_SLASH_COMMANDS.map((command) => command.name),
 ];
 
 function buildBuiltinSlashCommands(): ReadonlyArray<BuiltinSlashCommand> {

@@ -32,6 +32,17 @@ tmux
 
 Relay requests extended key reporting automatically when Kitty keyboard protocol is not available. With `extended-keys-format csi-u`, tmux forwards modified keys in CSI-u format, which is the most reliable configuration.
 
+## Notifications and focus
+
+Relay rings the bell when a task needs your answer, is proven, stops or reaches a plan limit, and sends a desktop notification (OSC 9 or OSC 777) while the terminal is unfocused. Inside tmux the notification is wrapped for passthrough, and the "While you were away" line needs focus reports. Add:
+
+```tmux
+set -g allow-passthrough on
+set -g focus-events on
+```
+
+Without `focus-events`, Relay counts three idle minutes as away instead. `RELAY_NOTIFY=osc9|osc777|bell|off` overrides the choice of notification.
+
 ## Why `csi-u` Is Recommended
 
 With only:

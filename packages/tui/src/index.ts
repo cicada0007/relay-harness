@@ -108,6 +108,14 @@ export {
 	type MouseEvent,
 	parseSgrMouseEvent,
 } from "./mouse.js";
+export {
+	applyOutputStyle,
+	foldToAscii,
+	getOutputStyle,
+	type OutputStyle,
+	setOutputStyle,
+	stripColorSgr,
+} from "./output-filter.js";
 export { formatPlainLine, PLAIN_HEARTBEAT_MS, PlainStatusLog, type PlainTaskRow } from "./plain-log.js";
 export { VersionedRenderCache } from "./render-cache.js";
 export type { TableCellSelectionRegion } from "./selection-metadata.js";
@@ -135,6 +143,17 @@ export {
 	type TerminalBackgroundKind,
 	type TerminalColorMode,
 } from "./terminal-colors.js";
+export {
+	DISABLE_FOCUS_REPORTING,
+	ENABLE_FOCUS_REPORTING,
+	FOCUS_IN,
+	FOCUS_OUT,
+	getTerminalFocus,
+	onTerminalFocusChange,
+	parseFocusReport,
+	setTerminalFocus,
+	type TerminalFocus,
+} from "./terminal-focus.js";
 export {
 	allocateImageId,
 	type CellDimensions,
