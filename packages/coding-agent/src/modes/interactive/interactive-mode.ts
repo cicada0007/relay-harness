@@ -2537,6 +2537,7 @@ export class InteractiveMode {
 					prefs: { ...DEFAULT_PREFS, motion: motionFromEnv() },
 					askTelemetry: usageCountsEnabled() && pendingCountsNotice() !== undefined,
 					requestRender,
+					getRows,
 					onSave: async (prefs) => {
 						const text = renderRelayConfig({
 							repoName: outcome.repo.name,
@@ -2768,7 +2769,7 @@ export class InteractiveMode {
 				// The banner is the welcome on the first screen, the sign-in (O03); not on a later step.
 				showBanner: freshRun && relayFirst,
 				motion: motionFromEnv(),
-				getStepperNote: () => (lastStep === "prefs" ? "step 3 of 4 · your rules · about 30s left" : undefined),
+				getStepperNote: () => (lastStep === "prefs" ? "step 3 of 4 · your rules" : undefined),
 				getRows: () => this.ui.terminal.rows,
 				requestRender: () => this.ui.requestRender(),
 				onSelectProvider: connect,

@@ -23,7 +23,7 @@ export type FirstRunStage = 0 | 1 | 2 | 3;
 export const FIRST_RUN_STAGES = ["Sign in", "Connect agents", "Pick a repo", "First task"] as const;
 
 /** What is left, said at each stage (O03–O08). */
-const STAGE_TIME = ["about 2 min", "about 1 min", "about 1 min left", "about 30s left"] as const;
+const STAGE_TIME = ["about 2 min", "about 1 min", "about 1 min", "about 30s"] as const;
 
 /** The keys under every first-run screen. Signing in cannot be skipped, so its line has no "s skip". */
 export function firstRunKeysHint(canSkip = true): string {

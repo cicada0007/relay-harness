@@ -168,8 +168,11 @@ export function readTestOutput(output: string): { passed?: number; failed?: numb
 		for (const match of plain.matchAll(pattern)) found = Number(match[1]);
 		return found;
 	};
-	const passed = last(/(\d+)\s+(?:tests?\s+)?passed/giu) ?? last(/(\d+)\s+passing/giu);
-	const failed = last(/(\d+)\s+(?:tests?\s+)?failed/giu) ?? last(/(\d+)\s+failing/giu);
+	// node --test says "ℹ pass 2" (or "# pass 2" in TAP).
+	const passed =
+		last(/(\d+)\s+(?:tests?\s+)?passed/giu) ?? last(/(\d+)\s+passing/giu) ?? last(/^[#ℹ]\s*pass\s+(\d+)/gmu);
+	const failed =
+		last(/(\d+)\s+(?:tests?\s+)?failed/giu) ?? last(/(\d+)\s+failing/giu) ?? last(/^[#ℹ]\s*fail\s+(\d+)/gmu);
 	const failing: string[] = [];
 	for (const line of plain.split("\n")) {
 		const match = /^\s*(?:FAIL|FAILED|✗|×|✕|--- FAIL:)\s+(.+?)\s*$/u.exec(line);

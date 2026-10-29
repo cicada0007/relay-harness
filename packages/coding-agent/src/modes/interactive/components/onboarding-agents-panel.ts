@@ -72,7 +72,7 @@ class AgentsBody implements Component {
 			const signed = row.cells[2] as string;
 			const tone = (cell: string) =>
 				theme.fg(cell.startsWith("✓") ? "success" : cell.startsWith("✗") ? "warning" : "muted", cell);
-			const line = `  ${theme.bold(theme.fg("text", row.cells[0] as string))} ${tone(installed.padEnd(20))} ${tone(signed.padEnd(20))} ${theme.fg("muted", row.next)}`;
+			const line = `  ${theme.bold(theme.fg("text", row.cells[0] as string))} ${tone(installed.padEnd(20))} ${tone(signed.padEnd(26))} ${theme.fg("muted", row.next)}`;
 			lines.push(truncateToWidth(line, width));
 		}
 		lines.push("");

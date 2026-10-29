@@ -40,6 +40,8 @@ export interface OnboardingPrefsPanelOptions {
 	onTelemetry: (share: boolean) => void;
 	onBack: () => void;
 	requestRender: () => void;
+	/** The terminal's height: under 34 rows the rules fold to one line each, and the notice shows on its own. */
+	getRows?: () => number;
 }
 
 export class OnboardingPrefsPanel extends Container implements Focusable {
@@ -73,12 +75,18 @@ export class OnboardingPrefsPanel extends Container implements Focusable {
 			`${theme.fg("accent", "●")} ${theme.bold(theme.fg("text", `Your rules for ${this.options.repoName}.`))} ${theme.fg("muted", "Safe defaults; change any line now, or later in .relay/config.toml.")}`,
 		);
 		lines.push("");
-		for (const row of formatRules(this.prefs)) {
-			for (const [index, text] of row.lines.entries()) {
-				const label = index === 0 ? theme.fg("text", row.label.padEnd(10)) : " ".repeat(10);
-				lines.push(...wrapTextWithAnsi(`  ${label}${theme.fg(index === 0 ? "text" : "muted", text)}`, width));
+		const compact = (this.options.getRows?.() ?? 40) < 34;
+		// Short terminal, at the notice: the rules were just read and saved, so the notice has the screen.
+		if (!(compact && this.stage === "telemetry")) {
+			for (const row of formatRules(this.prefs)) {
+				const shown = compact ? row.lines.filter((_, index) => index === 0 || row.label === "Tell me") : row.lines;
+				for (const [index, text] of shown.entries()) {
+					const label = index === 0 ? theme.fg("text", row.label.padEnd(10)) : " ".repeat(10);
+					lines.push(...wrapTextWithAnsi(`  ${label}${theme.fg(index === 0 ? "text" : "muted", text)}`, width));
+				}
+				if (!compact) lines.push("");
 			}
-			lines.push("");
+			if (compact) lines.push("");
 		}
 		if (this.stage === "rules") {
 			lines.push(
