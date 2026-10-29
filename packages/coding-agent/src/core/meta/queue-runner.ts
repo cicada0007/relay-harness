@@ -502,6 +502,10 @@ export class MetaTaskRunner implements TaskRunner {
 		const machine = this.verifierMachine();
 		const context: MetaContext = {
 			checks: [...request.gates],
+			// D-108: a lesson written from the attempt is the attempt's spend.
+			onLearningCost: (usd) => {
+				spend.usd += finite(usd);
+			},
 			...(difficultyOf(queueTask) ? { difficulty: difficultyOf(queueTask) } : {}),
 			...(options.singleArm?.(queueTask)
 				? { attempts: 1, oneAtATime: true }

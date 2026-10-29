@@ -49,7 +49,7 @@ export const LESSON_SYSTEM_PROMPT = [
 export type LessonWriter = (
 	evidence: LessonEvidence,
 	existing: readonly string[],
-) => Promise<{ lessons: string[]; note?: string }>;
+) => Promise<{ lessons: string[]; note?: string; costUsd?: number }>;
 
 /** The writer on a model: the verifier's, in a queue run. */
 export function modelLessonWriter(call: DeciderCall): LessonWriter {
@@ -61,10 +61,12 @@ export function modelLessonWriter(call: DeciderCall): LessonWriter {
 			MAX_TOKENS,
 			(value) => checkLessons(value),
 		);
-		if (!answer.value) return { lessons: [], note: answer.error ?? "the model gave no answer" };
+		const costUsd = answer.costUsd;
+		if (!answer.value) return { lessons: [], note: answer.error ?? "the model gave no answer", costUsd };
 		return {
 			lessons: answer.value,
 			note: `${answer.model}, ${answer.calls} ${answer.calls === 1 ? "call" : "calls"}`,
+			costUsd,
 		};
 	};
 }
@@ -121,6 +123,8 @@ export function sourceOf(evidence: LessonEvidence): LessonSource {
 
 export interface WrittenLessons {
 	proposed: RepoLesson[];
+	/** What the writer's calls cost, in US dollars. */
+	costUsd: number;
 	/** What was not kept, and why, for the run's log. */
 	notes: string[];
 }
@@ -137,6 +141,7 @@ export async function writePendingLessons(
 	const now = options.now ?? Date.now;
 	const proposed: RepoLesson[] = [];
 	const notes: string[] = [];
+	let costUsd = 0;
 	const due = unreadEvidence(repoDir)
 		.filter((each) => options.taskId === undefined || each.taskId === options.taskId)
 		.slice(0, MAX_READ_PER_PASS);
@@ -152,6 +157,7 @@ export async function writePendingLessons(
 			);
 			continue;
 		}
+		costUsd += answer.costUsd ?? 0;
 		let kept = 0;
 		const seen = new Set<string>();
 		for (const text of answer.lessons.slice(0, MAX_LESSONS_PER_TASK)) {
@@ -171,5 +177,5 @@ export async function writePendingLessons(
 		if (answer.lessons.length === 0 && answer.note) notes.push(`no lesson from ${evidence.taskId} (${answer.note})`);
 		markEvidenceRead(repoDir, evidence.id, kept, now());
 	}
-	return { proposed, notes };
+	return { proposed, notes, costUsd };
 }

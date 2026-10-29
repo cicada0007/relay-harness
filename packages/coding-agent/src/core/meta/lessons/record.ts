@@ -29,6 +29,8 @@ export interface RecordLessonsOptions {
 	writer?: () => LessonWriter | undefined;
 	now?: () => number;
 	log?: (line: string) => void;
+	/** Told what the writer's calls cost, so the attempt counts them (`MetaContext.onLearningCost`). */
+	onCost?: (usd: number) => void;
 }
 
 /** The Record part, then the repository's outcome lines and evidence. `record` is the router's, or its stand-in. */
@@ -53,6 +55,7 @@ export function recordWithLessons(record: RecordOutcomes, options: RecordLessons
 			const writer = options.writer?.();
 			if (!writer) return;
 			const written = await writePendingLessons(task.repoDir, writer, { taskId: task.id, now });
+			if (written.costUsd > 0) options.onCost?.(written.costUsd);
 			logWritten(task.id, written, options.log);
 		} catch (error) {
 			options.log?.(

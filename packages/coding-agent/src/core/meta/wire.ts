@@ -114,6 +114,7 @@ export function createRealParts(options: RealPartsOptions): RealMetaParts {
 					},
 					...(options.now ? { now: options.now } : {}),
 					...((context.log ?? options.log) ? { log: context.log ?? options.log } : {}),
+					...(context.onLearningCost ? { onCost: context.onLearningCost } : {}),
 				});
 			}
 			if (metaVerifyEnabled(env)) {

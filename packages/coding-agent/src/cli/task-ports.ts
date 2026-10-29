@@ -188,7 +188,7 @@ export function queueTaskPorts(
 				const { lesson, sync } = acceptRepoLesson(identity.path, id.slice(REPO_LESSON.length), {
 					...(text ? { text } : {}),
 				});
-				return `Accepted "${lesson.text}". ${filesWords(sync)}; claude, codex and Relay see it on every task here.`;
+				return `Accepted "${lesson.text}" · ${filesWords(sync)} · claude, codex and Relay see it on every task here.`;
 			}
 			if (text) throw new Error("Only a lesson about this repository can be accepted in new words.");
 			const kept = keepProposal(harnessDir(), id);
@@ -199,8 +199,8 @@ export function queueTaskPorts(
 				const { identity } = await needRepo();
 				const { lesson, was, sync } = dropRepoLesson(identity.path, id.slice(REPO_LESSON.length));
 				return was === "active"
-					? `Dropped "${lesson.text}". ${sync.removed.length > 0 ? `Removed ${sync.removed.join(" and ")}, which held only it` : `Taken out of ${filesWords(sync, "out")}`}; no task here is told it any more.`
-					: `Dropped "${lesson.text}". It changes nothing.`;
+					? `Dropped "${lesson.text}" · taken out of ${filesWords(sync, "out")} · no task here is told it any more.`
+					: `Dropped "${lesson.text}" · it changes nothing.`;
 			}
 			const [kind, entry] = splitKey(id);
 			if (kind && entry) {
@@ -277,13 +277,13 @@ export function queueTaskPorts(
 /** What `relay lessons` takes for a lesson about this repository (D-108): its id after this mark. */
 const REPO_LESSON = "repo:";
 
-/** "Written to AGENTS.md, CLAUDE.md kept in sync" */
+/** "written to AGENTS.md, CLAUDE.md kept in sync", or for a drop "AGENTS.md and CLAUDE.md". */
 function filesWords(sync: SyncResult, how: "in" | "out" = "in"): string {
 	const files = [...sync.written, ...sync.removed];
 	if (how === "out") return files.length > 0 ? files.join(" and ") : "AGENTS.md";
 	if (files.length === 0) return "AGENTS.md already says it";
 	const [first, ...rest] = files;
-	return `Written to ${first}${rest.length > 0 ? `, ${rest.join(", ")} kept in sync` : sync.claudeSkipped ? ` (${sync.claudeSkipped})` : ""}`;
+	return `written to ${first}${rest.length > 0 ? `, ${rest.join(", ")} kept in sync` : sync.claudeSkipped ? ` (${sync.claudeSkipped})` : ""}`;
 }
 
 /**

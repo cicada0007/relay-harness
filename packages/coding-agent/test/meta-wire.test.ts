@@ -47,6 +47,8 @@ import { AuthStorage } from "../src/core/auth-storage.js";
 import { RelayArmDriver } from "../src/core/meta/arms/relay-arm.js";
 import { armPrompt, repairArm, repairWorktreeDir } from "../src/core/meta/arms/run-arms.js";
 import { REPRODUCE_FIRST_INSTRUCTIONS } from "../src/core/meta/arms/strategy.js";
+import { readRepoOutcomes } from "../src/core/meta/lessons/outcomes.js";
+import { LESSON_SYSTEM_PROMPT } from "../src/core/meta/lessons/propose.js";
 import { metaParts, setMetaPart, standInParts } from "../src/core/meta/parts.js";
 import {
 	type MetaTaskRunnerOptions,
@@ -167,7 +169,13 @@ describe("one switch for the whole meta-harness (D-103)", () => {
 	});
 
 	it("leaves a part that is off to the arm runner's stand-in, and makes nothing for it", () => {
-		const env = { RELAY_META: "1", RELAY_META_UNDERSTAND: "0", RELAY_META_ROUTER: "0", RELAY_META_VERIFY: "0" };
+		const env = {
+			RELAY_META: "1",
+			RELAY_META_UNDERSTAND: "0",
+			RELAY_META_ROUTER: "0",
+			RELAY_META_VERIFY: "0",
+			RELAY_META_LESSONS: "0",
+		};
 		const real = createRealParts({
 			agentDir: "/nowhere",
 			env,
@@ -943,6 +951,13 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 		const verifierUsd = systems.length * CALL_USD;
 		expect(result.task?.history[0]?.costUsd).toBeCloseTo(0.2 + 0.25 + verifierUsd, 6);
 		expect(result.lines).toContain("t0001 understood: bug, hard, no clean checks");
+		// D-108: with lessons on (RELAY_META=1), the repository's own outcomes, one line per agent, stay in its .relay/,
+		// and the verifier's model was asked for a lesson from what the checks caught on Relay's attempt.
+		expect(readRepoOutcomes(repo).map((line) => [line.agent, line.outcome, line.picked])).toEqual([
+			["relay", "not proven", false],
+			["claude", "proven", true],
+		]);
+		expect(systems).toContain(LESSON_SYSTEM_PROMPT);
 		// The pull request's outcome, once final, is filled in on the run that opened it.
 		const now = Date.now();
 		const filled = fillPullRequestOutcomes({

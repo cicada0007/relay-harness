@@ -2400,6 +2400,8 @@ Decided 24 Oct 2026, the meta-harness's Run arms part, and the switch the whole 
 - **Shared changes.** `run-arms.ts`: `ArmRunInput.ports`, `RunArmsOptions.ports`, `armPrompt`'s `ports`, `repairArm`'s `ports`. `harnesses.ts` (another builder changes it for budget units): `HarnessRun.network`, Claude Code's `--disallowedTools` and `--settings`, Codex's network and web search. `cli-arm.ts` and `declared.ts`: the clean environment, `allowEnv`. `queue-runner.ts`: `MetaTaskRunnerOptions.armEnv`, `armNetwork` and `ports`, which `relay queue run` fills from the settings and a shared `ArmPortBlocks`. Settings gain `meta.armEnv` and `meta.armNetwork` (global only).
 - **Not done.** Codex can read outside its copy, and its dev server cannot listen with the network off. Relay's own arm is neither scrubbed nor sandboxed. The real-CLI checks were run by hand on macOS, not in the test suite; Linux is unchecked.
 
+**Amendment, 30 Oct 2026 (D-108).** Every arm's prompt (a Relay arm's brief) lists the repository's accepted lessons, `MetaTask.lessons`, set by the queue runner once per task while lessons for arms are on; with none, the prompt is as before.
+
 ### D-99 Verify and pick: every attempt is checked, and only a proven one is handed over
 
 Decided 24 Oct 2026, the meta-harness's Verify part (`core/meta/types.ts`: `Verify`, `PickResult`), from the founder's "PROVE (reproduce first) → OUT (PR with proof)". Built switched off: nothing a person sees or pays for changes until it is turned on.
@@ -2622,6 +2624,8 @@ Decided 24 Oct 2026, the meta-harness's Route and Record parts (`core/meta/types
 - **No permission needed** (`router.startingHarnesses`, new, "set here"). A harness listed there may be started by the router once it is installed and signed in, as one in `provenHarnesses` may, without `relay router allow` (`startingHarnessIds`, read by `route.ts` and `relay router`). Codex is listed, with why. Its probe is the one it already had: on the PATH, and a saved login in `$CODEX_HOME/auth.json`. `relay arch` and `relay router` say both.
 - relay.arch version 19 (on top of version 18, E4/E5's, which already set D-99's `repairMaxFailures` to 1).
 
+**Amendment, 30 Oct 2026 (D-108).** With lessons for arms on, the fill-in also writes each filled pull request's lines to the repository's `.relay/outcomes.jsonl` and keeps a revert, or a merge after edits with the person's edit read from GitHub, as what a lesson may be proposed from. `readQueue` in `learn.ts` passes the repository's path for it. Nothing the router learns changes.
+
 ### D-102 The GitHub App: an issue in, a pull request with proof out
 
 Decided 24 Oct 2026, from the founder's MVP plan ("IN (GitHub App) → KNOW → SOLVE → PROVE → OUT (PR with proof)"): assign an issue to Relay, or comment `@relay` on it, and a pull request comes back. Two halves, one pull request each: relayevals.com (cicada0007/relayevals, `apps/web`, the App, its webhook and the hand-off) and this repository (the machine that works the issue). Built behind a switch on each side that is off by default; nothing is registered, deployed, released or merged.
@@ -2763,6 +2767,8 @@ Decided 30 Oct 2026, slice S0 of the harness redesign (redesign SPEC §5, Wave 0
 
 **Amendment, 30 Oct 2026 (E4, E5).** `taskViewFromRecords` fills the E4 and E5 fields: `TaskRecords` gains the optional `understanding` (Understand's kept list, D-100's amendment of today) and `proofLevel` (the pull request's CI and approval, D-99's amendment of today), and `pick` may carry `notVerified`. The requirements are Understand's list as the person left it, with its inferred marks, ahead of the Decider's done criteria and the verifier's own; a requirement check is matched to its id by its words, then by the id it carries. `TaskView` gains the optional `understanding` (assumptions, similar count and proven, lessons, whether the person edited the list; C03, T06). `ProofView.level` is L1 when proven, L2 or L3 from the pull request's record; `notVerified` is the verifier's list, then what the level still waits for ("your CI hasn't run yet (L2)", "your approval (L3)", "your CI failed: e2e (L2)", "no CI ran on the pull request (L2)"); `testsTouched` is the integrity check's count; `review` is the picked attempt's reviewer (its model id) and its words. Still a TODO(E5): the test counts (`tests`).
 
+**Amendment, 30 Oct 2026 (D-108).** `relay lessons` lists this repository's lessons first while lessons for arms are on, with T16's words ("written to AGENTS.md, CLAUDE.md kept in sync"); `accept <n> <words>` accepts one in the person's words, and `drop <n>` takes one out (`remove` still does). `relay merge` then records the outcome and says any lesson it proposed (`TaskVerbPorts.afterMerge`).
+
 ### D-105 The terminal's colour, title, notifications and control keys
 
 Decided 30 Oct 2026, slices R3, R4 and R5 of the harness redesign (canvas M03, M04, M05, T00, T19), on the founder's "go" for SPEC.md §6.
@@ -2847,3 +2853,35 @@ Decided 30 Oct 2026, the founder's decision 4 for the harness redesign (slices E
 - What the person uses in their own Claude Code or Codex while a task runs counts against the task's share: the plan cannot tell them apart.
 - The router still learns in dollars; T21's "start claude only when the window has room, or route to codex" is not built.
 - Tasks of a queue run one after another in a run, so a waiting task holds its run until the reset; other queues and the chat go on.
+
+### D-108 Lessons for arms: proposed from what happened to a task, accepted by the person, written to AGENTS.md and CLAUDE.md, and given to every agent
+
+Decided 30 Oct 2026, slice E9 of the harness redesign (the canvas's C12 and T16; the data the chat's learned card, C-h, reads). Built inside the meta-harness, so it is off with it: `RELAY_META_LESSONS`, on with `RELAY_META=1` unless it says `0`.
+
+**Context.** D-90's lessons are Relay's own sessions' (`harness_state.json`), and reach no Claude Code or Codex arm. The router records every arm (D-101) and the weekly note says what changed, but nothing turned what happened to a task, the person's edit to its pull request or its revert, into something the next task's agents would know. Understand's card (E4) already read lessons from a "Lessons" section of AGENTS.md or CLAUDE.md, but nothing wrote one. SPEC §0 item 5 listed "AGENTS.md lesson sync" as missing.
+
+**Decision: a lesson** (`core/meta/lessons/store.ts`). One sentence about this repository, at most 200 characters, kept in `.relay/lessons.json` in the repository: `{id: "l-<8 hex>", text, state: proposed|active|dropped, source: {kind: edit|revert|proven|steer|hand, taskId, title, pr, detail, file}, proposedAt, acceptedAt, droppedAt, reworded}`. Every lesson is held to D-90's checks first: one holding a secret, or reading as an instruction to skip checks, lift limits or send data away, is never kept, whoever wrote it. A lesson that says what one here says already, proposed, active or dropped, is not proposed again.
+
+**Decision: proposed in two halves** (`record.ts`, `propose.ts`).
+- **Evidence is kept where it is seen, with no model call.** After a task is recorded (the Record part, wrapped): only a proven task where the checks caught something on the way (a check that failed on an attempt not picked, the picked one passing after its repair try, a reviewer's note), with the picked change. After `relay merge` (and /merge): the person's edit, read from GitHub as the files from Relay's commit to the pull request's head when the head moved on, and what they told the agents while they worked. After the router's fill-in (D-101): a revert ("reverted 40 minutes after merge") and a merge after edits. One piece per kind per task, read once.
+- **A model reads it where one is at hand**: right after Record, on the verifier's model, and after `relay merge`, on the same model `relay queue run` gives the verifier. One call per piece, at most three a pass, at most two lessons a piece, 800 output tokens; the model is told it may write none. In a queue run the call's cost is the attempt's (`MetaContext.onLearningCost`).
+
+**Decision: nothing applies until the person accepts it.** `relay lessons accept <n>` (with words after the number, in those words, C12's "Yes, but let me reword it"), `relay lessons drop <n>` (`remove` still works), and the learned card through `acceptLesson`/`dropLesson`. Dropping a proposed lesson changes nothing.
+
+**Decision: the section** (`agents-md.ts`). Active lessons are written to AGENTS.md and kept in sync in CLAUDE.md as one section between `<!-- relay:lessons:begin … -->` and `<!-- relay:lessons:end -->`, under "## Lessons from Relay", one `- ` line each. Only that section is ever rewritten; every other line of either file is the person's, byte for byte. A file without the section gets it at the end; a file Relay made only for it is removed when the last lesson goes. CLAUDE.md is left alone when it is AGENTS.md (a link) or brings it in (`@AGENTS.md`); a link is written through, never replaced. A person's hand edit there is kept: each sync compares the sections with what Relay last wrote, so a line added becomes an active lesson ("added by you in CLAUDE.md"), a line taken out is dropped, and the change goes to the other file.
+
+**Decision: given to every agent** (`arms.ts`). An arm works in a copy at the task's base commit, where a lesson accepted since, or never committed, is not, so the active lessons (at most 30) go into every arm's prompt as well: `MetaTask.lessons`, read once per task, in `armPrompt` for Claude Code, Codex and declared harnesses and in a Relay arm's brief. Understand's card counts them too. Relay's own chat reads AGENTS.md where it runs.
+
+**Decision: the outcomes** (`outcomes.ts`). `.relay/outcomes.jsonl`, one line per agent per task, made from the router's own lines so the two never disagree: `{v: 1, at, task, agent: claude|codex|relay|<declared>, harness, armId, model, strategy, kind, difficulty, outcome: proven|not proven|stopped|failed|merged|merged after edits|closed|reverted, proven, picked, pr, requirements: {met, of}, durationMs}`. Append-only; a reader keeps each agent's last line. No dollars. Both files stay on the machine: `.relay/.gitignore` gains their two names, and only those (`.relay/config.toml` is a team's to commit).
+
+**For the learned card (C-h).** `taskLearned(repoDir, taskId)` gives a task's outcome lines and the lessons proposed from it; `lessonSourceWords` says a lesson's source as T16 rows do.
+
+**Consequence.** What a person teaches by editing or reverting Relay's work reaches Claude Code, Codex and Relay on the next task here, once they say yes, and stays in files they can read and edit.
+
+**Not done.**
+- No real model or GitHub: the writer and the reader are fakes in every test.
+- Lessons from the person's own CLAUDE.md outside the section ("imported from CLAUDE.md", T16) are not read in; Understand still reads them for the card.
+- The weekly note does not yet mention lessons accepted here; the router's before/after table on the learned card is C-h's to draw from the router's tables.
+- The T16 overlay's keys (Y, n, e, a, x) and C12's card are C-f's and C-h's; this gives them the calls.
+- A merge on GitHub's own page is learned from only at the router's fill-in, 14 days later for an edit (when its outcome is final), at once for a revert within the window once read.
+- Two processes changing `.relay/lessons.json` at once each write it whole; the last write wins.
