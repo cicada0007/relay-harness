@@ -228,11 +228,165 @@ export interface Task {
 	 * to that branch, so the same pull request carries it; no other pull request is opened. Absent from every other task.
 	 */
 	followsUp?: TaskFollowUp;
+	/**
+	 * E1 (D-104's amendment of 30 Oct 2026): the task went back to the queue at a model provider's usage limit, and waits
+	 * for it to lift. Set while the task is queued for that reason; cleared when its next attempt starts, or when anything
+	 * else takes it off the queue. The redesign shows it as `waiting` (◷ "waiting · Claude resets 21:00"). Absent from
+	 * every other task, and from queue files written before it existed.
+	 */
+	waiting?: TaskWaiting;
+	/**
+	 * E1 (D-104's amendment): a question an agent parked on the task, which nothing waits on (E7 fills it). While it is
+	 * set and the task is queued or running, the redesign shows the task as `needs-answer`. Absent from every other task.
+	 */
+	question?: TaskQuestion;
 	createdAt: number;
 	updatedAt: number;
 	startedAt?: number;
 	finishedAt?: number;
 }
+
+/**
+ * E1: why and until when a task waits at a model provider's usage limit. Today the provider's own word is all there is
+ * (`ProviderLimit.retryAt`); the plan-usage meter's `resetsAt` (E2) takes over when it lands, read where the task is
+ * shown, so nothing here changes then.
+ */
+export interface TaskWaiting {
+	/** When the limit stopped it. */
+	since: number;
+	/** When the limit lifts, as the provider said. Absent when it did not say. */
+	resumesAt?: number;
+	/** Whose plan ran out, as rows name it ("claude", "codex"), when the runner said. */
+	provider?: string;
+	/** The provider's message, as the session showed it. */
+	reason: string;
+}
+
+/** E1's slot for E7: a question an agent parked, as the queue keeps it. */
+export interface TaskQuestion {
+	/** "Can I run pnpm add -D ioredis-mock?" */
+	text: string;
+	/** The agent asking, as rows name it: "claude". */
+	arm?: string;
+	askedAt: number;
+	/** The answers it offers, in order. */
+	choices?: string[];
+	/** Index into `choices` of the one it recommends. */
+	recommended?: number;
+}
+
+/**
+ * THE PER-TASK LOG (E1, D-104's amendment of 30 Oct 2026): `<queue>/tasks/<id>/log.jsonl`, one JSON line per entry,
+ * append only, never edited after it is written. Every command an agent or Relay ran with its exit code, every edit, each
+ * claim ("said done"), each verdict and each change of the task's state, in order (Main §05: "One log, many views").
+ * The queue's run log (`runs/<id>/events.jsonl`) is what the run did; this is what happened to one task, across runs.
+ *
+ * Written by `RunEventLog` from the events both the queue's own runner and the meta-harness's runner already send it
+ * (`taskLogLinesOf`, `events.ts`); read back by `readTaskLog`, and as the redesign's `TaskEvent`s by
+ * `core/tasks/log.ts` in the coding agent.
+ */
+export interface TaskLogBase {
+	/** 1, 2, 3, … in the order lines were written, across every run of the task. */
+	seq: number;
+	/** Epoch milliseconds. */
+	at: number;
+	taskId: string;
+	/** Who did it, as rows name it: "relay" for Relay itself (and its own worker, decision 5), "claude", "codex". */
+	actor: string;
+	/** The queue attempt it happened in, when there was one. */
+	attempt?: number;
+	/** The meta-harness arm it happened in ("a1"), when it happened in one. */
+	arm?: string;
+	/** For Relay's lines about an agent (a check of its attempt, a verdict on it): the agent, as rows name it. */
+	about?: string;
+}
+
+/** The six states of the redesign (D-104 `TaskState`), as the log writes them. */
+export type TaskLogState = "queued" | "running" | "waiting" | "needs-answer" | "stopped" | "proven";
+
+/** The three phases a running task passes through (D-104 `TaskPhase`). */
+export type TaskLogPhase = "said-done" | "verifying" | "stalled";
+
+/** How big a change is: files, lines added, lines removed. */
+export interface TaskLogChange {
+	files: number;
+	added: number;
+	removed: number;
+}
+
+/** What one line says, by its kind. */
+export type TaskLogLine =
+	/** The task moved to another of the six states. `reason` says why, in the engine's words. */
+	| {
+			kind: "state";
+			state: TaskLogState;
+			phase?: TaskLogPhase;
+			reason?: string;
+			/** The verified commit, on `proven`. */
+			commit?: string;
+			pullRequest?: { number: number; url: string };
+			/** When a waiting task resumes, when it is known. */
+			resumesAt?: number;
+			/** Whose plan a waiting task waits for. */
+			provider?: string;
+	  }
+	/** An agent started on its own copy. */
+	| { kind: "start"; model: string; sandbox?: string; harness?: string }
+	/**
+	 * A command ran. An agent's run is what it says it saw (`claim` when it reads as a test run); Relay's on a clean copy
+	 * (`clean`) is the proof. `exitCode` is null when the command was killed or its harness did not say.
+	 */
+	| {
+			kind: "run";
+			command: string;
+			exitCode: number | null;
+			timedOut?: boolean;
+			clean?: boolean;
+			/** The commit a clean run checked. */
+			commit?: string;
+			/** What its output said about tests: "419 passing", "2 failed". */
+			summary?: string;
+			claim?: boolean;
+	  }
+	/** An agent changed a file: wrote it whole (`write`), deleted it, or edited it. */
+	| { kind: "edit"; path: string; write?: boolean; deleted?: boolean; added?: number; removed?: number }
+	/** Where an agent is in its own plan: "4/6 running the API tests for R1–R3". */
+	| { kind: "plan"; index: number; of: number; text: string }
+	/** The tokens an agent has used so far (fresh input and output; not prompt-cache reads). */
+	| { kind: "tokens"; tokens: number }
+	/** An agent printed nothing for `quietMs` (`stall_after`, 90 s): stalled. */
+	| { kind: "stall"; quietMs: number }
+	/** A stalled agent printed again, after `quietMs` of silence. */
+	| { kind: "active"; quietMs: number }
+	/** An agent says it is done. A claim, never a proof: "said done · not verified yet". */
+	| { kind: "said"; claim: "done"; change?: TaskLogChange; commit?: string }
+	/** One of Relay's checks of an agent's attempt. `passed` is null when it could not run. */
+	| { kind: "check"; name: string; check: string; passed: boolean | null; detail?: string }
+	/** Relay's verdict on an agent's attempt: proven, or proof failed (and which checks). */
+	| {
+			kind: "verdict";
+			verdict: "proven" | "failed";
+			level?: "L1" | "L2" | "L3";
+			/** The requirements it proves: "R1–R4". */
+			requirements?: string;
+			/** Existing tests the change edited, skipped or deleted (E5's test-integrity check), when it ran. */
+			testsTouched?: number;
+			/** The checks that failed: "R4", "pnpm test". */
+			failed?: string[];
+			reason?: string;
+			/** It was proven as its agent ended, and the agents still working were stopped. */
+			early?: boolean;
+			stopped?: string[];
+	  }
+	/** An agent's run ended (`ArmEnding`), with why when it did not finish. */
+	| { kind: "ended"; ending: string; why?: string; durationMs?: number; change?: TaskLogChange }
+	/** An agent parked a question (E7). */
+	| { kind: "question"; text: string; choices?: string[]; recommended?: number }
+	/** The person answered the parked question (E7). */
+	| { kind: "answer"; text: string };
+
+/** One line of a task's log. */
+export type TaskLogEntry = TaskLogBase & TaskLogLine;
 
 /** D-102: the pull request a follow-up task adds to, and the branch that pull request is opened from. */
 export interface TaskFollowUp {
@@ -562,6 +716,11 @@ export interface ProviderLimit {
 	what?: string;
 	/** What to do about `what`, as a sentence, when it is set. */
 	nextStep?: string;
+	/**
+	 * E1: whose plan ran out, as rows name it ("claude", "codex"), when the runner knows. The task waits for that plan's
+	 * reset (`Task.waiting`).
+	 */
+	provider?: string;
 }
 
 export interface RunResult {

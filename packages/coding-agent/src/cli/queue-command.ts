@@ -1600,7 +1600,8 @@ async function runForeground(
 	}
 	const runId = newRunId();
 	const startedAt = Date.now();
-	const events = new RunEventLog(runDirFor(dir, runId), runId);
+	// E1: the run's log also writes each task's own log beside the queue (`tasks/<id>/log.jsonl`).
+	const events = new RunEventLog(runDirFor(dir, runId), runId, Date.now, { queueDir: dir });
 	let eventsStarted = false;
 	let model: string | undefined;
 	let summary: SupervisorSummary | undefined;

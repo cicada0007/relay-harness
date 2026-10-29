@@ -8,6 +8,8 @@
  * FAKE_CLAUDE_LOGGED_IN / FAKE_CODEX_LOGGED_IN (0 for signed out). Each writes its arguments and environment to
  * `$HOME/<name>-call.json` for the test to read.
  *
+ * Claude's "log" mode (E1) plans with TodoWrite, writes and edits files, and runs a passing and a failing command.
+ *
  * Claude's "file" mode (D-103) writes FAKE_CLAUDE_TEXT to FAKE_CLAUDE_FILE in its working folder, or, when its prompt
  * is the verifier's send-back ("these checks failed") and FAKE_CLAUDE_FOLLOW_UP_TEXT is set, that instead; every
  * prompt it gets is appended to `$HOME/claude-prompts.jsonl`. D-98's amendment: a first round waits
@@ -75,6 +77,30 @@ ${COMMON}
 		print({ type: "assistant", message: { id: "msg_1", model: "claude-sonnet-5-5", content: [{ type: "tool_use", id: "toolu_1", name: "Write", input: { file_path: file, content: text } }], usage: { input_tokens: 1000, output_tokens: 100 } } });
 		print({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "File written" }] } });
 		print({ type: "result", subtype: "success", is_error: false, result: "Done.", num_turns: 1, total_cost_usd: 0.25 });
+		return;
+	}
+	if (mode === "log") {
+		// E1: a run whose every action goes in the task's log: its plan, a file written whole, an edit, a test run that
+		// passes and a lint that fails, with its usage on each message.
+		const todos = (now) => [
+			{ content: "Read the code", activeForm: "Reading the code", status: "completed" },
+			{ content: "Write claude.txt", activeForm: "Writing claude.txt", status: now === 1 ? "in_progress" : "completed" },
+			{ content: "Run the checks", activeForm: "Running the checks", status: now === 2 ? "in_progress" : "pending" },
+		];
+		const usage = { input_tokens: 3000, output_tokens: 400, cache_creation_input_tokens: 2000, cache_read_input_tokens: 50000 };
+		const say = (id, name, input, result, isError) => {
+			print({ type: "assistant", message: { id: "msg_" + id, model: "claude-sonnet-5-5", content: [{ type: "tool_use", id: "toolu_" + id, name, input }], usage } });
+			print({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_" + id, content: result, ...(isError ? { is_error: true } : {}) }] } });
+		};
+		say(1, "TodoWrite", { todos: todos(1) }, "ok");
+		fs.writeFileSync(path.join(process.cwd(), "claude.txt"), "one\ntwo\n");
+		say(2, "Write", { file_path: path.join(process.cwd(), "claude.txt"), content: "one\ntwo\n" }, "File created successfully");
+		fs.writeFileSync(path.join(process.cwd(), "README.md"), "base\nmore\n");
+		say(3, "Edit", { file_path: path.join(process.cwd(), "README.md"), old_string: "base", new_string: "base\nmore" }, "The file has been updated");
+		say(4, "TodoWrite", { todos: todos(2) }, "ok");
+		say(5, "Bash", { command: "npm test" }, " Test Files  1 passed (1)\n      Tests  3 passed (3)\n");
+		say(6, "Bash", { command: "npm run lint" }, "Exit code 2\nsrc/a.ts: 1 problem", true);
+		print({ type: "result", subtype: "success", is_error: false, result: "Done.", num_turns: 6, total_cost_usd: 0.3 });
 		return;
 	}
 	if (mode === "proxy") {

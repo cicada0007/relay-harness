@@ -59,6 +59,7 @@ import { claudePlanOverheadUsage } from "../claude-plan/overhead.js";
 import type { ToolDefinition } from "../extensions/types.js";
 import { MAX_THREAD_GOAL_OBJECTIVE_CHARS } from "../goals.js";
 import { closeInFlightToolCalls } from "../in-flight-tools.js";
+import { relayToolEvents, StallWatch } from "../meta/arms/activity.js";
 import type { ModelRegistry } from "../model-registry.js";
 import { usdText } from "../sandbox/e2b-pricing.js";
 import type { QueueTaskSandbox } from "../sandbox/task-sandbox.js";
@@ -862,7 +863,14 @@ export class QueueTaskRunner implements TaskRunner {
 					);
 				});
 		};
+		// E1: 90 s with nothing from the session and the worker is stalled, until it says anything again (M02).
+		const silence = new StallWatch({
+			stalled: (quietMs) => request.onEvent?.({ type: "arm.stalled", actor: "relay", quietMs }),
+			active: (quietMs) => request.onEvent?.({ type: "arm.active", actor: "relay", quietMs }),
+		});
+		silence.start();
 		const unsubscribe = runtime.session.subscribe((event) => {
+			silence.output();
 			if (event.type === "turn_end") {
 				if (paused !== undefined && event.toolResults.length === 0 && stopReasonOf(event.message) === "aborted") {
 					// DASH-10: the session stopped for a pause at the end of the turn before, and this one was cut off before
@@ -872,6 +880,11 @@ export class QueueTaskRunner implements TaskRunner {
 				state.turns++;
 				sessionTurn++;
 				recordTurn(state.turns, event.toolResults.length);
+				// E1: every command the turn ran, with its exit code, and every file it edited, for the task's log.
+				if (event.message.role === "assistant") {
+					const calls = event.message.content.filter((part) => part.type === "toolCall");
+					for (const line of relayToolEvents(calls, event.toolResults, cwd)) request.onEvent?.(line);
+				}
 				// Read as the turn ends and applied at once, so a pause, a cancel or a new budget sent during the turn is
 				// settled here, before another turn starts.
 				readControl();
@@ -1081,6 +1094,7 @@ export class QueueTaskRunner implements TaskRunner {
 			}
 			this.live.delete(task.id);
 			unsubscribe();
+			silence.stop();
 			signal.removeEventListener("abort", abort);
 			await state.checkpoints;
 			await connection.dispose();
