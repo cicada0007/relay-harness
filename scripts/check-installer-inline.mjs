@@ -1,0 +1,319 @@
+// Checks the inline installer's parts one at a time (O01, O02, O10; decision 6), by running install.sh's own functions
+// in a harness: the script up to its last line, then one case. Nothing is downloaded and nothing leaves the machine:
+// curl, uname and sw_vers are stand-in shell functions where a case needs them.
+//   - the OS gate: macOS 12 and older, a 32-bit Linux and Windows outside WSL each stop at the first step, saying what
+//     is supported and what to do next; macOS 13+ and 64-bit Linux pass;
+//   - the network steps try 3 times, then say whose it is (a timeout names "3 tries, 10s each"); a file that is not
+//     there is not tried again;
+//   - the download's bar: %, MB/s and the seconds left, from the bytes on disk and the server's length;
+//   - the capsule: arrows that move with the frame, and a still ● under reduced motion (the spinner too);
+//   - the block: 11 rows in a wide terminal, 6 in a narrow one, each inside the terminal's width;
+//   - "Set up now?": 1 or Enter sets up now, 2, s or Esc leaves it for later, read from the terminal device;
+//   - the count left for Relay: one line per install, the last 20 kept, Ctrl+C as INSTALL_CANCELLED, nothing at all
+//     under DO_NOT_TRACK=1 or with telemetry off in Relay's settings.
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+if (process.platform === "win32") {
+	console.log("Installer inline check skipped on Windows.");
+	process.exit(0);
+}
+
+const source = readFileSync("install.sh", "utf-8");
+const mainCall = '\nmain "$@"';
+const cut = source.lastIndexOf(mainCall);
+if (cut === -1) {
+	console.error('Installer inline check failed: could not find the final main "$@" call.');
+	process.exit(1);
+}
+const prelude = source.slice(0, cut);
+const root = mkdtempSync(join(tmpdir(), "relay-installer-inline-"));
+const failures = [];
+const ansi = /\x1b\[[0-?]*[ -/]*[@-~]/gu;
+
+function check(condition, message) {
+	if (!condition) failures.push(message);
+}
+
+let cases = 0;
+/** Runs `body` after install.sh's functions, with no terminal; returns what it printed and its exit status. */
+function run(body, env = {}) {
+	cases += 1;
+	const dir = join(root, `case-${cases}`);
+	mkdirSync(join(dir, "home"), { recursive: true });
+	const file = join(dir, "harness.sh");
+	writeFileSync(file, `${prelude}\n${body}\n`);
+	const result = spawnSync("sh", [file], {
+		env: {
+			PATH: process.env.PATH,
+			HOME: join(dir, "home"),
+			SHELL: "/bin/zsh",
+			LANG: "en_US.UTF-8",
+			RELAY_DOWNLOAD_BASE_URL: "file:///nowhere",
+			RELAY_INSTALL_RETRY_DELAY: "0",
+			TMPDIR: dir,
+			...env,
+		},
+		encoding: "utf-8",
+		stdio: ["ignore", "pipe", "pipe"],
+		detached: true,
+		timeout: 30_000,
+	});
+	return { status: result.status, out: `${result.stdout}${result.stderr}`.replace(ansi, ""), dir };
+}
+
+try {
+	// ── the OS gate (O10 3) ──
+	const gate = (os, arch, mac = "15.1") => `
+relay_os_name() { printf '%s' '${os}'; }
+relay_os_arch() { printf '%s' '${arch}'; }
+relay_macos_version() { printf '%s' '${mac}'; }
+relay_ui_init
+relay_check_machine
+printf 'PASSED %s\\n' "$relay_os_line"`;
+	{
+		const old = run(gate("Darwin", "x86_64", "12.7"));
+		check(old.status === 1, `macOS 12.7: expected exit 1, got ${old.status}\n${old.out}`);
+		for (const line of [
+			"relay-install: ✗ Found macOS 12.7 · Intel · zsh stopped",
+			"relay-install: ✗ stopped · relay needs macOS 13 or later · this Mac has 12.7",
+			"relay-install:   nothing was downloaded or installed · ~/.zshrc untouched",
+			"relay-install:   supported  macOS 13+ (Apple silicon or Intel)",
+			"relay-install:   next: update macOS · System Settings → General → Software Update",
+		]) {
+			check(old.out.includes(line), `macOS 12.7: expected "${line}"\n${old.out}`);
+		}
+		const ok = run(gate("Darwin", "arm64", "15.1"));
+		check(ok.out.includes("PASSED Found macOS 15 · Apple silicon · zsh"), `macOS 15: expected it to pass\n${ok.out}`);
+		const thirteen = run(gate("Darwin", "x86_64", "13.0"));
+		check(thirteen.out.includes("PASSED Found macOS 13 · Intel · zsh"), `macOS 13: expected it to pass\n${thirteen.out}`);
+		const linux = run(gate("Linux", "aarch64"));
+		check(linux.out.includes("PASSED Found Linux aarch64 · zsh"), `Linux arm64: expected it to pass\n${linux.out}`);
+		const i686 = run(gate("Linux", "i686"));
+		check(
+			i686.status === 1 && i686.out.includes("relay needs Linux on x86_64 or arm64 · this machine is i686"),
+			`32-bit Linux: expected a stop\n${i686.out}`,
+		);
+		const windows = run(gate("MINGW64_NT-10.0", "x86_64"));
+		check(
+			windows.status === 1 &&
+				windows.out.includes("relay runs on Windows only through WSL 2") &&
+				windows.out.includes("next: install WSL 2 (wsl --install)"),
+			`Windows: expected a stop that names WSL 2\n${windows.out}`,
+		);
+	}
+
+	// ── 3 tries for the network (O10 2) ──
+	const fakeCurl = (codes) => `
+relay_curl_calls=0
+relay_curl_codes='${codes.join(" ")}'
+# Runs in the background (a subshell), so the tries are counted in a file.
+curl() {
+	relay_curl_calls=$(($(cat "$TMPDIR/calls" 2>/dev/null | wc -l) + 1))
+	set -- $relay_curl_codes
+	shift $((relay_curl_calls - 1))
+	relay_code=\${1:-0}
+	printf '%s\\n' "$relay_curl_calls" >>"$TMPDIR/calls"
+	if [ "$relay_code" = 0 ]; then printf 'hello' >"$relay_fetch_out"; printf '200'; return 0; fi
+	case "$relay_code" in 22) printf '404' ;; 23) printf '503'; return 22 ;; *) printf '000' ;; esac
+	return "$relay_code"
+}
+relay_ui_init
+relay_count_version=9.9.9
+`;
+	{
+		const flaky = run(`${fakeCurl([28, 7, 0])}
+relay_fetch http://example.invalid/x "$TMPDIR/out" && printf 'GOT %s\\n' "$(cat "$TMPDIR/out")"`);
+		check(flaky.out.includes("GOT hello"), `two failures then success: expected the file\n${flaky.out}`);
+		check(readFileSync(join(flaky.dir, "calls"), "utf-8").trim().split("\n").length === 3, "two failures then success: expected 3 tries");
+
+		const down = run(`${fakeCurl([28, 28, 28, 0])}
+relay_sl_2="Download relay 9.9.9"
+relay_fetch https://relayevals.com/stable "$TMPDIR/out" || relay_fail_fetch 2 "the stable release" https://relayevals.com/stable`);
+		check(down.status === 1, `three timeouts: expected exit 1\n${down.out}`);
+		check(readFileSync(join(down.dir, "calls"), "utf-8").trim().split("\n").length === 3, "three timeouts: expected exactly 3 tries");
+		for (const line of [
+			"relay-install: ✗ Download relay 9.9.9 stopped · 3 tries, 10s each",
+			"relay-install: ✗ couldn't reach relayevals.com · connection timed out",
+			"relay-install:   cause: your network or a proxy, not Relay",
+			"relay-install:   nothing was installed · nothing was downloaded · ~/.zshrc untouched",
+			"relay-install:     export HTTPS_PROXY=http://proxy.yourcompany.com:8080",
+			"relay-install:   no proxy? check your connection · service status: status.relayevals.com",
+			"relay-install:   next: run the same command again once you're online",
+		]) {
+			check(down.out.includes(line), `three timeouts: expected "${line}"\n${down.out}`);
+		}
+
+		const missing = run(`${fakeCurl([22, 0])}
+relay_sl_2="Download relay 9.9.9"
+relay_fetch https://relayevals.com/releases/v9.9.9/x.tgz "$TMPDIR/out" || relay_fail_fetch 2 "relay 9.9.9" https://relayevals.com/releases/v9.9.9/x.tgz`);
+		check(readFileSync(join(missing.dir, "calls"), "utf-8").trim() === "1", "a 404: expected one try only");
+		check(
+			missing.out.includes("relay-install: ✗ stopped · relay 9.9.9 isn't at https://relayevals.com/releases/v9.9.9/x.tgz (HTTP 404)") &&
+				missing.out.includes("cause: Relay's release server, not your machine"),
+			`a 404: expected the missing-release copy\n${missing.out}`,
+		);
+
+		const server = run(`${fakeCurl([23, 23, 23])}
+relay_sl_2="Download relay 9.9.9"
+relay_fetch https://relayevals.com/stable "$TMPDIR/out" || relay_fail_fetch 2 "the stable release" https://relayevals.com/stable`);
+		check(
+			server.out.includes("✗ Download relay 9.9.9 stopped · 3 tries") &&
+				!server.out.includes("10s each") &&
+				server.out.includes("answered with an error (HTTP 503)"),
+			`three 503s: expected 3 tries and the server's error\n${server.out}`,
+		);
+	}
+
+	// ── the download's bar (O01) ──
+	{
+		const bar = run(`
+relay_fetch_out="$TMPDIR/pkg"
+head -c 9200000 /dev/zero >"$relay_fetch_out"
+printf 'HTTP/1.1 200 OK\\r\\nContent-Length: 18400000\\r\\n\\r\\n' >"$relay_fetch_out.headers"
+relay_now_ds() { printf '30'; }
+relay_download_meta 0
+printf 'META[%s]\\n' "$relay_sm_2"
+rm -f "$relay_fetch_out.headers"
+relay_download_meta 0
+printf 'WAIT[%s]\\n' "$relay_sm_2"`);
+		check(
+			bar.out.includes("META[ · 18.4 MB ▓▓▓▓▓▓░░░░░░ 50% · 3.1 MB/s · ~3s]"),
+			`the bar: expected half a bar, 3.1 MB/s and ~3s left\n${bar.out}`,
+		);
+		check(bar.out.includes("WAIT[ · connecting…]"), `the bar: expected "connecting…" before the length is known\n${bar.out}`);
+	}
+
+	// ── the capsule and the spinner (O01; reduced motion) ──
+	{
+		const frames = run(`
+for f in 0 1 2 3 4; do relay_live_frame=$f; printf 'M[%s] S[%s]\\n' "$(relay_capsule_middle)" "$(relay_spinner)"; done
+relay_motion=reduced
+for f in 0 1; do relay_live_frame=$f; printf 'R[%s] S[%s]\\n' "$(relay_capsule_middle)" "$(relay_spinner)"; done`);
+		const middles = [...frames.out.matchAll(/M\[(.*?)\]/gu)].map((match) => match[1]);
+		check(middles.length === 5, `capsule: expected 5 frames\n${frames.out}`);
+		check(middles.every((middle) => [...middle].length === 22), `capsule: every middle row is 22 cells\n${frames.out}`);
+		check(new Set(middles.slice(0, 4)).size === 4 && middles[4] === middles[0], `capsule: arrows move, 4 frames a cycle\n${frames.out}`);
+		check(middles.every((middle) => middle.includes("→")), `capsule: arrows while work runs\n${frames.out}`);
+		const reduced = [...frames.out.matchAll(/R\[(.*?)\] S\[(.*?)\]/gu)];
+		check(
+			reduced.length === 2 && reduced.every((match) => match[1] === "          ●           " && match[2] === "●"),
+			`reduced motion: a still ● in the capsule and as the spinner\n${frames.out}`,
+		);
+		const spinners = [...frames.out.matchAll(/M\[.*?\] S\[(.*?)\]/gu)].map((match) => match[1]);
+		check(new Set(spinners).size === 5, `spinner: a new frame each tick\n${frames.out}`);
+	}
+
+	// ── the block's shape (≤ 12 rows, inside the width) ──
+	for (const [cols, rows] of [
+		[137, 11],
+		[80, 11],
+		[50, 6],
+	]) {
+		const block = run(`
+relay_live=1
+relay_screen_cols=${cols}
+[ ${cols} -lt 64 ] && relay_live_wide=0
+relay_count_version=0.6.122
+relay_live_phase="step 2 of 5 · downloading"
+relay_st_1=done relay_sl_1="Found macOS 15 · Apple silicon · zsh"
+relay_st_2=running relay_sl_2="Downloading relay 0.6.122" relay_sm_2=" · 18.4 MB ▓▓▓▓▓▓▓░░░░░ 62% · 6.1 MB/s · ~1s"
+[ "\$relay_live_wide" = 0 ] && relay_sm_2=" · 62% · ~1s"
+relay_sl_3="Verify checksum" relay_sl_4="Install relay (no sudo)" relay_sl_5="Add relay to PATH in ~/.zshrc"
+relay_compose_frame
+printf '%s' "$relay_frame_text"`);
+		const lines = block.out.replace(/\n$/u, "").split("\n");
+		check(lines.length === rows, `${cols} columns: expected ${rows} rows, got ${lines.length}\n${block.out}`);
+		check(lines.length <= 12, `${cols} columns: more than 12 rows`);
+		for (const line of lines) {
+			check([...line].length <= cols - 1, `${cols} columns: "${line}" is ${[...line].length} wide`);
+		}
+		check(block.out.includes(cols < 64 ? "Relay 0.6.122 · step 2 of 5" : "Relay 0.6.122 · installer"), `${cols} columns: expected the header\n${block.out}`);
+		check(block.out.includes("○ Verify checksum"), `${cols} columns: expected a pending step\n${block.out}`);
+		check(block.out.includes("✓ Found macOS 15"), `${cols} columns: expected a done step\n${block.out}`);
+	}
+
+	// ── "Set up now?" (O02), read from the terminal device ──
+	for (const [label, bytes, expected] of [
+		["1", Buffer.from("1"), "now"],
+		["Enter", Buffer.from("\n"), "now"],
+		["2", Buffer.from("2"), "later"],
+		["s", Buffer.from("s"), "later"],
+		["Esc", Buffer.from([0x1b]), "later"],
+	]) {
+		const device = join(root, `keys-${label}`);
+		writeFileSync(device, bytes);
+		const answer = run(
+			`
+relay_live=1
+relay_ask_setup
+printf 'ANSWER %s\\n' "$relay_setup_answer"`,
+			{ RELAY_INSTALLER_TTY: device },
+		);
+		check(answer.out.includes(`ANSWER ${expected}`), `"Set up now?" with ${label}: expected ${expected}\n${answer.out}`);
+		check(
+			answer.out.includes("Set up now? About 2 minutes: sign in, connect claude and codex, pick a repo.") &&
+				answer.out.includes("1. Set up now") &&
+				answer.out.includes("2. Later — run relay any time"),
+			`"Set up now?": expected the O02 copy\n${answer.out}`,
+		);
+	}
+	{
+		const env = run(`relay_live=1; relay_ask_setup; printf 'ANSWER %s\\n' "$relay_setup_answer"`, { RELAY_INSTALL_SETUP: "now" });
+		check(env.out.trim() === "ANSWER now", `RELAY_INSTALL_SETUP=now: expected now without asking\n${env.out}`);
+		const plain = run(`relay_ask_setup; printf 'ANSWER %s\\n' "$relay_setup_answer"`);
+		check(plain.out.trim() === "ANSWER later", `no terminal: expected later without asking\n${plain.out}`);
+	}
+
+	// ── the count left for Relay (decision 6) ──
+	{
+		const counts = run(`
+relay_count_version=9.9.9
+relay_count_finished=1
+i=0
+while [ $i -lt 22 ]; do relay_send_count 0; i=$((i + 1)); done
+relay_count_finished=0
+relay_count_step=INSTALL_DOWNLOAD
+relay_send_count 1
+relay_count_signalled=130
+relay_send_count 130
+relay_count_signalled=143
+relay_send_count 143
+cat "$HOME/.relay/agent/install-counts.jsonl"
+ls -l "$HOME/.relay/agent/install-counts.jsonl" | cut -c1-10`);
+		const lines = counts.out
+			.split("\n")
+			.filter((line) => line.startsWith("{"))
+			.map((line) => JSON.parse(line));
+		check(lines.length === 20, `count file: expected the last 20 lines, got ${lines.length}`);
+		check(lines.at(-2)?.code === "INSTALL_DOWNLOAD" && lines.at(-2)?.name === "relay.blocked", "count file: a failed step is relay.blocked");
+		check(lines.at(-1)?.code === "INSTALL_CANCELLED", "count file: Ctrl+C is INSTALL_CANCELLED, and a TERM writes nothing");
+		check(lines[0]?.name === "relay.installed" && lines[0]?.code === "NEW", "count file: an install is relay.installed NEW");
+		check(counts.out.includes("-rw-------"), `count file: expected 0600\n${counts.out}`);
+
+		const off = run(`relay_count_finished=1; relay_send_count 0; ls "$HOME/.relay/agent" 2>/dev/null || :; printf 'END\\n'`, {
+			DO_NOT_TRACK: "1",
+		});
+		check(off.out.trim() === "END", `DO_NOT_TRACK=1: expected nothing written\n${off.out}`);
+		const settingsOff = run(`
+mkdir -p "$HOME/.relay/agent"
+printf '{ "telemetry": { "enabled": false } }' >"$HOME/.relay/agent/settings.json"
+relay_count_finished=1; relay_send_count 0; ls "$HOME/.relay/agent"`);
+		check(settingsOff.out.trim() === "settings.json", `telemetry off in settings: expected nothing written\n${settingsOff.out}`);
+		const emptyUrl = run(`relay_count_finished=1; relay_send_count 0; ls "$HOME/.relay/agent" 2>/dev/null || :; printf 'END\\n'`, {
+			RELAY_COUNTS_URL: "",
+		});
+		check(emptyUrl.out.trim() === "END", `RELAY_COUNTS_URL empty: expected nothing written\n${emptyUrl.out}`);
+		check(!source.includes("curl -fs -m 3"), "install.sh still has the curl that sent the count");
+	}
+} finally {
+	rmSync(root, { recursive: true, force: true });
+}
+
+if (failures.length > 0) {
+	console.error(["Installer inline check failed:", ...failures.map((failure) => `- ${failure}`)].join("\n"));
+	process.exit(1);
+}
+console.log(`Installer inline check passed (${cases} cases).`);

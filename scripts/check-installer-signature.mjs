@@ -3,10 +3,12 @@
 // the installer under test is install.sh with those keys pinned in its trust block, exactly as
 // scripts/sync-release-trust.mjs would write it.
 //   - install.sh as it ships (no key pinned) installs a signed release and says nothing about signatures;
-//   - a release both founders signed installs and prints "✓ Verified: signed by Relay";
+//   - a release both founders signed installs and says so: "sha256 … ok · signature ok" in the plain lines a run with
+//     no terminal prints (O10), "signed by Relay ✓" in a terminal;
 //   - warn-only (the default): no signature, one founder's signature, a stranger's, or a SHA256SUMS changed after
 //     it was signed (tarball and all) each print one warning and install;
-//   - RELAY_REQUIRE_SIGNATURE=1 refuses each of those, and installs nothing;
+//   - RELAY_REQUIRE_SIGNATURE=1 refuses each of those, in the O10 shape ("✗ stopped · …", whose it is, what next),
+//     and installs nothing;
 //   - with requireSignatureByDefault flipped, an unsigned release is refused unless RELAY_REQUIRE_SIGNATURE=0.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -32,7 +34,7 @@ const verifierSource = readFileSync("scripts/lib/release-signature.mjs", "utf-8"
 const nodeBin = dirname(process.execPath);
 const failures = [];
 const root = mkdtempSync(join(tmpdir(), "relay-installer-signature-"));
-const VERIFIED = "✓ Verified: signed by Relay";
+const VERIFIED = "· signature ok";
 
 function check(condition, message) {
 	if (!condition) failures.push(message);
@@ -205,7 +207,7 @@ try {
 		check(refused.status !== 0, `${label}, required: expected a failing exit\n${refused.output}`);
 		check(!refused.installed, `${label}, required: installed anyway`);
 		check(
-			refused.output.includes("error: ") && refused.output.includes(expected) && refused.output.includes("Nothing was installed."),
+			refused.output.includes("✗ stopped · ") && refused.output.includes(expected) && refused.output.includes("Nothing was installed."),
 			`${label}, required: expected the refusal naming "${expected}"\n${refused.output}`,
 		);
 	}
