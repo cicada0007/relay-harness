@@ -40,7 +40,8 @@ Edit directly or use `/settings` for common options.
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| `theme` | string | `"dark"` | Theme name (`"dark"`, `"light"`, or custom) |
+| `theme` | string | `"dark"` | Theme name (`"relay"`, `"dark"`, `"light"`, `"high-contrast"`, or custom) |
+| `diffColors` | string | `"default"` | Diff palette: `"default"` (green added, red removed) or `"colour-blind"` (blue added, orange removed). `RELAY_DIFF_COLORS` overrides it |
 | `quietStartup` | boolean | `false` | Hide startup header |
 | `collapseChangelog` | boolean | `false` | Show condensed changelog after updates |
 | `treeFilterMode` | string | `"user-only"` | Default filter for `/tree`: `"default"`, `"no-tools"`, `"user-only"`, `"labeled-only"`, `"all"` |

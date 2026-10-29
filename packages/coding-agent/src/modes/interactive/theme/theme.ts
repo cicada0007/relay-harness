@@ -418,6 +418,8 @@ const DEFAULT_DISPLAY_OPTIONS: DisplayOptions = {
 };
 
 let displayOptions: DisplayOptions = { ...DEFAULT_DISPLAY_OPTIONS };
+// chalk's own detection, kept so resetDisplayOptions can hand it back.
+const detectedChalkLevels = { stdout: chalk.level, stderr: chalkStderr.level };
 
 /** The display options in force. Components read `ascii` to choose word markers over reverse. */
 export function getDisplayOptions(): DisplayOptions {
@@ -432,8 +434,8 @@ export function getDisplayOptions(): DisplayOptions {
 export function applyDisplayOptions(options: Partial<DisplayOptions>): void {
 	displayOptions = { ...displayOptions, ...options };
 	setOutputStyle({ color: displayOptions.color, ascii: displayOptions.ascii });
-	if (!displayOptions.color) chalk.level = 0;
-	if (!displayOptions.colorStderr) chalkStderr.level = 0;
+	chalk.level = displayOptions.color ? detectedChalkLevels.stdout : 0;
+	chalkStderr.level = displayOptions.colorStderr ? detectedChalkLevels.stderr : 0;
 	const current = (globalThis as Record<symbol, Theme | undefined>)[THEME_KEY];
 	if (current && currentThemeName && currentThemeName !== "<in-memory>") {
 		try {
@@ -449,6 +451,8 @@ export function applyDisplayOptions(options: Partial<DisplayOptions>): void {
 export function resetDisplayOptions(): void {
 	displayOptions = { ...DEFAULT_DISPLAY_OPTIONS };
 	setOutputStyle({ color: true, ascii: false });
+	chalk.level = detectedChalkLevels.stdout;
+	chalkStderr.level = detectedChalkLevels.stderr;
 }
 
 /**

@@ -1,0 +1,67 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the M05 sample in three modes > NO_COLOR + --ascii: words and glyphs only, reverse survives 1`] = `
+[
+  "␛[7m? #230 export tz␛[27m      [needs answer]",
+  "x #224 csv-unicode    [stopped] . needs a package",
+  "v #231 upload-limits  [proven] . 14 passed",
+  "/ #232 retry-header   [working] 2m 10s",
+  "o #233 docs-limits    [queued]",
+  "",
+  "src/lib/ratelimit.ts  +1 -1",
+  " 40 export const limits = {",
+  "-41   perUser: [-5-],",
+  "+41   perUser: {+10+},",
+  " 42 };",
+  " 40   export const limits = {           ",
+  " 41 -   perUser: 5,                     ",
+  " 41 +   perUser: 10,                    ",
+  " 42   };                                ",
+  "",
+  "1 needs you          claude 34%.52 | codex 18%.30",
+]
+`;
+
+exports[`the M05 sample in three modes > dark: the terminal's background, tints blended from it 1`] = `
+[
+  "␛[7m? #230 export tz␛[27m      needs answer",
+  "␛[38;2;224;108;96m✗␛[39m #224 csv-unicode    ␛[38;2;224;108;96mstopped␛[39m · needs a package",
+  "␛[38;2;74;222;128m✓␛[39m #231 upload-limits  ␛[38;2;74;222;128mproven␛[39m · 14 passed",
+  "␛[38;2;74;222;128m⠹␛[39m #232 retry-header   working 2m 10s",
+  "␛[38;2;138;138;138m○␛[39m #233 docs-limits    ␛[38;2;138;138;138mqueued␛[39m",
+  "",
+  "src/lib/ratelimit.ts  +1 −1",
+  "␛[38;2;138;138;138m 40 export const limits = {␛[39m",
+  "␛[38;2;224;108;96m-41   perUser: ␛[7m5␛[27m,␛[39m",
+  "␛[38;2;74;222;128m+41   perUser: ␛[7m10␛[27m,␛[39m",
+  "␛[38;2;138;138;138m 42 };␛[39m",
+  "␛[48;2;26;26;26m␛[38;2;138;138;138m 40   ␛[39m␛[38;2;139;168;136mexport const limits = {␛[39m␛[39m           ␛[49m",
+  "␛[48;2;54;29;28m␛[38;2;224;108;96m 41 - ␛[39m␛[38;2;139;168;136m  perUser: 5,␛[39m␛[39m                     ␛[49m",
+  "␛[48;2;24;41;27m␛[38;2;74;222;128m 41 + ␛[39m␛[38;2;139;168;136m  perUser: 10,␛[39m␛[39m                    ␛[49m",
+  "␛[48;2;26;26;26m␛[38;2;138;138;138m 42   ␛[39m␛[38;2;139;168;136m};␛[39m␛[39m                                ␛[49m",
+  "",
+  "1 needs you          ␛[38;2;138;138;138mclaude 34%·52 │ codex 18%·30␛[39m",
+]
+`;
+
+exports[`the M05 sample in three modes > light: OSC 11 reports a light background 1`] = `
+[
+  "␛[7m? #230 export tz␛[27m      needs answer",
+  "␛[38;2;160;69;69m✗␛[39m #224 csv-unicode    ␛[38;2;160;69;69mstopped␛[39m · needs a package",
+  "␛[38;2;61;107;61m✓␛[39m #231 upload-limits  ␛[38;2;61;107;61mproven␛[39m · 14 passed",
+  "␛[38;2;90;128;128m⠹␛[39m #232 retry-header   working 2m 10s",
+  "␛[38;2;97;97;97m○␛[39m #233 docs-limits    ␛[38;2;97;97;97mqueued␛[39m",
+  "",
+  "src/lib/ratelimit.ts  +1 −1",
+  "␛[38;2;97;97;97m 40 export const limits = {␛[39m",
+  "␛[38;2;160;69;69m-41   perUser: ␛[7m5␛[27m,␛[39m",
+  "␛[38;2;61;107;61m+41   perUser: ␛[7m10␛[27m,␛[39m",
+  "␛[38;2;97;97;97m 42 };␛[39m",
+  "␛[48;2;237;237;242m␛[38;2;97;97;97m 40   ␛[39m␛[38;2;61;107;61mexport const limits = {␛[39m␛[39m           ␛[49m",
+  "␛[48;2;254;229;228m␛[38;2;160;69;69m 41 - ␛[39m␛[38;2;61;107;61m  perUser: 5,␛[39m␛[39m                     ␛[49m",
+  "␛[48;2;224;241;227m␛[38;2;61;107;61m 41 + ␛[39m␛[38;2;61;107;61m  perUser: 10,␛[39m␛[39m                    ␛[49m",
+  "␛[48;2;237;237;242m␛[38;2;97;97;97m 42   ␛[39m␛[38;2;61;107;61m};␛[39m␛[39m                                ␛[49m",
+  "",
+  "1 needs you          ␛[38;2;97;97;97mclaude 34%·52 │ codex 18%·30␛[39m",
+]
+`;
