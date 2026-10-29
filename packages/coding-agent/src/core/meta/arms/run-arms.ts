@@ -35,6 +35,7 @@ import { join } from "node:path";
 import { SANDBOX_REPO_DIR } from "../../sandbox/check-runner.js";
 import { worktreeTree } from "../../sandbox/task-sandbox.js";
 import { harnessLabel } from "../harness-ids.js";
+import { lessonsWords } from "../lessons/arms.js";
 import type {
 	ArmEnding,
 	ArmSpec,
@@ -671,7 +672,8 @@ function endingWords(output: ArmRunOutput): string {
 
 /**
  * What a Claude Code or Codex arm is asked. It always begins with words, so no request is ever read as a command-line
- * option. With `ports` (amended 30 Oct 2026, E8) it says which port is its own. Relay's own arm is asked the way the queue asks its worker (`buildAttemptPrompt`), with the strategy added.
+ * option. With `ports` (amended 30 Oct 2026, E8) it says which port is its own. With the task's lessons (D-108) it lists
+ * them. Relay's own arm is asked the way the queue asks its worker (`buildAttemptPrompt`), with the strategy added.
  * With `sendBack` it is the follow-up of the verifier's one repair try (D-103): the arm's work is already in the copy
  * it is given (a copy of its first one, D-99's amendment), and it is told what failed instead of how to begin.
  */
@@ -694,6 +696,9 @@ export function armPrompt(
 	// Amended 30 Oct 2026 (E8): its own port, so its servers never meet another arm's.
 	const port = portWords(ports);
 	if (port) lines.push(port);
+	// D-108: the lessons the repository's person accepted, which its AGENTS.md and CLAUDE.md say too.
+	const lessons = lessonsWords(task.lessons);
+	if (lessons) lines.push("", lessons);
 	const strategy = strategyText(arm.strategy);
 	if (sendBack) {
 		lines.push(

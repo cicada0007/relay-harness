@@ -51,6 +51,11 @@ export interface MetaTask {
 	baseCommit: string;
 	/** The most the whole task may spend, every arm and every check together. */
 	budgetUsd: number;
+	/**
+	 * Added by D-108. The repository's lessons the person accepted, which every arm is told (`lessons/arms.ts`). Unset or
+	 * empty while lessons are off or there are none.
+	 */
+	lessons?: readonly string[];
 }
 
 /** Whether the repository's own checks run in a clean machine, from its runnable snapshot (D-100). */

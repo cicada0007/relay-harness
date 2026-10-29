@@ -95,6 +95,11 @@ export interface TaskDiff {
 export interface TaskLessons {
 	proposed: LessonRow[];
 	active: LessonRow[];
+	/**
+	 * Added by D-108. While lessons for arms are on: the repository's name, so the rows say where they apply and that
+	 * active ones are written to AGENTS.md with CLAUDE.md kept in sync (T16).
+	 */
+	here?: { repo: string };
 }
 
 /** Everything a verb reads or changes. Real ones read the queue (`task-ports.ts`); tests give fixtures. */
@@ -125,8 +130,14 @@ export interface TaskVerbPorts {
 	/** `relay snapshot`: `queue runnable`'s answer, printed through `print`. */
 	snapshot(args: string[]): Promise<number>;
 	lessons(): Promise<TaskLessons>;
-	acceptLesson(id: string): Promise<string>;
+	/** Accepts a proposed lesson; with `text` (D-108), in the person's own words. */
+	acceptLesson(id: string, text?: string): Promise<string>;
 	removeLesson(id: string): Promise<string>;
+	/**
+	 * Added by D-108. After a merge, while lessons are on: records the outcome, keeps the person's edit as what a lesson
+	 * may be proposed from, and says what it learned, one line each.
+	 */
+	afterMerge?(view: TaskView, merged: { base: string; sha?: string }): Promise<string[]>;
 	sleep(ms: number): Promise<void>;
 }
 
@@ -214,6 +225,8 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 				);
 			}
 			const merged = await ports.merge(view);
+			// D-108: what Relay learned from it, while lessons are on: the outcome recorded, and any lesson proposed.
+			const learned = (await ports.afterMerge?.(view, merged).catch(() => undefined)) ?? [];
 			if (json) {
 				printJson({ task: view.id, pullRequest: view.pullRequest, merged: true, ...merged });
 				return 0;
@@ -221,6 +234,7 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 			ports.print(
 				`Merged PR #${view.pullRequest.number} into ${merged.base} (squash)${merged.sha ? ` · ${merged.sha.slice(0, 7)}` : ""}`,
 			);
+			for (const line of learned) ports.print(line);
 			return 0;
 		}
 		case "diff": {
@@ -407,7 +421,12 @@ async function answer(ports: TaskVerbPorts, positionals: readonly string[], json
 	return 0;
 }
 
-/** `relay lessons [accept|remove <n>]`. */
+export const LESSONS_USAGE = "lessons [accept <n> [new wording] | drop <n>] [--json]";
+
+/**
+ * `relay lessons [accept <n> [new wording] | drop <n>]`. Amended by D-108: `drop` takes a lesson out (`remove` still
+ * does), and `accept` with words after the number accepts it in those words ("Yes, but let me reword it", C12).
+ */
 async function lessons(ports: TaskVerbPorts, positionals: readonly string[], json: boolean): Promise<number> {
 	const [action, which, ...extra] = positionals;
 	if (action === undefined) {
@@ -416,8 +435,9 @@ async function lessons(ports: TaskVerbPorts, positionals: readonly string[], jso
 		else for (const line of formatLessons(listed)) ports.print(line);
 		return 0;
 	}
-	if ((action !== "accept" && action !== "remove") || !which || extra.length > 0 || json) {
-		throw usage("lessons [accept <n> | remove <n>] [--json]");
+	const drop = action === "drop" || action === "remove";
+	if ((action !== "accept" && !drop) || !which || (drop && extra.length > 0) || json) {
+		throw usage(LESSONS_USAGE);
 	}
 	const listed = await ports.lessons();
 	const rows = [...listed.proposed, ...listed.active];
@@ -429,7 +449,12 @@ async function lessons(ports: TaskVerbPorts, positionals: readonly string[], jso
 	if (action === "accept" && !listed.proposed.includes(row)) {
 		throw new Error(`Lesson ${which} is already active; only a proposed lesson waits to be accepted.`);
 	}
-	ports.print(action === "accept" ? await ports.acceptLesson(row.id) : await ports.removeLesson(row.id));
+	const wording = extra.join(" ").trim();
+	ports.print(
+		action === "accept"
+			? await (wording ? ports.acceptLesson(row.id, wording) : ports.acceptLesson(row.id))
+			: await ports.removeLesson(row.id),
+	);
 	return 0;
 }
 
