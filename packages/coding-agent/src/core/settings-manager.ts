@@ -69,7 +69,8 @@ export interface TerminalSettings {
 	showImages?: boolean; // default: true (show image type and dimensions)
 	clearOnShrink?: boolean; // default: false (clear empty rows when content shrinks)
 	showTerminalProgress?: boolean; // default: false (OSC 9;4 terminal progress indicators)
-	fullscreen?: boolean; // default: true (alternate-screen rendering with scrollable transcript)
+	fullscreen?: boolean; // default: false (inline). Opt-in alternate-screen rendering with a scrollable transcript
+	motion?: "full" | "reduced" | "off"; // default: unset (RELAY_MOTION, then macOS Reduce motion, then full)
 	fullscreenMouse?: boolean; // default: true
 }
 
@@ -1548,11 +1549,21 @@ export class SettingsManager {
 		this.save();
 	}
 
+	/**
+	 * Whether the chat draws on the alternate screen. Inline is the default
+	 * (T00 rule 1, M07 §06): fullscreen is opt-in, through this setting,
+	 * RELAY_FULLSCREEN=1, RELAY_SCREEN=fullscreen, `--fullscreen` or
+	 * `/screen fullscreen`.
+	 */
 	getFullscreen(): boolean {
+		const screen = process.env.RELAY_SCREEN?.trim().toLowerCase();
+		if (screen === "fullscreen" || screen === "inline") {
+			return screen === "fullscreen";
+		}
 		if ((process.env.RELAY_FULLSCREEN ?? process.env.PI_FULLSCREEN) !== undefined) {
 			return (process.env.RELAY_FULLSCREEN ?? process.env.PI_FULLSCREEN) === "1";
 		}
-		return this.settings.terminal?.fullscreen ?? true;
+		return this.settings.terminal?.fullscreen ?? false;
 	}
 
 	setFullscreen(enabled: boolean): void {
@@ -1561,6 +1572,21 @@ export class SettingsManager {
 		}
 		this.globalSettings.terminal.fullscreen = enabled;
 		this.markModified("terminal", "fullscreen");
+		this.save();
+	}
+
+	/** `motion` from settings, when set (M01). Flags, RELAY_MOTION and the OS are weighed elsewhere. */
+	getMotion(): "full" | "reduced" | "off" | undefined {
+		const value = this.settings.terminal?.motion;
+		return value === "full" || value === "reduced" || value === "off" ? value : undefined;
+	}
+
+	setMotion(mode: "full" | "reduced" | "off"): void {
+		if (!this.globalSettings.terminal) {
+			this.globalSettings.terminal = {};
+		}
+		this.globalSettings.terminal.motion = mode;
+		this.markModified("terminal", "motion");
 		this.save();
 	}
 

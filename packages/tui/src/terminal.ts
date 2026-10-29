@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import { createRequire } from "node:module";
 import * as path from "node:path";
 import { setKittyProtocolActive } from "./keys.js";
+import { getMotionMode } from "./motion.js";
 import { StdinBuffer } from "./stdin-buffer.js";
 import {
 	parseOscColorResponse,
@@ -590,6 +591,8 @@ export class ProcessTerminal implements Terminal {
 	}
 
 	setProgress(active: boolean): void {
+		// Motion off (M01): no terminal progress bar at all.
+		if (active && getMotionMode() === "off") return;
 		if (active) {
 			// OSC 9;4;3 - indeterminate progress
 			process.stdout.write(TERMINAL_PROGRESS_ACTIVE_SEQUENCE);

@@ -7,6 +7,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { performance } from "node:perf_hooks";
+import { type ProbedCapabilities, runCapabilityProbe } from "./capability-probe.js";
 import { withFullscreenImageFallback } from "./components/image.js";
 import { FullscreenViewport, type ScrollInfo, type SelectionScrollDirection } from "./fullscreen.js";
 import { getKeybindings } from "./keybindings.js";
@@ -371,6 +372,7 @@ export class TUI extends Container {
 	// Whether frames are wrapped in DEC mode 2026 (synchronized output). The
 	// startup probe turns it off for terminals that say they lack it.
 	private syncOutput = true;
+	private probedCapabilities: ProbedCapabilities | undefined;
 	// Append-only output for screen readers; see enterLinear().
 	private linear: { writer: LinearWriter; scroll: Component[]; dock: Component; settleTimer?: NodeJS.Timeout } | null =
 		null;
@@ -460,6 +462,33 @@ export class TUI extends Container {
 
 	getSyncOutput(): boolean {
 		return this.syncOutput;
+	}
+
+	/** What the startup probe learned, once it has run. */
+	get capabilities(): ProbedCapabilities | undefined {
+		return this.probedCapabilities;
+	}
+
+	/**
+	 * Run the startup capability probe (M07 §02) and adopt its answer: frames
+	 * keep synchronized output only when the terminal says it has it. Replies
+	 * are swallowed so they never reach the editor.
+	 */
+	async probeCapabilities(
+		options: { cachePath?: string; env?: NodeJS.ProcessEnv; isTTY?: boolean; timeoutMs?: number } = {},
+	): Promise<ProbedCapabilities> {
+		const caps = await runCapabilityProbe({
+			...options,
+			write: (data) => this.terminal.write(data),
+			listen: (onSequence) => this.addInputListener((data) => (onSequence(data) ? { consume: true } : undefined)),
+		});
+		const result: ProbedCapabilities = {
+			...caps,
+			kittyKeyboard: caps.kittyKeyboard || this.terminal.kittyProtocolActive,
+		};
+		this.probedCapabilities = result;
+		if (result.source !== "skipped") this.setSyncOutput(result.syncOutput);
+		return result;
 	}
 
 	/** Every frame goes out through here: one write, counted. */

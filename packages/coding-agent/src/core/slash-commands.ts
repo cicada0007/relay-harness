@@ -260,6 +260,18 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		argumentHint: "[on|off]",
 		takesArgument: true,
 	},
+	{
+		name: "screen",
+		description: "Inline (the default) or fullscreen; inline keeps everything in your scrollback",
+		argumentHint: "[inline|fullscreen]",
+		takesArgument: true,
+	},
+	{
+		name: "motion",
+		description: "How much moves: full, reduced or off; reduced freezes the spinner, never timers",
+		argumentHint: "[full|reduced|off]",
+		takesArgument: true,
+	},
 	...(CLIENT_MODEL_ON ? [ME_SLASH_COMMAND] : []),
 ];
 
@@ -332,6 +344,8 @@ const SLASH_COMMAND_MORE: ReadonlyArray<string> = [
 	"update",
 	"reload",
 	"fullscreen",
+	"screen",
+	"motion",
 	"rlm-max-depth",
 	"btw",
 	"copy",
