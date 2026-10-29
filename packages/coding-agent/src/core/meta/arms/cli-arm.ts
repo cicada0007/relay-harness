@@ -21,9 +21,15 @@
  * profile has a current one (`Runnable.snapshotId`), its setup done there, and falls back to the queue's own template,
  * saying why, when it cannot (`E2BTasks.openAt`); and each of its model calls takes a slot of its provider's pool
  * (`core/meta/limits.ts`), waiting when every one is in use.
+ *
+ * Amended 30 Oct 2026 (D-104, the founder's decision 4): with the plan meter given (`CliArmOptions.plan`), an arm on this
+ * machine whose harness is signed in with a Claude or ChatGPT plan runs on the plan (`core/plan-usage/plan-arm.ts`): no
+ * dollar cap, stopped at the task's share of the 5-hour window or the week's reserve, and paused at a plan limit with
+ * its work checkpointed, going on after the reset. An API key, an arm in E2B, or no meter: dollars, exactly as before.
  */
 
 import type { Slots } from "../../../utils/slot-pool.js";
+import { type PlanArmOptions, runArmOnPlan } from "../../plan-usage/plan-arm.js";
 import { SANDBOX_KERNEL_PYTHON, SANDBOX_REPO_DIR, shellQuote } from "../../sandbox/check-runner.js";
 import { usdText } from "../../sandbox/e2b-pricing.js";
 import type { EnvdProcess, FetchLike, SandboxCommandRun } from "../../sandbox/envd.js";
@@ -86,6 +92,11 @@ export interface CliArmOptions {
 		callSlots?: (provider: PricedProvider) => Slots | undefined;
 	};
 	log?: (line: string) => void;
+	/**
+	 * Added 30 Oct 2026 (D-104). The plan meter and the tasks' shares: an arm here whose harness pays with the person's
+	 * plan runs on it. Without it, every arm runs on dollars.
+	 */
+	plan?: PlanArmOptions;
 }
 
 const SIGN_IN_CHECK_MS = 20_000;
@@ -108,6 +119,22 @@ async function runHere(options: CliArmOptions, input: ArmRunInput): Promise<ArmR
 	if (typeof ready === "object") return ready;
 	// Round 3 (D-98's amendment): the version it ran at goes with the attempt, for the router's evidence.
 	const version = await installedVersion(ready, env, input.worktree).catch(() => undefined);
+	// D-104: on the person's plan, the arm's budget is a share of the plan, and a plan limit pauses it.
+	if (options.plan) {
+		const billing = await settleWithin(harness.billing(ready, env, input.worktree), SIGN_IN_CHECK_MS);
+		if (billing === "plan") {
+			const output = await runArmOnPlan(
+				input,
+				harness,
+				ready,
+				env,
+				options.plan,
+				(stream, exit) => ended(harness, stream, stream.costUsd, exit),
+				options.log,
+			);
+			return withVersion(harness, version, output);
+		}
+	}
 	return withVersion(harness, version, await runInstalled(options, input, ready));
 }
 
