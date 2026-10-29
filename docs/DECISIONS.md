@@ -2400,6 +2400,8 @@ Decided 24 Oct 2026, the meta-harness's Run arms part, and the switch the whole 
 - **Shared changes.** `run-arms.ts`: `ArmRunInput.ports`, `RunArmsOptions.ports`, `armPrompt`'s `ports`, `repairArm`'s `ports`. `harnesses.ts` (another builder changes it for budget units): `HarnessRun.network`, Claude Code's `--disallowedTools` and `--settings`, Codex's network and web search. `cli-arm.ts` and `declared.ts`: the clean environment, `allowEnv`. `queue-runner.ts`: `MetaTaskRunnerOptions.armEnv`, `armNetwork` and `ports`, which `relay queue run` fills from the settings and a shared `ArmPortBlocks`. Settings gain `meta.armEnv` and `meta.armNetwork` (global only).
 - **Not done.** Codex can read outside its copy, and its dev server cannot listen with the network off. Relay's own arm is neither scrubbed nor sandboxed. The real-CLI checks were run by hand on macOS, not in the test suite; Linux is unchecked.
 
+**Amendment, 30 Oct 2026 (E7 of the harness redesign, D-108).** With a question desk (`RunArmsOptions.questions`, always given by the queue's meta runner) an arm's prompt no longer says "No one will answer questions": it says how to ask the person (`QUESTION.md`, D-108) and the person's `never` rules, and Relay's own arms get the same in their brief. A round that ends with a question is parked while the other arms work, and the arm goes on with the answer for one more round, as a person's message gives one (`answeredRounds`). Without a desk nothing changes.
+
 ### D-99 Verify and pick: every attempt is checked, and only a proven one is handed over
 
 Decided 24 Oct 2026, the meta-harness's Verify part (`core/meta/types.ts`: `Verify`, `PickResult`), from the founder's "PROVE (reproduce first) → OUT (PR with proof)". Built switched off: nothing a person sees or pays for changes until it is turned on.
@@ -2763,6 +2765,8 @@ Decided 30 Oct 2026, slice S0 of the harness redesign (redesign SPEC §5, Wave 0
 
 **Amendment, 30 Oct 2026 (E4, E5).** `taskViewFromRecords` fills the E4 and E5 fields: `TaskRecords` gains the optional `understanding` (Understand's kept list, D-100's amendment of today) and `proofLevel` (the pull request's CI and approval, D-99's amendment of today), and `pick` may carry `notVerified`. The requirements are Understand's list as the person left it, with its inferred marks, ahead of the Decider's done criteria and the verifier's own; a requirement check is matched to its id by its words, then by the id it carries. `TaskView` gains the optional `understanding` (assumptions, similar count and proven, lessons, whether the person edited the list; C03, T06). `ProofView.level` is L1 when proven, L2 or L3 from the pull request's record; `notVerified` is the verifier's list, then what the level still waits for ("your CI hasn't run yet (L2)", "your approval (L3)", "your CI failed: e2e (L2)", "no CI ran on the pull request (L2)"); `testsTouched` is the integrity check's count; `review` is the picked attempt's reviewer (its model id) and its words. Still a TODO(E5): the test counts (`tests`).
 
+**Amendment, 30 Oct 2026 (E7, D-108).** `QuestionView` gains `command` and `reason`; `task.answered` carries the `choice` picked; and a new event, `task.question.closed {reason}`, says a question closed unanswered: `applyTaskEvent` drops the question and moves a `needs-answer` task back to `running`. The task log gains a `closed` line and the `question` line's `command`, `why` and `blockedBy`; `Task.question` carries the same three. `taskViewFromRecords` maps them.
+
 ### D-105 The terminal's colour, title, notifications and control keys
 
 Decided 30 Oct 2026, slices R3, R4 and R5 of the harness redesign (canvas M03, M04, M05, T00, T19), on the founder's "go" for SPEC.md §6.
@@ -2847,3 +2851,36 @@ Decided 30 Oct 2026, the founder's decision 4 for the harness redesign (slices E
 - What the person uses in their own Claude Code or Codex while a task runs counts against the task's share: the plan cannot tell them apart.
 - The router still learns in dollars; T21's "start claude only when the window has room, or route to codex" is not built.
 - Tasks of a queue run one after another in a run, so a waiting task holds its run until the reset; other queues and the chat go on.
+
+### D-108 Parked questions: an agent asks the person, and nothing waits on the answer
+
+Decided 30 Oct 2026, slice E7 of the harness redesign (redesign SPEC §5, Wave 2; the canvas's C06 and T04). Inside the meta-harness, so off with it (`RELAY_META`). Engine only: the chat's question card is C-d's.
+
+**Context.** Every arm was told "No one will answer questions: make reasonable assumptions and check them", and Claude Code ran with `--permission-mode acceptEdits --allowedTools Bash`, so a permission nobody could grant was refused and the agent guessed around it. The canvas has the agent ask instead (C06: "? needs your answer "Can I run pnpm add -D ioredis-mock?" · nothing ran"), the other agent keep running, and the question close itself if that agent is proven first. S0 gave the view its slot (`TaskView.question`), E1 the queue's (`Task.question`) and the log's lines, V1 `relay answer` and `<queue>/answers.jsonl`; nothing filled or read them.
+
+**Decision: one question shape, three ways to ask** (`core/meta/arms/questions.ts`).
+- **The prompt contract.** With a question desk an arm is told: when it needs the person to decide (a choice only they can make, or something their rules forbid), write `QUESTION.md` at the root of its copy with a `Question:` line, at most three numbered answers with `(recommended)` on one, `Run:` the exact command, `Why:` and `Rule:`, then stop. It is also told the person's rules, the `never` list of the repository's `.relay/config.toml` (first run writes it, O08). Relay's own agent gets it in its brief, Claude Code and Codex in their prompt, a declared harness in its prompt. The arm runner reads and removes the file once the round ends, so it is never part of the change.
+- **A permission Claude Code was refused** (`ClaudeQuestionReader`): a `tool_result` with `is_error` in Claude Code's refusal words ("Claude requested permissions to use …, but you haven't granted it yet", "Permission to use Bash with command … has been denied"), matched to its `tool_use`; or its `result`'s `permission_denials`. The stream sees it as it comes and the harness is stopped there (on dollars, on a plan, in E2B), so nothing ran.
+- **An approval Codex asked for** (`codexApprovalQuestion`): the protocol's `exec_approval_request` and `apply_patch_approval_request` (bare or in an `{ msg }` envelope) and the app server's `item/commandExecution/requestApproval`, `item/fileChange/requestApproval`, `execCommandApproval` and `applyPatchApproval`: the names Codex 0.146's binary carries. `codex exec --json` itself asks for none today, so this matters once Codex runs under its app server (C-g).
+- **The rule it ran into** (`ruleOfCommand`): a command is matched to the person's `never` rules by kind (adding a package, pushing to main, reaching the internet, reading `~` or `.env`): C06's "blocked by your rule never: add packages". Relay does not enforce the rules on the harnesses here; the agents are told them.
+
+**Decision: the desk** (`core/meta/arms/question-desk.ts`), one for each attempt of a task.
+- **Parked.** `Task.question` is set (text, the agent, when, the choices, the recommended one, the command, why, the rule), so `taskViewFromRecords` shows `needs-answer` with C06's card; `task.question` goes to the run's log and so to the task's log (`question` line, then `state needs-answer`); and the person is told once, through the chat's notification hub when the process has one (`QuestionNotify`, `core/notify`). One question shows at a time; a second agent's waits behind it.
+- **The choices** (`questionChoices`): the agent's own, or for a refusal "No, find another way without it" (recommended), "Allow `<command>` for this task only", "No, and tell it what to do instead…"; then always "Stop <agent> and let <the others> finish alone" (or "Stop <agent>" alone). Each has an action: answer, allow or stop.
+- **Answered.** The desk looks in `answers.jsonl` once a second for the first answer of the task and that agent given since the question was shown (or one given with no question waiting, which `relay answer` says is kept for the next); a choice's number or its words pick that choice. `task.answered` (with the choice) is written, the task's question cleared, and the notification re-armed.
+- **Closed.** When the arm must stop (another attempt proven first, the task stopped), or after `QUESTION_WAIT_MS` (four hours) unanswered: `task.question.closed` with the reason ("another attempt, a1, was proven first"), and the task's question cleared. An arm asks at most three questions in one attempt. A question an earlier run left on the task is cleared when the next attempt starts.
+
+**Decision: going on with the answer** (`run-arms.ts`, `answeredRounds`). The asking arm's harness has stopped, so it uses no plan or budget while it waits, and it is not watched for silence. Then:
+- an answer: one more round in the same copy, told "You asked the person: … Their answer: …", with what is left of its budget; a round may ask again. Relay's own agent gets it as its follow-up (the repair try's path);
+- allow: Relay runs exactly that command once in the arm's copy, with the arm's clean environment (E8), logs it as Relay's command, and the arm is told its exit and output and not to run it again. No harness's permissions are widened;
+- stop: the arm ends `cancelled`, with what it left;
+- closed by a proof: the arm ends `superseded`, as any arm still working then; closed unanswered: it ends as its round did, and what it left is checked.
+A person's steering messages and an arm's questions take turns: a round that asks is parked before any message is given.
+
+**Not done.**
+- No real harness: Claude Code's refusal words and Codex's approval shapes are read from their docs and Codex 0.146's binary, and tested on the fake CLIs only. The canvas's acceptance (claude asks while codex works, the question closes when codex is proven) needs real claude and codex.
+- The chat's question card (C06, C-d) and the board's ? row are not built; `relay status`, `relay log` and `relay answer` already read the question.
+- A queue run by the background service has no notification hub, so it rings no bell and sends no phone push; the phone hook is M03's and waits for the phone lane.
+- The person's `never` rules are told to the agents, not enforced on Claude Code or Codex (no `--disallowedTools` patterns for them).
+- C06's insight lines ("codex wrote the same tests … without a new package", "it picks up in ~1 minute") are not produced.
+- The repair try (D-103) does not ask; its arm is told nobody will answer, as before.
