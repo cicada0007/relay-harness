@@ -108,7 +108,8 @@ import { fillPullOutcomes } from "../core/meta/router/pulls.js";
 import { metaRouterEnabled } from "../core/meta/router/switch.js";
 import { metaRunNote } from "../core/meta/switch.js";
 import { understandEnabled } from "../core/meta/understand/switch.js";
-import { verifierModel } from "../core/meta/verify/switch.js";
+import { type GitHubSource, refreshProofLevels, withProofLevels } from "../core/meta/verify/levels.js";
+import { metaVerifyEnabled, verifierModel } from "../core/meta/verify/switch.js";
 import { createRealParts } from "../core/meta/wire.js";
 import { ModelHealth } from "../core/model-team.js";
 import { connectedIn, ModelWatch, modelWatchEnabled, newModelWords, waitingModels } from "../core/model-watch.js";
@@ -1927,7 +1928,8 @@ async function runForeground(
 		const draft = policy.autonomy.value === "propose";
 		// D-64, C13: the version of the team policy whose ceilings this run started under.
 		const teamPolicyVersion = cachedTeamPolicy()?.version;
-		const plainPublisher = await publisherFor(identity, { draft });
+		const github = await publisherFor(identity, { draft });
+		const plainPublisher = github?.publisher;
 		// D-98: while RELAY_META is on, each task is worked by several attempts at once, and the pull request says which
 		// one was kept and why. Off, the runner and the publisher are the ones above, unchanged.
 		const worked = queueRunnerFor({
@@ -2011,7 +2013,19 @@ async function runForeground(
 				};
 			},
 		});
-		const publisher = worked.publisher;
+		// D-99's amendment of 30 Oct 2026 (E5): with the verifier on, each pull request's CI and approval are read with the
+		// publisher's own token, for its proof level (L2, L3); and those of earlier tasks that can still rise, once.
+		const levelled =
+			worked.meta && worked.publisher && github && metaVerifyEnabled()
+				? withProofLevels(worked.publisher, { source: github.source, queueDir: dir, log })
+				: undefined;
+		const publisher = levelled ?? worked.publisher;
+		if (levelled && github) {
+			void store
+				.read()
+				.then((file) => refreshProofLevels({ source: github.source, queueDir: dir, tasks: file.tasks, log }))
+				.catch(() => undefined);
+		}
 		log(
 			`run ${runId}: ${verbose ? `${describeTiers(routing)} (policy ${routing.version}), ` : ""}base ${queue.baseBranch}, checks ${gates.length > 0 ? gates.join(" && ") : "none verified on this machine"}`,
 		);
@@ -2486,7 +2500,11 @@ export function noGatesMessage(prepared: Pick<PreparedBlueprint, "notYetVerified
 	return `${BLUEPRINT_PATH} has no test, lint or build command verified on this machine yet, so no task could be verified. Not yet verified: ${waiting}.${why} Fix what failed in the file and run \`${APP_NAME} queue run\` again; each is tried once on the base branch first.`;
 }
 
-async function publisherFor(identity: RepoIdentity, options: { draft: boolean }): Promise<GitHubPublisher | undefined> {
+/** The run's publisher, and the same repository and token for reading its pull requests' CI (D-99, E5). */
+async function publisherFor(
+	identity: RepoIdentity,
+	options: { draft: boolean },
+): Promise<{ publisher: GitHubPublisher; source: GitHubSource } | undefined> {
 	if (!identity.github) {
 		log("origin is not a GitHub repository: verified tasks keep their branches, and no pull requests are opened");
 		return undefined;
@@ -2501,12 +2519,16 @@ async function publisherFor(identity: RepoIdentity, options: { draft: boolean })
 	log(
 		`verified tasks open ${options.draft ? "draft " : ""}pull requests on ${identity.github} (token from ${resolved.source})`,
 	);
-	return new GitHubPublisher({
-		repo: identity.path,
-		fullName: identity.github,
-		token: async () => resolved.token,
-		...(options.draft ? { draft: true } : {}),
-	});
+	const token = async () => resolved.token;
+	return {
+		publisher: new GitHubPublisher({
+			repo: identity.path,
+			fullName: identity.github,
+			token,
+			...(options.draft ? { draft: true } : {}),
+		}),
+		source: { fullName: identity.github, token },
+	};
 }
 
 /**

@@ -356,7 +356,8 @@ describe("taskViewFromRecords", () => {
 				{ name: "R2", kind: "requirement", passed: true, detail: "met", requirement: "R2" },
 				{ name: "cross-review", kind: "review", passed: true, detail: "would merge" },
 			],
-			notVerified: [],
+			// E5: a proven task's pull request is at L1 until its CI is read; what L2 and L3 wait for is not verified yet.
+			notVerified: ["your CI hasn't run yet (L2)", "your approval (L3)"],
 			scope: { files: 4, added: 74, removed: 2 },
 		});
 		expect(view.arms.map((arm) => [arm.name, arm.model, arm.ended])).toEqual([
