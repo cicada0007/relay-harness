@@ -185,7 +185,7 @@ export interface OnboardingMenuOptions {
 	welcomeNotice?: string;
 	onSelectModel: (model: Model<Api>) => void;
 	/** A choice on the Relay account step; a sign-in carries the way in the person chose. */
-	onRelayAction: (action: RelaySignInAction, provider?: SignInProvider) => void;
+	onRelayAction: (action: RelaySignInAction, provider?: SignInProvider, text?: string) => void;
 	/** False where no browser can be used: the Relay account step offers no page to open again. */
 	relayOpenBrowser?: boolean;
 	onBack: () => void;

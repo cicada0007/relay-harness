@@ -7,11 +7,11 @@
  * terminal.
  */
 
-import { type Component, Container, type Focusable, getKeybindings, Spacer, Text } from "@relay/tui";
+import { type Component, Container, type Focusable, getKeybindings, Input, Spacer, Text } from "@relay/tui";
 import type { SignInProvider } from "../../../core/relay-account/device-login.js";
 import type { ClipboardTarget } from "../../../utils/clipboard.js";
 import { describeCodeCopy } from "../../../utils/device-code-clipboard.js";
-import { RELAY_CODE_REQUEST } from "../relay-sign-in-flow.js";
+import { emailSentLine, RELAY_CODE_REQUEST } from "../relay-sign-in-flow.js";
 import { theme } from "../theme/theme.js";
 import { keyHint, rawKeyHint } from "./keybinding-hints.js";
 import { getMenuListLayout, MenuList, MenuPanel, MenuRow, type MenuViewportProvider } from "./menu-panel.js";
@@ -30,11 +30,40 @@ export type RelaySignInState =
 			/** Where a copy of the code went, once it is on the clipboard. */
 			codeCopied?: ClipboardTarget;
 	  }
+	/**
+	 * The email way (D-81, amended 24 Oct 2026): the address is asked for, the email sent, the code typed, then it is
+	 * checked. The device code is polled all along, so the link in the email works too.
+	 */
+	| {
+			phase: "email";
+			step: EmailSignInStep;
+			userCode: string;
+			verificationUri: string;
+			secondsRemaining: number;
+			sentTo?: string;
+			codeLength?: number;
+			triesLeft: number;
+			message?: string | undefined;
+	  }
 	| { phase: "linked"; account: string | null; producerId: string }
 	/** `codeEnded`: the code expired or was declined, and a new one is one keypress away (PLAN §8). */
 	| { phase: "failed"; message: string; codeEnded?: "expired" | "denied" };
 
-export type RelaySignInAction = "sign-in" | "open-browser" | "cancel" | "skip" | "continue";
+export type RelaySignInAction =
+	| "sign-in"
+	| "open-browser"
+	| "cancel"
+	| "skip"
+	| "continue"
+	/** Esc on the email way: back to the ways in, the attempt stopped. */
+	| "back"
+	/** The email way's address, as typed (the third argument). */
+	| "email-address"
+	/** The email way's code, as typed (the third argument). */
+	| "email-code";
+
+/** Where the email way is: asking the address, sending, asking the code, checking it. */
+export type EmailSignInStep = "address" | "sending" | "code" | "verifying";
 
 /** One way in on the first screen: what it is called, the key that picks it, and what the site is told. */
 export interface SignInWay {
@@ -113,6 +142,8 @@ function choicesFor(
 			];
 		case "starting":
 			return [{ label: "Cancel", action: "cancel" }];
+		case "email":
+			return [];
 		case "waiting":
 			return openBrowser
 				? [
@@ -152,6 +183,8 @@ export class RelaySignInComponent extends Container implements Focusable {
 	private readonly idleChoices: { signIn: string; skip: string } | undefined;
 	private readonly ways: readonly SignInWay[] | undefined;
 	private readonly compactWaiting: boolean;
+	/** The email way's one line of typing: the address, then the code. */
+	private readonly emailInput = new Input();
 	private listLayout = getMenuListLayout({
 		preferredVisibleItems: 2,
 		reservedRows: RESERVED_BASE_ROWS,
@@ -161,7 +194,7 @@ export class RelaySignInComponent extends Container implements Focusable {
 
 	constructor(
 		initial: RelaySignInState,
-		private readonly onAction: (action: RelaySignInAction, provider?: SignInProvider) => void,
+		private readonly onAction: (action: RelaySignInAction, provider?: SignInProvider, text?: string) => void,
 		options: RelaySignInOptions = {},
 	) {
 		super();
@@ -205,6 +238,16 @@ export class RelaySignInComponent extends Container implements Focusable {
 
 	setState(state: RelaySignInState): void {
 		const phaseChanged = state.phase !== this.state.phase;
+		const before = this.state;
+		// A new address or code starts with an empty line; the countdown's redraws, and an address the site refused, keep
+		// what is typed.
+		if (
+			state.phase === "email" &&
+			((state.step === "code" && (before.phase !== "email" || before.step !== "code")) ||
+				(state.step === "address" && before.phase !== "email"))
+		) {
+			this.emailInput.setValue("");
+		}
 		this.state = state;
 		if (phaseChanged) this.selectedIndex = 0;
 		this.rebuild();
@@ -212,8 +255,46 @@ export class RelaySignInComponent extends Container implements Focusable {
 
 	private rebuild(): void {
 		this.bodyContainer.clear();
-		for (const line of this.bodyLines()) this.bodyContainer.addChild(new Text(line, 1, 0));
+		const state = this.state;
+		if (state.phase === "email") {
+			for (const line of this.emailLines(state, "before")) this.bodyContainer.addChild(new Text(line, 1, 0));
+			if (this.emailTyping(state)) this.bodyContainer.addChild(this.emailInput);
+			for (const line of this.emailLines(state, "after")) this.bodyContainer.addChild(new Text(line, 1, 0));
+		} else {
+			for (const line of this.bodyLines()) this.bodyContainer.addChild(new Text(line, 1, 0));
+		}
 		this.updateList();
+	}
+
+	/** Whether the email way is waiting for something typed: the address, or a code while it has tries left. */
+	private emailTyping(state: Extract<RelaySignInState, { phase: "email" }>): boolean {
+		return state.step === "address" || (state.step === "code" && state.triesLeft > 0);
+	}
+
+	private emailLines(state: Extract<RelaySignInState, { phase: "email" }>, part: "before" | "after"): string[] {
+		const page = state.verificationUri.replace(/^https?:\/\//u, "");
+		if (part === "before") {
+			switch (state.step) {
+				case "address":
+				case "sending":
+					return [theme.fg("text", "Your email address:")];
+				case "code":
+				case "verifying":
+					return [theme.fg("text", emailSentLine(state.sentTo ?? "your address", state.codeLength ?? 6))];
+			}
+		}
+		const lines: string[] = [];
+		if (state.step === "sending") lines.push(theme.fg("muted", "Sending the email…"));
+		if (state.step === "verifying") lines.push(theme.fg("muted", state.message ?? "Checking the code…"));
+		if (state.message && state.step !== "verifying") lines.push(theme.fg("warning", state.message));
+		if (state.step === "code" && state.triesLeft <= 0) lines.push(rawKeyHint("r", "new code"));
+		lines.push(
+			theme.fg(
+				"muted",
+				`${state.step === "address" || state.step === "sending" ? "We email you a link and a code. " : ""}Or open ${page} on any device and enter ${state.userCode}.`,
+			),
+		);
+		return lines;
 	}
 
 	private bodyLines(): string[] {
@@ -257,6 +338,8 @@ export class RelaySignInComponent extends Container implements Focusable {
 					),
 				];
 			}
+			case "email":
+				return [];
 			case "linked": {
 				const who = state.account ? `@${state.account}` : "this machine";
 				return [
@@ -313,14 +396,37 @@ export class RelaySignInComponent extends Container implements Focusable {
 
 	handleInput(keyData: string): void {
 		const kb = getKeybindings();
+		const state = this.state;
+		if (state.phase === "email") {
+			if (kb.matches(keyData, "tui.select.cancel")) {
+				this.onAction("back");
+				return;
+			}
+			if (state.step === "code" && state.triesLeft <= 0) {
+				if (keyData === "r" || keyData === "R") this.onAction("sign-in");
+				return;
+			}
+			if (!this.emailTyping(state)) return;
+			if (kb.matches(keyData, "tui.select.confirm")) {
+				this.onAction(
+					state.step === "address" ? "email-address" : "email-code",
+					undefined,
+					this.emailInput.getValue(),
+				);
+				return;
+			}
+			this.emailInput.handleInput(keyData);
+			return;
+		}
 		const choices = choicesFor(this.state, this.openBrowser, this.idleChoices, this.ways);
 		// One key for a new code once the last one expired or was declined.
 		if ((keyData === "r" || keyData === "R") && this.state.phase === "failed" && this.state.codeEnded) {
 			this.onAction("sign-in");
 			return;
 		}
-		// A way's own key picks it on the first screen (g GitHub, G Google, a Agent ID, e email).
-		if (this.state.phase === "idle") {
+		// A way's own key picks it on the first screen (g GitHub, G Google, a Agent ID, e email), and after a failure, so
+		// "press g for GitHub" does what it says.
+		if (this.state.phase === "idle" || this.state.phase === "failed") {
 			const way = this.ways?.find((candidate) => candidate.key === keyData);
 			if (way) {
 				this.onAction("sign-in", way.provider);

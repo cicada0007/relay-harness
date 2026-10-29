@@ -31,7 +31,7 @@ describe("OnboardingMenuComponent", () => {
 			onApiKey?: () => void;
 			onClaudePlan?: () => void;
 			onUseFound?: (found: FoundAi) => void;
-			onRelayAction?: (action: RelaySignInAction, provider?: SignInProvider) => void;
+			onRelayAction?: (action: RelaySignInAction, provider?: SignInProvider, text?: string) => void;
 			steps?: OnboardingStep[];
 			signInFirst?: boolean;
 			getRows?: () => number;
@@ -202,6 +202,54 @@ describe("OnboardingMenuComponent", () => {
 		const output = flat(menu);
 		expect(output).toContain("Opened your browser · or use code RLAY-A1B2-C3D4 at relayevals.com/device");
 		expect(output).not.toContain("?code=");
+	});
+
+	it("asks the email way's address and code in place, and hands what was typed to the sign-in", async () => {
+		const actions: Array<[RelaySignInAction, SignInProvider | undefined, string | undefined]> = [];
+		const menu = await createMenu({
+			steps: onboardingSteps(false, true),
+			signInFirst: true,
+			initialStep: "relay",
+			onRelayAction: (action, provider, text) => actions.push([action, provider, text]),
+		});
+		const base = {
+			phase: "email" as const,
+			userCode: "RLAY-7Q2K",
+			verificationUri: "https://relayevals.com/device",
+			secondsRemaining: 900,
+			triesLeft: 5,
+		};
+		menu.setRelaySignInState({ ...base, step: "address" });
+		expect(flat(menu)).toContain("Your email address:");
+		expect(flat(menu)).toContain(
+			"We email you a link and a code. Or open relayevals.com/device on any device and enter RLAY-7Q2K.",
+		);
+		for (const key of "dana@acme.dev") menu.handleInput(key);
+		menu.handleInput("\r");
+		expect(actions.at(-1)).toEqual(["email-address", undefined, "dana@acme.dev"]);
+
+		menu.setRelaySignInState({ ...base, step: "code", sentTo: "dana@acme.dev", codeLength: 6 });
+		expect(flat(menu)).toContain("Sent a 6-digit code to dana@acme.dev. Type it here, or use the link in the email.");
+		for (const key of "123456") menu.handleInput(key);
+		menu.handleInput("\r");
+		expect(actions.at(-1)).toEqual(["email-code", undefined, "123456"]);
+
+		menu.setRelaySignInState({
+			...base,
+			step: "code",
+			sentTo: "dana@acme.dev",
+			triesLeft: 4,
+			message: "That code isn't right. 4 tries left.",
+		});
+		expect(flat(menu)).toContain("That code isn't right. 4 tries left.");
+		menu.handleInput("\x1b");
+		expect(actions.at(-1)).toEqual(["back", undefined, undefined]);
+
+		// The site has no email way yet: one line, and g goes on with GitHub.
+		menu.setRelaySignInState({ phase: "failed", message: "Email sign-in isn't available yet; press g for GitHub." });
+		expect(flat(menu)).toContain("Email sign-in isn't available yet; press g for GitHub.");
+		menu.handleInput("g");
+		expect(actions.at(-1)).toEqual(["sign-in", "github", undefined]);
 	});
 
 	it("keeps D-71's optional Relay account last with sign in first off, and Esc skips only that step", async () => {

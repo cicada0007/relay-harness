@@ -15,7 +15,12 @@ import { type DeviceLoginPorts, signInPageFor } from "../src/core/relay-account/
 import { signOutOfRelay } from "../src/core/relay-account/sign-out.js";
 import { loadRelayAccount, relayAccountPath } from "../src/core/relay-account/store.js";
 import type { RelaySignInState } from "../src/modes/interactive/components/relay-sign-in.js";
-import { RelaySignInDriver } from "../src/modes/interactive/relay-sign-in-flow.js";
+import {
+	EMAIL_UNAVAILABLE,
+	emailSentLine,
+	RelaySignInDriver,
+	wrongCodeLine,
+} from "../src/modes/interactive/relay-sign-in-flow.js";
 
 const START_CLOCK = Date.parse("2026-01-15T12:00:00Z");
 
@@ -375,7 +380,7 @@ describe("RelaySignInDriver: new codes and the clipboard", () => {
 /* D-81, amended 24 Oct 2026: the way in the person picked (GitHub, Google, Agent ID, email) goes to the site on the page
    the browser opens, so it shows that one first. The short page on screen stays short; nothing else changes. */
 describe("the way in, on the page", () => {
-	it("adds ?provider= to the opened page, beside the code, and keeps it for Try again", async () => {
+	it("adds ?via= to the opened page, beside the code, and keeps it for Try again", async () => {
 		const prefilled = {
 			...STARTED,
 			body: { ...STARTED.body, verification_uri_complete: "https://relay.test/device?code=RLAY-A1B2-C3D4" },
@@ -384,7 +389,7 @@ describe("the way in, on the page", () => {
 		await driver.start("google");
 		expect(states.at(-1)).toMatchObject({ phase: "failed" });
 		await driver.start();
-		expect(opened).toEqual(["https://relay.test/device?code=RLAY-A1B2-C3D4&provider=google"]);
+		expect(opened).toEqual(["https://relay.test/device?code=RLAY-A1B2-C3D4&via=google"]);
 		// The short page shown is untouched, and the site is not told the choice any other way.
 		expect(states.find((state) => state.phase === "waiting")).toMatchObject({
 			verificationUri: "https://relay.test/device",
@@ -396,7 +401,7 @@ describe("the way in, on the page", () => {
 	it("opens the short page with the choice when the site sends no prefilled page, and nothing extra with no choice", async () => {
 		const chosen = harness([CHALLENGE, STARTED, GRANTED]);
 		await chosen.driver.start("agentid");
-		expect(chosen.opened).toEqual(["https://relay.test/device?provider=agentid"]);
+		expect(chosen.opened).toEqual(["https://relay.test/device?via=agentid"]);
 		const plain = harness([CHALLENGE, STARTED, GRANTED]);
 		await plain.driver.start();
 		expect(plain.opened).toEqual(["https://relay.test/device"]);
@@ -407,8 +412,141 @@ describe("the way in, on the page", () => {
 		expect(signInPageFor("https://relayevals.com/device?code=X", undefined)).toBe(
 			"https://relayevals.com/device?code=X",
 		);
-		expect(signInPageFor("https://relayevals.com/device?provider=github", "email")).toBe(
-			"https://relayevals.com/device?provider=email",
+		expect(signInPageFor("https://relayevals.com/device?via=github", "email")).toBe(
+			"https://relayevals.com/device?via=email",
 		);
+	});
+});
+
+/* D-81, amended 24 Oct 2026: the email way against a stand-in relayevals.com. The address is posted with the device
+   code, the code typed is checked, and the token is polled all along, so the link in the email works too. A site with
+   no email way (404) is one line with the way on, never an error dump. */
+describe("the email way in", () => {
+	/** A stand-in site that answers by path, recording what was posted. */
+	function site(routes: Record<string, FakeResponse[]>, tokenAfterApproval = true) {
+		const posted: Array<{ path: string; body: unknown }> = [];
+		let approved = false;
+		let clock = START_CLOCK;
+		const ports: DeviceLoginPorts = {
+			fetch: (async (url: string, init?: { body?: string }) => {
+				const path = new URL(String(url)).pathname;
+				posted.push({ path, body: init?.body ? JSON.parse(init.body) : undefined });
+				if (path === "/api/device/token") {
+					return approved && tokenAfterApproval
+						? { status: 200, headers: { get: () => null }, json: async () => GRANTED.body }
+						: {
+								status: 400,
+								headers: { get: () => null },
+								json: async () => ({ error: "authorization_pending" }),
+							};
+				}
+				const next = routes[path]?.shift() ?? { status: 404 };
+				if (path === "/api/device/email/verify" && next.status === 200) approved = true;
+				return { status: next.status, headers: { get: () => null }, json: async () => next.body ?? {} };
+			}) as unknown as typeof globalThis.fetch,
+			// The poll waits on a short real tick, so the email steps run between polls.
+			sleep: (ms: number, signal?: AbortSignal) =>
+				new Promise<void>((resolve) => {
+					clock += ms;
+					const timer = setTimeout(resolve, 5);
+					signal?.addEventListener("abort", () => {
+						clearTimeout(timer);
+						resolve();
+					});
+				}),
+			now: () => clock,
+			env: { RELAY_SERVER: "https://relay.test" },
+		};
+		const states: RelaySignInState[] = [];
+		const opened: string[] = [];
+		const driver = new RelaySignInDriver({
+			ports,
+			setState: (state) => states.push(state),
+			openUrl: (url) => opened.push(url),
+		});
+		const last = () => states.at(-1);
+		return { driver, states, opened, posted, last };
+	}
+
+	/** A fresh start each time: the stand-in's answers are used up as they are given. */
+	const start = () => ({
+		"/api/device/challenge": [CHALLENGE],
+		"/api/device/start": [STARTED],
+	});
+
+	it("asks for the address instead of opening a browser, sends it, takes the code, and links the machine", async () => {
+		const { driver, opened, posted, last } = site({
+			...start(),
+			"/api/device/email": [{ status: 200, body: { sent: true, expires_in: 900, code_length: 6 } }],
+			"/api/device/email/verify": [
+				{ status: 400, body: { error: "invalid_code" } },
+				{ status: 200, body: { approved: true } },
+			],
+		});
+		const run = driver.start("email");
+		await vi.waitFor(() => expect(last()).toMatchObject({ phase: "email", step: "address", triesLeft: 5 }));
+		expect(opened).toEqual([]);
+
+		await driver.submitEmail("not an address");
+		expect(last()).toMatchObject({ step: "address", message: "That doesn't look like an email address." });
+
+		await driver.submitEmail(" dana@acme.dev ");
+		expect(last()).toMatchObject({ step: "code", sentTo: "dana@acme.dev", codeLength: 6 });
+		expect(emailSentLine("dana@acme.dev")).toBe(
+			"Sent a 6-digit code to dana@acme.dev. Type it here, or use the link in the email.",
+		);
+		expect(posted.find((each) => each.path === "/api/device/email")?.body).toEqual({
+			device_code: "dc",
+			email: "dana@acme.dev",
+		});
+
+		await driver.submitCode("111111");
+		expect(last()).toMatchObject({ step: "code", triesLeft: 4, message: "That code isn't right. 4 tries left." });
+		await driver.submitCode("123 456");
+		expect(posted.filter((each) => each.path === "/api/device/email/verify").at(-1)?.body).toEqual({
+			device_code: "dc",
+			code: "123456",
+		});
+		await run;
+		expect(last()).toMatchObject({ phase: "linked", account: "octocat" });
+		expect(loadRelayAccount()).toMatchObject({ githubLogin: "octocat" });
+	});
+
+	it("says so plainly when the site has no email way yet, and offers GitHub", async () => {
+		const { driver, last } = site({ ...start(), "/api/device/email": [{ status: 404 }] });
+		const run = driver.start("email");
+		await vi.waitFor(() => expect(last()).toMatchObject({ phase: "email", step: "address" }));
+		await driver.submitEmail("dana@acme.dev");
+		await run;
+		expect(last()).toEqual({ phase: "failed", message: EMAIL_UNAVAILABLE });
+		expect(EMAIL_UNAVAILABLE).toBe("Email sign-in isn't available yet; press g for GitHub.");
+		expect(loadRelayAccount()).toBeUndefined();
+	});
+
+	it("stops taking codes after the fifth wrong one, and r asks for a new code", async () => {
+		const { driver, last } = site(
+			{
+				...start(),
+				"/api/device/email": [{ status: 200, body: { sent: true, expires_in: 900, code_length: 6 } }],
+				"/api/device/email/verify": [
+					{ status: 400, body: { error: "invalid_code" } },
+					{ status: 429, body: { error: "too_many_attempts" } },
+				],
+			},
+			false,
+		);
+		void driver.start("email");
+		await vi.waitFor(() => expect(last()).toMatchObject({ phase: "email", step: "address" }));
+		await driver.submitEmail("dana@acme.dev");
+		await driver.submitCode("000000");
+		await driver.submitCode("000001");
+		expect(last()).toMatchObject({ step: "code", triesLeft: 0, message: wrongCodeLine(0) });
+		expect(wrongCodeLine(0)).toBe(
+			"That was the fifth wrong code. Use the link in the email, or press r for a new code.",
+		);
+		// No more codes are sent once none are left.
+		await driver.submitCode("000002");
+		expect(last()).toMatchObject({ step: "code", triesLeft: 0 });
+		driver.dispose();
 	});
 });

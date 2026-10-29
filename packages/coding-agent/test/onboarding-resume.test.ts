@@ -270,7 +270,7 @@ describe("first run in the terminal: sign in first, Connect AI, the cap without 
 			menu.handleInput("G"); // Google
 			await vi.waitFor(() => expect(menu.getActiveStep()).toBe("connect"));
 			// The browser opened the page with the code filled in and the choice on it, so the site shows Google first.
-			expect(first.opened).toEqual(["https://relay.test/device?code=RLAY-A1B2-C3D4&provider=google"]);
+			expect(first.opened).toEqual(["https://relay.test/device?code=RLAY-A1B2-C3D4&via=google"]);
 			expect(loadRelayAccount()).toMatchObject({ githubLogin: "octocat" });
 			expect(menu.isStepComplete("relay")).toBe(true);
 			expect(first.statuses).toContain("Signed in to Relay as octocat.");
@@ -369,7 +369,7 @@ describe("first run in the terminal: sign in first, Connect AI, the cap without 
 			expect(menu.getActiveStep()).toBe("relay");
 			menu.handleInput("\r"); // Try again
 			await vi.waitFor(() => expect(menu.getActiveStep()).toBe("connect"));
-			expect(first.opened).toEqual(["https://relay.test/device?code=RLAY-A1B2-C3D4&provider=agentid"]);
+			expect(first.opened).toEqual(["https://relay.test/device?code=RLAY-A1B2-C3D4&via=agentid"]);
 		});
 
 		it("opens on the sign-in again when the terminal closed there, and on Connect AI once signed in since", async () => {

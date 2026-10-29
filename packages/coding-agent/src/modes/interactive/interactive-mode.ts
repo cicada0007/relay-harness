@@ -2516,9 +2516,19 @@ export class InteractiveMode {
 					relayProblem = state.message;
 				}
 			};
-			const relayAction = (action: RelaySignInAction, provider?: SignInProvider) => {
+			const relayAction = (action: RelaySignInAction, provider?: SignInProvider, text?: string) => {
 				if (settled) return;
 				switch (action) {
+					case "email-address":
+						void relayDriver?.submitEmail(text ?? "");
+						return;
+					case "email-code":
+						void relayDriver?.submitCode(text ?? "");
+						return;
+					case "back":
+						// Esc on the email way: back to the four ways, with the attempt stopped.
+						relayDriver?.cancel();
+						return;
 					case "sign-in":
 						relayDriver ??= this.createRelaySignInDriver(
 							relayState,
@@ -2777,11 +2787,20 @@ export class InteractiveMode {
 				existing
 					? { phase: "linked", account: existing.githubLogin, producerId: existing.producerId }
 					: { phase: "idle" },
-				(action, provider) => {
+				(action, provider, text) => {
 					if (settled) return;
 					switch (action) {
 						case "sign-in":
 							void driver.start(provider);
+							return;
+						case "email-address":
+							void driver.submitEmail(text ?? "");
+							return;
+						case "email-code":
+							void driver.submitCode(text ?? "");
+							return;
+						case "back":
+							driver.cancel();
 							return;
 						case "open-browser":
 							driver.openVerificationPage();

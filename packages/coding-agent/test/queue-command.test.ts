@@ -319,7 +319,7 @@ describe("relay queue add, list and rm", () => {
 		expect(await runQueueCommand(["policy", "--turns", "30", "--day-usd", "10"], repo)).toBe(0);
 		expect(printed()).toContain("Saved the repository's ceilings.");
 		expect(printed()).toMatch(/^ {2}turns per task\s+30 \(repository\)$/mu);
-		expect(printed()).toMatch(/^ {2}spend per task\s+\$3\.00 \(organization\)$/mu);
+		expect(printed()).toMatch(/^ {2}spend per task\s+\$3\.00 \(this computer\)$/mu);
 		expect(printed()).toMatch(/^ {2}spend per day\s+\$10\.00 \(repository\)$/mu);
 		expect(printed()).toMatch(/^ {2}autonomy\s+deliver \(default\)$/mu);
 		expect((await store.read()).policy).toEqual({ maxTurnsPerTask: 30, maxUsdPerDay: 10 });
@@ -343,7 +343,7 @@ describe("relay queue add, list and rm", () => {
 		expect((await store.read()).policy).toBeUndefined();
 		logSpy.mockClear();
 		expect(await runQueueCommand(["policy"], repo)).toBe(0);
-		expect(printed()).toMatch(/^ {2}turns per task\s+50 \(organization\)$/mu);
+		expect(printed()).toMatch(/^ {2}turns per task\s+50 \(this computer\)$/mu);
 		expect(printed()).toMatch(/^ {2}spend per day\s+none$/mu);
 	});
 

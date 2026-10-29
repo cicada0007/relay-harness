@@ -296,7 +296,8 @@ export class RelaySignIn {
 						this.view = { phase: "failed", message: state.message };
 						break;
 					default:
-						this.view = { phase: state.phase };
+						// The panel never starts the terminal's email way (it opens the site's page instead).
+						this.view = { phase: state.phase === "email" ? "starting" : state.phase };
 				}
 			},
 		});
