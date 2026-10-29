@@ -1,0 +1,502 @@
+/**
+ * C-d and C-e (wave 2): the task cards the chat puts in the transcript, against the canvas fixtures: the question card
+ * (C06), the plan-limit card (T21), the main-is-red card (T22), the verifying card (C07, T12), the proven card (C08,
+ * T13), the honest stop card (C10, T15, P5), and their "What now?" menus.
+ */
+
+import { type Component, visibleWidth } from "@relay/tui";
+import stripAnsi from "strip-ansi";
+import { beforeAll, describe, expect, test } from "vitest";
+import type { TaskBoard } from "../src/cli/task-verbs.js";
+import type { TaskView } from "../src/core/tasks/view.js";
+import { CapCard } from "../src/modes/interactive/components/cap-card.js";
+import {
+	ChatSurface,
+	type ChatSurfaceHost,
+	type KeyContext,
+} from "../src/modes/interactive/components/chat-surface.js";
+import { CHAT_SURFACE_PARTS } from "../src/modes/interactive/components/chat-surface-parts.js";
+import { ProvenCard } from "../src/modes/interactive/components/proven-card.js";
+import { QuestionCard } from "../src/modes/interactive/components/question-card.js";
+import { RedMainCard } from "../src/modes/interactive/components/red-main-card.js";
+import { StopCard } from "../src/modes/interactive/components/stop-card.js";
+import { clockWords, stepsOfCommand, type TaskCard } from "../src/modes/interactive/components/task-card.js";
+import { cardKeyOf, cardKindOf, TaskCards, taskCardsPart } from "../src/modes/interactive/components/task-cards.js";
+import { VerifyCard } from "../src/modes/interactive/components/verify-card.js";
+import { initTheme } from "../src/modes/interactive/theme/theme.js";
+import {
+	CLAUDE_RESET,
+	issue214,
+	issue224,
+	PLAN_USAGE,
+	RACE_START,
+	uploadLimitsProven,
+	uploadLimitsQuestion,
+	uploadLimitsRacing,
+	uploadLimitsVerifying,
+} from "./fixtures/task-views.js";
+
+const NOW = RACE_START + 8 * 60_000 + 2_000;
+const EMPTY: KeyContext = { editorFocused: true, editorEmpty: true, streaming: false };
+const TYPING: KeyContext = { editorFocused: true, editorEmpty: false, streaming: false };
+
+/** C06 as E7 parks it: the command, the rule, the reason. */
+const question: TaskView = {
+	...uploadLimitsQuestion,
+	question: {
+		...uploadLimitsQuestion.question!,
+		command: "pnpm add -D ioredis-mock",
+		reason: "mock Redis in the limit tests",
+	},
+};
+
+/** C10 as E6 writes it: the snapshot's own command and every branch. */
+const stopped214: TaskView = {
+	...issue214,
+	stop: {
+		...issue214.stop!,
+		kind: "not-reproduced",
+		missing: "webkit",
+		next: "relay snapshot --add webkit && relay retry 214",
+		branches: [
+			{ arm: "codex", branch: "relay/214-codex" },
+			{ arm: "claude", branch: "relay/214-claude" },
+		],
+	},
+};
+
+/** T22: three tests fail on main before any agent ran. */
+const redMain: TaskView = {
+	id: "219",
+	name: "#219",
+	title: "Retry export jobs on storage timeouts",
+	repo: "scriptonia",
+	branch: "relay/219",
+	state: "stopped",
+	requirements: [],
+	arms: [],
+	stop: {
+		cause: "3 tests fail on your main, before any agent ran",
+		whose: "repo",
+		kind: "red-main",
+		next: "relay snapshot --allow-failing && relay retry 219",
+		mainRed: {
+			command: "pnpm test",
+			commit: "7c09d2e1",
+			failing: [
+				"tests/auth.spec.ts › refreshes an expired session",
+				"tests/auth.spec.ts › rejects a revoked token",
+				"tests/auth.spec.ts › signs out on every device",
+			],
+		},
+	},
+	times: { createdAt: NOW - 120_000, updatedAt: NOW - 60_000, finishedAt: NOW - 60_000 },
+};
+
+function boardOf(views: TaskView[]): TaskBoard {
+	return { repo: "scriptonia", views, planUsage: PLAN_USAGE };
+}
+
+function fakeHost() {
+	const chat: Component[] = [];
+	const calls = { editor: "", verbs: [] as string[], opened: [] as string[], refreshed: 0 };
+	const host: ChatSurfaceHost = {
+		requestRender: () => {},
+		columns: () => 137,
+		rows: () => 40,
+		cwd: () => "/Users/sathwik/code/scriptonia",
+		now: () => NOW,
+		board: () => undefined,
+		refreshBoard: async () => {
+			calls.refreshed += 1;
+			return undefined;
+		},
+		appendToChat: (component) => chat.push(component),
+		isLatestInChat: (component) => chat[chat.length - 1] === component,
+		focus: () => {},
+		focusEditor: () => {},
+		editorText: () => calls.editor,
+		setEditorText: (text) => {
+			calls.editor = text;
+		},
+		typeIntoEditor: () => {},
+		openUrl: (url) => calls.opened.push(url),
+		runTaskVerb: async (verb, args) => {
+			calls.verbs.push(args ? `${verb} ${args}` : verb);
+			// A verb prints into the chat, after the card.
+			chat.push({ render: () => [`${verb} output`], invalidate: () => {} });
+		},
+		showOverlay: () => ({ hide: () => {} }) as never,
+		showStatus: () => {},
+		isStreaming: () => false,
+	};
+	return { host, chat, calls };
+}
+
+function plain(component: Component, width = 137): string[] {
+	return component.render(width).map((line) => stripAnsi(line));
+}
+
+/** A card put into the chat, as the part would. */
+function shown<T extends TaskCard>(make: (host: ChatSurfaceHost) => T) {
+	const fake = fakeHost();
+	const card = make(fake.host);
+	fake.host.appendToChat(card);
+	return { ...fake, card };
+}
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+beforeAll(() => {
+	initTheme("dark");
+});
+
+describe("which card a task gets", () => {
+	test("each moment has its card, a parked question first", () => {
+		expect(cardKindOf(question)).toBe("question");
+		expect(cardKindOf(issue224)).toBe("cap");
+		expect(cardKindOf(redMain)).toBe("red-main");
+		expect(cardKindOf(stopped214)).toBe("stop");
+		expect(cardKindOf(uploadLimitsVerifying)).toBe("verify");
+		expect(cardKindOf(uploadLimitsProven)).toBe("proven");
+		expect(cardKindOf(uploadLimitsRacing)).toBeUndefined();
+	});
+
+	test("proven L1 then L2 is one moment; a stop after a retry is a new one", () => {
+		const l2 = { ...uploadLimitsProven, times: { ...uploadLimitsProven.times, updatedAt: NOW + 60_000 } };
+		expect(cardKeyOf(l2, "proven")).toBe(cardKeyOf(uploadLimitsProven, "proven"));
+		const again = { ...stopped214, times: { ...stopped214.times, finishedAt: NOW + 600_000 } };
+		expect(cardKeyOf(again, "stop")).not.toBe(cardKeyOf(stopped214, "stop"));
+	});
+
+	test("a stop's next command becomes the task verbs it runs, or nothing when a step is not one", () => {
+		expect(stepsOfCommand("relay snapshot --add webkit && relay retry 214")).toEqual([
+			{ verb: "snapshot", args: "--add webkit" },
+			{ verb: "retry", args: "214" },
+		]);
+		expect(stepsOfCommand("relay sandbox --add webkit && relay retry 214")).toBeUndefined();
+	});
+});
+
+describe("the part: one card per transition", () => {
+	test("what was already so when the chat opened is Home's; a new moment gets one card", () => {
+		const { host, chat } = fakeHost();
+		const cards = new TaskCards(host);
+		cards.setBoard(boardOf([uploadLimitsRacing, stopped214]));
+		expect(chat).toHaveLength(0);
+		cards.setBoard(boardOf([question, stopped214]));
+		expect(chat).toHaveLength(1);
+		expect(chat[0]).toBeInstanceOf(QuestionCard);
+		cards.setBoard(boardOf([question, stopped214]));
+		expect(chat).toHaveLength(1);
+		cards.setBoard(boardOf([uploadLimitsVerifying, stopped214]));
+		expect(chat.map((card) => card.constructor.name)).toEqual(["QuestionCard", "VerifyCard"]);
+		cards.setBoard(boardOf([uploadLimitsProven, stopped214]));
+		expect(chat.map((card) => card.constructor.name)).toEqual(["QuestionCard", "VerifyCard", "ProvenCard"]);
+		cards.dispose();
+	});
+
+	test("installed through the chat surface, the newest asking card takes the menu keys", async () => {
+		expect(CHAT_SURFACE_PARTS).toContain(taskCardsPart);
+		const { host, chat, calls } = fakeHost();
+		const surface = new ChatSurface();
+		surface.attach(host, [taskCardsPart]);
+		surface.publishBoard(boardOf([uploadLimitsRacing]));
+		surface.publishBoard(boardOf([question]));
+		expect(chat[0]).toBeInstanceOf(QuestionCard);
+		expect(surface.dispatchKey("1", TYPING)).toBe(false);
+		expect(surface.dispatchKey("\r", EMPTY)).toBe(true);
+		await flush();
+		expect(calls.verbs).toEqual(["answer upload-limits 1"]);
+		// The answer printed after the card: it is still now, and takes no more keys.
+		expect(surface.dispatchKey("\r", EMPTY)).toBe(false);
+		surface.dispose();
+	});
+});
+
+describe("C06 the question card", () => {
+	test("the question, the command and its rule, the reason, and the choices with the recommended one", () => {
+		const { card } = shown((host) => new QuestionCard(host, question, boardOf([question])));
+		const text = plain(card).join("\n");
+		expect(text).toContain(
+			`? Needs your answer · claude · upload-limits · parked ${clockWords(question.question!.askedAt!)}`,
+		);
+		expect(text).toContain("claude wants to run this before it goes on:");
+		expect(text).toMatch(/pnpm add -D ioredis-mock\s+blocked by your rule {2}never: add packages/u);
+		expect(text).toContain('Reason given: "mock Redis in the limit tests".');
+		expect(text).toContain(
+			"Nothing waits on you: codex keeps going, and if codex is proven first this question closes itself.",
+		);
+		expect(text).toMatch(
+			/❯ 1\. No, use the Redis that's already in the sandbox\s+recommended · it picks up in ~1 minute/u,
+		);
+		expect(text).toContain("3. No, and tell it what to do instead…");
+		expect(text).toContain("↑↓ or 1–4 choose · enter answer · esc answer later");
+	});
+
+	test("answering goes through /answer; a choice wanting words puts /answer in the prompt", async () => {
+		const first = shown((host) => new QuestionCard(host, question, boardOf([question])));
+		expect(first.card.handleKey("2", EMPTY)).toBe(true);
+		expect(first.card.handleKey("\r", EMPTY)).toBe(true);
+		await flush();
+		expect(first.calls.verbs).toEqual(["answer upload-limits 2"]);
+		expect(plain(first.card).join("\n")).toContain("Answered: Allow ioredis-mock for this task only");
+
+		const words = shown((host) => new QuestionCard(host, question, boardOf([question])));
+		words.card.handleKey("\x1b[B", EMPTY);
+		words.card.handleKey("\x1b[B", EMPTY);
+		words.card.handleKey("\r", EMPTY);
+		await flush();
+		expect(words.calls.verbs).toEqual([]);
+		expect(words.calls.editor).toBe("/answer upload-limits ");
+	});
+
+	test("nothing blocks: typing stays the prompt's, Esc answers later, and a card with no choices still offers words", async () => {
+		const { card, calls } = shown((host) => new QuestionCard(host, question, undefined));
+		expect(card.handleKey("1", TYPING)).toBe(false);
+		expect(card.handleKey("\x1b", { ...EMPTY, streaming: true })).toBe(false);
+		expect(card.handleKey("\x1b", EMPTY)).toBe(true);
+		expect(card.isActive()).toBe(false);
+		expect(card.handleKey("\r", EMPTY)).toBe(false);
+		expect(calls.verbs).toEqual([]);
+
+		const bare: TaskView = { ...question, question: { text: "Which Redis?", choices: [], arm: "claude" } };
+		const open = shown((host) => new QuestionCard(host, bare, undefined));
+		expect(plain(open.card).join("\n")).toContain("1. Answer in your own words…");
+	});
+
+	test("the question closes itself when another attempt is proven first", () => {
+		const { card } = shown((host) => new QuestionCard(host, question, undefined));
+		expect(card.update(uploadLimitsProven, undefined)).toBe(false);
+		const text = plain(card).join("\n");
+		expect(text).toContain("This question closed itself: codex was proven first.");
+		expect(text).not.toContain("❯ 1.");
+	});
+});
+
+describe("T21 the plan-limit card", () => {
+	test("cause, the reset, the work kept, nothing bought or swapped, and the choices", async () => {
+		const { card, calls } = shown((host) => new CapCard(host, issue224, boardOf([issue224])));
+		const text = plain(card).join("\n");
+		const at = clockWords(CLAUDE_RESET);
+		expect(text).toContain(
+			`◷ Plan limit reached on claude · cause: the task used its 25% of your Claude Max 5-hour window, not an error · next: resumes at ${at}`,
+		);
+		expect(text).toContain(`waiting for the ${at} reset · 2 files changed · work kept on relay/224`);
+		expect(text).toContain("nothing is lost, nothing is redone");
+		expect(text).toContain("Nothing was bought and nothing was swapped. claude stays on opus-5.5.");
+		expect(text).toContain("Relay never buys extra usage or falls back to a weaker model.");
+		expect(text).toContain(`claude 5h 44% · ↻${at} · wk 54% · Relay keeps 20% of your week for you.`);
+		expect(text).toMatch(new RegExp(`❯ 1\\. Wait, resume at ${at}\\s+recommended`, "u"));
+		expect(text).not.toMatch(/\$|buy extra/u);
+		card.handleKey("3", EMPTY);
+		card.handleKey("\r", EMPTY);
+		await flush();
+		expect(calls.editor).toBe("/stop 224");
+	});
+
+	test("a full window says so", () => {
+		const full = boardOf([issue224]);
+		full.planUsage = [{ ...PLAN_USAGE[0]!, fiveHourPct: 100 }];
+		const { card } = shown((host) => new CapCard(host, issue224, full));
+		expect(plain(card).join("\n")).toContain("cause: your Claude Max 5-hour window is full, not an error");
+	});
+});
+
+describe("T22 the main-is-red card", () => {
+	test("the cause on the repository's side, the failing tests, and allowing them runs relay snapshot --allow-failing", async () => {
+		const { card, calls } = shown((host) => new RedMainCard(host, redMain, boardOf([redMain])));
+		const text = plain(card).join("\n");
+		expect(text).toContain(
+			"✗ Main is red · cause: 3 tests fail on your main, before any agent ran · not the agents' or Relay's",
+		);
+		expect(text).toContain("No agents started, no plan usage spent.");
+		expect(text).toContain("pnpm test · 7c09d2e · Relay ran it on main in a clean copy");
+		expect(text).toContain("tests/auth.spec.ts › signs out on every device");
+		expect(text).toContain("Allow these 3 for scriptonia and continue?");
+		expect(text).toMatch(/2\. No, I'll fix main first\s+recommended/u);
+		card.handleKey("1", EMPTY);
+		card.handleKey("\r", EMPTY);
+		await flush();
+		expect(calls.verbs).toEqual(["snapshot --allow-failing", "retry 219"]);
+		expect(calls.refreshed).toBe(1);
+	});
+
+	test("many failing tests fold; nothing wraps", () => {
+		const many: TaskView = {
+			...redMain,
+			stop: {
+				...redMain.stop!,
+				mainRed: {
+					...redMain.stop!.mainRed!,
+					failing: Array.from({ length: 9 }, (_, i) => `tests/a.spec.ts › case ${i}`),
+				},
+			},
+		};
+		const { card } = shown((host) => new RedMainCard(host, many, undefined));
+		expect(plain(card, 80).join("\n")).toContain("… 4 more · relay why 219 lists them all");
+	});
+});
+
+describe("C10, T15, P5 the honest stop card", () => {
+	test("cause, whose, level none, what each agent tried with its branch, and the command", () => {
+		const { card } = shown((host) => new StopCard(host, stopped214, boardOf([stopped214])));
+		const text = plain(card).join("\n");
+		expect(text).toContain("✗ Stopped #214 · 14m 00s · used codex 7% · claude 8% of 5h (task budget 25%)");
+		expect(text).toContain("Cause         Relay's sandbox has no WebKit, so R1 couldn't be reproduced");
+		expect(text).toContain("Whose         Relay's setup, not your code, the agents or the providers");
+		expect(text).toContain("Level         none · nothing reached L1, so neither attempt became a pull request");
+		expect(text).toContain("Tests         0 existing tests changed, skipped or deleted");
+		expect(text).toContain("Not verified  the Safari login loop itself");
+		expect(text).toContain("Log           every command, by the agents and by Relay: relay log 214");
+		expect(text).toMatch(/codex {4}proof failed ✗ · 1 failed: reproduce R1\s+relay\/214-codex/u);
+		expect(text).toMatch(/claude {3}proof failed ✗ · 1 failed: reproduce R1\s+relay\/214-claude/u);
+		expect(text).toContain("relay snapshot --add webkit && relay retry 214");
+		expect(text).toContain("Nothing was merged or pushed to main.");
+		expect(text).toContain("Retry #214 with webkit?");
+		expect(text).toMatch(/❯ 1\. Yes, add webkit and retry\s+recommended · up to 25% of a 5-hour window again/u);
+		expect(text).toContain("2. See the closest branch's change (relay/214-codex)");
+	});
+
+	test("What now: retry runs the stop's own command; the closest branch and why run now", async () => {
+		const retry = shown((host) => new StopCard(host, stopped214, undefined));
+		retry.card.handleKey("\r", EMPTY);
+		await flush();
+		expect(retry.calls.verbs).toEqual(["snapshot --add webkit", "retry 214"]);
+
+		const branch = shown((host) => new StopCard(host, stopped214, undefined));
+		branch.card.handleKey("2", EMPTY);
+		branch.card.handleKey("\r", EMPTY);
+		const why = shown((host) => new StopCard(host, stopped214, undefined));
+		why.card.handleKey("3", EMPTY);
+		why.card.handleKey("\r", EMPTY);
+		await flush();
+		expect(branch.calls.verbs).toEqual(["diff 214"]);
+		expect(why.calls.verbs).toEqual(["why 214"]);
+	});
+
+	test("a next that is not Relay's verbs retries as it is; a stop the person made offers no retry", () => {
+		const plainStop = shown((host) => new StopCard(host, issue214, undefined));
+		expect(plain(plainStop.card).join("\n")).toContain("1. Retry #214");
+		const yours: TaskView = { ...issue214, stop: { cause: "you took it off the queue", whose: "you" } };
+		const taken = shown((host) => new StopCard(host, yours, undefined));
+		const text = plain(taken.card).join("\n");
+		expect(text).toContain("Whose         your rules or your choice · not an agent or Relay error");
+		expect(text).not.toContain("Retry");
+	});
+});
+
+describe("C07, T12 the verifying card", () => {
+	test("each candidate's checks as they run, what is done of each, and the levels to come", () => {
+		const { card } = shown((host) => new VerifyCard(host, uploadLimitsVerifying, undefined));
+		const text = plain(card).join("\n");
+		expect(text).toContain(
+			"Verifying · Relay runs the proof itself, not the agent · clean copy of each final commit",
+		);
+		expect(text).toContain("codex gpt-6.1-sol");
+		expect(text).toMatch(/✓ Reproduce\s+R1–R4 fail on main a41e1c/u);
+		expect(text).toMatch(/✓ Test integrity\s+0 existing tests changed, skipped or deleted/u);
+		expect(text).toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏●] R4\s+Running tests › limits anonymous uploads by IP · 3s/u);
+		expect(text).toContain("○ Cross-review by opus-5.5");
+		expect(text).toContain("○ lint · types");
+		expect(text).toContain(
+			"Stops as soon as one is proven. L1 when Relay's tests pass · L2 after your CI · L3 is your approval.",
+		);
+		expect(text).toMatch(
+			/Verifying upload-limits 8m 02s · codex 7 of 9 · claude 1 of 6 · codex 11% · claude 9% of 5h/u,
+		);
+		expect(card.menu()).toBeUndefined();
+		card.dispose();
+	});
+
+	test("an agent not done yet says so, and said done stays not verified", () => {
+		const half: TaskView = {
+			...uploadLimitsVerifying,
+			arms: [uploadLimitsVerifying.arms[0]!, { ...uploadLimitsVerifying.arms[1]!, checks: [], phase: "said-done" }],
+		};
+		const { card } = shown((host) => new VerifyCard(host, half, undefined));
+		expect(plain(card).join("\n")).toContain("◇ said done · not verified yet");
+		expect(card.update(uploadLimitsProven, undefined)).toBe(false);
+		card.dispose();
+	});
+});
+
+describe("C08, T13 the proven card", () => {
+	test("level, how, tests, reproduced, each requirement with its test, not verified, scope, review, the race and the PR", () => {
+		const { card } = shown((host) => new ProvenCard(host, uploadLimitsProven, undefined));
+		const text = plain(card, 160).join("\n");
+		expect(text).toContain(
+			"✓ Proven L1 of 3 by codex · L2 when your CI passes · 9m 04s · used codex 11% · claude 9% of 5h",
+		);
+		expect(text).toContain(
+			"How           Relay ran pnpm test · lint · types on commit a4c9e12 in a clean copy · exit 0",
+		);
+		expect(text).toContain(
+			"Tests         419 passed · 0 failed · 4 new · 0 existing tests changed, skipped or deleted",
+		);
+		expect(text).toContain("Reproduced    R1–R4 fail on main a41e1c");
+		expect(text).toMatch(/✓ R1 {2}429 on the 11th request\s+upload\.limit\.test\.ts › rejects the 11th request/u);
+		expect(text).toContain(
+			"Not verified  behaviour against your production Redis · traffic above 50 requests/second · your CI hasn't run yet (L2) · your approval (L3)",
+		);
+		expect(text).toContain("Scope         4 files, all in the plan · no new packages · +74 −2");
+		expect(text).toContain(
+			'Review        opus-5.5: "Clean, uses lib/redis as the lesson says. 60 could be a named constant."',
+		);
+		expect(text).toMatch(/codex {4}proven ✓\s+4 files \+74 −2 {3}codex 11% {3}9m 04s {3}picked/u);
+		expect(text).toMatch(
+			/claude {3}stopped\s+stopped when codex was proven · 1 of 7 checks done {3}claude 9% {3}branch kept/u,
+		);
+		expect(text).toContain("PR #231  relay/upload-limits → main · draft · proof is in the PR body");
+		expect(text).toContain("What now?");
+		expect(text).toMatch(/❯ 1\. Review the diff here\s+recommended · 4 files/u);
+		expect(text).toMatch(/3\. Merge PR #231\s+your CI hasn't passed yet \(L2\)/u);
+	});
+
+	test("What now: the diff and why run now, the PR opens, a merge waits in the prompt", async () => {
+		const pick = async (key: string) => {
+			const fake = shown((host) => new ProvenCard(host, uploadLimitsProven, undefined));
+			fake.card.handleKey(key, EMPTY);
+			fake.card.handleKey("\r", EMPTY);
+			await flush();
+			return fake.calls;
+		};
+		expect((await pick("1")).verbs).toEqual(["diff upload-limits"]);
+		expect((await pick("2")).opened).toEqual(["https://github.com/scriptonia/scriptonia/pull/231"]);
+		const merge = await pick("3");
+		expect(merge.verbs).toEqual([]);
+		expect(merge.editor).toBe("/merge upload-limits");
+		expect((await pick("4")).verbs).toEqual(["why upload-limits"]);
+		const later = await pick("5");
+		expect(later.verbs).toEqual([]);
+	});
+
+	test("once anything comes after it, it keeps what it showed and its menu goes", () => {
+		const { card, chat } = shown((host) => new ProvenCard(host, uploadLimitsProven, undefined));
+		chat.push({ render: () => ["a chat message"], invalidate: () => {} });
+		const text = plain(card).join("\n");
+		expect(text).toContain("✓ Proven L1 of 3 by codex");
+		expect(text).not.toContain("What now?");
+		expect(card.handleKey("\r", EMPTY)).toBe(false);
+	});
+});
+
+describe("80×24 and 137×40: nothing wraps", () => {
+	const all: Array<[string, (host: ChatSurfaceHost) => TaskCard]> = [
+		["question", (host) => new QuestionCard(host, question, boardOf([question]))],
+		["cap", (host) => new CapCard(host, issue224, boardOf([issue224]))],
+		["red-main", (host) => new RedMainCard(host, redMain, undefined)],
+		["stop", (host) => new StopCard(host, stopped214, undefined)],
+		["verify", (host) => new VerifyCard(host, uploadLimitsVerifying, undefined)],
+		["proven", (host) => new ProvenCard(host, uploadLimitsProven, undefined)],
+	];
+	for (const [name, make] of all) {
+		test(`the ${name} card fits 80, 137 and 52 columns`, () => {
+			const { card } = shown(make);
+			for (const width of [52, 80, 137]) {
+				for (const line of card.render(width)) expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+			}
+			card.dispose();
+		});
+	}
+});

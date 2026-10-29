@@ -8,6 +8,10 @@
  */
 
 import type { ChatSurfacePart } from "./chat-surface.js";
+import { taskCardsPart } from "./task-cards.js";
 
 /** The chat installs these, in this order, after the Home block. */
-export const CHAT_SURFACE_PARTS: readonly ChatSurfacePart[] = [];
+export const CHAT_SURFACE_PARTS: readonly ChatSurfacePart[] = [
+	// C-d, C-e: the question, plan-limit, main-is-red, verifying, proven and stop cards (`task-cards.ts`).
+	taskCardsPart,
+];

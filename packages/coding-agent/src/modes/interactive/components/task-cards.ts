@@ -1,0 +1,152 @@
+/**
+ * THE TASK CARDS PART (wave 2 of the redesign, C-d and C-e; 30 Oct 2026). Puts one card into the chat each time a task
+ * reaches a moment the person should see, read from the chat surface's board (D-104's `TaskView`s, the board
+ * `relay status` prints):
+ *
+ *   - a parked question → the question card (C06, `question-card.ts`);
+ *   - waiting at a plan limit → the plan-limit card (T21, `cap-card.ts`);
+ *   - stopped because main is red → the main-is-red card (T22, `red-main-card.ts`);
+ *   - any other stop → the honest stop card (C10, T15, P5, `stop-card.ts`);
+ *   - Relay verifying an attempt → the verifying card (C07, T12, `verify-card.ts`), live while it runs;
+ *   - proven → the proven card (C08, T13, `proven-card.ts`).
+ *
+ * Each moment shows once (M03: once per transition). What was already so when the chat opened is not shown again:
+ * Home's Needs you has it, and every card's choice is also a slash command. The newest card that asks something takes
+ * the menu keys (↑↓, digits, Enter, Esc) while the prompt is empty; nothing else changes how the chat types or sends.
+ */
+
+import type { TaskBoard } from "../../../cli/task-verbs.js";
+import type { TaskView } from "../../../core/tasks/view.js";
+import { CapCard } from "./cap-card.js";
+import type { ChatSurface, ChatSurfaceHost, ChatSurfacePart } from "./chat-surface.js";
+import { ProvenCard } from "./proven-card.js";
+import { QuestionCard, questionKey } from "./question-card.js";
+import { isRedMain, RedMainCard } from "./red-main-card.js";
+import { StopCard } from "./stop-card.js";
+import type { TaskCard } from "./task-card.js";
+import { VerifyCard, verifying } from "./verify-card.js";
+
+export type TaskCardKind = "question" | "cap" | "red-main" | "stop" | "verify" | "proven";
+
+/** Which card a task's view calls for now, if any. A parked question comes first: it is the one that needs the person. */
+export function cardKindOf(view: TaskView): TaskCardKind | undefined {
+	if (view.state === "needs-answer" && view.question) return "question";
+	if (view.state === "waiting") return "cap";
+	if (isRedMain(view)) return "red-main";
+	if (view.state === "stopped") return "stop";
+	if (view.state === "proven") return "proven";
+	if (verifying(view)) return "verify";
+	return undefined;
+}
+
+/** What makes a moment new: the same task stopping twice (after a retry) gets two cards; one stop gets one. */
+export function cardKeyOf(view: TaskView, kind: TaskCardKind): string {
+	switch (kind) {
+		case "question":
+			return `question:${view.id}:${questionKey(view)}`;
+		case "cap":
+			return `cap:${view.id}:${view.resumesAt ?? ""}`;
+		case "verify":
+			return `verify:${view.id}:${view.times.startedAt ?? ""}`;
+		case "red-main":
+		case "stop":
+		case "proven":
+			// A proven task moving from L1 to L2 is the same moment; a stop after a retry is a new one.
+			return `${kind}:${view.id}:${view.times.finishedAt ?? view.times.startedAt ?? view.times.createdAt}`;
+	}
+}
+
+/** The card for a view, of the kind it calls for. */
+export function cardOf(
+	kind: TaskCardKind,
+	host: ChatSurfaceHost,
+	view: TaskView,
+	board: TaskBoard | undefined,
+): TaskCard {
+	switch (kind) {
+		case "question":
+			return new QuestionCard(host, view, board);
+		case "cap":
+			return new CapCard(host, view, board);
+		case "red-main":
+			return new RedMainCard(host, view, board);
+		case "stop":
+			return new StopCard(host, view, board);
+		case "verify":
+			return new VerifyCard(host, view, board);
+		case "proven":
+			return new ProvenCard(host, view, board);
+	}
+}
+
+/** Watches the board and puts the cards into the chat. One per chat; `taskCardsPart` installs it. */
+export class TaskCards {
+	private readonly seen = new Set<string>();
+	private readonly cards: TaskCard[] = [];
+	private started = false;
+
+	constructor(private readonly host: ChatSurfaceHost) {}
+
+	/** A new board: cards already in the chat follow their tasks, then each new moment gets its card. */
+	setBoard(board: TaskBoard | undefined): void {
+		if (!board) return;
+		const byId = new Map(board.views.map((view) => [view.id, view]));
+		for (const card of this.cards) {
+			if (card.isFrozen()) continue;
+			const view = byId.get(card.taskId());
+			if (view) card.update(view, board);
+		}
+		const first = !this.started;
+		this.started = true;
+		for (const view of board.views) {
+			const kind = cardKindOf(view);
+			if (!kind) continue;
+			const key = cardKeyOf(view, kind);
+			if (this.seen.has(key)) continue;
+			this.seen.add(key);
+			// What was already so when the chat opened is Home's to show.
+			if (first) continue;
+			const card = cardOf(kind, this.host, view, board);
+			this.cards.push(card);
+			this.host.appendToChat(card);
+		}
+		// Cards that can never move again let go of their clocks.
+		for (const card of this.cards) if (card.isFrozen()) card.dispose();
+	}
+
+	/** The newest card still asking, which takes the menu keys. */
+	activeCard(): TaskCard | undefined {
+		for (let index = this.cards.length - 1; index >= 0; index--) {
+			const card = this.cards[index];
+			if (card?.isActive()) return card;
+		}
+		return undefined;
+	}
+
+	/** Every card put into the chat, oldest first. */
+	all(): readonly TaskCard[] {
+		return this.cards;
+	}
+
+	dispose(): void {
+		for (const card of this.cards) card.dispose();
+	}
+}
+
+/** The part: the cards fed each board, and the newest asking card given the menu keys while the prompt is empty. */
+export const taskCardsPart: ChatSurfacePart = {
+	id: "task-cards",
+	install(surface: ChatSurface, host: ChatSurfaceHost) {
+		const cards = new TaskCards(host);
+		const stopBoard = surface.onBoard((board) => cards.setBoard(board));
+		const stopKeys = surface.addKeyHandler({
+			id: "task-cards.menu",
+			handle: (data, context) => cards.activeCard()?.handleKey(data, context) ?? false,
+		});
+		return () => {
+			stopKeys();
+			stopBoard();
+			cards.dispose();
+		};
+	},
+};
