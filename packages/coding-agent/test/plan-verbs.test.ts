@@ -535,6 +535,16 @@ describe("relay agents list|add", () => {
 		});
 		expect(code).toBe(0);
 		await expect(text(printed)).toMatchFileSnapshot(`${GOLDEN}/agents-list.txt`);
+		const narrow: string[] = [];
+		await runAgentsCommand(["list"], {
+			agentDir: AGENT_DIR,
+			log: (line) => narrow.push(line),
+			ports,
+			declared: async () => ({ agents: [AIDER], problems: [] }),
+			columns: 80,
+		});
+		await expect(text(narrow)).toMatchFileSnapshot(`${GOLDEN}/agents-list-80.txt`);
+		for (const line of narrow) expect(line.length).toBeLessThanOrEqual(80);
 	});
 
 	it("says where to declare your own CLI when there is none", async () => {

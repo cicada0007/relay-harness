@@ -8,9 +8,17 @@
  * command, whether their machine knows about the plan they are paying for.
  *
  * THE PLAN IS NOT SOLD IN THE TERMINAL. `upgrade` and `downgrade` open a
- * browser and print the link; they take no card, no price and no confirmation.
+ * browser and print the link; they take no card and no confirmation.
  * Checkout, seats and cancelling live on relayevals.com, where the prices are
  * stated and Polar is the merchant.
+ *
+ * **Amendment, 30 Oct 2026 (RT03).** At a terminal a bare `relay upgrade` now
+ * shows a picker with Relay's own prices (`plan-catalogue.ts`, copied from the
+ * web), and after opening the page it waits for the plan to change and prints
+ * what the new plan changed (`upgrade-wait.ts`). Still no card and nothing
+ * bought here; a script, CI, `--no-wait` and `--json` get the old behaviour.
+ * `relay plans` (plans-command.ts) is the side-by-side view this file's
+ * `relay plan` is the long account of.
  *
  * THE MACHINE SIGNS IN FIRST (ACCT-03). A plan bought on the web reaches a
  * machine only through its Relay sign-in, so `upgrade` on a signed-out machine

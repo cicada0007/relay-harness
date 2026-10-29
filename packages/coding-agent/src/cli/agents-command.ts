@@ -43,6 +43,7 @@ import {
 	type PlanUsage,
 } from "../modes/interactive/onboarding-agents.js";
 import { personAtTerminal } from "./relay-sign-in-here.js";
+import { fold, wrap } from "./terminal-choice.js";
 import { askInTerminal } from "./terminal-question.js";
 
 /** A CLI the person declared, as `relay agents` shows it. */
@@ -67,6 +68,7 @@ export interface AgentsCommandOptions {
 	declared?: () => Promise<{ agents: DeclaredAgentStatus[]; problems: string[] }>;
 	interactive?: boolean;
 	ask?: (question: string) => Promise<boolean | undefined>;
+	columns?: number;
 }
 
 interface AgentsList {
@@ -99,7 +101,8 @@ export async function runAgentsCommand(args: string[], options: AgentsCommandOpt
 			log(JSON.stringify(agentsJson(list), null, 2));
 			return 0;
 		}
-		for (const line of agentsLines(list, agentDir)) log(line);
+		const columns = options.columns ?? (process.stdout.isTTY ? process.stdout.columns : undefined) ?? 137;
+		for (const line of agentsLines(list, agentDir, columns)) log(line);
 		return 0;
 	}
 	return addAgent(positionals[1], { ...options, log, ports, declared, json: values.json === true });
@@ -129,7 +132,7 @@ function ready(status: AgentStatus): boolean {
 }
 
 /** Every line `relay agents` prints. */
-export function agentsLines(list: AgentsList, agentDir: string): string[] {
+export function agentsLines(list: AgentsList, agentDir: string, width = 137): string[] {
 	const rows: { cells: string[]; next: string }[] = [];
 	for (const status of list.agents) {
 		const { cells } = formatDetectedRow(status.name, status);
@@ -161,13 +164,20 @@ export function agentsLines(list: AgentsList, agentDir: string): string[] {
 	const lines = ["Agents Relay can race, each signed in as you:"];
 	for (const row of rows) {
 		const cells = row.cells.map((cell, index) => cell.padEnd(widths[index] ?? 0));
-		lines.push(`  ${cells.join("   ")}   ${row.next}`.trimEnd());
+		const whole = `  ${cells.join("   ")}   ${row.next}`.trimEnd();
+		// Too wide: what to do next goes under the row rather than wrapping it.
+		if (whole.length <= width || !row.next) lines.push(whole);
+		else lines.push(`  ${cells.join("   ")}`.trimEnd(), `  ${" ".repeat(widths[0] ?? 0)}   ${row.next}`);
 	}
-	for (const problem of list.problems) lines.push(`  ! ${problem}`);
-	lines.push("Relay never reads, stores or proxies these logins. Each agent keeps its own.");
+	for (const problem of list.problems) lines.push(...wrap("  ! ", problem, width));
+	lines.push(...wrap("", "Relay never reads, stores or proxies these logins. Each agent keeps its own.", width));
 	if (list.declared.length === 0) {
 		lines.push(
-			`A CLI of your own: declare it in ${tildePath(declaredHarnessesPath(agentDir))} (docs/queue.md), and Relay races it too.`,
+			...wrap(
+				"",
+				`A CLI of your own: declare it in ${tildePath(declaredHarnessesPath(agentDir))} (docs/queue.md), and Relay races it too.`,
+				width,
+			),
 		);
 	}
 	return lines;
@@ -213,6 +223,7 @@ async function addAgent(
 	},
 ): Promise<number> {
 	const { log, ports } = options;
+	const width = options.columns ?? (process.stdout.isTTY ? process.stdout.columns : undefined) ?? 137;
 	if (requested !== undefined && !(AGENT_NAMES as readonly string[]).includes(requested)) {
 		const own = (await options.declared().catch(() => ({ agents: [], problems: [] }))).agents.find(
 			(agent) => agent.name === requested,
@@ -284,7 +295,12 @@ async function addAgent(
 		status = await ports.detect(name).catch(() => ({ ...status, installed: true }));
 	}
 	if (!ready(status)) {
-		log(`${name}'s own login · ${name}'s screen, as ${name} draws it · Relay only waits for it to finish`);
+		for (const line of fold(
+			"",
+			[`${name}'s own login`, `${name}'s screen, as ${name} draws it`, "Relay only waits for it to finish"],
+			width,
+		))
+			log(line);
 		try {
 			await ports.login(name);
 		} catch {
@@ -305,7 +321,12 @@ async function addAgent(
 		usage?.fiveHourPct === undefined
 			? ""
 			: ` · 5h ${Math.round(usage.fiveHourPct)}%${usage.weekPct === undefined ? "" : ` · wk ${Math.round(usage.weekPct)}%`}`;
-	log(`✓ ${name} signed in${status.plan ? ` · ${status.plan}` : ""}${pct} · Relay saw "signed in", never the login`);
+	for (const line of fold(
+		"",
+		[`✓ ${name} signed in${status.plan ? ` · ${status.plan}` : ""}${pct}`, 'Relay saw "signed in", never the login'],
+		width,
+	))
+		log(line);
 	return 0;
 }
 
