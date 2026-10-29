@@ -1,0 +1,340 @@
+/**
+ * A TASK VIEW FROM TODAY'S RECORDS (D-104). One pure function, `taskViewFromRecords`, turns what the queue and the
+ * meta-harness already write down into the `TaskView` every redesigned screen reads:
+ *   - the supervisor's `Task` (its status, history, pull request and reasons) and its queue's repository;
+ *   - the task's lines of the queue run's event log, where the meta-harness writes `meta.route` (the arms it chose),
+ *     `meta.proven` (an attempt proven as its arm ended) and `meta.pick` (a row for every arm, and the kept work);
+ *   - the verifier's checks for the attempt (`PickResult.checks`), while the runner still holds them;
+ *   - the task's lines of the arm outcome store (`<queue>/meta/arm-outcomes.jsonl`, D-101).
+ *
+ * It reads nothing from disk and never throws on a malformed record: a field the records cannot fill is left unset,
+ * and the `TODO(<lane>)` beside it names the lane of the redesign that will fill it. It changes no behaviour; nothing
+ * calls it yet but the tests and the lanes building on it.
+ */
+
+import type { QueueFile, Task } from "@relay/supervisor";
+import { bestAttemptBranch } from "../meta/arms/kept.js";
+import type { ArmEnding, ArmOutcome, ArmSpec, HarnessId, PickResult, VerifierCheck } from "../meta/types.js";
+import type {
+	ArmView,
+	PlanProvider,
+	ProofCheck,
+	ProofView,
+	StopView,
+	TaskPhase,
+	TaskRequirement,
+	TaskState,
+	TaskView,
+} from "./view.js";
+
+/** One line of the queue run's event log (`RunEventLog`, `@relay/supervisor`), as it was read back. */
+export interface LoggedTaskEvent {
+	type: string;
+	taskId?: string;
+	attempt?: number;
+	ts?: string;
+	[key: string]: unknown;
+}
+
+/** Everything today's code writes down about one task. Only `task` and `repo` are required. */
+export interface TaskRecords {
+	task: Task;
+	/** The queue's repository: the view names the task's repository by it. */
+	repo: Pick<QueueFile["repo"], "name">;
+	/** The task's lines of the queue run's event log, oldest first. Lines of other tasks are ignored. */
+	events?: readonly LoggedTaskEvent[];
+	/** The verifier's checks for the task's latest attempt, while the runner holds its pick. */
+	pick?: Pick<PickResult, "picked" | "checks">;
+	/** The task's lines of the arm outcome store (D-101). Lines of other tasks are ignored. */
+	outcomes?: readonly ArmOutcome[];
+}
+
+/** The supervisor's five statuses, as the six states (M02). */
+export function stateOfStatus(status: Task["status"]): TaskState {
+	switch (status) {
+		case "queued":
+			return "queued";
+		case "running":
+			return "running";
+		case "verified":
+			return "proven";
+		// A parked task stopped with a reason; a removed one was taken off the queue by hand.
+		case "parked":
+		case "removed":
+			return "stopped";
+	}
+	// TODO(E1): `waiting` (paused at a plan limit, E3) and `needs-answer` (a parked question, E7) have no status yet.
+}
+
+/** How rows name an arm's harness: "claude", "codex", "relay" (decision 5), or a declared harness's own name. */
+export function armName(harness: HarnessId): string {
+	if (harness === "claude-code") return "claude";
+	if (harness.startsWith("cli:")) return harness.slice("cli:".length);
+	return harness;
+}
+
+/** The model's id without its provider: "openai-codex/gpt-6.1-sol" is "gpt-6.1-sol"; "default" stays. */
+export function modelId(model: string): string {
+	const slash = model.lastIndexOf("/");
+	return slash >= 0 ? model.slice(slash + 1) : model;
+}
+
+/** Whose subscription an arm's harness runs on; unset for Relay's own agent and declared harnesses. */
+function planOf(harness: HarnessId): PlanProvider | undefined {
+	if (harness === "claude-code") return "claude";
+	if (harness === "codex") return "codex";
+	return undefined;
+}
+
+/** "a", "b", … "z", then "a27": the sandbox an arm runs in, by its start order. */
+function sandboxLetter(index: number): string {
+	return index < 26 ? String.fromCharCode(97 + index) : `a${index + 1}`;
+}
+
+/** Builds the view of one task from today's records. */
+export function taskViewFromRecords(records: TaskRecords): TaskView {
+	const { task } = records;
+	const events = (records.events ?? []).filter((event) => event.taskId === undefined || event.taskId === task.id);
+	const outcomes = (records.outcomes ?? []).filter((line) => line.taskId === task.id);
+	const state = stateOfStatus(task.status);
+
+	// The latest attempt's meta-harness events: its route, then what came of it.
+	const routeAt = lastIndex(events, "meta.route");
+	const route = routeAt >= 0 ? events[routeAt] : undefined;
+	const after = routeAt >= 0 ? events.slice(routeAt + 1) : [];
+	const pickEvent = lastOf(after, "meta.pick");
+	const provenEvent = lastOf(after, "meta.proven");
+	const specs = armSpecsOf(route?.arms);
+	const rows = armRowsOf(pickEvent?.attempts);
+	const picked =
+		records.pick?.picked ??
+		(typeof pickEvent?.picked === "string" ? pickEvent.picked : undefined) ??
+		(typeof provenEvent?.arm === "string" ? provenEvent.arm : undefined);
+	const kept = typeof pickEvent?.kept === "string";
+
+	const arms: ArmView[] = specs.map((spec, index) => {
+		const row = rows.get(spec.id);
+		const outcome = outcomes.find((line) => line.armId === spec.id);
+		const plan = planOf(spec.harness);
+		const arm: ArmView = {
+			name: armName(spec.harness),
+			model: modelId(row?.model ?? spec.model),
+			sandbox: sandboxLetter(index),
+			...(plan ? { plan: { provider: plan } } : {}),
+			// TODO(E2): the plan's name ("Claude Max") and `usage5hPct` come from the plan-usage meter.
+			// TODO(E1): `step`, `tokens`, `phase` and `change` come from the per-task log.
+		};
+		if (row) {
+			const proven = outcome ? (outcome.proven ?? outcome.verified) : provenOf(records.pick?.checks[spec.id]);
+			arm.ended = {
+				ending: row.ending,
+				picked: row.picked || spec.id === picked,
+				...(proven === undefined ? {} : { proven }),
+				...(row.error ? { why: row.error } : {}),
+				...(row.durationMs === undefined ? {} : { durationMs: row.durationMs }),
+			};
+		}
+		return arm;
+	});
+
+	const requirements = requirementsOf(task, records.pick, picked);
+	const view: TaskView = {
+		id: task.id,
+		name: task.source.kind === "issue" ? `#${task.source.number}` : task.slug,
+		title: task.title,
+		repo: records.repo.name,
+		branch: task.branch,
+		state,
+		requirements,
+		arms,
+		times: {
+			createdAt: task.createdAt,
+			updatedAt: task.updatedAt,
+			...(task.startedAt === undefined ? {} : { startedAt: task.startedAt }),
+			...(task.finishedAt === undefined ? {} : { finishedAt: task.finishedAt }),
+		},
+	};
+	const phase = state === "running" ? phaseOf(events) : undefined;
+	if (phase) view.phase = phase;
+	if (route && typeof route.kind === "string" && typeof route.difficulty === "string") {
+		view.profile = { kind: route.kind, difficulty: route.difficulty };
+	}
+	const proof = proofOf(task, state, records.pick, picked, requirements, specs);
+	if (proof) view.proof = proof;
+	const stop = stopOf(task, kept);
+	if (stop) view.stop = stop;
+	if (task.pullRequest) view.pullRequest = { number: task.pullRequest.number, url: task.pullRequest.url };
+	// TODO(E7): `question` comes from parked questions. TODO(E3): `resumesAt` comes from a waiting task's plan reset.
+	return view;
+}
+
+/**
+ * Today's records show one phase: Relay checking an attempt. The supervisor's own checks (`check.*`) or the verifier's
+ * (`meta.proven`, `meta.pick`) ran after the latest attempt started, and the task is still running.
+ */
+function phaseOf(events: readonly LoggedTaskEvent[]): TaskPhase | undefined {
+	const started = lastIndex(events, "attempt.started");
+	const since = events.slice(started + 1);
+	if (
+		since.some(
+			(event) => event.type.startsWith("check.") || event.type === "meta.proven" || event.type === "meta.pick",
+		)
+	)
+		return "verifying";
+	// TODO(E1): `said-done` (an agent said it is done) and `stalled` (90 s of silence) need the per-task log.
+	return undefined;
+}
+
+/**
+ * The requirements: the Decider's done criteria when the task has them, else the ones the verifier wrote from the
+ * request inside verify (its `requirement` checks), in order.
+ * TODO(E4): Understand v2 writes them before any arm starts, with `inferred` marks, and verify reads the same list.
+ */
+function requirementsOf(task: Task, pick: TaskRecords["pick"], picked: string | undefined): TaskRequirement[] {
+	const texts =
+		task.doneCriteria && task.doneCriteria.length > 0
+			? task.doneCriteria
+			: requirementChecks(pick, picked).map((check) => check.name);
+	return texts.map((text, index) => ({ id: `R${index + 1}`, text }));
+}
+
+/** The verifier's requirement checks: the picked arm's, else the first arm's that has any. */
+function requirementChecks(pick: TaskRecords["pick"], picked: string | undefined): VerifierCheck[] {
+	if (!pick) return [];
+	const of = (checks: VerifierCheck[] | undefined) => (checks ?? []).filter((check) => check.kind === "requirement");
+	if (picked && of(pick.checks[picked]).length > 0) return of(pick.checks[picked]);
+	for (const checks of Object.values(pick.checks)) if (of(checks).length > 0) return of(checks);
+	return [];
+}
+
+/** Proven by the verifier's rule when every check it ran passed and there was at least one; unset when none ran. */
+function provenOf(checks: VerifierCheck[] | undefined): boolean | undefined {
+	if (!checks || checks.length === 0) return undefined;
+	return checks.every((check) => check.passed === true);
+}
+
+/**
+ * What Relay proved: the verifier's checks on the picked attempt when it is held, else the supervisor's own gates on
+ * the verified commit. Today a proven task is at L1: Relay ran the checks itself, on a clean checkout.
+ * TODO(E5): L2 (the person's CI) and L3 (their approval), `notVerified`, `testsTouched`, the test counts and the review.
+ */
+function proofOf(
+	task: Task,
+	state: TaskState,
+	pick: TaskRecords["pick"],
+	picked: string | undefined,
+	requirements: readonly TaskRequirement[],
+	specs: readonly ArmSpec[],
+): ProofView | undefined {
+	const verifierChecks = picked ? pick?.checks[picked] : undefined;
+	const last = task.history.at(-1);
+	const gates = state === "proven" ? (last?.gates ?? []) : [];
+	if (!verifierChecks && gates.length === 0 && state !== "proven") return undefined;
+	const checks: ProofCheck[] = verifierChecks
+		? verifierChecks.map((check) => proofCheck(check, requirements))
+		: gates.map((gate) => ({
+				name: gate.command,
+				kind: "project",
+				passed: gate.exitCode === 0 && !gate.timedOut,
+				detail: gate.timedOut ? "timed out" : `exit ${gate.exitCode ?? "none"}`,
+			}));
+	const pickedSpec = specs.find((spec) => spec.id === picked);
+	const proof: ProofView = { checks, notVerified: [] };
+	if (state === "proven") proof.level = "L1";
+	if (pickedSpec) proof.by = armName(pickedSpec.harness);
+	if (task.commit) proof.commit = task.commit.slice(0, 7);
+	if (state === "proven" && last?.diff) {
+		proof.scope = { files: last.diff.files, added: last.diff.added, removed: last.diff.deleted };
+	}
+	return proof;
+}
+
+function proofCheck(check: VerifierCheck, requirements: readonly TaskRequirement[]): ProofCheck {
+	const requirement =
+		check.kind === "requirement" ? requirements.find((item) => item.text === check.name)?.id : undefined;
+	return {
+		name: requirement ?? check.name,
+		kind: check.kind,
+		passed: check.passed,
+		...(check.detail ? { detail: check.detail } : {}),
+		...(requirement ? { requirement } : {}),
+	};
+}
+
+/**
+ * Why the task stopped: the parked reason (or the last failure), and the branch the closest attempt is kept on when the
+ * meta-harness kept one; a removed task was taken off the queue by its person.
+ * TODO(E6): `whose` for parked tasks, and `next`, the one command that gets it proven.
+ */
+function stopOf(task: Task, kept: boolean): StopView | undefined {
+	if (task.status === "removed") {
+		return { cause: task.removedReason ?? "taken off the queue by hand", whose: "you" };
+	}
+	if (task.status !== "parked") return undefined;
+	return {
+		cause: task.parkedReason ?? task.lastFailure ?? "stopped",
+		...(kept ? { branch: bestAttemptBranch(task.id) } : {}),
+	};
+}
+
+function lastIndex(events: readonly LoggedTaskEvent[], type: string): number {
+	for (let index = events.length - 1; index >= 0; index--) if (events[index]?.type === type) return index;
+	return -1;
+}
+
+function lastOf(events: readonly LoggedTaskEvent[], type: string): LoggedTaskEvent | undefined {
+	const index = lastIndex(events, type);
+	return index >= 0 ? events[index] : undefined;
+}
+
+const ENDINGS: ReadonlySet<string> = new Set<ArmEnding>([
+	"finished",
+	"stopped-at-budget",
+	"timed-out",
+	"failed",
+	"cancelled",
+	"paused",
+	"superseded",
+]);
+
+/** The arms of a `meta.route` event, skipping any that are not well formed. */
+function armSpecsOf(value: unknown): ArmSpec[] {
+	if (!Array.isArray(value)) return [];
+	return value.filter(
+		(item): item is ArmSpec =>
+			isRecord(item) &&
+			typeof item.id === "string" &&
+			typeof item.harness === "string" &&
+			typeof item.model === "string",
+	);
+}
+
+interface PickRow {
+	ending: ArmEnding;
+	picked: boolean;
+	model?: string;
+	error?: string;
+	durationMs?: number;
+}
+
+/** The rows of a `meta.pick` event (`ArmRow`, `arms/table.ts`), by arm id, skipping any that are not well formed. */
+function armRowsOf(value: unknown): Map<string, PickRow> {
+	const rows = new Map<string, PickRow>();
+	if (!Array.isArray(value)) return rows;
+	for (const item of value) {
+		if (!isRecord(item) || typeof item.arm !== "string" || typeof item.ending !== "string") continue;
+		if (!ENDINGS.has(item.ending)) continue;
+		rows.set(item.arm, {
+			ending: item.ending as ArmEnding,
+			picked: item.picked === true,
+			...(typeof item.model === "string" ? { model: item.model } : {}),
+			...(typeof item.error === "string" ? { error: item.error } : {}),
+			...(typeof item.durationMs === "number" ? { durationMs: item.durationMs } : {}),
+		});
+	}
+	return rows;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null;
+}
