@@ -12,6 +12,7 @@
 import { APP_NAME } from "../config.js";
 import {
 	type ArmView,
+	type PlanProvider,
 	type PlanUsage,
 	TASK_STATE_ORDER,
 	type TaskPhase,
@@ -37,6 +38,9 @@ const GLYPH: Record<TaskState, string> = {
 	waiting: "◷",
 	queued: "○",
 };
+
+/** Whose plan an agent runs on, before the plan-usage meter (E2) names the plan itself. */
+const PLAN_WORDS: Record<PlanProvider, string> = { claude: "your Claude plan", codex: "your ChatGPT plan" };
 
 const PHASE_GLYPH: Record<TaskPhase, string> = { "said-done": "◇", verifying: "⠼", stalled: "◌" };
 
@@ -146,7 +150,7 @@ export function taskRow(view: TaskView, now: number, clock: Clock): TaskRow {
 			}
 			return row(
 				view.phase ? PHASE_GLYPH[view.phase] : GLYPH[view.state],
-				[word, agentsLine, ...(usage ? [usage] : [])].join(" · "),
+				[word, ...(view.arms.length > 0 ? [agentsLine] : []), ...(usage ? [usage] : [])].join(" · "),
 				`${APP_NAME} watch ${ref}`,
 			);
 		}
@@ -262,7 +266,7 @@ export function formatWhy(view: TaskView): string[] {
 			...view.arms.map((arm) => [
 				arm.name,
 				arm.model,
-				arm.plan?.name ?? arm.plan?.provider ?? "Relay",
+				arm.plan?.name ?? (arm.plan ? PLAN_WORDS[arm.plan.provider] : "Relay"),
 				armResult(view, arm),
 				arm.usage5hPct === undefined ? "" : `${arm.usage5hPct}% of 5h`,
 			]),
@@ -292,7 +296,9 @@ function armResult(view: TaskView, arm: ArmView): string {
 		if (arm.phase === "stalled") return "no output for a while";
 		return arm.step ? `working · plan ${arm.step.index}/${arm.step.of}` : "working";
 	}
-	if (ended.picked && ended.proven) return `picked · proven ✓${view.proof?.level ? ` ${view.proof.level}` : ""}`;
+	if (ended.picked && (ended.proven === true || view.state === "proven")) {
+		return `picked · proven ✓${view.proof?.level ? ` ${view.proof.level}` : ""}`;
+	}
 	if (ended.proven === true) return "proven ✓";
 	if (ended.proven === false) return `proof failed ✗${ended.why ? ` · ${ended.why}` : ""}`;
 	if (ended.ending === "superseded") return ended.why ?? "stopped when another was proven";

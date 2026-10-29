@@ -24,6 +24,7 @@ import type { TaskLogLine } from "./task-log.js";
 import {
 	boardOrder,
 	type Clock,
+	cut,
 	formatBoard,
 	formatDiff,
 	formatLessons,
@@ -67,6 +68,9 @@ export const TASK_SLASH_VERBS: readonly TaskVerb[] = [
 	"status",
 	"lessons",
 ];
+
+/** The verbs whose lines are rows or log lines, cut rather than wrapped at a terminal's width. */
+const ROW_VERBS: readonly TaskVerb[] = ["status", "why", "log", "watch", "lessons"];
 
 /** What `relay watch` prints of a task's log before it follows it. */
 export const WATCH_TAIL = 10;
@@ -127,7 +131,7 @@ export interface TaskVerbPorts {
 }
 
 /** Runs one verb. Returns the exit code; a mistake the person can fix is thrown as an Error with the fix in it. */
-export async function runTaskVerb(verb: TaskVerb, args: string[], ports: TaskVerbPorts): Promise<number> {
+export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVerbPorts): Promise<number> {
 	const { values, positionals } = parseArgs({
 		args,
 		strict: true,
@@ -135,6 +139,9 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], ports: TaskVer
 		options: { json: { type: "boolean" } },
 	});
 	const json = values.json === true;
+	// Rows and log lines never wrap (T23): at a terminal they are cut at its width. Sentences and --json are not.
+	const rows = !json && (ROW_VERBS as readonly string[]).includes(verb);
+	const ports: TaskVerbPorts = rows ? { ...given, print: (line) => given.print(toWidth(line, given.width)) } : given;
 	const printJson = (value: unknown) => ports.print(JSON.stringify(value, null, 2));
 	switch (verb) {
 		case "status": {
@@ -424,6 +431,11 @@ async function lessons(ports: TaskVerbPorts, positionals: readonly string[], jso
 	}
 	ports.print(action === "accept" ? await ports.acceptLesson(row.id) : await ports.removeLesson(row.id));
 	return 0;
+}
+
+/** A line that would wrap is cut at the terminal's width instead (T23); output to a file or pipe is never cut. */
+function toWidth(line: string, width: number | undefined): string {
+	return width === undefined ? line : cut(line, width);
 }
 
 function usage(shape: string): Error {
