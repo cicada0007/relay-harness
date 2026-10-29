@@ -164,6 +164,10 @@ import { catalogUnavailableReason, describeUnavailableModel } from "../../core/m
 import { findExactModelReferenceMatch, resolveModelScopeFromModels } from "../../core/model-resolver.js";
 import { parseNewSessionCommand } from "../../core/new-session-command.js";
 import { disposeNotifyHub, formatWindowTitle, getNotifyHub, installNotifyHub } from "../../core/notify/index.js";
+import { isPlanModel } from "../../core/plan-usage/budget.js";
+import { latestCodexReading } from "../../core/plan-usage/codex.js";
+import { formatPlanMeter, type MeterRole } from "../../core/plan-usage/status.js";
+import { PlanUsageStore, setPlanUsageSink } from "../../core/plan-usage/store.js";
 import { parseCommandArgs } from "../../core/prompt-templates.js";
 import { checkProviderConnection } from "../../core/provider-check.js";
 import { startUnattendedRun } from "../../core/queue/control.js";
@@ -417,6 +421,8 @@ const HEARTBEAT_LEGACY_PROMPT_MIN_TOLERANCE_MS = 15_000;
 const HEARTBEAT_LEGACY_PROMPT_MAX_TOLERANCE_MS = 120_000;
 const MODEL_CATALOG_REFRESH_TTL_MS = 60_000;
 const FEATURE_HINT_DELAY_MS = 5_000;
+/** D-107: how often the plan meter looks at Codex's newest session file. */
+const PLAN_USAGE_REFRESH_MS = 60_000;
 const PROMPT_DRAFT_SAVE_DELAY_MS = 300;
 
 export const START_HINTS = [
@@ -1167,6 +1173,9 @@ export class InteractiveMode {
 	private goalTrayTimer: NodeJS.Timeout | undefined = undefined;
 	/** D-80: asks again every hour in a session left open, only while the switch-off list check is on. */
 	private withdrawnTimer: NodeJS.Timeout | undefined = undefined;
+	/** D-107: the machine's plan meter, which the status line's right side shows, and its look at Codex's sessions. */
+	private planUsage: PlanUsageStore | undefined;
+	private planUsageTimer: NodeJS.Timeout | undefined;
 	private withdrawnShown = false;
 
 	private streamingComponent: AssistantMessageComponent | undefined = undefined;
@@ -1429,7 +1438,11 @@ export class InteractiveMode {
 			costUsd: () => this.sessionCostUsd,
 			// The Claude plan route bills the person's plan; its dollars are what the same tokens would cost on the API.
 			costEstimateLabel: () => (isClaudePlanModel(this.getCurrentModel()) ? CLAUDE_PLAN_COST_LABEL : undefined),
+			// D-107: the plan meter on the right, and no dollars at all for a person on a Claude or ChatGPT plan.
+			planMeter: (columns, room) => this.renderPlanMeter(columns, room),
+			onPlan: () => isPlanModel(this.getCurrentModel()),
 		});
+		this.startPlanUsage();
 		// Repaint the branch in place rather than waiting for the next keystroke.
 		this.footerDataProvider.onBranchChange(() => this.ui.requestRender());
 		this.setGoalAnnouncementBaseline(emptyGoalState());
@@ -2221,6 +2234,12 @@ export class InteractiveMode {
 	 * used to propose, keeping any ceiling already in policies.json. Never fails first run.
 	 */
 	private async setDefaultSpendCap(): Promise<void> {
+		// D-107 (the founder's decision 4): on a Claude or ChatGPT plan, a task's budget is 25% of the 5-hour window with
+		// 20% of the week kept, so no dollar cap is written. A dollar cap is for an API key alone.
+		if (isPlanModel(this.getCurrentModel())) {
+			await this.refreshSpendCapLabel();
+			return;
+		}
 		try {
 			const policy = await readOrgPolicy();
 			if (policy.maxUsdPerTask === undefined || policy.maxUsdPerDay === undefined) {
@@ -2258,9 +2277,61 @@ export class InteractiveMode {
 		await this.refreshSpendCapLabel();
 	}
 
+	/**
+	 * D-107: the machine's plan meter. The chat's own turns on the Claude plan report into it; Codex says its windows
+	 * only in its session files, so the newest one is read at start and once a minute. Never fails the chat.
+	 */
+	private startPlanUsage(): void {
+		try {
+			this.planUsage = new PlanUsageStore(getAgentDir());
+			setPlanUsageSink(this.planUsage);
+		} catch {
+			return;
+		}
+		const lookAtCodex = () => {
+			void latestCodexReading(process.env)
+				.then((reading) => {
+					const kept = reading ? this.planUsage?.latest("codex") : undefined;
+					if (reading && (!kept || reading.at > kept.at)) {
+						this.planUsage?.record(reading);
+						this.ui.requestRender();
+					}
+				})
+				.catch(() => undefined);
+		};
+		lookAtCodex();
+		this.planUsageTimer = setInterval(lookAtCodex, PLAN_USAGE_REFRESH_MS);
+		this.planUsageTimer.unref?.();
+	}
+
+	private stopPlanUsage(): void {
+		if (this.planUsageTimer) clearInterval(this.planUsageTimer);
+		this.planUsageTimer = undefined;
+		setPlanUsageSink(undefined);
+	}
+
+	/** The status line's right side: "claude 5h 34% · wk 52% │ codex 5h 18% · wk 30%", coloured by M03's rules. */
+	private renderPlanMeter(columns: number, room: number): string | undefined {
+		const readings = this.planUsage?.list() ?? [];
+		if (readings.length === 0) return undefined;
+		const roles: Record<MeterRole, "dim" | "muted" | "warning" | "error"> = {
+			quiet: "muted",
+			warn: "warning",
+			alert: "error",
+			dim: "dim",
+		};
+		return formatPlanMeter(readings, { columns, room, paint: (role, text) => theme.fg(roles[role], text) });
+	}
+
 	/** Reads the per-task cap for the status line: "cap $25 a task", or nothing when there is none. */
 	private async refreshSpendCapLabel(): Promise<void> {
 		try {
+			// D-107: on a Claude or ChatGPT plan a task's budget is a share of the plan, never shown in dollars.
+			if (isPlanModel(this.getCurrentModel())) {
+				this.spendCapLabel = undefined;
+				this.ui.requestRender();
+				return;
+			}
 			const policy = await readOrgPolicy();
 			this.spendCapLabel = spendCapStatusLabel(policy.maxUsdPerTask);
 		} catch {
@@ -2731,6 +2802,8 @@ export class InteractiveMode {
 					(policy) => policy.maxUsdPerTask,
 					() => undefined,
 				),
+			// D-107: on a Claude or ChatGPT plan, the plan says the task's share of the plan instead of dollars.
+			onPlan: () => isPlanModel(this.getCurrentModel()),
 			// The queue's own run, attached to this terminal (D-64): it stops, handing its attempt back, when Relay closes.
 			startRun: (input) => startUnattendedRun({ ...input, attachedTo: process.pid }),
 		});
@@ -11913,6 +11986,7 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 			clearInterval(this.withdrawnTimer);
 			this.withdrawnTimer = undefined;
 		}
+		this.stopPlanUsage();
 		this.closeHeartbeatManager();
 		this.clearExtensionTerminalInputListeners();
 		this.footer.dispose();

@@ -569,10 +569,22 @@ It always works on this machine, on your own install and login, in its own copy 
 **Not yet.**
 - No run against a real model, Claude Code, Codex, E2B or GitHub: every test works a queue with fakes. A harness you declare has been run only as a fake command line: the example above is how a declaration reads, not a tested setup of Aider.
 - Claude Code and Codex in E2B need an API key on this machine; a Claude or ChatGPT subscription login is used only on this machine.
+- The plan meter has been checked only against recorded and synthetic events; whether it matches `claude /usage` and Codex's `/status` within 2 points needs real Claude Max and ChatGPT Pro logins.
 - How long Codex on this machine may work for its budget is an estimate, not measured.
 - A Relay attempt that was working when the run stopped starts afresh, rather than going on with its session.
 - The pools' sizes are starting choices: 20 machines is E2B's Hobby plan, and 8 calls a provider is not measured against your rate limits. Relay's own model calls (a Relay attempt's session, the verifier) are not in the providers' pools; only the calls of Claude Code and Codex in E2B are.
 - An attempt in E2B is held to have its sandbox for an hour (E2B's Hobby plan) when what checks may spend meanwhile is worked out; one that runs longer on another plan can leave the checks less than they were given.
+
+### On your Claude or ChatGPT plan
+
+When your Claude Code or Codex is signed in with a Claude (Pro, Max, Team) or ChatGPT (Plus, Pro, Team) plan, its attempts on this machine run on your plan, not on dollars:
+
+- **A task's budget is a share of your plan:** up to 25% of each 5-hour window, every attempt of the task on that plan together, and Relay always leaves you the last 20% of the week. An attempt that reaches either stops, and what it did is still checked. Nothing on your plan is ever counted or shown in dollars, and `--max-budget-usd` is not passed.
+- **A plan limit pauses, never fails.** When your plan refuses an attempt, everything it did is committed on a local branch, `relay/<task>-<attempt>` (never pushed), and it waits for the window to reset, then goes on from that commit in the same copy. The run's log says `meta.waiting` and `meta.resumed`; `meta/waiting/<task>.json` beside the queue says which attempts wait and until when; once every attempt still working waits, the task waits (`task.waiting`). If another attempt is proven meanwhile, the waiting one is not needed and does not resume; its branch stays.
+- **Never another model.** An attempt whose harness moves to another model than the one it started on (Claude Code moving from Opus once Opus's own weekly limit is reached) is stopped and waits for the reset, the same way. Relay never buys extra usage.
+- **Kept awake.** While a task works or waits, Relay keeps the machine awake (`caffeinate -i` on macOS, `systemd-inhibit` on Linux), and lets go when it ends. Leave it plugged in.
+- **The meter.** What your plan says of its windows is kept in `~/.relay/agent/plan-usage.json`, the latest reading of each plan, and shown on the chat's status line: "claude 5h 34% · wk 52% │ codex 5h 18% · wk 30%". Claude Code says its windows as it works; Codex writes them in its session file, so on a plan its attempts keep their session (no `--ephemeral`), and the chat reads your newest Codex session once a minute.
+- **With an API key** (Claude Code with `ANTHROPIC_API_KEY`, Codex signed in with a key), attempts run on dollars as above.
 
 ## Does it run in a clean machine
 

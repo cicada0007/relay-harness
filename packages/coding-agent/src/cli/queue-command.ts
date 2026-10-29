@@ -113,6 +113,9 @@ import { metaVerifyEnabled, verifierModel } from "../core/meta/verify/switch.js"
 import { createRealParts } from "../core/meta/wire.js";
 import { ModelHealth } from "../core/model-team.js";
 import { connectedIn, ModelWatch, modelWatchEnabled, newModelWords, waitingModels } from "../core/model-watch.js";
+import { PlanShares } from "../core/plan-usage/budget.js";
+import { sharedKeepAwake } from "../core/plan-usage/keep-awake.js";
+import { PlanUsageStore, setPlanUsageSink } from "../core/plan-usage/store.js";
 import { formatUntrustedProjectNotice } from "../core/project-trust.js";
 import { adapterEnabled, QueueAdapter, sessionSubagentDepth } from "../core/queue/adapter.js";
 import { offerBlueprintCommit } from "../core/queue/blueprint-commit.js";
@@ -2009,6 +2012,10 @@ async function runForeground(
 						}),
 						log,
 					}),
+					// D-107: Claude Code and Codex arms on the person's plan run on a share of it, readings go into the
+					// machine's plan meter, and the machine is kept awake while a task works or waits for a reset.
+					plan: { store: planUsageStore(), shares: new PlanShares() },
+					keepAwake: sharedKeepAwake(log),
 					log,
 				};
 			},
@@ -2747,4 +2754,15 @@ function truncate(text: string, max: number): string {
 
 function log(line: string): void {
 	console.error(`[${new Date().toISOString()}] ${line}`);
+}
+
+let queuePlanUsage: PlanUsageStore | undefined;
+
+/** D-107: this process's plan meter, made once and installed as its sink for readings. */
+function planUsageStore(): PlanUsageStore {
+	if (!queuePlanUsage) {
+		queuePlanUsage = new PlanUsageStore(getAgentDir());
+		setPlanUsageSink(queuePlanUsage);
+	}
+	return queuePlanUsage;
 }

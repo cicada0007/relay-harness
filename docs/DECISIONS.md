@@ -1830,6 +1830,8 @@ Decided 23 Oct 2026 by the founder, step 2.3 of the build plan: a new person sig
 
 **Not done.** The website's half is relayevals PR #130 (Google, Agent ID, the email way and `?via=`), not deployed when this was built: until it is, the email way says it is not available yet, and `?via=` is ignored. No real sign-in, model, GitHub or relayevals.com was used: the screens were drawn in a scratch tmux with a scratch HOME and a fake device-flow server, and the first task was worked by the real supervisor with a scripted agent. The trial still starts at the first sign-in (D-71), not on first use of a Pro feature (the plan's P2). A set-up task picked in an empty folder has no idea to build from; the person can type one instead.
 
+**Amendment, 30 Oct 2026 (D-107, the founder's decision 4).** On a Claude or ChatGPT plan (a chat model of `claude-plan` or `openai-codex`), first run writes no dollar cap and the status line says none: a task's budget is a share of the plan, 25% of each 5-hour window with 20% of the week kept, and the status line's right side shows the plan meter instead. "$25 a task and $100 a day" is written, and "cap $25 a task" shown, only with an API key. The first task's plan says "At most 25% of your 5-hour window" on a plan.
+
 ### D-82 Typing `relay` opens a Relay window at a desktop
 
 Decided 23 Oct 2026 by the founders, steps 2.4 and 2.6 of the build plan (decision D2: the first run and Home in a window). Built switched off: nothing changes for anyone until the founders turn it on.
@@ -2381,6 +2383,8 @@ Decided 24 Oct 2026, the meta-harness's Run arms part, and the switch the whole 
 - **A lockfile an install made stays out of the change.** In a repository with no lockfile, the queue's `initialize` in the task's worktree and each arm's in its copy made a `package-lock.json`, which the task's commit took. When the picked change is brought to the task's worktree, a lockfile (the verifier's noise rule: `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `Cargo.lock`, `poetry.lock`) that git does not track there, or that the attempt added, is left out of the patch and removed, and the run's log says so; unless the task asked for dependency changes (Understand called it a chore, or its request names dependencies or a lockfile).
 - **Not done.** Codex's `exec --json` names no model in the events 0.146 writes, so its model is the one it was started with or configured with. The plain queue (`RELAY_META` off) still commits a lockfile its `initialize` made.
 
+**Amendment, 30 Oct 2026 (D-107).** With the plan meter given (`CliArmOptions.plan`, which `relay queue run` gives), a Claude Code or Codex arm on this machine whose harness says it is signed in with a plan (`CliHarness.billing`: `claude auth status --json`'s `authMethod`, `codex login status`'s words) runs on the plan (`core/plan-usage/plan-arm.ts`): no `--max-budget-usd`, Codex without `--ephemeral`, stopped at the task's share (ending `stopped-at-budget`), and paused at a plan limit with its work on `relay/<task>-<arm>`, going on after the reset. An arm whose harness moves to another model is treated as at a limit, never accepted. An arm in E2B, one on an API key, and every arm without the meter run on dollars as before.
+
 ### D-99 Verify and pick: every attempt is checked, and only a proven one is handed over
 
 Decided 24 Oct 2026, the meta-harness's Verify part (`core/meta/types.ts`: `Verify`, `PickResult`), from the founder's "PROVE (reproduce first) → OUT (PR with proof)". Built switched off: nothing a person sees or pays for changes until it is turned on.
@@ -2792,3 +2796,34 @@ Decided 30 Oct 2026, the redesign's renderer slice (SPEC §5 L1: R1, R2 and R6; 
 - `--screen-reader` (or `RELAY_SCREEN_READER=1`): `TUI.enterLinear` prints the transcript line by line, once, and rewrites only the input line on its own row with a carriage return. A line that changes after it was printed is said again: its new tail when it only grew.
 
 **Not in this decision.** Numbered choices and typed y/n for screen readers, OSC 133 marks per turn and the bell rules (M07 §07) belong to the chat surfaces; the board's stalled rows and sort, title counts and notifications to the board and notification slices.
+
+### D-107 The plan meter: budgets in plan %, a pause at a plan limit and a resume at its reset
+
+Decided 30 Oct 2026, the founder's decision 4 for the harness redesign (slices E2 and E3 of its build plan; the canvas's T21, P2, M03 and C04). Built inside the meta-harness, so it is off with it (`RELAY_META`), except the status line's meter and the first run's budget words, which are on for everyone.
+
+**Context.** Every budget was in dollars: an arm's `budgetUsd`, `claude -p --max-budget-usd`, and first run's "$25 a task / $100 a day" (D-81). A person on a Claude or ChatGPT plan does not pay in dollars, and nothing read how much of their plan's 5-hour window or week was used. `classifyRateLimitEvent` only noticed a rejection; Codex's limit was only a message.
+
+**Decision: the meter** (`core/plan-usage/`).
+- `PlanUsage{provider, fiveHourPct, weekPct, resetsAt}`, the shape the redesign's shared contract names; it is defined here because that contract (`core/tasks/view.ts`) had not landed. Percentages are 0 to 100; times are epoch milliseconds.
+- **Claude** (`claude.ts`): the `rate_limit_event` the Agent SDK yields and `claude -p --output-format stream-json` prints. `rate_limit_info.unifiedWindows.{five_hour, seven_day}` (fractions, epoch seconds) when Claude Code sends them, else the window `rateLimitType` names with its `utilization`. Read from Claude Code 2.1.303 and Agent SDK 0.3.286 as installed. The chat's own Claude plan turns report into the meter, and so do Claude Code arms.
+- **Codex** (`codex.ts`): `codex exec --json` says no usage (0.146's events are read from the binary), so the meter reads Codex's session file, whose `event_msg` `token_count` lines carry `rate_limits.{primary, secondary}` with `used_percent`, `window_minutes` (300, 10080) and `resets_at`. An arm on a plan keeps its session (no `--ephemeral`) and is read by the thread id of its first event; the chat reads the person's newest session once a minute. A limit is Codex's own words, "You've hit your usage limit … try again at 9:00 PM".
+- **Kept**: the latest reading of each provider, in `~/.relay/agent/plan-usage.json` (`store.ts`), a window a reading leaves out kept while it has not reset. A process reports into it only once it installs the store as its sink: the chat and `relay queue run` do.
+- **Shown** on the status line's right side (`status.ts`, `session-strip.ts`), by M03's rules: "claude 5h 34% · wk 52% │ codex 5h 18% · wk 30%"; full at 76 columns and up, compact (34%·52) at 52 to 75, minimal under 52 (only providers at 80% or more); quiet under 80%, amber to 94%, red from 95%; "↻21:00" once a 5-hour value reaches 50%. Never a model name, and no dollars on the strip for a chat on a plan.
+
+**Decision: budgets in plan %** (`budget.ts`). On a plan, a task may use 25% of each 5-hour window, all its arms on that plan together (`PlanShares`), counted from the window's use when it started and across a reset; and no arm starts or goes on once the week is at 80%. The dollar cap applies, and is shown, only with an API key (D-81's and D-98's amendments). The router's own units stay dollars.
+
+**Decision: a pause at a limit, a resume at the reset** (`plan-arm.ts`, `checkpoint.ts`, `waiting.ts`).
+- A plan's refusal (a rejected `rate_limit_event`, Codex's limit words), a full 5-hour window before the arm starts, or a move to another model than the arm started on stops the harness; its copy is committed on top of the base and `relay/<task>-<arm>` moved there (never pushed).
+- The arm waits until the reset and a minute more, then goes on in the same copy, told its work is there. After a restart, the next run lays the branch into the arm's fresh copy first. A cancel, a pause or another attempt proven ends the wait at once.
+- The run's log has `meta.waiting` and `meta.resumed` for each arm, and `task.waiting` once every arm still working waits; `<queue>/meta/waiting/<task>.json` says the same while it lasts. The queue's own task stays `running`: the redesign's task states (its E1) map it to "waiting".
+- Relay never buys extra usage and never moves to another model.
+
+**Decision: keep-awake** (`keep-awake.ts`). While a meta task works or waits, one `caffeinate -i -w <pid>` (macOS) or `systemd-inhibit --what=idle:sleep … sleep infinity` (Linux) is held for the process, and stopped when the last task ends. Relay stops only the process it started.
+
+**Not done.**
+- No real plan: the readers are tested on synthetic events in the installed versions' exact shapes and on a Codex session line's real fields. The check that needs real Claude Max and ChatGPT Pro logins: with a task running, the status line's claude 5h and wk within 2 points of `claude /usage`, and codex's within 2 points of Codex's `/status`.
+- A Relay arm on the Claude plan reports into the meter but is not held to the plan share; its budget is still dollars.
+- The SDK's `get_usage` answer is read only in tests: it is marked experimental.
+- What the person uses in their own Claude Code or Codex while a task runs counts against the task's share: the plan cannot tell them apart.
+- The router still learns in dollars; T21's "start claude only when the window has room, or route to codex" is not built.
+- Tasks of a queue run one after another in a run, so a waiting task holds its run until the reset; other queues and the chat go on.
