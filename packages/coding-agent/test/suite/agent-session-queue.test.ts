@@ -2062,15 +2062,15 @@ describe("AgentSession queue characterization", () => {
 			streamingBehavior: "followUp",
 			resumeIfIdle: true,
 		});
-		const terminalRejection = expect(terminalCompletion).rejects.toThrow("No API key");
+		const terminalRejection = expect(terminalCompletion).rejects.toThrow("is not connected yet");
 		await vi.waitFor(() => expect(authHarness.session.getFollowUpMessages()).toEqual(["cannot start"]));
 		withStreaming(authHarness, false);
 		await authHarness.session.waitForSessionInputIdle();
 
-		await expect(delivery).rejects.toThrow("No API key");
+		await expect(delivery).rejects.toThrow("is not connected yet");
 		await terminalRejection;
 		expect(authHarness.session.getFollowUpMessages()).toEqual([]);
-		expect(errors).toEqual([expect.stringContaining("No API key")]);
+		expect(errors).toEqual([expect.stringContaining("is not connected yet")]);
 	});
 
 	it("keeps a second one-at-a-time input queued when both use the same message object", async () => {
