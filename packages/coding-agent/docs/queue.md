@@ -758,8 +758,23 @@ A run can stop part-way through an attempt: Ctrl+C, `kill`, a crash, the machine
 
 **Liveness:**
 - While a run works, it touches its lock every 30 seconds.
-- `relay status` and `relay queue list` say "not responding" when the run's process is alive but has not touched the lock for five minutes.
+- `relay service status` and `relay queue list` say "not responding" when the run's process is alive but has not touched the lock for five minutes.
 - Every turn also adds an `attempt.progress` line to the run's `events.jsonl`, with the attempt's turns, spend and tokens so far.
+
+### A task's own log
+
+Each task has a log of its own beside the queue, `tasks/<task-id>/log.jsonl`: one line for each thing that happened to it, in order, across every run (E1, D-104's amendment). A line is never changed once written, and the lines are numbered on from run to run.
+
+- **Commands.** Every command an agent ran, with its exit code. When its output counted tests ("419 passing"), the line says so and marks it a claim: Relay runs the proof itself.
+- **Edits.** Every file an agent wrote, edited or deleted, with the lines it added and removed when the harness says.
+- **Claims.** "said done" when an agent, or the queue's own worker, says it is finished. Nothing is verified by it.
+- **Relay's checks and verdicts.** The checks Relay ran on each attempt on a clean copy, each with its exit code, and the verdict: proven, or which checks failed.
+- **States.** running, queued, waiting (at a plan's limit, with the reset when the provider gave one), needs-answer, stopped and proven.
+- **Progress.** Where an agent is in its own plan, its tokens every 5,000 (fresh input and output, not prompt-cache reads), and a stall when it printed nothing for 90 seconds.
+
+The log is written from the same events the run's `events.jsonl` gets, by the queue's own runner and, with the meta-harness on, by each arm as it works. It stays on this machine.
+
+A task that went back to the queue at its model provider's usage limit is marked waiting on the task (`waiting`, with the reset time when the provider said one) until its next attempt starts.
 
 ### The release a task started with
 
@@ -836,7 +851,7 @@ The report shows spend, not tokens. Each attempt's `attempt.finished` also recor
 **Where reports go:**
 - **Task report:** each task's report is at `.relay/reports/<date>-<slug>.md` on its branch, and its pull request body is the same text.
 - **Run report:** each run writes one under the queue's `reports/` folder, including a run that an error stopped.
-- **Status:** `relay status` shows the queue for the repository you are in: tasks by status, what is running, and where the last run report is.
+- **Status:** `relay status` shows the tasks of the repository you are in, the ones that need you first ([Tasks from the shell](usage.md#tasks-from-the-shell)); `relay service status` shows the queue as counts by status, what is running, and where the last run report is.
 - **In the panel:** the Reports page lists both kinds and shows each one with its Needs you as a checklist. Ticking an item keeps a note beside its run, in `runs/<id>/notes.jsonl`; the report and the branch do not change ([Reports](panel.md#reports)).
 
 ## The blueprint
@@ -959,6 +974,7 @@ Everything a queue keeps is under `~/.relay/agent/supervisor/<owner>/<repo>/`. A
 | `worktrees/<task-id>` | A task's worktree, kept when the task is parked |
 | `sessions/` | Task sessions; `relay --resume <file>` opens one, and the panel shows each attempt's ([An attempt's session](panel.md#an-attempts-session)) |
 | `runs/<run-id>/events.jsonl` | Every state change in a run, and the session file each attempt wrote (`attempt.session`) |
+| `tasks/<task-id>/log.jsonl` | The task's own log, across every run: each command an agent or Relay ran with its exit code, each file an agent changed, each claim ("said done") and verdict, and each change of the task's state ([A task's own log](#a-tasks-own-log)) |
 | `runs/<run-id>/artifacts/` | JUnit files, traces, screenshots and videos from the checks, by SHA-256 |
 | `runs/unattended.log` | Output of runs started in the background: `--unattended`, and runs started from the panel |
 | `sandbox-image.json` | When an unattended run last saw the repository's sandbox image ready |

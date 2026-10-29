@@ -37,6 +37,8 @@ import { personAtTerminal } from "./relay-sign-in-here.js";
 import { runRemoteCommand } from "./remote-command.js";
 import { runRouterCommand } from "./router-command.js";
 import { runSkillsCommand } from "./skills-command.js";
+import { queueTaskPorts } from "./task-ports.js";
+import { namesTask, runTaskVerb, type TaskVerb } from "./task-verbs.js";
 import { runTestCommand } from "./test-command.js";
 import { runTrustCommand } from "./trust-command.js";
 import { defaultUninstallContext, runUninstallCommand } from "./uninstall-command.js";
@@ -61,6 +63,10 @@ export async function handlePublicCommand(args: string[]): Promise<PublicCommand
 
 async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 	args = normalizeLeadingDaemonSocketOption(args);
+	if (args[0] === "help" && args.length === 2 && args[1] === "--all") {
+		console.log(formatTopLevelHelp({ all: true }));
+		return HANDLED;
+	}
 	if (args[0] === "help" && isHelpCommandRequest(args.slice(1))) {
 		return printRequestedHelp(args.slice(1));
 	}
@@ -119,7 +125,22 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 		}
 		case "stop":
 			if (!requireOperandCount(args.slice(1), 1, 1, "stop")) return HANDLED;
+			// A word that names a task here stops the task (V1); any other word is an agent, as before.
+			if (await namesTaskHere(firstOperand(args.slice(1)))) return runTaskCommand("stop", args.slice(1));
 			return runInternalAgentCommand("kill", args.slice(1));
+		case "resume":
+			return runResume(args.slice(1));
+		case "log":
+		case "why":
+		case "watch":
+		case "answer":
+		case "open":
+		case "merge":
+		case "diff":
+		case "retry":
+		case "snapshot":
+		case "lessons":
+			return runTaskCommand(command, args.slice(1));
 		case "rename":
 			if (!requireOperandCount(args.slice(1), 2, undefined, "rename")) return HANDLED;
 			return runInternalAgentCommand("rename", args.slice(1));
@@ -165,7 +186,9 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 		case "remote":
 			return runRemote(args.slice(1));
 		case "status":
-			return runStatus(args.slice(1));
+			return runTaskCommand("status", args.slice(1));
+		case "service":
+			return runService(args.slice(1));
 		case "doctor":
 			return runDoctor(args.slice(1));
 		case "shutdown":
@@ -474,8 +497,63 @@ async function runTest(args: string[]): Promise<PublicCommandResult> {
 	return HANDLED;
 }
 
+/** The task verbs (V1): `relay status`, `why`, `log`, `watch`, … on this repository's tasks. */
+async function runTaskCommand(verb: TaskVerb, args: string[]): Promise<PublicCommandResult> {
+	const ports = queueTaskPorts(process.cwd(), {
+		...(process.stdout.isTTY && process.stdout.columns ? { width: process.stdout.columns } : {}),
+	});
+	const code = await runTaskVerb(verb, args, ports);
+	if (verb === "status" && !args.includes("--json")) {
+		// The old `relay status`, the background service, is one command away.
+		console.log(`\nBackground service: ${APP_NAME} service status`);
+	}
+	return finish(code);
+}
+
+async function namesTaskHere(ref: string | undefined): Promise<boolean> {
+	return ref !== undefined && (await namesTask(queueTaskPorts(process.cwd()), ref));
+}
+
+function firstOperand(args: string[]): string | undefined {
+	for (let index = 0; index < args.length; index++) {
+		const arg = args[index]!;
+		if (arg === "--socket" || arg === "--daemon-socket") {
+			index++;
+			continue;
+		}
+		if (!arg.startsWith("-")) return arg;
+	}
+	return undefined;
+}
+
+/** `relay resume <agent>`: starts a stopped agent again in the background, from its saved chat. */
+async function runResume(args: string[]): Promise<PublicCommandResult> {
+	if (!requireOperandCount(args, 1, 1, "resume")) return HANDLED;
+	const agent = firstOperand(args)!;
+	if (await namesTaskHere(agent)) {
+		return fail(
+			`${agent} is a task, and tasks do not resume one at a time yet.`,
+			`A stopped task runs again with ${APP_NAME} retry ${agent}.`,
+		);
+	}
+	const rest = args.filter((arg) => arg !== agent);
+	return runInternalAgentCommand("create", ["--resume", agent, ...rest]);
+}
+
+/** `relay service status`: what `relay status` showed before it showed the tasks. */
+async function runService(args: string[]): Promise<PublicCommandResult> {
+	const [subcommand, ...rest] = args;
+	if (subcommand !== "status") {
+		return fail(
+			subcommand ? `Unknown service command: ${subcommand}` : "Missing service command.",
+			`Run "${APP_NAME} help service" for usage.`,
+		);
+	}
+	return runStatus(rest);
+}
+
 async function runStatus(args: string[]): Promise<PublicCommandResult> {
-	const options = parseBooleanOptions(args, new Set(["--json"]), "status");
+	const options = parseBooleanOptions(args, new Set(["--json"]), "service status");
 	if (!options) return HANDLED;
 	await runPs(options.has("--json"));
 	// D-15, D-36: the queue section is text only; `relay queue list --json` is the machine-readable queue.

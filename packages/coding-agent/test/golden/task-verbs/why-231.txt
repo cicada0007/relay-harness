@@ -1,0 +1,30 @@
+Why these agents  upload-limits · feature · hard · scriptonia
+
+  agent    model         plan          result                                               used
+  codex    gpt-6.1-sol   ChatGPT Pro   picked · proven ✓ L2                                 11% of 5h
+  claude   opus-5.5      Claude Max    stopped when codex was proven · 1 of 7 checks done   9% of 5h
+
+Why this pick  proven › complete › smallest › least usage
+
+  codex    proven ✓ L2   all 9 of Relay's checks passed on a4c9e12   ← settled here
+           ✓ Reproduce  R1–R4 fail on main a41e1c
+           ✓ pnpm test  exit 0 · 419 passed · 0 failed · 41.0s
+           ✓ lint · types  exit 0 · clean
+           ✓ Test integrity  0 existing tests changed, skipped or deleted
+           ✓ R1  429 on the 11th request
+           ✓ R2  Retry-After between 1 and 60s
+           ✓ R3  users limited independently
+           ✓ R4  anonymous limited by IP
+           ✓ Cross-review by opus-5.5  would merge
+  claude   stopped when codex was proven · 1 of 7 checks done
+
+What it used
+
+  codex 11% · claude 9% of 5h
+
+Not verified
+
+  behaviour against your production Redis
+  traffic above 50 requests/second
+
+Every line here comes from the task's records.   relay why upload-limits --json for them · relay log upload-limits

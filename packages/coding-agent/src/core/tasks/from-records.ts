@@ -16,14 +16,17 @@
  * calls it yet but the tests and the lanes building on it.
  */
 
-import type { QueueFile, Task } from "@relay/supervisor";
+import { harnessActor, type QueueFile, type Task, type TaskLogEntry } from "@relay/supervisor";
 import { bestAttemptBranch } from "../meta/arms/kept.js";
 import type { ArmEnding, ArmOutcome, ArmSpec, HarnessId, PickResult, VerifierCheck } from "../meta/types.js";
 import type { StoredUnderstanding } from "../meta/understand/understanding.js";
 import { levelGaps, type ProofLevelRecord } from "../meta/verify/levels.js";
+import { taskEventsOfLog } from "./log.js";
+import { reduceTaskEvents } from "./reduce.js";
 import type {
 	ArmView,
 	PlanProvider,
+	PlanUsage,
 	ProofCheck,
 	ProofView,
 	StopView,
@@ -57,6 +60,18 @@ export interface TaskRecords {
 	understanding?: StoredUnderstanding;
 	/** What was read of the task's pull request: its CI and approval (E5). One for another pull request is ignored. */
 	proofLevel?: ProofLevelRecord;
+
+	/**
+	 * E1: the task's own log (`<queue>/tasks/<id>/log.jsonl`, `readTaskLog`), oldest first. Its latest attempt gives each
+	 * agent's step, tokens, phase and change, and the task's said-done and stalled phases. Lines of other tasks are
+	 * ignored.
+	 */
+	log?: readonly TaskLogEntry[];
+	/**
+	 * E1's stub for E2: the plan-usage meter's reading, when it has one. A waiting task with no reset time of its own
+	 * resumes at its plan's `resetsAt`. Nothing passes it until the meter lands.
+	 */
+	planUsage?: readonly PlanUsage[];
 }
 
 /** The supervisor's five statuses, as the six states (M02). */
@@ -73,14 +88,21 @@ export function stateOfStatus(status: Task["status"]): TaskState {
 		case "removed":
 			return "stopped";
 	}
-	// TODO(E1): `waiting` (paused at a plan limit, E3) and `needs-answer` (a parked question, E7) have no status yet.
+}
+
+/**
+ * The task's state (E1): its status as the six states, except that a queued task back at a plan limit is `waiting`
+ * (`Task.waiting`), and a queued or running task with a parked question is `needs-answer` (`Task.question`, E7).
+ */
+export function stateOfTask(task: Task): TaskState {
+	if ((task.status === "queued" || task.status === "running") && task.question) return "needs-answer";
+	if (task.status === "queued" && task.waiting) return "waiting";
+	return stateOfStatus(task.status);
 }
 
 /** How rows name an arm's harness: "claude", "codex", "relay" (decision 5), or a declared harness's own name. */
 export function armName(harness: HarnessId): string {
-	if (harness === "claude-code") return "claude";
-	if (harness.startsWith("cli:")) return harness.slice("cli:".length);
-	return harness;
+	return harnessActor(harness);
 }
 
 /** The model's id without its provider: "openai-codex/gpt-6.1-sol" is "gpt-6.1-sol"; "default" stays. */
@@ -106,7 +128,7 @@ export function taskViewFromRecords(records: TaskRecords): TaskView {
 	const { task } = records;
 	const events = (records.events ?? []).filter((event) => event.taskId === undefined || event.taskId === task.id);
 	const outcomes = (records.outcomes ?? []).filter((line) => line.taskId === task.id);
-	const state = stateOfStatus(task.status);
+	const state = stateOfTask(task);
 
 	// The latest attempt's meta-harness events: its route, then what came of it.
 	const routeAt = lastIndex(events, "meta.route");
@@ -132,7 +154,7 @@ export function taskViewFromRecords(records: TaskRecords): TaskView {
 			sandbox: sandboxLetter(index),
 			...(plan ? { plan: { provider: plan } } : {}),
 			// TODO(E2): the plan's name ("Claude Max") and `usage5hPct` come from the plan-usage meter.
-			// TODO(E1): `step`, `tokens`, `phase` and `change` come from the per-task log.
+			// E1: `step`, `tokens`, `phase` and `change` come from the task's log, below.
 		};
 		if (row) {
 			const proven = outcome ? (outcome.proven ?? outcome.verified) : provenOf(records.pick?.checks[spec.id]);
@@ -175,7 +197,23 @@ export function taskViewFromRecords(records: TaskRecords): TaskView {
 			edited: understanding.writtenBy === "person",
 		};
 	}
-	const phase = state === "running" ? phaseOf(events) : undefined;
+
+	// E1: each agent's step, tokens, phase and change, and the task's said-done or stalled phase, from its own log.
+	const logged = records.log ? latestAttemptOf(view, records.log) : undefined;
+	if (logged) {
+		view.arms = view.arms.map((arm) => {
+			const from = logged.arms.find((each) => each.name === arm.name);
+			if (!from) return arm;
+			return {
+				...arm,
+				...(from.step ? { step: from.step } : {}),
+				...(from.tokens === undefined ? {} : { tokens: from.tokens }),
+				...(from.phase && !arm.ended ? { phase: from.phase } : {}),
+				...(from.change ? { change: from.change } : {}),
+			};
+		});
+	}
+	const phase = state === "running" || state === "needs-answer" ? (phaseOf(events) ?? logged?.phase) : undefined;
 	if (phase) view.phase = phase;
 	if (route && typeof route.kind === "string" && typeof route.difficulty === "string") {
 		view.profile = { kind: route.kind, difficulty: route.difficulty };
@@ -192,8 +230,46 @@ export function taskViewFromRecords(records: TaskRecords): TaskView {
 	const stop = stopOf(task, kept);
 	if (stop) view.stop = stop;
 	if (task.pullRequest) view.pullRequest = { number: task.pullRequest.number, url: task.pullRequest.url };
-	// TODO(E7): `question` comes from parked questions. TODO(E3): `resumesAt` comes from a waiting task's plan reset.
+	// E1: the question E7 parks on the task, and when a waiting task resumes: the provider's word, else its plan's reset.
+	if (state === "needs-answer" && task.question) {
+		view.question = {
+			text: task.question.text,
+			choices: (task.question.choices ?? []).map((label) => ({ label })),
+			...(task.question.recommended === undefined ? {} : { recommended: task.question.recommended }),
+			...(task.question.arm ? { arm: task.question.arm } : {}),
+			askedAt: task.question.askedAt,
+		};
+	}
+	if (state === "waiting" && task.waiting) {
+		const provider = task.waiting.provider;
+		const resumesAt =
+			task.waiting.resumesAt ?? records.planUsage?.find((usage) => usage.provider === provider)?.resetsAt;
+		if (resumesAt !== undefined) view.resumesAt = resumesAt;
+	}
 	return view;
+}
+
+/**
+ * The view the task's log gives of its latest attempt: replayed from the attempt's first line (`state running` with
+ * its number) through `applyTaskEvent`, from a view with no agents. Undefined when the log has no attempt of the task.
+ */
+function latestAttemptOf(view: TaskView, log: readonly TaskLogEntry[]): TaskView | undefined {
+	const lines = log.filter((entry) => entry.taskId === view.id);
+	let start = -1;
+	for (let index = lines.length - 1; index >= 0; index--) {
+		const entry = lines[index];
+		if (entry?.kind === "state" && entry.state === "running" && entry.attempt !== undefined) {
+			start = index;
+			break;
+		}
+	}
+	if (start < 0) return undefined;
+	// A run that resumed the attempt started it again: its first start is where the attempt's lines begin.
+	const attempt = lines[start]?.attempt;
+	start = lines.findIndex((entry) => entry.kind === "state" && entry.state === "running" && entry.attempt === attempt);
+	const seed: TaskView = { ...view, state: "running", arms: [], requirements: [] };
+	delete seed.phase;
+	return reduceTaskEvents(seed, taskEventsOfLog(lines.slice(start)));
 }
 
 /**
@@ -209,7 +285,7 @@ function phaseOf(events: readonly LoggedTaskEvent[]): TaskPhase | undefined {
 		)
 	)
 		return "verifying";
-	// TODO(E1): `said-done` (an agent said it is done) and `stalled` (90 s of silence) need the per-task log.
+	// E1: `said-done` and `stalled` come from the task's log (`latestAttemptOf`).
 	return undefined;
 }
 
