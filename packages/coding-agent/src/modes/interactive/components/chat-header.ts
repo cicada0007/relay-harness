@@ -126,7 +126,7 @@ export class WelcomeBanner {
 		if (agents.some((agent) => agent.ready && agent.plan)) {
 			lines.push(cell(theme.fg("muted", `up to ${PLAN_TASK_SHARE_PCT}% of a 5-hour window per task`)));
 		}
-		lines.push(cell(theme.fg("muted", middleCut(homeRelative(this.data.cwd()), width - 1))), "");
+		lines.push(cell(theme.fg("muted", middleCut(homeRelative(this.data.cwd()), width - 1))));
 		return lines;
 	}
 
@@ -151,14 +151,13 @@ export class WhatsNewBlock {
 			);
 		}
 		const next = new ChatHeaderLine(this.data).render(width - 2)[0]?.trimStart() ?? "";
-		lines.push(
-			"",
-			cell(
-				theme.fg("dim", "This banner shows on first run and after an update only. Next time the top is one line:"),
-				3,
-			),
-			cell(next, 3),
-		);
+		const note = "This banner shows on first run and after an update only. Next time the top is one line:";
+		// A sentence breaks where it reads well rather than being cut; rows never wrap.
+		const said =
+			visibleWidth(note) + 3 <= width
+				? [note]
+				: ["This banner shows on first run and after an update only.", "Next time the top is one line:"];
+		lines.push("", ...said.map((text) => cell(theme.fg("dim", text), 3)), cell(next, 3));
 		return lines;
 	}
 

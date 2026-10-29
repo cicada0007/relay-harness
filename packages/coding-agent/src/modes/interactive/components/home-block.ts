@@ -165,6 +165,14 @@ function cutTo(text: string, width: number): string {
 	return visibleWidth(text) <= width ? text : truncateToWidth(text, width, "…");
 }
 
+/** "stream-exports" of "Stream exports": how a title becomes a task's name. */
+function slugOf(title: string): string {
+	return title
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/gu, "-")
+		.replace(/^-+|-+$/gu, "");
+}
+
 function padTo(text: string, width: number): string {
 	return text + " ".repeat(Math.max(0, width - visibleWidth(text)));
 }
@@ -334,13 +342,15 @@ export class HomeBlock implements Component, Focusable {
 		const glyph = rowGlyph(view, this.tick, live, index);
 		const nameWidth = NAME_COLUMN;
 		const titleWidth = wide ? TITLE_COLUMN : NARROW_TITLE_COLUMN;
-		const name = padTo(
-			cutTo(view.pullRequest && view.state === "proven" ? `PR #${view.pullRequest.number}` : view.name, nameWidth),
-			nameWidth,
-		);
-		const title = padTo(cutTo(view.title, titleWidth), titleWidth);
+		const label = view.pullRequest && view.state === "proven" ? `PR #${view.pullRequest.number}` : view.name;
+		// A task named by its own title ("stream-exports") says it once, across both columns (T04).
+		const once = label === view.name && slugOf(view.title) === view.name;
+		const name = once
+			? padTo(cutTo(view.name, nameWidth + 2 + titleWidth), nameWidth + 2 + titleWidth)
+			: padTo(cutTo(label, nameWidth), nameWidth);
+		const title = once ? "" : `  ${padTo(cutTo(view.title, titleWidth), titleWidth)}`;
 		const lead = selected ? theme.fg("accent", "›") : " ";
-		const head = `${lead} ${glyph} ${theme.fg(selected ? "accent" : "text", name)}  ${theme.fg("text", title)}  `;
+		const head = `${lead} ${glyph} ${theme.fg(selected ? "accent" : "text", name)}${theme.fg("text", title)}  `;
 		const keys =
 			live && (wide || selected)
 				? rowActions(view)

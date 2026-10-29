@@ -458,6 +458,9 @@ const MODEL_CATALOG_REFRESH_TTL_MS = 60_000;
 const FEATURE_HINT_DELAY_MS = 5_000;
 /** D-107: how often the plan meter looks at Codex's newest session file. */
 const PLAN_USAGE_REFRESH_MS = 60_000;
+/** C01: whether this process's chats open with the welcome banner, decided by the first one. */
+let processWelcome: { kind: ReturnType<typeof welcomeKind> } | undefined;
+
 /** C-a: how often the chat reads this repository's tasks again for the Home block and the status line. */
 const TASK_BOARD_REFRESH_MS = 3_000;
 const PROMPT_DRAFT_SAVE_DELAY_MS = 300;
@@ -1133,8 +1136,6 @@ export class InteractiveMode {
 	private taskBoard: TaskBoard | undefined;
 	private taskBoardTimer: NodeJS.Timeout | undefined;
 	private taskBoardReading: Promise<TaskBoard | undefined> | undefined;
-	/** Which submission each chat-surface block was put in after: a block is the latest until the next one. */
-	private readonly chatBlockGeneration = new WeakMap<Component, number>();
 	/** C01: the agents the one-line header names, read once after the chat opens. */
 	private headerAgents: HeaderAgent[] = [];
 	/** C01: why the welcome banner shows this start, or undefined for the one-line header. */
@@ -1502,12 +1503,6 @@ export class InteractiveMode {
 				const estimate = isClaudePlanModel(this.getCurrentModel()) ? ` (${CLAUDE_PLAN_COST_LABEL})` : "";
 				return theme.fg("muted", `${cost < 10 ? `$${cost.toFixed(2)}` : `$${Math.round(cost)}`}${estimate}`);
 			},
-		});
-		this.chatSurface.addStatusSegment({
-			id: "keys",
-			side: "right",
-			order: 90,
-			render: () => (keyText("app.shortcuts") ? theme.fg("dim", `${keyText("app.shortcuts")} keys`) : undefined),
 		});
 		this.startPlanUsage();
 		// Repaint the branch in place rather than waiting for the next keystroke.
@@ -1898,7 +1893,10 @@ export class InteractiveMode {
 					].join("\n")
 				: undefined;
 			// C01: the banner on the first run and after an update, else one line (T03). The verbose cheatsheet follows.
-			this.welcome = welcomeKind(this.settingsManager.getLastWelcomeVersion(), this.version);
+			// Decided once per process: a chat that is opened again in the same process (from the agents view) shows the
+			// same top, so a banner is never used up by a screen the person did not stay on.
+			processWelcome ??= { kind: welcomeKind(this.settingsManager.getLastWelcomeVersion(), this.version) };
+			this.welcome = processWelcome.kind;
 			const headerData = this.chatHeaderData();
 			const top = this.welcome ? new WelcomeBanner(headerData, this.welcome) : new ChatHeaderLine(headerData);
 			const header = new Container();
@@ -2382,13 +2380,11 @@ export class InteractiveMode {
 			board: () => this.taskBoard,
 			refreshBoard: () => this.refreshTaskBoard(),
 			appendToChat: (component) => {
-				this.chatBlockGeneration.set(component, this.inputSubmissionGeneration);
 				this.chatContainer.addChild(component);
 				this.ui.requestRender();
 			},
-			isLatestInChat: (component) =>
-				this.chatBlockGeneration.get(component) === this.inputSubmissionGeneration &&
-				this.chatContainer.children.includes(component),
+			// Latest means last: anything at all put in the chat after it (a message, a command's output, a notice).
+			isLatestInChat: (component) => this.chatContainer.children.at(-1) === component,
 			focus: (component) => {
 				this.ui.setFocus(component);
 				this.ui.requestRender();

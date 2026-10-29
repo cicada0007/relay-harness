@@ -212,6 +212,10 @@ describe("the status line (M03)", () => {
 	});
 
 	test("compact at 68 columns, and the left side is never cut", () => {
+		// Under 100 columns waiting and queued are not counted (T23).
+		expect(line(80)[0]).toMatch(
+			/^scriptonia · main · 1 working · {2}3 {2}need you {2,}claude 34%·52 │ codex 18%·30$/u,
+		);
 		const [text] = line(68, [issue230, pr231]);
 		expect(text).toMatch(/^scriptonia · main · {2}2 {2}need you/u);
 		expect(text).toContain("claude 34%·52 │ codex 18%·30");
@@ -335,13 +339,15 @@ describe("the Home block (C01, T03, T04, T23)", () => {
 			"#230",
 			"#214",
 			"PR #231",
-			"stream-ex…",
+			"stream-exp",
 			"#224",
 			"#219",
 		]);
 		expect(rows[0]).toMatch(/needs your answer · "Should exported dates.*↵ answer {3}y why$/u);
 		expect(rows[1]).toMatch(/stopped · Relay's sandbox has no WebKit.*↵ see why {3}r retry$/u);
 		expect(rows[2]).toMatch(/proven L2 · codex .*o open {3}d diff {3}m merge$/u);
+		// Named by its own title, a task says it once (T04): "stream-exports", no title column.
+		expect(rows[3]).toMatch(/^ {2}. stream-exports {24}Working/u);
 		expect(rows[3]).toMatch(/Working .* · 2 agents · codex 4% · claude 5% of 5h .*w watch {3}s stop$/u);
 		expect(text.some((each) => /^ {6}codex {4}. Working · 4\/6 · running the API tests/u.test(each))).toBe(true);
 		for (const each of text) expect(visibleWidth(each)).toBeLessThanOrEqual(137);

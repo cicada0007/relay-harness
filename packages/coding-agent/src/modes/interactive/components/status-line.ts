@@ -5,7 +5,7 @@
  *     scriptonia · main · 1 working · 1 queued ·  2  need you          claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%
  *
  * - **Left, never cut:** the repository, the branch, this repository's task counts (zero counts left out, "idle" when
- *   there are none; "need you" is drawn inverse, the colour that means "waiting for you" and nothing else), then the
+ *   there are none, waiting and queued only from 100 columns; "need you" is drawn inverse, the colour that means "waiting for you" and nothing else), then the
  *   left segments parts register (a mode word, for example).
  * - **Right:** the plan meter (`core/plan-usage/status.ts`, M03's tiers and truncation order), then the right
  *   segments parts register, such as dollars when the chat runs on an API key (decision 4: never on a plan). What does
@@ -96,7 +96,7 @@ export class StatusLineComponent {
 		const parts: string[] = [theme.fg("text", board?.repo ?? basename(this.data.cwd()))];
 		const branch = this.data.branch();
 		if (branch) parts.push(branch === "detached" ? theme.fg("warning", branch) : theme.fg("muted", branch));
-		parts.push(countWords(board));
+		parts.push(countWords(board, context.columns));
 		for (const segment of this.surface.statusSegments("left")) {
 			const text = safeRender(() => segment.render(context));
 			if (text) parts.push(text);
@@ -105,14 +105,21 @@ export class StatusLineComponent {
 	}
 }
 
-/** "1 working · 1 queued ·  2  need you", or "idle"; "" before the first board (or outside a repository). */
-export function countWords(board: TaskBoard | undefined): string {
+/** Below this width the left side counts only what is working and what needs you (T23, M03). */
+export const COUNTS_FULL_WIDTH = 100;
+
+/**
+ * "1 working · 1 waiting · 1 queued ·  2  need you", or "idle"; "" before the first board (or outside a repository).
+ * Under `COUNTS_FULL_WIDTH` columns, waiting and queued are left out (M03's left side: the needs-you count first).
+ */
+export function countWords(board: TaskBoard | undefined, columns = COUNTS_FULL_WIDTH): string {
 	if (!board) return "";
 	const counts = taskCounts(board.views);
+	const full = columns >= COUNTS_FULL_WIDTH;
 	const words: string[] = [];
 	if (counts.working > 0) words.push(theme.fg("muted", `${counts.working} working`));
-	if (counts.waiting > 0) words.push(theme.fg("muted", `${counts.waiting} waiting`));
-	if (counts.queued > 0) words.push(theme.fg("muted", `${counts.queued} queued`));
+	if (full && counts.waiting > 0) words.push(theme.fg("muted", `${counts.waiting} waiting`));
+	if (full && counts.queued > 0) words.push(theme.fg("muted", `${counts.queued} queued`));
 	if (counts.needYou > 0) words.push(`${theme.inverse(` ${counts.needYou} `)} ${theme.fg("text", "need you")}`);
 	if (words.length === 0) return theme.fg("dim", "idle");
 	return words.join(theme.fg("dim", SEP));
