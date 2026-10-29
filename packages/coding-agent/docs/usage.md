@@ -207,11 +207,13 @@ relay [options] [@files...] [messages...]
 relay agents
 relay list [--all]
 relay attach <agent>
-relay stop <agent>
+relay stop <task|agent>
+relay resume <agent>
 relay rename <agent> <name>
 relay send <agent> <message>
 relay schedule <list|add|edit|cancel>
 relay status
+relay service status
 relay doctor [--fix] [--all]
 relay shutdown [--all] [--force]
 relay login
@@ -228,6 +230,31 @@ relay config
 ```
 
 See [Relay Packages](packages.md) for package sources and security notes.
+
+`relay help` shows the eight commands of a task's whole life: `init`, `queue`, `status`, `watch`, `answer`, `why`, `merge` and `retry`. `relay help --all` shows every command and option.
+
+### Tasks from the shell
+
+One small command for each thing you do with a task. Each prints what it did in plain words, exits 0 when it did it and 1 when it did not, and takes `--json` for the records instead, so the same commands work in a terminal, a script or CI. A task is named by its id, its name, its issue number or its pull request's number, as `relay status` shows it.
+
+```bash
+relay status                 # The tasks here: what needs you, then what runs, waits and is queued
+relay watch [task]           # Follow a task's log until it needs you or is done (every running task without one)
+relay log <task>             # Everything it did, with every command Relay ran and its exit code
+relay answer <task> <text>   # Answer the question an agent asked; a number picks that choice
+relay why <task>             # Why these agents, why this pick, what was proven and what was not
+relay diff <task>            # Its change against the base branch (a stopped task: the closest work kept)
+relay open <task>            # Open its pull request
+relay merge <task>           # Squash-merge a proven task's pull request, with your GitHub sign-in
+relay retry <task>           # Run a stopped task again
+relay stop <task>            # Stop it at the end of its agents' turns; its branch is kept
+relay snapshot [--rebuild]   # The clean machine its checks run in (relay queue runnable)
+relay lessons [accept|remove <n>]  # What Relay learned: proposed lessons first, then the active ones
+```
+
+Inside the chat, `/status`, `/watch`, `/log`, `/answer`, `/why`, `/diff`, `/merge`, `/retry`, `/stop` and `/lessons` print the same lines: `/why 231` is `relay why 231`. `/watch` shows what is there; following a task as it happens is `relay watch` in a shell. `relay stop` and `relay resume` still take an agent: a word that names no task here is an agent, as before. Answers are kept beside the queue, in `answers.jsonl`, on this machine.
+
+The background service's state moved from `relay status` to `relay service status`; `relay status` ends with one line saying so.
 
 ### Modes
 

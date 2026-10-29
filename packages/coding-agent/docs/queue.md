@@ -757,7 +757,7 @@ A run can stop part-way through an attempt: Ctrl+C, `kill`, a crash, the machine
 
 **Liveness:**
 - While a run works, it touches its lock every 30 seconds.
-- `relay status` and `relay queue list` say "not responding" when the run's process is alive but has not touched the lock for five minutes.
+- `relay service status` and `relay queue list` say "not responding" when the run's process is alive but has not touched the lock for five minutes.
 - Every turn also adds an `attempt.progress` line to the run's `events.jsonl`, with the attempt's turns, spend and tokens so far.
 
 ### The release a task started with
@@ -830,7 +830,7 @@ The report shows spend, not tokens. Each attempt's `attempt.finished` also recor
 **Where reports go:**
 - **Task report:** each task's report is at `.relay/reports/<date>-<slug>.md` on its branch, and its pull request body is the same text.
 - **Run report:** each run writes one under the queue's `reports/` folder, including a run that an error stopped.
-- **Status:** `relay status` shows the queue for the repository you are in: tasks by status, what is running, and where the last run report is.
+- **Status:** `relay status` shows the tasks of the repository you are in, the ones that need you first ([Tasks from the shell](usage.md#tasks-from-the-shell)); `relay service status` shows the queue as counts by status, what is running, and where the last run report is.
 - **In the panel:** the Reports page lists both kinds and shows each one with its Needs you as a checklist. Ticking an item keeps a note beside its run, in `runs/<id>/notes.jsonl`; the report and the branch do not change ([Reports](panel.md#reports)).
 
 ## The blueprint

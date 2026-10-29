@@ -58,7 +58,7 @@ The hidden `/debug` command writes `~/.relay/agent/relay-debug.log` with rendere
 Useful service commands:
 
 ```bash
-relay status
+relay service status
 relay doctor
 relay doctor --fix
 relay shutdown
