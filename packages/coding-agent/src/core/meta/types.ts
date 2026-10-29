@@ -184,6 +184,17 @@ export interface FinishedAttempt {
 	 * Unset when the version could not be read.
 	 */
 	harnessVersion?: string;
+	/**
+	 * Added by D-98's amendment of 29 Oct 2026. The model the arm actually ran on, `provider/id`: the one its Relay
+	 * session's replies came from, or the one Claude Code's or Codex's own output names. Unset when it could not be read,
+	 * and then `arm.model` stands ("default", the harness's own choice).
+	 */
+	model?: string;
+	/**
+	 * Added by D-98's amendment of 29 Oct 2026. The turns the arm took, every round of it (its repair try included), when
+	 * its harness says: a Relay session's turns, Claude Code's `num_turns`, Codex's finished turns.
+	 */
+	turns?: number;
 }
 
 /** One check the verifier ran on one attempt (D-99). */

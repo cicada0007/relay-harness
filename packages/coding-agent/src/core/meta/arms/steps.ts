@@ -70,6 +70,27 @@ export function stepsFromRelaySession(jsonl: string): ArmStep[] {
 	return steps;
 }
 
+/**
+ * The model a Relay session ran on, `provider/id`: the one its last reply came from, else its last model change.
+ * Undefined when the session names none.
+ */
+export function modelFromRelaySession(jsonl: string): string | undefined {
+	let model: string | undefined;
+	let changed: string | undefined;
+	for (const entry of jsonLines(jsonl)) {
+		if (entry.type === "model_change" && typeof entry.provider === "string" && typeof entry.modelId === "string") {
+			changed = `${entry.provider}/${entry.modelId}`;
+			continue;
+		}
+		const message = entry.type === "message" || entry.type === "message_end" ? entry.message : undefined;
+		if (!isRecord(message) || message.role !== "assistant") continue;
+		if (typeof message.provider === "string" && typeof message.model === "string" && message.model) {
+			model = `${message.provider}/${message.model}`;
+		}
+	}
+	return model ?? changed;
+}
+
 /** Actions from Claude Code's stream-json output (`claude -p --output-format stream-json`). Prose is dropped. */
 export function stepsFromClaudeStream(text: string): ArmStep[] {
 	const reader = new ClaudeStepReader();

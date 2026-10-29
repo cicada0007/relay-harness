@@ -44,11 +44,13 @@ export interface ArmRow {
 export function armRows(attempts: readonly FinishedAttempt[], picked: string | null): ArmRow[] {
 	return attempts.map((attempt) => {
 		const { arm } = attempt;
+		// Amended 29 Oct 2026: the model it actually ran on, when its session or output said.
+		const model = attempt.model ?? arm.model;
 		const sandboxUsd = attempt.sandboxUsd !== undefined && attempt.sandboxUsd > 0 ? attempt.sandboxUsd : undefined;
 		return {
 			arm: arm.id,
 			harness: arm.harness,
-			model: arm.model,
+			model,
 			strategy: arm.strategy,
 			where: arm.where,
 			ending: attempt.ending,
@@ -59,7 +61,7 @@ export function armRows(attempts: readonly FinishedAttempt[], picked: string | n
 			...(attempt.error ? { error: attempt.error } : {}),
 			words: {
 				harness: harnessName(arm.harness),
-				model: modelWords(arm.model),
+				model: modelWords(model),
 				strategy: strategyWords(arm.strategy),
 				where: arm.where === "e2b" ? "E2B" : "this machine",
 				ending: endingText(attempt.ending, attempt.error),

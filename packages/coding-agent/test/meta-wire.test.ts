@@ -884,7 +884,7 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 		const pick = result.logged.find((event) => event.type === "meta.pick");
 		expect(pick).toMatchObject({ picked: "a2", repaired: false });
 		expect(String(pick?.reason)).toContain(
-			"a2 (Claude Code) is picked: on a clean copy it passes `npm test`, and the test written from the request",
+			"a2 (Claude Code, Sonnet 5.5) is picked: on a clean copy it passes `npm test`, and the test written from the request",
 		);
 		expect(String(pick?.reason)).toContain("a1 fails `npm test`");
 		expect(result.task?.status).toBe("verified");
@@ -907,7 +907,7 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 		// D-98's amendment: each arm in a row, said once on the pull request (the proof's), and on the task's report.
 		expect(body).toContain("| Attempt | Harness | Model | How it worked | Where | Ended | Cost | Time |");
 		expect(body).toMatch(
-			/\| a2 \(picked\) \| Claude Code \| its own default \| straight to the change \| this machine \| finished \|/u,
+			/\| a2 \(picked\) \| Claude Code \| Sonnet 5\.5 \| straight to the change \| this machine \| finished \|/u,
 		);
 		expect(body).not.toContain("### Attempts at once");
 		const committed = git(repo, "show", `${result.task?.branch}:${result.task?.reportPath}`);
@@ -928,6 +928,8 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 			["a2", "claude-code", "bug", "hard", true, true],
 		]);
 		expect(lines[1]?.costUsd).toBeCloseTo(0.25, 9);
+		// The model Claude Code's own stream said it ran on, not the arm's "default" (amended 29 Oct 2026).
+		expect(lines[1]?.arm.model).toBe("anthropic/claude-sonnet-5-5");
 		// What every arm and the verifier spent is the attempt's.
 		const verifierUsd = systems.length * CALL_USD;
 		expect(result.task?.history[0]?.costUsd).toBeCloseTo(0.2 + 0.25 + verifierUsd, 6);

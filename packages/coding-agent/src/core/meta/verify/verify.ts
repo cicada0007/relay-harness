@@ -40,6 +40,16 @@
  * can be checked on alone, so the queue can stop the arms still working once one attempt is proven. The pick then
  * reads those checks rather than running them again, and the cross-review, the repair try and the blind tie-break, which
  * need every attempt, come once every arm has ended. An arm stopped that way (`superseded`) is never checked.
+ *
+ * Amended 29 Oct 2026 (D-99), after a real end-to-end run:
+ * - **A reproducing test stays a gate for one attempt.** It is taken to be wrong only when every attempt fails it and
+ *   at least two attempts each pass every project check and meet every requirement (`findSuspects`). One attempt that
+ *   does is what a wrong fix looks like, so with one arm the attempt fails the test: it gets the repair try, then, if it
+ *   still fails, nothing is handed over.
+ * - **An arm that failed is never checked** (`isCandidate`): a session given up as stuck is never picked or proven,
+ *   whatever its copy holds, and the reason says so.
+ * - **An attempt's failures are said once**: when the one more try leaves the same failures, its sentence says both.
+ * - **The label names the model that ran** (`FinishedAttempt.model`) in place of the harness's "default".
  */
 
 import { mkdtemp, rm } from "node:fs/promises";
@@ -314,7 +324,12 @@ class VerifyRun implements VerifySession {
 			return {
 				armId: id,
 				proven: false,
-				reason: attempt.ending === "superseded" ? `${id} was stopped before it finished` : `${id} changed nothing`,
+				reason:
+					attempt.ending === "superseded"
+						? `${id} was stopped before it finished`
+						: attempt.ending === "failed"
+							? `${id} failed, so it is not checked`
+							: `${id} changed nothing`,
 			};
 		}
 		const made = this.checkEarly(attempt);
@@ -480,6 +495,7 @@ class VerifyRun implements VerifySession {
 		let repaired: Verified | undefined;
 		let repairUsd = 0;
 		let repairTry: PickResult["repairTry"];
+		let repairNote: RepairNote | undefined;
 		const close = repairCandidate(verified, rules);
 		if (close && options.repair) {
 			// Room is kept for checking the repaired attempt again: its requirement check and its review, and its runs on
@@ -517,15 +533,19 @@ class VerifyRun implements VerifySession {
 						findSuspects(verified, reproduction.tests, suspect);
 					}
 					repairTry = { armId: id, attempt: next, stands, costUsd: repairUsd };
-					notes.push(
-						`${id} ${failurePhrases(failures)}, so it was given the failures and one more try${
-							!stands
-								? ", which did no better, so the attempt as it first finished stands"
-								: standingOf(counted(again)).failures.length === 0
-									? ", after which it fails no check"
-									: ""
-						}.`,
-					);
+					const before = failurePhrases(failures);
+					const after = !stands
+						? ", which did no better, so the attempt as it first finished stands"
+						: standingOf(counted(again)).failures.length === 0
+							? ", after which it fails no check"
+							: "";
+					repairNote = {
+						id,
+						before,
+						after,
+						sentence: `${id} ${before}, so it was given the failures and one more try${after}.`,
+					};
+					notes.push(repairNote.sentence);
 				} catch (error) {
 					signal?.throwIfAborted();
 					notes.push(
@@ -552,7 +572,7 @@ class VerifyRun implements VerifySession {
 				]),
 			),
 			repaired: handedOver,
-			reason: reasonFor(attempts, verified, choice, notes),
+			reason: reasonFor(attempts, verified, choice, notes, repairNote),
 			// The repair is in its attempt's cost when that attempt is handed over; otherwise it is part of what verifying
 			// cost, whether it stood or not, so it is counted once and never lost.
 			costUsd: budget.spent - (handedOver ? repairUsd : 0),
@@ -615,9 +635,13 @@ class VerifyRun implements VerifySession {
 	}
 }
 
-/** Whether an attempt is checked at all: it changed something, and was not stopped before it finished. */
+/**
+ * Whether an attempt is checked at all: it changed something, was not stopped before it finished, and did not fail.
+ * Amended 29 Oct 2026: an arm that failed (a session given up as stuck among them) is never checked, so never picked or
+ * proven, whatever its copy holds.
+ */
 function isCandidate(attempt: FinishedAttempt): boolean {
-	return attempt.ending !== "superseded" && changesSomething(attempt);
+	return attempt.ending !== "superseded" && attempt.ending !== "failed" && changesSomething(attempt);
 }
 
 /** Whether an attempt changed anything but a harness's own notes and lock files. */
@@ -891,9 +915,11 @@ function atLeastAsGood(next: Verified, first: Verified): boolean {
 }
 
 /**
- * The reproducing tests to take as wrong themselves (D-99, amended 25 Oct 2026): every attempt failed one, while at least
- * one attempt passed every project check and met every requirement written from the request. `suspect` is filled with
- * each one's name and why; a test that is not that any more is taken out.
+ * The reproducing tests to take as wrong themselves (D-99, amended 25 Oct 2026, and again 29 Oct 2026): every attempt
+ * failed one, while at least two attempts, made apart, each passed every project check and met every requirement
+ * written from the request. One such attempt is no evidence against the test: that it fails a test confirmed to fail on
+ * the base for the bug is what a wrong fix looks like, so with one arm the test always stands as a gate. `suspect` is
+ * filled with each one's name and why; a test that is not that any more is taken out.
  */
 function findSuspects(
 	verified: readonly Verified[],
@@ -901,29 +927,28 @@ function findSuspects(
 	suspect: Map<string, string>,
 ): void {
 	suspect.clear();
+	if (verified.length < 2) return;
+	const sound = verified.filter((entry) => {
+		const project = entry.checks.filter((check) => check.kind === "project");
+		const requirements = entry.checks.filter((check) => check.kind === "requirement");
+		return (
+			project.length > 0 &&
+			project.every((check) => check.passed === true) &&
+			requirements.length > 0 &&
+			requirements.every((check) => check.passed === true)
+		);
+	});
+	if (sound.length < 2) return;
 	for (const test of tests) {
 		const name = reproducingTestName(test);
-		const failedEverywhere =
-			verified.length > 0 &&
-			verified.every((entry) =>
-				entry.checks.some((check) => check.kind === "reproduce" && check.name === name && check.passed === false),
-			);
+		const failedEverywhere = verified.every((entry) =>
+			entry.checks.some((check) => check.kind === "reproduce" && check.name === name && check.passed === false),
+		);
 		if (!failedEverywhere) continue;
-		const sound = verified.find((entry) => {
-			const project = entry.checks.filter((check) => check.kind === "project");
-			const requirements = entry.checks.filter((check) => check.kind === "requirement");
-			return (
-				project.length > 0 &&
-				project.every((check) => check.passed === true) &&
-				requirements.length > 0 &&
-				requirements.every((check) => check.passed === true)
-			);
-		});
-		if (!sound) continue;
-		const project = sound.checks.filter((check) => check.kind === "project").map((check) => check.name);
+		const project = sound[0]?.checks.filter((check) => check.kind === "project").map((check) => check.name) ?? [];
 		suspect.set(
 			name,
-			`every attempt fails it, while ${sound.attempt.arm.id} passes ${andList(project)} and meets every requirement written from the request`,
+			`every attempt fails it, while ${andList(sound.map((entry) => entry.attempt.arm.id))} each pass ${andList(project)} and meet every requirement written from the request`,
 		);
 	}
 }
@@ -1016,17 +1041,35 @@ function evidenceOf(entry: Verified): string {
 	].join("\n\n");
 }
 
+/** What the one repair try's sentence says, so the reason says an attempt's failures once. */
+interface RepairNote {
+	id: string;
+	/** What it failed before the try, as `failurePhrases` says it. */
+	before: string;
+	/** How the try went, after "one more try". */
+	after: string;
+	sentence: string;
+}
+
+/** An arm as its label names it: the model it actually ran on, when it said (amended 29 Oct 2026). */
+function ranArm(attempt: FinishedAttempt): FinishedAttempt["arm"] {
+	return attempt.model ? { ...attempt.arm, model: attempt.model } : attempt.arm;
+}
+
 /** The pull request's reason, in plain words. */
 function reasonFor(
 	attempts: readonly FinishedAttempt[],
 	verified: readonly Verified[],
 	choice: Choice,
 	notes: readonly string[],
+	repair?: RepairNote,
 ): string {
 	const sentences: string[] = [];
+	/** The repair's own sentence, when the attempt's sentence says it instead (amended 29 Oct 2026). */
+	let merged: string | undefined;
 	const picked = choice.picked;
 	if (picked) {
-		sentences.push(`${armLabel(picked.attempt.arm)} is picked: ${standingWords(counted(picked))}.`);
+		sentences.push(`${armLabel(ranArm(picked.attempt))} is picked: ${standingWords(counted(picked))}.`);
 		const level = choice.level.map((entry) => entry.attempt.arm.id);
 		if (choice.how === "picker" && level.length > 0) {
 			sentences.push(
@@ -1044,9 +1087,16 @@ function reasonFor(
 		if (entry === picked || choice.level.includes(entry)) continue;
 		const standing = standingOf(counted(entry));
 		const id = entry.attempt.arm.id;
+		const failures = standing.failures.length > 0 ? failurePhrases(standing.failures) : undefined;
+		if (failures !== undefined && repair?.id === id && repair.before === failures) {
+			// The same failures after the one more try as before it: said once, with the try.
+			merged = repair.sentence;
+			sentences.push(`${id} ${failures}, even after it was given the failures and one more try${repair.after}.`);
+			continue;
+		}
 		sentences.push(
-			standing.failures.length > 0
-				? `${id} ${failurePhrases(standing.failures)}.`
+			failures !== undefined
+				? `${id} ${failures}.`
 				: standing.proven
 					? `${id} passes fewer of the checks.`
 					: `${id} could not be proven, as ${unprovenWords(counted(entry))}.`,
@@ -1061,11 +1111,17 @@ function reasonFor(
 			);
 			continue;
 		}
-		sentences.push(
-			`${attempt.arm.id} changed nothing${attempt.error ? ` (${cut(attempt.error.replace(/\s+/gu, " "), 200)})` : ""}.`,
-		);
+		const why = attempt.error ? cut(attempt.error.replace(/\s+/gu, " "), 200) : undefined;
+		if (attempt.ending === "failed" && changesSomething(attempt)) {
+			// Amended 29 Oct 2026: its copy holds a change, but an arm that failed is never checked or handed over.
+			sentences.push(
+				`${attempt.arm.id} failed${why ? ` (${why})` : ""}, so its change is not checked or handed over.`,
+			);
+			continue;
+		}
+		sentences.push(`${attempt.arm.id} changed nothing${why ? ` (${why})` : ""}.`);
 	}
-	sentences.push(...notes);
+	sentences.push(...notes.filter((note) => note !== merged));
 	return sentences.join(" ");
 }
 

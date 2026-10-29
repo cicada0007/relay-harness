@@ -67,9 +67,14 @@
  * - **Limits across tasks** (`limits.ts`): every E2B machine takes a slot of the machine's pool (`E2BTasks`'s `slots`,
  *   made by `relay queue run` while the meta-harness is on) and every model call of an arm in E2B one of its
  *   provider's pool (`callSlots`); one that finds none free waits, and the log says so.
+ *
+ * AMENDED 29 Oct 2026 (D-98, D-103), after a real end-to-end run:
+ * - **The attempt's turns are the picked arm's** (`FinishedAttempt.turns`), so the task's report counts them.
+ * - **A lockfile an install made stays out of the change** (`bring`): one git does not track in the task's worktree, or
+ *   that the attempt added, matching the verifier's lockfile rule, unless the task asked for dependency changes.
  */
 
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import {
 	type CheckRunner,
@@ -105,7 +110,14 @@ import { ArmResumeStore, removeTaskArms, tasksWithArms } from "./arms/resume.js"
 import { type ArmDriver, type ArmWatch, armTaskDir, createRunArms, describeArm, repairArm } from "./arms/run-arms.js";
 import { type ArmStart, armStartFor, armStartLine } from "./arms/start.js";
 import { armRows, armTable, endingText } from "./arms/table.js";
-import { applyAttempt, armBaseCommit, attemptCommit, removeArmWorktree } from "./arms/worktrees.js";
+import {
+	addedPaths,
+	applyAttempt,
+	armBaseCommit,
+	attemptCommit,
+	removeArmWorktree,
+	untrackedPaths,
+} from "./arms/worktrees.js";
 import { hasEntries, withCommandEnv } from "./check-env.js";
 import { type MetaContext, metaParts, type RealMetaParts, writesBlockedNote } from "./parts.js";
 import type {
@@ -130,6 +142,7 @@ import {
 	saveProof,
 	verifierMachine,
 } from "./verify/index.js";
+import { isLockfilePath } from "./verify/pick.js";
 
 const DEFAULT_GATE_TIMEOUT_MS = 20 * 60_000;
 /** How often a running task looks for a person's cancel or pause, while its arms work. */
@@ -212,7 +225,9 @@ export interface MetaTaskRunnerOptions {
 /** What a task's last meta attempt picked, for its pull request. */
 interface MetaPick {
 	pick: PickResult;
-	attempts: Array<Pick<FinishedAttempt, "arm" | "ending" | "costUsd" | "durationMs" | "error" | "sandboxUsd">>;
+	attempts: Array<
+		Pick<FinishedAttempt, "arm" | "ending" | "costUsd" | "durationMs" | "error" | "sandboxUsd" | "model" | "turns">
+	>;
 	/** The verifier's proof, when it gave one: the pull request carries it, and "How this change was chosen" is left out. */
 	proof?: string;
 }
@@ -628,7 +643,7 @@ export class MetaTaskRunner implements TaskRunner {
 				final.find((attempt) => attempt.arm.id === pick.picked))
 			: undefined;
 		if (picked) {
-			await this.bring(picked, task, cwd, pick);
+			await this.bring(picked, task, cwd, pick, profile);
 			const proof = proofForPullRequest(pick, final, options.switches);
 			this.picks.set(queueTask.id, { pick, attempts: final.map(summaryOf), ...(proof ? { proof } : {}) });
 			if (proof) {
@@ -638,7 +653,12 @@ export class MetaTaskRunner implements TaskRunner {
 				});
 			}
 			const sessionFile = relay.results.get(picked.arm.id)?.sessionFile;
-			return { ...(sessionFile ? { sessionFile } : {}), ...(proof ? { proof } : {}) };
+			// Amended 29 Oct 2026: the attempt's turns are the picked arm's, every round of it, so its report counts them.
+			return {
+				...(sessionFile ? { sessionFile } : {}),
+				...(proof ? { proof } : {}),
+				...(picked.turns !== undefined ? { turns: picked.turns } : {}),
+			};
 		}
 		this.picks.delete(queueTask.id);
 		const blocked = final.find(
@@ -708,10 +728,38 @@ export class MetaTaskRunner implements TaskRunner {
 	 * Applies an attempt's change to the task's worktree, whose files are the arms' base, and with it each reproducing
 	 * test the verifier added to that change (D-99, amended 25 Oct 2026).
 	 */
-	private async bring(attempt: FinishedAttempt, task: MetaTask, cwd: string, pick?: PickResult): Promise<void> {
+	private async bring(
+		attempt: FinishedAttempt,
+		task: MetaTask,
+		cwd: string,
+		pick?: PickResult,
+		profile?: TaskProfile,
+	): Promise<void> {
 		const commit = await attemptCommit(attempt.worktree, task.baseCommit, `relay: ${attempt.arm.id}'s change`);
-		await applyAttempt(cwd, task.baseCommit, commit);
+		// Amended 29 Oct 2026: a lockfile the repository does not have, which an install made (the queue's own in the
+		// task's worktree, or the arm's in its copy), is left out of the change, by the verifier's rule for lockfiles,
+		// unless the task asked for dependency changes.
+		const leaveOut = asksForDependencies(task.request, profile)
+			? []
+			: [
+					...new Set(
+						[
+							...(await untrackedPaths(cwd)),
+							...(await addedPaths(attempt.worktree, task.baseCommit, commit)),
+						].filter(isLockfilePath),
+					),
+				];
+		await applyAttempt(cwd, task.baseCommit, commit, leaveOut);
 		const root = resolve(cwd);
+		for (const path of leaveOut) {
+			const file = resolve(root, path);
+			if (file.startsWith(`${root}${sep}`)) await rm(file, { force: true });
+		}
+		if (leaveOut.length > 0) {
+			this.options.log?.(
+				`${task.id} leaves ${leaveOut.map((path) => `\`${path}\``).join(", ")} out of ${attempt.arm.id}'s change: an install made ${leaveOut.length === 1 ? "it" : "them"}, the repository has no such lockfile, and the task did not ask for dependency changes`,
+			);
+		}
 		for (const test of pick?.reproducingTests ?? []) {
 			if (test.inChange !== "added") continue;
 			for (const file of test.files) {
@@ -963,6 +1011,17 @@ export function oneAtATime(plan: RoutePlan): RoutePlan {
 	};
 }
 
+/**
+ * Whether a task asks for dependency changes (amended 29 Oct 2026): Understand took it for a chore, or its request names
+ * dependencies or a lockfile. Its change then keeps the lockfiles its attempt added.
+ */
+export function asksForDependencies(request: string, profile?: Pick<TaskProfile, "kind">): boolean {
+	if (profile?.kind === "chore") return true;
+	return /\b(?:dependenc(?:y|ies)|deps|lock ?files?|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|poetry\.lock)\b/iu.test(
+		request,
+	);
+}
+
 /** The queue's difficulty for a task, from the size its profile gives it. */
 export function difficultyOf(task: Task): TaskDifficulty | undefined {
 	switch (task.profile?.size) {
@@ -985,6 +1044,8 @@ function summaryOf(attempt: FinishedAttempt): MetaPick["attempts"][number] {
 		durationMs: attempt.durationMs,
 		...(attempt.error ? { error: attempt.error } : {}),
 		...(attempt.sandboxUsd ? { sandboxUsd: attempt.sandboxUsd } : {}),
+		...(attempt.model ? { model: attempt.model } : {}),
+		...(attempt.turns !== undefined ? { turns: attempt.turns } : {}),
 	};
 }
 

@@ -1058,14 +1058,14 @@ describe("verify and pick (D-99)", () => {
 		expect(renderProof(breaking, [a2])).toContain("It is not in the change handed over; the reason above says why.");
 	});
 
-	it("takes a reproducing test every attempt fails as wrong itself when one passes every project check and requirement", async () => {
+	it("takes a reproducing test every attempt fails as wrong itself when two pass every project check and requirement", async () => {
 		script({
 			reproduce: { ...REPRO_TEST, content: `${REPRO_TEST.content}// ALWAYS_FAILS\n` },
 			met: () => true,
 		});
 		const machine = new FakeMachine(repo);
 		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": FIXED });
-		const a2 = await attempt(arm("a2", "codex"), { "src/expiry.js": BROKEN });
+		const a2 = await attempt(arm("a2", "codex"), { "src/expiry.js": `${FIXED}// the same fix, made apart\n` });
 		const sent: string[] = [];
 		const repair: RepairAttempt = async (before) => {
 			sent.push(before.arm.id);
@@ -1074,21 +1074,18 @@ describe("verify and pick (D-99)", () => {
 
 		const pick = await verifier(machine, { repair })(task(), PROFILE, [a1, a2]);
 
-		// It failed on the base, for the bug as the look said, and fails on every attempt: it cannot veto a1, which passes
-		// everything else, and a1 is not sent back to make a wrong test pass.
-		expect(pick.picked).toBe("a1");
+		// It failed on the base, for the bug as the look said, and fails on every attempt, while two attempts made apart
+		// each pass everything else: it cannot veto them, and neither is sent back to make a wrong test pass.
+		expect(["a1", "a2"]).toContain(pick.picked);
 		expect(sent).toEqual([]);
 		const test = pick.reproducingTests?.[0];
 		expect(test?.suspect).toBe(
-			"every attempt fails it, while a1 passes `npm test` and `npm run lint` and meets every requirement written from the request",
+			"every attempt fails it, while a1 and a2 each pass `npm test` and `npm run lint` and meet every requirement written from the request",
 		);
 		expect(test?.inChange).toBeUndefined();
 		expect(pick.checks.a1?.find((check) => check.kind === "reproduce")?.passed).toBe(false);
 		expect(pick.reason).toContain(
-			"The test written from the request is taken to be wrong itself: every attempt fails it, while a1 passes `npm test` and `npm run lint` and meets every requirement written from the request. It decides nothing, and is not added to the change.",
-		);
-		expect(pick.reason).toContain(
-			"a1 (Relay, Sonnet 5.5) is picked: on a clean copy it passes `npm test` and `npm run lint`;",
+			"The test written from the request is taken to be wrong itself: every attempt fails it, while a1 and a2 each pass `npm test` and `npm run lint` and meet every requirement written from the request. It decides nothing, and is not added to the change.",
 		);
 		expect(machine.requests.some((request) => request.task.id.endsWith("with-tests"))).toBe(false);
 		const proof = renderProof(pick, [a1, a2]);
@@ -1103,6 +1100,40 @@ describe("verify and pick (D-99)", () => {
 		const strict = await verifier(machine)(task(), PROFILE, [a1, a2]);
 		expect(strict.picked).toBeNull();
 		expect(strict.reproducingTests?.[0]?.suspect).toBeUndefined();
+	});
+
+	it("keeps a reproducing test as a gate when only one attempt passes everything else (amended 29 Oct 2026)", async () => {
+		script({
+			reproduce: { ...REPRO_TEST, content: `${REPRO_TEST.content}// ALWAYS_FAILS\n` },
+			met: () => true,
+		});
+		const machine = new FakeMachine(repo);
+		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": FIXED });
+		const a2 = await attempt(arm("a2", "codex"), { "src/expiry.js": BROKEN });
+		const sent: string[] = [];
+		const repair: RepairAttempt = async (before) => {
+			sent.push(before.arm.id);
+			return before;
+		};
+
+		// Two attempts, one sound: a1 failing the test is what a wrong fix looks like, so the test still decides.
+		const two = await verifier(machine, { repair })(task(), PROFILE, [a1, a2]);
+		expect(two.picked).toBeNull();
+		expect(two.reproducingTests?.[0]?.suspect).toBeUndefined();
+		expect(sent).toEqual(["a1"]);
+
+		// One arm alone: the same. It gets the one repair try, and is not handed over while it fails the test.
+		sent.length = 0;
+		const one = await verifier(machine, { repair })(task(), PROFILE, [a1]);
+		expect(one.picked).toBeNull();
+		expect(one.reproducingTests?.[0]?.suspect).toBeUndefined();
+		expect(sent).toEqual(["a1"]);
+		expect(one.reason).toMatch(
+			/^No attempt is good enough to hand over\. a1 fails the test written from the request/u,
+		);
+		// Its failures are said once, with the try that did not mend them.
+		expect(one.reason).toContain("even after it was given the failures and one more try");
+		expect(one.reason).not.toContain("so it was given the failures and one more try");
 	});
 
 	it("never lets a worse repair stand, even when neither attempt may be handed over", async () => {
