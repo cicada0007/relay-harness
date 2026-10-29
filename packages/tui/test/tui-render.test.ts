@@ -146,10 +146,11 @@ describe("TUI Kitty image cleanup", () => {
 
 		const writes = terminal.getWrites();
 		const deleteIndex = writes.indexOf(deleteKittyImage(77));
-		const clearIndex = writes.indexOf("\x1b[2J");
+		const homeIndex = writes.indexOf("\x1b[H");
 		assert.ok(deleteIndex >= 0, "previous image should be deleted during full redraw");
-		assert.ok(clearIndex >= 0, "full redraw should clear the screen");
-		assert.ok(deleteIndex < clearIndex, "old image should be deleted before the screen is cleared");
+		assert.ok(homeIndex >= 0, "full redraw should repaint from the top of the screen");
+		assert.ok(!writes.includes("\x1b[2J"), "full redraw must not clear the screen");
+		assert.ok(deleteIndex < homeIndex, "old image should be deleted before the screen is repainted");
 
 		tui.stop();
 	});
@@ -174,10 +175,11 @@ describe("TUI Kitty image cleanup", () => {
 
 		const writes = terminal.getWrites();
 		const deleteIndex = writes.indexOf(deleteKittyImage(303));
-		const clearIndex = writes.indexOf("\x1b[2J");
+		const homeIndex = writes.indexOf("\x1b[H");
 		assert.ok(deleteIndex >= 0, "Bottom visible image should be deleted during the height-shrink redraw");
-		assert.ok(clearIndex >= 0, "Height shrink should clear the screen");
-		assert.ok(deleteIndex < clearIndex, "Visible image should be deleted before the screen is cleared");
+		assert.ok(homeIndex >= 0, "Height shrink should repaint from the top of the screen");
+		assert.ok(!writes.includes("\x1b[2J"), "Height shrink must not clear the screen");
+		assert.ok(deleteIndex < homeIndex, "Visible image should be deleted before the screen is repainted");
 
 		tui.stop();
 	});
@@ -675,7 +677,16 @@ describe("TUI viewport-preserving render", () => {
 		tui.requestRender();
 		await terminal.waitForRender();
 
-		assert.ok(terminal.getWrites().includes("\x1b[2J"), "Shrinking below the viewport clears the screen");
+		assert.ok(
+			!terminal.getWrites().includes("\x1b[2J"),
+			"Shrinking below the viewport repaints in place, never clears",
+		);
+		const viewport = terminal.getViewport().map((l) => l.trimEnd());
+		assert.deepStrictEqual(viewport.slice(0, 3), ["Summary A", "Summary B", "Summary C"]);
+		assert.ok(
+			viewport.slice(3).every((l) => l === ""),
+			"Rows the old frame used are cleared",
+		);
 		assert.ok(!terminal.getWrites().includes("\x1b[3J"), "Shrinking below the viewport must not clear scrollback");
 
 		tui.stop();
@@ -730,7 +741,8 @@ describe("TUI viewport-preserving render", () => {
 		await terminal.waitForRender();
 
 		const writes = terminal.getWrites();
-		assert.ok(writes.includes("\x1b[2J"), "Width change should clear the screen before repainting");
+		assert.ok(!writes.includes("\x1b[2J"), "Width change repaints without clearing the screen");
+		assert.ok(writes.includes("\x1b[H"), "Width change repaints from the top of the screen");
 		assert.ok(writes.includes(deleteKittyImage(202)), "Visible image is deleted before the screen repaint");
 		assert.ok(!writes.includes(deleteKittyImage(101)), "Image in scrollback above the viewport must not be deleted");
 
@@ -752,7 +764,7 @@ describe("TUI viewport-preserving render", () => {
 		await terminal.waitForRender();
 
 		const writes = terminal.getWrites();
-		assert.ok(writes.includes("\x1b[2J"), "Width change should clear the screen before repainting");
+		assert.ok(!writes.includes("\x1b[2J"), "Width change repaints without clearing the screen");
 		assert.ok(!writes.includes("Line 0"), "Screen-clearing redraw must not replay scrollback lines");
 		assert.ok(!writes.includes("Line 19"), "Screen-clearing redraw must not replay lines above the viewport");
 		assert.ok(writes.includes("Line 20"), "Screen-clearing redraw should repaint the top visible line");
@@ -835,7 +847,12 @@ describe("TUI above-viewport changes on a tall transcript", () => {
 		tui.requestRender();
 		await terminal.waitForRender();
 
-		assert.ok(terminal.getWrites().includes("\x1b[2J"), "A still-tall shrink clears the screen");
+		assert.ok(!terminal.getWrites().includes("\x1b[2J"), "A still-tall shrink repaints in place, never clears");
+		const viewport = terminal.getViewport().map((l) => l.trimEnd());
+		assert.deepStrictEqual(
+			viewport,
+			Array.from({ length: 10 }, (_, i) => `Rebuilt ${i + 5}`),
+		);
 		assert.ok(!terminal.getWrites().includes("\x1b[3J"), "A still-tall shrink must not clear scrollback");
 
 		tui.stop();

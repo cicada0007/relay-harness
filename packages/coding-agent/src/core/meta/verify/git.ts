@@ -14,6 +14,20 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 
+/**
+ * The whole change between two commits, every file, no renames, no context lines (amended 30 Oct 2026, E5: the test
+ * integrity check reads it, `integrity.ts`).
+ */
+export async function diffCommits(repo: string, base: string, head: string, signal?: AbortSignal): Promise<string> {
+	return git(
+		repo,
+		["diff", "--no-renames", "--no-color", "--no-ext-diff", "-U0", base, head],
+		process.env,
+		signal,
+		false,
+	);
+}
+
 /** A file laid over a commit: a reproducing test's. */
 export interface FileOverlay {
 	path: string;

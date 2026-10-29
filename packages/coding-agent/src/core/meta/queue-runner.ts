@@ -73,6 +73,16 @@
  *   none picked, every arm's together.
  * - **A lockfile an install made stays out of the change** (`bring`): one git does not track in the task's worktree, or
  *   that the attempt added, matching the verifier's lockfile rule, unless the task asked for dependency changes.
+ *
+ * AMENDED 30 Oct 2026 (D-107, the founder's decision 4):
+ * - **Plans, not dollars.** With the plan meter given (`MetaTaskRunnerOptions.plan`), a Claude Code or Codex arm on the
+ *   person's plan runs on a share of it (`core/plan-usage/plan-arm.ts`), and every arm of the task on the same plan
+ *   shares one 25% of the 5-hour window. With an API key, nothing changes.
+ * - **Waiting for a reset.** An arm its plan refused waits for the reset with its work checkpointed; the run's log says
+ *   `meta.waiting` and `meta.resumed`, the task's note in `<queue>/meta/waiting/` says which arms wait and until when,
+ *   and once every arm still working waits, `task.waiting` says the task waits. Another attempt proven meanwhile stops
+ *   the wait, as it stops any arm.
+ * - **Kept awake.** While a task works or waits, the machine is kept awake (`keepAwake`), and let go when it ends.
  */
 
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -97,9 +107,13 @@ import {
 	withoutAttemptsTable,
 } from "@relay/supervisor";
 import type { Slots } from "../../utils/slot-pool.js";
+import type { KeepAwake } from "../plan-usage/keep-awake.js";
+import type { PlanArmOptions } from "../plan-usage/plan-arm.js";
+import { TaskWaiting } from "../plan-usage/waiting.js";
 import { taskText } from "../queue/task-text.js";
 import { sandboxUsd } from "../sandbox/e2b-pricing.js";
 import type { FetchLike } from "../sandbox/envd.js";
+import { verdictFields } from "./arms/activity.js";
 import { type CliArmOptions, cliArmDriver, type OpenArmSandbox } from "./arms/cli-arm.js";
 import { ArmSteering } from "./arms/control.js";
 import { type DeclaredHarness, declaredArmDrivers } from "./arms/declared.js";
@@ -228,6 +242,13 @@ export interface MetaTaskRunnerOptions {
 	/** The environment the switches read for the proof on the pull request. Default: this process's. */
 	switches?: NodeJS.ProcessEnv;
 	log?: (line: string) => void;
+	/**
+	 * Added 30 Oct 2026 (D-107). The plan meter and the tasks' shares: Claude Code and Codex arms on the person's plan
+	 * run on it. Without it, every arm runs on dollars.
+	 */
+	plan?: Omit<PlanArmOptions, "onWait">;
+	/** Added 30 Oct 2026 (D-107). Held while a task works or waits, so the machine does not sleep. */
+	keepAwake?: Pick<KeepAwake, "acquire">;
 }
 
 /** What a task's last meta attempt picked, for its pull request. */
@@ -266,6 +287,9 @@ export class MetaTaskRunner implements TaskRunner {
 		const steering = new ArmSteering();
 		const control = this.followControl(request.task.id, since, () => stopArms.abort(), steering);
 		const resume = new ArmResumeStore(this.armsDir, request.attempt);
+		// D-107: the machine stays awake while the task works, or waits for its plan to reset.
+		const awake = this.options.keepAwake?.acquire();
+		const waiting: { task?: TaskWaiting } = {};
 		const spend: AttemptSpend = {
 			usd: 0,
 			attempts: [],
@@ -283,9 +307,13 @@ export class MetaTaskRunner implements TaskRunner {
 				spend,
 				steering,
 				resume,
+				waiting,
 			);
 		} finally {
 			control.close();
+			awake?.();
+			await waiting.task?.clear();
+			this.options.plan?.shares.release(request.task.id);
 			// Round 3: what checks made while the arms worked spent is the attempt's, also when no pick followed (a stop).
 			if (spend.session && !spend.verifierCounted) {
 				spend.usd += Math.max(0, finite(spend.session.spentUsd) - spend.repairUsd);
@@ -352,6 +380,7 @@ export class MetaTaskRunner implements TaskRunner {
 		spend: AttemptSpend,
 		steering: ArmSteering,
 		resume: ArmResumeStore,
+		waiting: { task?: TaskWaiting } = {},
 	): Promise<RunResult> {
 		const { options } = this;
 		const { task: queueTask, cwd, signal } = request;
@@ -385,6 +414,39 @@ export class MetaTaskRunner implements TaskRunner {
 					...(options.callSlots ? { callSlots: options.callSlots } : {}),
 				}
 			: undefined;
+		// D-107: an arm on the person's plan waits out its plan's limit; the run's log and the task's note say so.
+		const planArm: PlanArmOptions | undefined = options.plan
+			? {
+					...options.plan,
+					onWait: (event) => {
+						if (event.resetsAt === undefined) {
+							waiting.task?.resume(event.armId);
+							request.onEvent?.({
+								type: "meta.resumed",
+								arm: event.armId,
+								provider: event.provider,
+								branch: event.branch,
+							});
+							return;
+						}
+						waiting.task?.wait({
+							armId: event.armId,
+							provider: event.provider,
+							resetsAt: event.resetsAt,
+							branch: event.branch,
+							reason: event.reason,
+						});
+						request.onEvent?.({
+							type: "meta.waiting",
+							arm: event.armId,
+							provider: event.provider,
+							resetsAt: new Date(event.resetsAt).toISOString(),
+							branch: event.branch,
+							reason: event.reason,
+						});
+					},
+				}
+			: undefined;
 		const cli = (harness: CliHarness) =>
 			cliArmDriver({
 				harness,
@@ -393,6 +455,7 @@ export class MetaTaskRunner implements TaskRunner {
 				...(options.armNetwork ? { network: true } : {}),
 				...(e2b ? { e2b } : {}),
 				...(log ? { log } : {}),
+				...(planArm ? { plan: planArm } : {}),
 			});
 		const drivers: Partial<Record<HarnessId, ArmDriver>> = {
 			relay,
@@ -414,7 +477,10 @@ export class MetaTaskRunner implements TaskRunner {
 		const watch: ArmWatch = {
 			stop: proven.signal,
 			stopReason: () => `another attempt, ${provenBy ?? "one of them"}, was proven first`,
-			finished: (attempt) => onArmEnded?.(attempt),
+			finished: (attempt) => {
+				waiting.task?.ended(attempt.arm.id);
+				onArmEnded?.(attempt);
+			},
 		};
 		const runArms = createRunArms({
 			dir: this.armsDir,
@@ -539,6 +605,16 @@ export class MetaTaskRunner implements TaskRunner {
 			...(earlier ? { resumed: true } : {}),
 		});
 		const running = new Set(plan.arms.map((arm) => arm.id));
+		if (options.plan) {
+			let wasWaiting = false;
+			waiting.task = new TaskWaiting(options.queueDir, task.id, plan.arms.length, (state) => {
+				const now = state?.waiting === true;
+				if (now && !wasWaiting && state) {
+					request.onEvent?.({ type: "task.waiting", resetsAt: new Date(state.resetsAt).toISOString() });
+				}
+				wasWaiting = now;
+			});
+		}
 		const session = verify.start?.(budgeted, profile, {
 			armsHeldUsd: () =>
 				plan.arms.filter((arm) => running.has(arm.id)).reduce((sum, arm) => sum + heldForArm(arm), 0),
@@ -641,7 +717,10 @@ export class MetaTaskRunner implements TaskRunner {
 					...(log ? { log } : {}),
 				});
 		if (kept) log?.(`${task.id} ${kept.sentence}`);
+		// E1: every check the verifier ran on each attempt, for the task's log, before the verdict they decided.
+		if (Object.keys(pick.checks).length > 0) request.onEvent?.({ type: "meta.checks", checks: pick.checks });
 		// D-98's amendment: a row for every arm, in words, which the task's report shows as a table (`arms/table.ts`).
+		// E1: and what failed for each attempt not picked, and the requirements the picked one proves, for the task's log.
 		request.onEvent?.({
 			type: "meta.pick",
 			picked: pick.picked,
@@ -649,6 +728,7 @@ export class MetaTaskRunner implements TaskRunner {
 			reason: pick.reason,
 			attempts: armRows(shownAttempts(final, pick), pick.picked),
 			...(kept ? { kept: kept.sentence } : {}),
+			...verdictFields(pick),
 		});
 		log?.(`${task.id} ${pick.picked ? `keeps ${pick.picked}` : "keeps no attempt"}: ${pick.reason}`);
 		const picked = pick.picked

@@ -1,0 +1,22 @@
+Why these agents  #214 · bug · medium · scriptonia
+
+  agent    model         plan          result                                    used
+  codex    gpt-6.1-sol   ChatGPT Pro   proof failed ✗ · 1 failed: reproduce R1   7% of 5h
+  claude   opus-5.5      Claude Max    proof failed ✗ · 1 failed: reproduce R1   8% of 5h
+
+Why this pick  proven › complete › smallest › least usage
+
+  Nothing was proven, so nothing was picked: Relay's sandbox has no WebKit, so R1 couldn't be reproduced.
+  ✗ Reproduce  R1 has no failing test: no WebKit in the sandbox
+  The closest work is kept on relay/214-codex.
+  To get it proven: relay sandbox --add webkit && relay retry 214
+
+What it used
+
+  codex 7% · claude 8% of 5h
+
+Not verified
+
+  the Safari login loop itself
+
+Every line here comes from the task's records.   relay why 214 --json for them · relay log 214

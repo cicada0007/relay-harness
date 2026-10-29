@@ -67,6 +67,7 @@ import {
 	metaRunNote,
 } from "../src/core/meta/switch.js";
 import type { ArmOutcome, ArmSpec, FinishedAttempt, MetaTask, TaskProfile } from "../src/core/meta/types.js";
+import { CONTRACT_SYSTEM_PROMPT } from "../src/core/meta/understand/contract.js";
 import { UNDERSTAND_ENV, understandEnabled } from "../src/core/meta/understand/switch.js";
 import { ACTIONS_NOTE, PICK_SYSTEM_PROMPT, readProof } from "../src/core/meta/verify/index.js";
 import { REPRODUCE_JUDGE_SYSTEM_PROMPT, REPRODUCE_SYSTEM_PROMPT } from "../src/core/meta/verify/reproduce.js";
@@ -702,6 +703,9 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 		const auth = AuthStorage.inMemory();
 		auth.setRuntimeApiKey(PROVIDER, "faux-key");
 		registry = ModelRegistry.inMemory(auth);
+		// Understand's requirements call (E4) resolves the run's routing, which refreshes the registry's catalogue; that
+		// would drop the faux provider, which lives outside it, so the catalogue here is what is registered.
+		registry.refreshAvailableModels = async () => registry.getAvailable();
 		registry.registerProvider(PROVIDER, {
 			baseUrl: faux.getModel().baseUrl,
 			apiKey: "faux-key",
@@ -920,8 +924,10 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 		const verifierChecks = result.machine.requests.filter((request) => request.task.id !== "t0001");
 		expect(verifierChecks.length).toBeGreaterThanOrEqual(3);
 		expect(verifierChecks.every((request) => request.env?.SERVICE_URL === "http://localhost:4000")).toBe(true);
-		// Every model call was the verifier's: the rules were sure of the kind and difficulty, so none was Understand's.
-		expect(systems[0]).toBe(REPRODUCE_SYSTEM_PROMPT);
+		// The rules were sure of the kind and difficulty, so Understand's one call was the task's requirements (E4); the
+		// scripted model wrote none, so the verifier wrote its own, and every other call was the verifier's.
+		expect(systems[0]).toBe(CONTRACT_SYSTEM_PROMPT);
+		expect(systems[1]).toBe(REPRODUCE_SYSTEM_PROMPT);
 		// One arm outcome line per arm, picked or not, beside the repository's queue.
 		const lines = outcomes();
 		expect(
@@ -959,14 +965,13 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 	});
 
 	it("sends a close attempt back once when nothing passes, and keeps it when it then passes", async () => {
-		// Decision 7 (30 Oct 2026): one failed check at most for the one repair, so its requirements are met.
+		// Only the test written from the request fails it: one failure, as relay.arch allows one repair for (30 Oct 2026).
 		script({ merge: () => true, met: () => true });
 		const worker = relayWorker(undefined);
 		const result = await run(environment({ FAKE_CLAUDE_TEXT: CLOSE, FAKE_CLAUDE_FOLLOW_UP_TEXT: FIXED }), worker);
 
 		expect(result.summary.verified).toBe(1);
-		// Claude Code's first change passes the queue's checks but not the test written from the request, nor the
-		// requirement it checks: close, so it gets one more try in a copy of its own copy, told what failed, and its fix
+		// Claude Code's first change passes the queue's checks but not the test written from the request: close, so it gets one more try in a copy of its own copy, told what failed, and its fix
 		// then passes everything.
 		const asked = prompts();
 		expect(asked).toHaveLength(2);
@@ -1114,8 +1119,9 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 			expect(worker.requests).toHaveLength(2);
 			expect(copy.endsWith("-repair")).toBe(true);
 			expect(worker.requests[1]?.cwd).toBe(copy);
-			// a1's two rounds (0.20 each), a2's 0.25 and the verifier's 0.05: the repair once, though the pick holds it.
-			expect(result.task?.history[0]?.costUsd).toBeCloseTo(0.2 + 0.2 + 0.25 + 0.05, 9);
+			// a1's two rounds (0.20 each), a2's 0.25, the verifier's 0.05 and Understand's requirements call (0.01, E4):
+			// the repair once, though the pick holds it.
+			expect(result.task?.history[0]?.costUsd).toBeCloseTo(0.2 + 0.2 + 0.25 + 0.05 + 0.01, 9);
 			// By the time the attempts are written down, the copy that lost is gone and the first stands, as recorded.
 			expect(recorded).toHaveLength(1);
 			expect(recorded[0]?.copyThere).toBe(false);

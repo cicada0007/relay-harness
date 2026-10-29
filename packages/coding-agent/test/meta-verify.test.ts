@@ -293,7 +293,7 @@ describe("the verifier's switch (D-99)", () => {
 		expect(RELAY_ARCH.verify).toEqual({
 			tier: "strong",
 			maxRequirements: 8,
-			// Decision 7 (30 Oct 2026): one repair, for an attempt with one failed check at most.
+			// One repair, to match the design (redesign decision 7, 30 Oct 2026).
 			repairMaxFailures: 1,
 			diffChars: 60_000,
 			sandboxCheckUsd: 0.05,
@@ -552,6 +552,7 @@ describe("verify and pick (D-99)", () => {
 			["reproduce", "the test a2 wrote first", false],
 			["project", "`npm test`", true],
 			["project", "`npm run lint`", true],
+			["integrity", "Test integrity", true],
 			["requirement", "`expired(0, 60)` is true", false],
 			["requirement", "`expired(at, now)` keeps its signature", true],
 			["review", "review", false],
@@ -713,7 +714,12 @@ describe("verify and pick (D-99)", () => {
 			};
 		};
 
-		const pick = await verifier(machine, { repair })(task(), { ...PROFILE, kind: "feature" }, [a1]);
+		// Two failures: relay.arch allows one since 30 Oct 2026, so this test allows two to try the mechanism.
+		const pick = await verifier(machine, { repair, rules: { ...verifyRules(), repairMaxFailures: 2 } })(
+			task(),
+			{ ...PROFILE, kind: "feature" },
+			[a1],
+		);
 
 		expect(seen).toHaveLength(1);
 		expect(seen[0]?.failures).toEqual(["`npm test`"]);
@@ -858,7 +864,7 @@ describe("verify and pick (D-99)", () => {
 		expect(pick.reproducingTests).toHaveLength(1);
 		expect(
 			(pick.checks.a1 ?? []).filter((check) => check.kind !== "requirement").map((check) => check.passed),
-		).toEqual([true, true, true, true]);
+		).toEqual([true, true, true, true, true]);
 	});
 
 	it("starts the blueprint's services for a reproducing test as for the project's tests, and says where commands run", async () => {
@@ -1181,7 +1187,11 @@ describe("verify and pick (D-99)", () => {
 			};
 		};
 
-		const pick = await verifier(machine, { repair })(task(), { ...PROFILE, kind: "feature" }, [a1]);
+		const pick = await verifier(machine, { repair, rules: { ...verifyRules(), repairMaxFailures: 2 } })(
+			task(),
+			{ ...PROFILE, kind: "feature" },
+			[a1],
+		);
 
 		expect(pick.picked).toBeNull();
 		expect(pick.repairTry).toMatchObject({ armId: "a1", stands: false });
@@ -1416,6 +1426,7 @@ describe("verify and pick (D-99)", () => {
 			["reproduce", "the test a2 wrote first", false],
 			["project", "`npm test`", true],
 			["project", "`npm run lint`", true],
+			["integrity", "Test integrity", true],
 			["requirement", "`expired(0, 60)` is true", false],
 			["requirement", "`expired(at, now)` keeps its signature", true],
 			["review", "review", false],
@@ -1519,7 +1530,11 @@ describe("the proof on the pull request (D-99)", () => {
 	it("says which arm won and why, the reproducing test, every check on a clean copy, and the cost and time", () => {
 		const proof = renderProof(pick, attempts);
 
-		expect(proof.startsWith("## Proof\n\na2 (Claude Code) is picked: it passes everything.\n")).toBe(true);
+		expect(
+			proof.startsWith(
+				"## Proof\n\n**Proven L1 of 3**: Relay ran every check itself on a clean copy of the change. L2 when your CI passes on this pull request; L3 is your approval.\n\na2 (Claude Code) is picked: it passes everything.\n",
+			),
+		).toBe(true);
 		expect(proof).toContain("| Check | a1 Relay | a2 Claude Code (picked) |");
 		expect(proof).toContain("| The test written from the request | failed | passed |");
 		expect(proof).toContain("| `npm test` | passed | passed |");

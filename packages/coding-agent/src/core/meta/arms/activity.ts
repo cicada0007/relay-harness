@@ -1,0 +1,524 @@
+/**
+ * WHAT AN AGENT IS DOING, AS IT DOES IT (E1, D-104's amendment of 30 Oct 2026). Each arm's harness output is read line
+ * by line as it comes, into events for the run's log: every command it ran with its exit code, every file it changed,
+ * where it is in its own plan, the tokens it has used, a stall (no output for `STALL_AFTER_MS`, M02's 90 s) and its
+ * end, with "said done" when it ended saying it was finished. The run's log writes each task's own log from them
+ * (`TaskLogWriter`, `@relay/supervisor`), which every redesigned screen reads (Main §05, "One log, many views").
+ *
+ * What it reads, by harness:
+ * - Claude Code's stream-json: `tool_use` and its `tool_result` (Bash, Edit, MultiEdit, Write, TodoWrite), and each
+ *   message's usage.
+ * - Codex's `exec --json`: completed `command_execution` (with `exit_code`) and `file_change` items, `todo_list` items,
+ *   and each turn's usage.
+ * - Relay's own worker reports its tool calls itself at the end of each turn (`relayToolEvents`, used by the queue's
+ *   task runner), so a Relay arm needs nothing read here.
+ *
+ * It never changes what an arm does: it only listens. Nothing it reads is what the agent said about its work; a
+ * command's own test count ("419 passing") is kept as a claim, and Relay's proof stays the verifier's.
+ */
+
+import { harnessActor } from "@relay/supervisor";
+import { SANDBOX_REPO_DIR } from "../../sandbox/check-runner.js";
+import type { ArmSpec, FinishedAttempt, PickResult, VerifierCheck } from "../types.js";
+import type { ArmEvent } from "./run-arms.js";
+import { isRecord, parseJsonLine, textOf } from "./steps.js";
+
+/** No output for this long and the agent is stalled (M02 `stall_after`): its spinner stops, its timer keeps counting. */
+export const STALL_AFTER_MS = 90_000;
+
+/** What a harness driver tells the arm runner as its harness works. */
+export interface ArmReport {
+	/** One line of the harness's own output, as it came. */
+	line(line: string): void;
+	/** The harness showed it is working without a line to read (Relay's worker finished a turn). */
+	alive(): void;
+}
+
+/**
+ * Silence, timed: `stalled` once nothing came for `afterMs`, `active` on the next output. Each is said once per
+ * change. Its timer never holds the process open.
+ */
+export class StallWatch {
+	private last: number;
+	private stalled = false;
+	private timer: NodeJS.Timeout | undefined;
+	private running = false;
+
+	constructor(
+		private readonly on: { stalled(quietMs: number): void; active(quietMs: number): void },
+		private readonly afterMs = STALL_AFTER_MS,
+		private readonly now: () => number = Date.now,
+	) {
+		this.last = now();
+	}
+
+	start(): void {
+		this.running = true;
+		this.last = this.now();
+		this.schedule();
+	}
+
+	/** Output came. */
+	output(): void {
+		if (!this.running) return;
+		const at = this.now();
+		if (this.stalled) {
+			this.stalled = false;
+			this.on.active(at - this.last);
+		}
+		this.last = at;
+		this.schedule();
+	}
+
+	stop(): void {
+		this.running = false;
+		if (this.timer) clearTimeout(this.timer);
+		this.timer = undefined;
+	}
+
+	private schedule(): void {
+		if (this.timer) clearTimeout(this.timer);
+		this.timer = setTimeout(() => {
+			this.timer = undefined;
+			if (!this.running || this.stalled) return;
+			this.stalled = true;
+			this.on.stalled(this.now() - this.last);
+		}, this.afterMs);
+		this.timer.unref?.();
+	}
+}
+
+export interface ArmActivityOptions {
+	arm: ArmSpec;
+	/** Its sandbox letter, by start order: "a", "b", … */
+	sandbox: string;
+	/** Its copy of the repository, so a changed file is named from the repository's root. */
+	worktree: string;
+	emit: (event: ArmEvent) => void;
+	/** Whether its harness's lines come through `line`, so its silence means something. Relay's worker reports itself. */
+	watchSilence: boolean;
+	now?: () => number;
+	stallAfterMs?: number;
+}
+
+/** A tool call Claude Code made, until its result comes. */
+interface PendingCall {
+	name: string;
+	input: Record<string, unknown>;
+}
+
+/** One arm's activity, from its start to its end. */
+export class ArmActivity implements ArmReport {
+	readonly actor: string;
+	private readonly now: () => number;
+	private readonly pending = new Map<string, PendingCall>();
+	private readonly messageTokens = new Map<string, number>();
+	private turnTokens = 0;
+	private plan: string | undefined;
+	private readonly stall: StallWatch | undefined;
+	private readonly roots: string[];
+
+	constructor(private readonly options: ArmActivityOptions) {
+		this.actor = harnessActor(options.arm.harness);
+		this.now = options.now ?? Date.now;
+		this.roots = [options.worktree, SANDBOX_REPO_DIR].map((root) => root.replace(/\/+$/u, ""));
+		this.stall = options.watchSilence
+			? new StallWatch(
+					{
+						stalled: (quietMs) => this.emit({ type: "arm.stalled", quietMs }),
+						active: (quietMs) => this.emit({ type: "arm.active", quietMs }),
+					},
+					options.stallAfterMs ?? STALL_AFTER_MS,
+					this.now,
+				)
+			: undefined;
+	}
+
+	/** The arm started on its copy. A later round (a person's message, the repair try) does not start it again. */
+	started(): void {
+		this.emit({
+			type: "arm.started",
+			model: modelOf(this.options.arm.model),
+			sandbox: this.options.sandbox,
+			harness: this.options.arm.harness,
+		});
+		this.stall?.start();
+	}
+
+	/** Watching for silence again, for a later round. */
+	resumed(): void {
+		this.stall?.start();
+	}
+
+	alive(): void {
+		this.stall?.output();
+	}
+
+	line(line: string): void {
+		this.stall?.output();
+		const entry = parseJsonLine(line);
+		if (!entry) return;
+		if (this.options.arm.harness === "codex") this.codexLine(entry);
+		else this.claudeLine(entry);
+	}
+
+	/**
+	 * The arm ended: its last token count, "said done" when it finished saying so, and how it ended, with its change.
+	 * `round` is true for a later round of an arm that already ended once (its claim and end are said again).
+	 */
+	finished(attempt: Pick<FinishedAttempt, "ending" | "error" | "durationMs" | "diff">): void {
+		this.stall?.stop();
+		const tokens = this.tokens;
+		if (tokens > 0) this.emit({ type: "arm.usage", tokens, final: true });
+		const change = changeOfDiff(attempt.diff);
+		if (attempt.ending === "finished") this.emit({ type: "arm.said", ...(change ? { change } : {}) });
+		this.emit({
+			type: "arm.ended",
+			ending: attempt.ending,
+			...(attempt.error ? { why: attempt.error } : {}),
+			durationMs: attempt.durationMs,
+			...(change ? { change } : {}),
+		});
+	}
+
+	/** Stops watching for silence, without saying anything more. */
+	stop(): void {
+		this.stall?.stop();
+	}
+
+	/** The fresh tokens it used so far: input and output, and prompt-cache writes; not prompt-cache reads. */
+	get tokens(): number {
+		let total = this.turnTokens;
+		for (const tokens of this.messageTokens.values()) total += tokens;
+		return total;
+	}
+
+	private emit(event: { type: string; [key: string]: unknown }): void {
+		this.options.emit({ ...event, arm: this.options.arm.id, actor: this.actor, at: this.now() });
+	}
+
+	private claudeLine(entry: Record<string, unknown>): void {
+		const message = entry.message;
+		if (!isRecord(message)) return;
+		if (entry.type === "assistant") {
+			if (typeof message.id === "string" && isRecord(message.usage)) {
+				const usage = message.usage;
+				const tokens =
+					count(usage.input_tokens) + count(usage.output_tokens) + count(usage.cache_creation_input_tokens);
+				if (tokens > (this.messageTokens.get(message.id) ?? 0)) {
+					this.messageTokens.set(message.id, tokens);
+					this.emit({ type: "arm.usage", tokens: this.tokens });
+				}
+			}
+			for (const part of Array.isArray(message.content) ? message.content : []) {
+				if (!isRecord(part) || part.type !== "tool_use" || typeof part.name !== "string") continue;
+				const input = isRecord(part.input) ? part.input : {};
+				if (part.name === "TodoWrite") this.planned(planOfTodos(input.todos));
+				if (typeof part.id === "string") this.pending.set(part.id, { name: part.name, input });
+			}
+			return;
+		}
+		if (entry.type !== "user") return;
+		for (const part of Array.isArray(message.content) ? message.content : []) {
+			if (!isRecord(part) || part.type !== "tool_result" || typeof part.tool_use_id !== "string") continue;
+			const call = this.pending.get(part.tool_use_id);
+			if (!call) continue;
+			this.pending.delete(part.tool_use_id);
+			const failed = part.is_error === true;
+			const output = textOf(part.content);
+			if (call.name === "Bash" && typeof call.input.command === "string") {
+				this.command(call.input.command, failed ? exitCodeIn(output) : 0, output);
+			} else if (!failed) {
+				for (const edit of claudeEdits(call)) this.edited(edit);
+			}
+		}
+	}
+
+	private codexLine(entry: Record<string, unknown>): void {
+		if (entry.type === "turn.completed" && isRecord(entry.usage)) {
+			const usage = entry.usage;
+			const input = count(usage.input_tokens);
+			const fresh = Math.max(0, input - count(usage.cached_input_tokens)) + count(usage.output_tokens);
+			if (fresh > 0) {
+				this.turnTokens += fresh;
+				this.emit({ type: "arm.usage", tokens: this.tokens });
+			}
+			return;
+		}
+		const item = entry.item;
+		if (!isRecord(item)) return;
+		if (item.type === "todo_list") {
+			this.planned(planOfChecklist(item.items));
+			return;
+		}
+		if (entry.type !== "item.completed") return;
+		if (item.type === "command_execution") {
+			const command = Array.isArray(item.command)
+				? item.command.filter((part): part is string => typeof part === "string").join(" ")
+				: typeof item.command === "string"
+					? item.command
+					: "";
+			if (!command) return;
+			const exitCode =
+				typeof item.exit_code === "number" && Number.isInteger(item.exit_code) ? item.exit_code : null;
+			this.command(
+				unwrapShell(command),
+				exitCode,
+				typeof item.aggregated_output === "string" ? item.aggregated_output : "",
+			);
+		} else if (item.type === "file_change" && Array.isArray(item.changes)) {
+			for (const change of item.changes) {
+				if (!isRecord(change) || typeof change.path !== "string") continue;
+				this.edited({
+					path: change.path,
+					...(change.kind === "add" ? { write: true } : {}),
+					...(change.kind === "delete" ? { deleted: true } : {}),
+				});
+			}
+		}
+	}
+
+	private command(command: string, exitCode: number | null, output: string): void {
+		const summary = testSummary(output);
+		this.emit({ type: "arm.command", command, exitCode, ...(summary ? { summary } : {}) });
+	}
+
+	private edited(edit: FileEdit): void {
+		this.emit({ type: "arm.edit", ...edit, path: this.relative(edit.path) });
+	}
+
+	private planned(step: { index: number; of: number; text: string } | undefined): void {
+		if (!step) return;
+		const key = `${step.index}/${step.of} ${step.text}`;
+		if (key === this.plan) return;
+		this.plan = key;
+		this.emit({ type: "arm.plan", ...step });
+	}
+
+	private relative(path: string): string {
+		for (const root of this.roots) {
+			if (root && path.startsWith(`${root}/`)) return path.slice(root.length + 1);
+		}
+		return path;
+	}
+}
+
+/** One file an agent changed. */
+export interface FileEdit {
+	path: string;
+	write?: boolean;
+	deleted?: boolean;
+	added?: number;
+	removed?: number;
+}
+
+/** The files a successful Claude Code edit tool changed, with the lines it added and removed. */
+function claudeEdits(call: PendingCall): FileEdit[] {
+	const path = call.input.file_path ?? call.input.path ?? call.input.notebook_path;
+	if (typeof path !== "string") return [];
+	if (call.name === "Write" && typeof call.input.content === "string") {
+		return [{ path, write: true, added: lineCount(call.input.content) }];
+	}
+	if (call.name === "Edit") {
+		return [{ path, ...lineDelta([[call.input.old_string, call.input.new_string]]) }];
+	}
+	if (call.name === "MultiEdit" && Array.isArray(call.input.edits)) {
+		const pairs = call.input.edits.filter(isRecord).map((edit) => [edit.old_string, edit.new_string] as const);
+		return [{ path, ...lineDelta(pairs) }];
+	}
+	if (call.name === "NotebookEdit") return [{ path }];
+	return [];
+}
+
+/**
+ * The tool calls of one turn of Relay's own worker as events for the run's log (E1): each `bash` with its exit code,
+ * and each `edit` with the lines it changed. The queue's task runner sends them as each turn ends, for the queue's own
+ * attempts and for Relay's arms, whose runner adds the arm.
+ */
+export function relayToolEvents(
+	toolCalls: readonly { id: string; name: string; arguments: Record<string, unknown> }[],
+	results: readonly { toolCallId: string; isError: boolean; content: unknown }[],
+	worktree: string,
+): ArmEvent[] {
+	const events: ArmEvent[] = [];
+	const root = worktree.replace(/\/+$/u, "");
+	const relative = (path: string) => (path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path);
+	for (const call of toolCalls) {
+		const result = results.find((each) => each.toolCallId === call.id);
+		if (!result) continue;
+		const output = textOf(result.content);
+		if (call.name === "bash" && typeof call.arguments.command === "string") {
+			const summary = testSummary(output);
+			events.push({
+				type: "arm.command",
+				actor: "relay",
+				command: call.arguments.command,
+				exitCode: result.isError ? exitCodeIn(output) : 0,
+				...(summary ? { summary } : {}),
+			});
+		} else if (call.name === "edit" && typeof call.arguments.path === "string" && !result.isError) {
+			const edits = Array.isArray(call.arguments.edits) ? call.arguments.edits.filter(isRecord) : [];
+			events.push({
+				type: "arm.edit",
+				actor: "relay",
+				path: relative(call.arguments.path),
+				...lineDelta(edits.map((edit) => [edit.oldText, edit.newText] as const)),
+			});
+		}
+	}
+	return events;
+}
+
+/** The exit code a failed command's output names ("Exit code 2", "Command exited with code 1"), or null. */
+export function exitCodeIn(output: string): number | null {
+	const match = output.match(/\b(?:exit(?:ed)?(?: with)? code|exit status)\s+(\d+)/iu);
+	return match ? Number(match[1]) : null;
+}
+
+/**
+ * What a command's own output says of its tests, from its last lines: "419 passing", "2 failed". Undefined when it
+ * printed no test count. The agent's own count is a claim; Relay's proof runs the tests again on a clean copy.
+ */
+export function testSummary(output: string): string | undefined {
+	const tail = output.slice(-4000);
+	const last = (pattern: RegExp): { count: number; word: string } | undefined => {
+		let found: { count: number; word: string } | undefined;
+		for (const match of tail.matchAll(pattern)) found = { count: Number(match[1]), word: match[2] ?? "" };
+		return found;
+	};
+	const failed = last(/(\d+)\s+(failing|failed)\b/giu);
+	const passed = last(/(\d+)\s+(passing|passed)\b/giu);
+	if (failed && failed.count > 0) return `${failed.count} ${failed.word.toLowerCase()}`;
+	if (passed) return `${passed.count} ${passed.word.toLowerCase()}`;
+	return undefined;
+}
+
+/** "bash -lc 'pnpm test'" is "pnpm test": the command Codex ran, as a person reads it. */
+export function unwrapShell(command: string): string {
+	const match = command.match(/^(?:\/\S*\/)?(?:ba|z)?sh\s+-l?c\s+([\s\S]+)$/u);
+	if (!match?.[1]) return command;
+	const inner = match[1].trim();
+	if (inner.length >= 2 && inner.startsWith("'") && inner.endsWith("'"))
+		return inner.slice(1, -1).replace(/'\\''/gu, "'");
+	if (inner.length >= 2 && inner.startsWith('"') && inner.endsWith('"')) return inner.slice(1, -1);
+	return inner;
+}
+
+/** A unified diff's size: files, lines added and removed. Undefined for an empty diff. */
+export function changeOfDiff(diff: string): { files: number; added: number; removed: number } | undefined {
+	if (!diff.trim()) return undefined;
+	let files = 0;
+	let added = 0;
+	let removed = 0;
+	for (const line of diff.split("\n")) {
+		if (line.startsWith("diff --git ")) files++;
+		else if (line.startsWith("+++") || line.startsWith("---")) continue;
+		else if (line.startsWith("+")) added++;
+		else if (line.startsWith("-")) removed++;
+	}
+	return { files, added, removed };
+}
+
+/**
+ * What the verdict on a pick says beyond `meta.pick`'s rows, for the task's log: each checked arm's failed checks
+ * (requirements as "R1", "R2" in order), and the requirements the picked attempt proves ("R1–R4").
+ */
+export function verdictFields(pick: Pick<PickResult, "picked" | "checks">): {
+	failed: Record<string, string[]>;
+	requirements?: string;
+} {
+	const failed: Record<string, string[]> = {};
+	for (const [arm, checks] of Object.entries(pick.checks)) {
+		const names = failedChecks(checks);
+		if (names.length > 0 && arm !== pick.picked) failed[arm] = names;
+	}
+	const picked = pick.picked ? (pick.checks[pick.picked] ?? []) : [];
+	const requirements = picked.filter((check) => check.kind === "requirement").length;
+	return {
+		failed,
+		...(requirements === 0 ? {} : { requirements: requirements === 1 ? "R1" : `R1–R${requirements}` }),
+	};
+}
+
+function failedChecks(checks: readonly VerifierCheck[]): string[] {
+	let requirement = 0;
+	const names: string[] = [];
+	for (const check of checks) {
+		if (check.kind === "requirement") requirement++;
+		if (check.passed !== false) continue;
+		names.push(check.kind === "requirement" ? `R${requirement}` : check.name);
+	}
+	return names;
+}
+
+/** The model as rows show it: "openai/gpt-6.1-sol" is "gpt-6.1-sol"; "default" stays. */
+function modelOf(model: string): string {
+	const slash = model.lastIndexOf("/");
+	return slash >= 0 ? model.slice(slash + 1) : model;
+}
+
+/** Where Claude Code is in its todo list: the one in progress, else the next one, of all of them. */
+function planOfTodos(todos: unknown): { index: number; of: number; text: string } | undefined {
+	if (!Array.isArray(todos)) return undefined;
+	const items = todos.filter(isRecord).map((todo) => ({
+		text:
+			typeof todo.activeForm === "string" && todo.status === "in_progress"
+				? todo.activeForm
+				: String(todo.content ?? ""),
+		status: String(todo.status ?? "pending"),
+	}));
+	return stepOf(
+		items.map((item) => ({ text: item.text, done: item.status === "completed", now: item.status === "in_progress" })),
+	);
+}
+
+/** Where Codex is in its todo list: its first item not done. */
+function planOfChecklist(items: unknown): { index: number; of: number; text: string } | undefined {
+	if (!Array.isArray(items)) return undefined;
+	return stepOf(
+		items
+			.filter(isRecord)
+			.map((item) => ({ text: String(item.text ?? ""), done: item.completed === true, now: false })),
+	);
+}
+
+function stepOf(
+	items: { text: string; done: boolean; now: boolean }[],
+): { index: number; of: number; text: string } | undefined {
+	if (items.length === 0) return undefined;
+	let at = items.findIndex((item) => item.now);
+	if (at < 0) at = items.findIndex((item) => !item.done);
+	if (at < 0) at = items.length - 1;
+	const item = items[at];
+	return item && item.text ? { index: at + 1, of: items.length, text: item.text } : undefined;
+}
+
+function count(value: unknown): number {
+	return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+/** Lines in a text: "a\nb\n" is 2. */
+function lineCount(text: string): number {
+	if (!text) return 0;
+	const lines = text.split("\n");
+	return lines.at(-1) === "" ? lines.length - 1 : lines.length;
+}
+
+/** The lines a set of replacements added and removed: lines of the new text not in the old, and the other way. */
+function lineDelta(pairs: readonly (readonly [unknown, unknown])[]): { added: number; removed: number } {
+	let added = 0;
+	let removed = 0;
+	for (const [oldText, newText] of pairs) {
+		const before = typeof oldText === "string" ? oldText.split("\n") : [];
+		const after = typeof newText === "string" ? newText.split("\n") : [];
+		const left = new Map<string, number>();
+		for (const line of before) left.set(line, (left.get(line) ?? 0) + 1);
+		for (const line of after) {
+			const seen = left.get(line) ?? 0;
+			if (seen > 0) left.set(line, seen - 1);
+			else added++;
+		}
+		for (const seen of left.values()) removed += seen;
+	}
+	return { added, removed };
+}

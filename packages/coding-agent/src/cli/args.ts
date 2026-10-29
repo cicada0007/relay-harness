@@ -53,6 +53,18 @@ export interface Args {
 	listModels?: string | true;
 	offline?: boolean;
 	verbose?: boolean;
+	/** Colour off on every stream (also NO_COLOR). Read from argv by the theme's display options. */
+	noColor?: boolean;
+	/** ASCII only: no box drawing or Unicode marks. Read from argv by the theme's display options. */
+	ascii?: boolean;
+	/** `--fullscreen`: draw this run on the alternate screen (opt-in; inline is the default). */
+	fullscreen?: boolean;
+	/** `--screen-reader`: append-only output with no motion. */
+	screenReader?: boolean;
+	/** `--motion <full|reduced|off>`. */
+	motion?: "full" | "reduced" | "off";
+	/** `--reduced-motion`: the same as `--motion reduced`. */
+	reducedMotion?: boolean;
 	messages: string[];
 	fileArgs: string[];
 	/** Unknown flags (potentially extension flags) - map of flag name to value */
@@ -294,6 +306,28 @@ export function parseArgs(args: string[]): Args {
 			result.verbose = true;
 		} else if (arg === "--offline") {
 			result.offline = true;
+		} else if (arg === "--no-color") {
+			result.noColor = true;
+		} else if (arg === "--ascii") {
+			result.ascii = true;
+		} else if (arg === "--fullscreen") {
+			result.fullscreen = true;
+		} else if (arg === "--screen-reader") {
+			result.screenReader = true;
+		} else if (arg === "--reduced-motion") {
+			result.reducedMotion = true;
+		} else if (arg === "--motion" || arg.startsWith("--motion=")) {
+			const value =
+				arg === "--motion"
+					? hasRequiredOptionValue(args, i, arg, result)
+						? args[++i]
+						: undefined
+					: arg.slice("--motion=".length);
+			if (value === "full" || value === "reduced" || value === "off") {
+				result.motion = value;
+			} else if (value !== undefined) {
+				result.diagnostics.push({ type: "error", message: `--motion must be full, reduced or off` });
+			}
 		} else if (arg.startsWith("@")) {
 			result.fileArgs.push(arg.slice(1)); // Remove @ prefix
 		} else if (arg.startsWith("--")) {

@@ -239,7 +239,7 @@ describe("the switch (D-101)", () => {
 			vi.resetModules();
 			const registry = await import("../src/cli/command-registry.js");
 			expect(registry.PUBLIC_COMMAND_NAMES.has("router")).toBe(true);
-			expect(registry.formatTopLevelHelp()).toContain("router");
+			expect(registry.formatTopLevelHelp({ all: true })).toContain("router");
 			expect(registry.formatCommandHelp(["router", "learn"])).toContain("--import <file>");
 		} finally {
 			if (before === undefined) delete process.env.RELAY_META_ROUTER;

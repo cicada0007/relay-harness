@@ -22,6 +22,15 @@ import { resolveModel } from "../../queue/models.js";
 import { loadRouting } from "../../queue/router.js";
 import type { SettingsManager } from "../../settings-manager.js";
 import type { TaskDifficulty, TaskKind } from "../types.js";
+import { verifierModel } from "../verify/switch.js";
+import {
+	buildContractRequest,
+	CONTRACT_MAX_TOKENS,
+	CONTRACT_SYSTEM_PROMPT,
+	type ContractAnswer,
+	type ContractRequest,
+	checkContractAnswer,
+} from "./contract.js";
 import type { MachineRun } from "./machines.js";
 import type { Recipe } from "./recipe.js";
 import type { RuleGuess, TouchedArea } from "./rules.js";
@@ -71,10 +80,17 @@ export interface RepairAnswer {
 	because: string;
 }
 
-/** The two calls Understand makes. The fast tier in use; fake replies in tests. */
+/**
+ * The calls Understand makes. The fast tier in use for the first two; fake replies in tests.
+ *
+ * `requirements` was added by D-100's amendment of 30 Oct 2026 (E4): the task's contract, R1 to Rn and what was
+ * assumed, on the verifier's tier (strong), since the verifier holds every attempt to it (`contract.ts`). A model
+ * without it writes none, and the verifier writes its own, as before.
+ */
 export interface UnderstandModel {
 	classify(request: ClassifyRequest, signal?: AbortSignal): Promise<ModelReply<ClassifyAnswer>>;
 	repair(request: RepairRequest, signal?: AbortSignal): Promise<ModelReply<RepairAnswer>>;
+	requirements?(request: ContractRequest, signal?: AbortSignal): Promise<ModelReply<ContractAnswer>>;
 }
 
 const KINDS: readonly TaskKind[] = ["bug", "feature", "refactor", "test", "docs", "chore", "other"];
@@ -234,6 +250,8 @@ export interface FastModelOptions {
 
 interface Ready {
 	model: Model<Api>;
+	/** The verifier's tier, for the task's requirements (E4). */
+	contractModel: Model<Api>;
 	registry: ModelRegistry;
 	setupProposals: boolean;
 }
@@ -261,6 +279,7 @@ export function fastTierModel(options: FastModelOptions): UnderstandModel {
 			});
 			return {
 				model: resolveModel(registry, routing.policy.tiers.fast),
+				contractModel: resolveModel(registry, verifierModel(routing.policy.tiers)),
 				registry,
 				setupProposals: services.settingsManager.getSetupProposals(),
 			};
@@ -279,14 +298,16 @@ export function fastTierModel(options: FastModelOptions): UnderstandModel {
 		check: (value: unknown) => Checked<T>,
 		signal: AbortSignal | undefined,
 		forRepair: boolean,
+		forContract = false,
 	): Promise<ModelReply<T>> => {
 		const got = await model();
 		if ("unavailable" in got) return { error: got.unavailable, costUsd: 0 };
 		if (forRepair && !got.setupProposals) return { error: "setupProposals is off in settings", costUsd: 0 };
+		const chosen = forContract ? got.contractModel : got.model;
 		let answer: DeciderAnswer<T>;
 		try {
 			answer = await askForJson(
-				{ model: got.model, registry: got.registry, ...(signal ? { signal } : {}) },
+				{ model: chosen, registry: got.registry, ...(signal ? { signal } : {}) },
 				prompt,
 				await request(),
 				maxTokens,
@@ -298,7 +319,7 @@ export function fastTierModel(options: FastModelOptions): UnderstandModel {
 			return {
 				error: error instanceof Error ? error.message : String(error),
 				costUsd: 0,
-				model: modelName(got.model),
+				model: modelName(chosen),
 			};
 		}
 		return {
@@ -325,6 +346,16 @@ export function fastTierModel(options: FastModelOptions): UnderstandModel {
 				REPAIR_MAX_TOKENS,
 				checkRepairAnswer,
 				signal,
+				true,
+			),
+		requirements: (request, signal) =>
+			ask(
+				CONTRACT_SYSTEM_PROMPT,
+				async () => buildContractRequest(request),
+				CONTRACT_MAX_TOKENS,
+				(value) => checkContractAnswer(value, request.max, request.files),
+				signal,
+				false,
 				true,
 			),
 	};

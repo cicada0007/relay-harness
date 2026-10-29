@@ -3,10 +3,22 @@
  * in one call: each change under a letter, in an order fixed by the task, with nothing that says which harness made
  * it (a harness's own notes and lock files are left out, as the blind picker leaves them out). With two or more
  * attempts the review compares them. A change the reviewer would not merge fails its review check.
+ *
+ * Amended 30 Oct 2026 (E5):
+ * - **By the other vendor's model.** When both a Claude Code arm and a Codex arm worked the task, Claude Code's change
+ *   is reviewed by an OpenAI model and Codex's by an Anthropic one: the model the other arm ran on when Relay can ask
+ *   it here, else that vendor's strongest model Relay can ask. Each vendor's review is its own call. Any other attempt,
+ *   and one whose other vendor Relay cannot ask, is reviewed by the verifier's model, as before. Each review check
+ *   names its reviewer (`by`).
+ * - **What the checks cannot show.** The reviewer also says, for each change, what neither the project's checks nor
+ *   the change itself can show ("behaviour against the production Redis"); the proof lists it under not verified.
  */
 
 import type { Checked } from "@relay/supervisor";
-import type { VerifierCheck } from "../types.js";
+import type { ModelRegistry } from "../../model-registry.js";
+import { modelName } from "../../model-team.js";
+import type { DeciderCall } from "../../queue/decider.js";
+import type { HarnessId, VerifierCheck } from "../types.js";
 import { ask, cut, isRecord, text, type VerifyContext } from "./context.js";
 import { LETTERS, showOrder } from "./pick.js";
 
@@ -14,7 +26,8 @@ export const CROSS_REVIEW_SYSTEM_PROMPT = [
 	"You review changes made for one coding request, as the person who will merge one of them would. Each attempt worked alone in its own copy of the repository. You are shown the request and each attempt's change under a letter. You are not told who or what made any of them, and you are not shown what any attempt said about its own work.",
 	"For each attempt, say whether you would merge it as it is. Look for what breaks: a bug, a case the request names that it misses, a change of behaviour the request did not ask for, a test removed or weakened, a check switched off, a secret or debug output left in, work left unfinished. Style alone is no reason not to merge.",
 	"When there are two or more attempts, compare them: say in one sentence how each one compares with the others.",
-	'Answer with one JSON object and nothing else: {"reviews": [{"attempt": "<letter>", "verdict": "merge" | "do not merge", "problems": ["<one sentence each>"], "compared": "<one sentence, or empty with one attempt>"}]}, one entry for every attempt.',
+	"For each attempt, also name what neither the project's checks nor the change itself can show, such as behaviour against a real service, a load the tests do not reach, or a platform they do not run on, in a few words each, or nothing.",
+	'Answer with one JSON object and nothing else: {"reviews": [{"attempt": "<letter>", "verdict": "merge" | "do not merge", "problems": ["<one sentence each>"], "compared": "<one sentence, or empty with one attempt>", "unverified": ["<a few words each>"]}]}, one entry for every attempt.',
 ].join("\n");
 
 const REVIEW_MAX_TOKENS = 8_000;
@@ -28,33 +41,153 @@ const MIN_DIFF_CHARS = 8_000;
 export interface ReviewItem {
 	armId: string;
 	diff: string;
+	/** The harness that made it, for choosing the other vendor's reviewer (never shown to it). */
+	harness?: HarnessId;
+	/** The model it ran on, `provider/id`, when it said: the other vendor's change is reviewed by it. */
+	model?: string;
 }
 
 interface Review {
 	merge: boolean;
 	problems: string[];
 	compared: string;
+	unverified: string[];
 }
 
-/** A review check for each attempt, by arm id. */
+/** One attempt's review: its check, and what the reviewer said the checks cannot show. */
+export interface ReviewResult {
+	check: VerifierCheck;
+	unverified: string[];
+}
+
+/** The model vendors whose harnesses cross-review each other. */
+export type Vendor = "anthropic" | "openai";
+
+/**
+ * The other vendor's reviewer: a call on that vendor's model, preferring `preferred` (`provider/id`, the model the other
+ * arm ran on), or undefined when Relay cannot ask one here.
+ */
+export type ReviewerFor = (vendor: Vendor, preferred?: string) => DeciderCall | undefined;
+
+const VENDOR_PROVIDERS: Record<Vendor, readonly string[]> = {
+	anthropic: ["anthropic"],
+	openai: ["openai", "openai-codex"],
+};
+
+/**
+ * The reviewer for a vendor from the models Relay can ask here: the preferred model when it is one of them, else that
+ * vendor's dearest by output price, as the strongest.
+ */
+export function vendorReviewers(base: DeciderCall, registry: ModelRegistry = base.registry): ReviewerFor {
+	return (vendor, preferred) => {
+		const providers = VENDOR_PROVIDERS[vendor];
+		let available: ReturnType<ModelRegistry["getAvailable"]>;
+		try {
+			available = registry.getAvailable().filter((model) => providers.includes(model.provider));
+		} catch {
+			return undefined;
+		}
+		const id = preferred ? preferred.slice(preferred.indexOf("/") + 1) : undefined;
+		const chosen =
+			(id ? available.find((model) => model.id === id) : undefined) ??
+			[...available].sort((left, right) => (right.cost?.output ?? 0) - (left.cost?.output ?? 0))[0];
+		if (!chosen) return undefined;
+		const { onRefused: _verifierOnly, ...rest } = base;
+		return { ...rest, model: chosen, registry };
+	};
+}
+
+/** Whose model reviews a harness's change when both vendors' harnesses worked the task. */
+function otherVendor(harness: HarnessId | undefined): Vendor | undefined {
+	if (harness === "claude-code") return "openai";
+	if (harness === "codex") return "anthropic";
+	return undefined;
+}
+
+/**
+ * A review check for each attempt, by arm id. With `bothRan` (a Claude Code arm and a Codex arm worked the task) and a
+ * way to ask the other vendor, each of their changes is reviewed by the other vendor's model; the rest by the
+ * verifier's, in one call, as before.
+ */
 export async function crossReview(
 	ctx: VerifyContext,
 	items: readonly ReviewItem[],
-): Promise<Map<string, VerifierCheck>> {
-	const checks = new Map<string, VerifierCheck>();
-	if (items.length === 0) return checks;
+	options: { bothRan?: boolean; reviewerFor?: ReviewerFor } = {},
+): Promise<Map<string, ReviewResult>> {
+	const results = new Map<string, ReviewResult>();
+	if (items.length === 0) return results;
+	const groups: Array<{ call: DeciderCall; items: ReviewItem[]; key: string }> = [];
+	/** Why an attempt is reviewed by the verifier's model where the other vendor's was meant to, by arm id. */
+	const notes = new Map<string, string>();
+	const own: ReviewItem[] = [];
+	if (options.bothRan && options.reviewerFor) {
+		for (const vendor of ["openai", "anthropic"] as const) {
+			const mine = items.filter((item) => otherVendor(item.harness) === vendor);
+			if (mine.length === 0) continue;
+			const ranOn = items.find(
+				(item) => item.harness === (vendor === "openai" ? "codex" : "claude-code") && item.model,
+			)?.model;
+			const call = options.reviewerFor(vendor, ranOn);
+			if (call) groups.push({ call, items: mine, key: vendor });
+			else {
+				own.push(...mine);
+				for (const item of mine) {
+					notes.set(
+						item.armId,
+						`${vendor === "openai" ? "no OpenAI" : "no Anthropic"} model can be asked here, so the verifier's model reviewed it`,
+					);
+				}
+			}
+		}
+		own.push(...items.filter((item) => otherVendor(item.harness) === undefined));
+		// Keep the order the attempts came in.
+		own.sort((left, right) => items.indexOf(left) - items.indexOf(right));
+	} else {
+		own.push(...items);
+	}
+	if (own.length > 0) groups.unshift({ call: ctx.call, items: own, key: "" });
+	for (const group of groups) {
+		const checks = await reviewGroup(
+			group.call === ctx.call
+				? ctx
+				: { ...ctx, call: { ...group.call, ...(ctx.signal ? { signal: ctx.signal } : {}) } },
+			group.items,
+			group.key,
+			notes,
+		);
+		for (const [armId, result] of checks) results.set(armId, result);
+	}
+	return results;
+}
+
+/** One review call of some attempts, by one reviewer. */
+async function reviewGroup(
+	ctx: VerifyContext,
+	items: readonly ReviewItem[],
+	key: string,
+	notes: ReadonlyMap<string, string>,
+): Promise<Map<string, ReviewResult>> {
+	const checks = new Map<string, ReviewResult>();
+	const by = modelName(ctx.call.model);
+	const noted = (armId: string, detail: string) => {
+		const note = notes.get(armId);
+		return note ? `${detail} (${note})` : detail;
+	};
 	// One letter each: past the letters there are, an attempt is not reviewed.
 	for (const item of items.slice(LETTERS.length)) {
 		checks.set(item.armId, {
-			name: "review",
-			kind: "review",
-			passed: null,
-			detail: `not reviewed: one review shows at most ${LETTERS.length} attempts`,
+			check: {
+				name: "review",
+				kind: "review",
+				passed: null,
+				detail: `not reviewed: one review shows at most ${LETTERS.length} attempts`,
+			},
+			unverified: [],
 		});
 	}
 	const shownItems = items.slice(0, LETTERS.length);
 	const order = showOrder(
-		`${ctx.task.id}|review|${shownItems.map((item) => item.armId).join(",")}`,
+		`${ctx.task.id}|review${key ? `|${key}` : ""}|${shownItems.map((item) => item.armId).join(",")}`,
 		shownItems.length,
 	);
 	// Every change fits in one request: twice relay.arch's diff limit in all, shared between them.
@@ -76,17 +209,33 @@ export async function crossReview(
 		const item = shownItems[index];
 		if (!item) return;
 		if (!asked.ok) {
-			checks.set(item.armId, { name: "review", kind: "review", passed: null, detail: `not reviewed: ${asked.why}` });
+			checks.set(item.armId, {
+				check: {
+					name: "review",
+					kind: "review",
+					passed: null,
+					detail: noted(item.armId, `not reviewed: ${asked.why}`),
+					by,
+				},
+				unverified: [],
+			});
 			return;
 		}
 		const review = asked.value[shown];
 		if (!review) return;
 		const problems = review.problems.length > 0 ? review.problems.join(" ") : "no problem found";
 		checks.set(item.armId, {
-			name: "review",
-			kind: "review",
-			passed: review.merge,
-			detail: `${review.merge ? "would merge" : "would not merge"}: ${problems}${review.compared ? ` Compared with the others: ${review.compared}` : ""}`,
+			check: {
+				name: "review",
+				kind: "review",
+				passed: review.merge,
+				detail: noted(
+					item.armId,
+					`${review.merge ? "would merge" : "would not merge"}: ${problems}${review.compared ? ` Compared with the others: ${review.compared}` : ""}`,
+				),
+				by,
+			},
+			unverified: review.unverified,
 		});
 	});
 	return checks;
@@ -116,7 +265,12 @@ export function checkReviews(value: unknown, count: number): Checked<Review[]> {
 			return;
 		}
 		const listed = Array.isArray(entry.problems) ? entry.problems : [];
+		const unverified = Array.isArray(entry.unverified) ? entry.unverified : [];
 		reviews[shown] = {
+			unverified: unverified
+				.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+				.slice(0, MAX_PROBLEMS)
+				.map((item) => cut(item.replace(/\s+/gu, " ").trim(), MAX_SENTENCE_CHARS)),
 			merge: verdict === "merge",
 			problems: listed
 				.filter((problem): problem is string => typeof problem === "string" && problem.trim().length > 0)
