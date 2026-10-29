@@ -19,7 +19,7 @@
  * to full matters at 40 columns, and the session's own name does not.
  *
  * Amended 30 Oct 2026 (D-104, the canvas's M03): the right side carries the plan meter, "claude 5h 34% · wk 52% │
- * codex 5h 18% · wk 30%", which takes its room first and narrows by M03's own order (`core/plan-usage/status.ts`). On a
+ * codex 5h 18% · wk 30%", in the room the left side leaves, narrowed by M03's own order (`core/plan-usage/status.ts`). On a
  * Claude or ChatGPT plan the strip shows no dollars: the plan's own numbers are what the person pays in.
  */
 
@@ -77,17 +77,21 @@ export class SessionStripComponent {
 	render(width: number): string[] {
 		if (width < 12) return [];
 		const segments = this.buildSegments();
-		// D-104: the plan meter takes its room on the right first, as narrow as M03's order makes it.
-		const meter = this.data.planMeter?.(width, Math.max(0, width - METER_GAP - 12)) ?? "";
-		const meterWidth = meter ? visibleWidth(meter) : 0;
+		// D-104: room is kept on the right for the plan meter in its compact form ("claude 34%·52 │ codex 18%·30"), at
+		// most half the line; the left side fills the rest by its own priorities, and the meter then takes what is left,
+		// as wide as M03's order lets it be.
+		const compact = this.data.planMeter?.(Math.min(width, 75), width) ?? "";
+		const reserve = compact ? Math.min(visibleWidth(compact) + METER_GAP, Math.floor(width / 2)) : 0;
+		const fitted = fitSegments(segments, width - reserve);
+		const left = fitted.length > 0 ? truncateToWidth(fitted.join(SEGMENT_GAP), width - reserve, "…") : "";
+		const leftWidth = visibleWidth(left);
+		const room = width - leftWidth - (leftWidth > 0 ? METER_GAP : 0);
+		const meter = room > 0 ? (this.data.planMeter?.(width, room) ?? "") : "";
 		// The mark is identity, not information. A strip carrying nothing else has
 		// not earned a row of a scrolling transcript, so it takes none.
 		if (!meter && segments.every((segment) => segment.priority === MARK_PRIORITY)) return [];
-		const room = meter ? width - meterWidth - METER_GAP : width;
-		const fitted = fitSegments(segments, room);
-		const left = fitted.length > 0 ? truncateToWidth(fitted.join(SEGMENT_GAP), room, "…") : "";
 		if (!meter) return left ? [left] : [];
-		const pad = Math.max(METER_GAP, width - visibleWidth(left) - meterWidth);
+		const pad = Math.max(leftWidth > 0 ? METER_GAP : 0, width - leftWidth - visibleWidth(meter));
 		return [`${left}${" ".repeat(pad)}${meter}`];
 	}
 
