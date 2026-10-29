@@ -111,6 +111,8 @@ export function parseSha256Sums(text: string): Map<string, string>;
 export function versionless(name: string, version: string): string;
 export function releaseObjectNames(sums: Map<string, string>): string[];
 export const RELEASE_ADDITIONS: string[];
+export const BINARY_PLATFORMS: string[];
+export function isBinaryArchive(name: string): boolean;
 export function compareRelease(
 	label: string,
 	live: ReleaseListing,
