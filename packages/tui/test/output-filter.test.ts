@@ -46,7 +46,7 @@ describe("foldToAscii: --ascii", () => {
 	});
 
 	it("keeps every line the same width, so the renderer's maths holds", () => {
-		const line = "⠹ Working 4m 12s · claude 5h 84% ↻21:00 │ ✓ ✗ ○ ◷ ◌ › → ─── “q” …";
+		const line = "⠹ Working 4m 12s · claude 5h 84% ↻21:00 │ ✓ ✗ ○ ◷ ◌ › → ─── “q” … ▪▪▪·▪ ▯▯ ⚠";
 		assert.equal(visibleWidth(foldToAscii(line)), visibleWidth(line));
 		assert.match(foldToAscii(line), /^[\x20-\x7e]*$/);
 	});

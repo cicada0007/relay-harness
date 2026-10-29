@@ -114,6 +114,13 @@ const ASCII_MAP: Record<string, string> = {
 	"”": '"',
 	"‘": "'",
 	"’": "'",
+	"▪": "#",
+	"■": "#",
+	"▮": "#",
+	"▯": ".",
+	"□": ".",
+	"▫": ".",
+	"⚠": "!",
 	"░": ".",
 	"▒": ":",
 	"▓": "#",
@@ -169,7 +176,7 @@ function foldChar(ch: string): string | undefined {
 
 // Only characters the map or the ranges cover; everything else is skipped quickly.
 const FOLDABLE =
-	/[\u00b7\u00d7\u2013\u2014\u2018\u2019\u201c\u201d\u2022\u2026\u2039\u203a\u2190-\u21ff\u2212\u22ee\u2500-\u25ff\u2713-\u2718\u276f\u2800-\u28ff]/gu;
+	/[\u00b7\u00d7\u2013\u2014\u2018\u2019\u201c\u201d\u2022\u2026\u2039\u203a\u2190-\u21ff\u2212\u22ee\u2500-\u25ff\u2713-\u2718\u276f\u26a0\u2800-\u28ff]/gu;
 
 /** Fold box drawing, the braille spinner and Relay's marks to ASCII, one cell for one cell. */
 export function foldToAscii(data: string): string {
