@@ -151,7 +151,13 @@ function routerWords({ router, selfModel }: RelayArch): string[] {
 		...router.table.map(
 			(row) =>
 				`    ${row.id}: ${list(row.difficulty)}${row.kinds ? ` ${list(row.kinds)}` : ""} tasks${rowRepositoryWords(row)} get ${list(
-					row.arms.map((each) => (each.otherwise ? `${arm(each)}, else ${arm(each.otherwise)}` : arm(each))),
+					row.arms.map((each) =>
+						each.otherwise
+							? `${arm(each)}, else ${arm(each.otherwise)}`
+							: each.optional
+								? `${arm(each)} (only when it can be used)`
+								: arm(each),
+					),
 				)}. ${row.words}`,
 		),
 		`  Once a set of arms has ${count(selfModel.minSamples, "result")} on a kind and difficulty here, the one that proved the most within the budget is used; a dearer one must do ${percent(router.minGain)} better.`,
@@ -168,6 +174,11 @@ function routerWords({ router, selfModel }: RelayArch): string[] {
 				]
 			: []),
 		`  Harnesses that won on Relay's exam: ${router.provenHarnesses.length > 0 ? router.provenHarnesses.map((each) => `${names[each.harness] ?? each.harness} (${each.evidence})`).join("; ") : "none"}.`,
+		...(router.startingHarnesses && router.startingHarnesses.length > 0
+			? [
+					`  Started by the table once installed and signed in here: ${router.startingHarnesses.map((each) => `${names[each.harness] ?? each.harness} (${each.why})`).join("; ")}.`,
+				]
+			: []),
 		`  The background service relearns on "${router.learnSchedule}".`,
 	];
 }
@@ -261,6 +272,7 @@ const LABELS: Record<string, string> = {
 	"router.minGain": "How much better a dearer set of arms must do",
 	"router.sharedWeight": "What an imported benchmark result counts for",
 	"router.provenHarnesses": "Harnesses that won on Relay's exam",
+	"router.startingHarnesses": "Harnesses the starting table starts once installed and signed in",
 	"router.learnSchedule": "When the router relearns",
 	"adapter.lowPassRate": "The pass rate below which the adapter moves a task up",
 	"adapter.highPassRate": "The pass rate from which the adapter skips the Decider's look at done",

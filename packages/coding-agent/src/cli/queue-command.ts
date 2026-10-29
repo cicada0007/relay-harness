@@ -101,6 +101,7 @@ import { environmentFor } from "../core/connections/environment.js";
 import { countBlocked, countQueueRunStart } from "../core/counts/sender.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
 import { readDeclaredHarnesses } from "../core/meta/arms/declared.js";
+import { ARM_PORTS_DIR, ArmPortBlocks } from "../core/meta/arms/ports.js";
 import { machinePool, providerPools } from "../core/meta/limits.js";
 import { metaEnabled } from "../core/meta/parts.js";
 import { queueRunnerFor } from "../core/meta/queue-runner.js";
@@ -1993,6 +1994,11 @@ async function runForeground(
 					ceilingUsd: () => policy.maxUsdPerTask?.value,
 					commandEnv,
 					...(declared.harnesses.length > 0 ? { harnesses: declared.harnesses } : {}),
+					// E8: each arm here gets its own block of ports, shared with every Relay process on this machine, a clean
+					// environment with the names the person allowed, and Codex the network only when the person says so.
+					ports: new ArmPortBlocks({ dir: join(getAgentDir(), ARM_PORTS_DIR) }),
+					armEnv: services.settingsManager.getMetaArmEnv(),
+					...(services.settingsManager.getMetaArmNetwork() ? { armNetwork: true } : {}),
 					// The Claude plan route works its tasks one at a time, so such a task gets one attempt at a time too.
 					singleArm: (task) => isClaudePlanModel(task.route?.model ?? defaultModel),
 					// D-103: the real parts, each while its switch is on (RELAY_META=1 turns on every one its own variable

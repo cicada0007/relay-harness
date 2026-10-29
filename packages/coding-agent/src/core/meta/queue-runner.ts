@@ -119,6 +119,7 @@ import { ArmSteering } from "./arms/control.js";
 import { type DeclaredHarness, declaredArmDrivers } from "./arms/declared.js";
 import { CLAUDE_CODE, type CliHarness, CODEX } from "./arms/harnesses.js";
 import { keepBestAttempt } from "./arms/kept.js";
+import type { ArmPortPool } from "./arms/ports.js";
 import type { PricedProvider } from "./arms/pricing.js";
 import { RelayArmDriver } from "./arms/relay-arm.js";
 import { ArmResumeStore, removeTaskArms, tasksWithArms } from "./arms/resume.js";
@@ -215,6 +216,12 @@ export interface MetaTaskRunnerOptions {
 	commandEnv?: Record<string, string>;
 	/** The environment the person's Claude Code and Codex run with here. Default: this process's. */
 	env?: NodeJS.ProcessEnv;
+	/** Added 30 Oct 2026 (E8). More names the person allowed in an arm's clean environment (`meta.armEnv`). */
+	armEnv?: readonly string[];
+	/** Added 30 Oct 2026 (E8). The person let Codex arms here reach the network (`meta.armNetwork`). */
+	armNetwork?: boolean;
+	/** Added 30 Oct 2026 (E8). Where each arm here takes its own block of ports: every Relay process's on this machine. */
+	ports?: ArmPortPool;
 	/** Added 25 Oct 2026 (round 3, D-98). The harnesses the person declared: each arm of one is worked by its driver. */
 	harnesses?: readonly DeclaredHarness[];
 	/** How the model proxy of arms in E2B reaches the providers. Tests replace it. */
@@ -444,6 +451,8 @@ export class MetaTaskRunner implements TaskRunner {
 			cliArmDriver({
 				harness,
 				...(options.env ? { env: options.env } : {}),
+				...(options.armEnv ? { allowEnv: options.armEnv } : {}),
+				...(options.armNetwork ? { network: true } : {}),
 				...(e2b ? { e2b } : {}),
 				...(log ? { log } : {}),
 				...(planArm ? { plan: planArm } : {}),
@@ -454,6 +463,7 @@ export class MetaTaskRunner implements TaskRunner {
 			codex: cli(CODEX),
 			...declaredArmDrivers(options.harnesses ?? [], {
 				...(options.env ? { env: options.env } : {}),
+				...(options.armEnv ? { allowEnv: options.armEnv } : {}),
 				...(log ? { log } : {}),
 			}),
 		};
@@ -481,6 +491,7 @@ export class MetaTaskRunner implements TaskRunner {
 			resume,
 			onEvent,
 			watch,
+			...(options.ports ? { ports: options.ports } : {}),
 		});
 		// The profile and the budget the arms were given, for the one repair try, which the verifier asks for later.
 		let worked: { task: MetaTask; profile: TaskProfile } | undefined;
@@ -513,6 +524,7 @@ export class MetaTaskRunner implements TaskRunner {
 						prepare,
 						...(log ? { log } : {}),
 						onEvent,
+						...(options.ports ? { ports: options.ports } : {}),
 					},
 					{
 						task: worked.task,

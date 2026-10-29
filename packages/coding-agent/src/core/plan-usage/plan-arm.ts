@@ -107,6 +107,8 @@ export async function runArmOnPlan(
 		exit: { code: number | null; stderr: string[]; atBudget: boolean; aborted: boolean },
 	) => ArmRunOutput,
 	log?: (line: string) => void,
+	/** E8: the person let arms here reach the network (`meta.armNetwork`). Default: no network, as off the plan. */
+	network = false,
 ): Promise<ArmRunOutput> {
 	const clock = plan.clock ?? realClock;
 	const provider = harness.planProvider;
@@ -154,7 +156,7 @@ export async function runArmOnPlan(
 		if ("wait" in before) {
 			limit = before.wait;
 		} else {
-			round = await runRound(input, harness, ready, env, plan, prompt, model, clock);
+			round = await runRound(input, harness, ready, env, plan, prompt, model, clock, network);
 			model ??= round.model;
 			if (round.error) {
 				return {
@@ -247,6 +249,7 @@ async function runRound(
 	prompt: string,
 	expected: string | undefined,
 	clock: PlanClock,
+	network: boolean,
 ): Promise<Round> {
 	const provider = harness.planProvider;
 	const share = plan.shares.of(input.task.id, provider);
@@ -304,6 +307,7 @@ async function runRound(
 			...(asked ? { model: asked } : {}),
 			budgetUsd: Number.POSITIVE_INFINITY,
 			keepSession: true,
+			...(network ? { network: true } : {}),
 		}),
 		cwd: input.worktree,
 		env,

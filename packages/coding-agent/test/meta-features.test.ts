@@ -508,7 +508,7 @@ describe("the starting table's rows may match on the repository's language and s
 		// Relay's own table names no language or size, so its words are as before.
 		const plain = plan(undefined, profile("bug", "hard", { language: "Python", size: "large" }));
 		expect(plain.reason).toMatch(
-			/^A hard bug fix: two attempts at once, Relay reproducing the problem first and Claude Code\./u,
+			/^A hard bug fix: three attempts at once, Relay reproducing the problem first, Claude Code and Codex\./u,
 		);
 		expect(RULES.table.every((each) => each.languages === undefined && each.sizes === undefined)).toBe(true);
 	});

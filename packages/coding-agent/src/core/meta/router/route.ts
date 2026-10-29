@@ -14,6 +14,8 @@
  * - **The starting table, otherwise.** relay.arch's `router.table`: easy and medium tasks one Relay arm; hard ones two,
  *   Relay and Claude Code when Claude Code is installed, signed in and allowed, else two Relay arms that go about it
  *   differently. A row may name the repository's languages and sizes it is for (amended 25 Oct 2026, round 3).
+ *   Amended 30 Oct 2026 (E8): hard ones also start Codex as a third arm once it is installed and signed in; an
+ *   `optional` arm that cannot be used is left out before the budget is split, and the reason says so.
  * - **The budget.** Never more than the task's own. `router.verifierShare` of it is kept for checking the results, and
  *   the arms split the rest evenly; a share under `router.minArmUsd` drops the extra arm.
  * - **Exploring** (amended 25 Oct 2026, `explore.ts`). On `router.exploreShare` of tasks (one in ten), chosen by the
@@ -69,6 +71,7 @@ import {
 	setWords,
 	shortSetWords,
 	sortArms,
+	startingHarnessIds,
 	usd,
 } from "./table.js";
 
@@ -134,11 +137,13 @@ export function planRoute(input: RouteInput): RoutePlan {
 	} else {
 		const row = matchingRow(rules, profile);
 		const replaced: string[] = [];
-		const cut = cutToBudget<RelayArchRouterRow["arms"][number]>(
-			row?.arms ?? [RELAY_DIRECT],
-			armsUsd,
-			rules.minArmUsd,
-		);
+		// Amended 30 Oct 2026: an optional arm that cannot be used is left out, never replaced, before the split.
+		const rowArms = (row?.arms ?? [RELAY_DIRECT]).filter((arm) => {
+			if (!("optional" in arm && arm.optional) || usable(arm)) return true;
+			replaced.push(`${capital(usabilityOf(input.usability, arm.harness).why)}, so it is left out.`);
+			return false;
+		});
+		const cut = cutToBudget<RelayArchRouterRow["arms"][number]>(rowArms, armsUsd, rules.minArmUsd);
 		arms = sortArms(
 			cut.arms.map((arm) => {
 				if (usable(arm)) return { harness: arm.harness, strategy: arm.strategy };
@@ -355,10 +360,7 @@ export function createRoute(options: RouterOptions): RouteWithOptions {
 			table = undefined;
 		}
 		const shared = readSharedOutcomes(options.agentDir);
-		const proven = new Set<HarnessId>([
-			...rules.provenHarnesses.map((each) => each.harness),
-			...examWinners(shared, minSamples),
-		]);
+		const proven = new Set<HarnessId>([...startingHarnessIds(rules), ...examWinners(shared, minSamples)]);
 		const usability = await harnessUsability({
 			probe,
 			proven,

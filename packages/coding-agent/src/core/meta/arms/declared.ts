@@ -30,6 +30,9 @@
  *   does not match `notSignedIn`; `signIn` is the command the arm's words tell the person to run. Without it, installed
  *   is enough.
  * - `timeoutMinutes`: the most one round may take (30 by default, 600 at most). The arm is then stopped, `timed-out`.
+ * - `env` (added 30 Oct 2026, E8): the names of the variables it needs from the person's environment, such as its own
+ *   API key (`["OPENAI_API_KEY"]`), a name or a prefix ending in `*`. It runs with a clean environment (`sandbox.ts`):
+ *   the allow-list every arm gets, these, the person's `meta.armEnv` and its own port, nothing else.
  *
  * The prompt and the model's arguments come after `args`, in that order, when the arguments do not say where.
  *
@@ -48,6 +51,7 @@ import type { ArmStep, DeclaredHarnessId } from "../types.js";
 import { findOnPath, runCliOnce, startCli } from "./cli-process.js";
 import { harnessModel } from "./harnesses.js";
 import type { ArmDriver, ArmRunInput, ArmRunOutput } from "./run-arms.js";
+import { armEnvironment, armEnvNames } from "./sandbox.js";
 import { isRecord, parseJsonLine, textOf } from "./steps.js";
 
 /** How a declared harness's output becomes steps. */
@@ -71,6 +75,8 @@ export interface DeclaredHarness {
 	versionArgs: readonly string[];
 	signedIn?: { args: readonly string[]; notSignedIn?: RegExp; signIn?: string };
 	timeoutMs: number;
+	/** Added 30 Oct 2026 (E8). The names it may take from the person's environment, beside every arm's allow-list. */
+	env?: readonly string[];
 	/** Where it was declared, as a person reads it: "settings" or the file's path. */
 	source: string;
 }
@@ -143,6 +149,10 @@ export function parseHarnessDeclaration(value: unknown, source: string): Declare
 	if (typeof minutes !== "number" || !Number.isFinite(minutes) || minutes <= 0 || minutes > MAX_TIMEOUT_MINUTES) {
 		return `${name}: timeoutMinutes is not a number of minutes, more than 0 and at most ${MAX_TIMEOUT_MINUTES}`;
 	}
+	const envNames = value.env;
+	if (envNames !== undefined && armEnvNames(envNames).length !== (Array.isArray(envNames) ? envNames.length : -1)) {
+		return `${name}: env is not a list of variable names (a name, or a prefix ending in *)`;
+	}
 	const label = text("label") || name;
 	// Its label is what a person reads of it from then on: in the plan, the report's table and the proof.
 	rememberHarnessLabel(declaredHarnessId(name), label);
@@ -160,6 +170,7 @@ export function parseHarnessDeclaration(value: unknown, source: string): Declare
 		versionArgs,
 		...(signedIn ? { signedIn } : {}),
 		timeoutMs: Math.round(minutes * 60_000),
+		...(envNames !== undefined ? { env: armEnvNames(envNames) } : {}),
 		source,
 	};
 }
@@ -431,8 +442,13 @@ export class DeclaredStream {
 
 export interface DeclaredArmOptions {
 	harness: DeclaredHarness;
-	/** The environment the person's harness runs with here: their PATH, HOME and login. Default: this process's. */
+	/**
+	 * The environment the person's harness is given its own from here: their PATH, HOME and login. Default: this
+	 * process's. Amended 30 Oct 2026 (E8): only its allow-listed names reach it (`sandbox.ts`).
+	 */
 	env?: NodeJS.ProcessEnv;
+	/** Added 30 Oct 2026 (E8). More names the person allowed in an arm's environment (`meta.armEnv`). */
+	allowEnv?: readonly string[];
 	log?: (line: string) => void;
 }
 
@@ -453,7 +469,13 @@ export function declaredArmDrivers(
 
 async function runDeclared(options: DeclaredArmOptions, input: ArmRunInput): Promise<ArmRunOutput> {
 	const { harness } = options;
-	const env = options.env ?? process.env;
+	// E8: its clean environment, with its own names, the person's and its port.
+	const env = armEnvironment({
+		from: options.env ?? process.env,
+		...(harness.env ? { harness: harness.env } : {}),
+		...(options.allowEnv ? { allowed: options.allowEnv } : {}),
+		...(input.ports ? { ports: input.ports } : {}),
+	});
 	if (input.arm.where !== "local") {
 		return failed(`${harness.label} works only on this machine, on your own install: it is not run in E2B`);
 	}

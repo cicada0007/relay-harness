@@ -183,19 +183,22 @@ describe("exploring (D-101, amended 25 Oct 2026)", () => {
 
 	it("adds or swaps one arm for a set with too few results here, and says so in the plan's reason", () => {
 		const usual = plan("t0001", "bug", "hard");
+		// E8: a hard task starts Codex too, once it can be used.
 		expect(armsOf(usual.arms)).toEqual([
-			["relay", "reproduce-first", 4],
-			["claude-code", "direct", 4],
+			["relay", "reproduce-first", 2.66],
+			["claude-code", "direct", 2.66],
+			["codex", "direct", 2.66],
 		]);
 		expect(usual.reason).not.toContain("To learn");
 
 		const swapped = plan("t0003", "bug", "hard");
 		expect(armsOf(swapped.arms)).toEqual([
-			["claude-code", "direct", 4],
-			["codex", "plan-first", 4],
+			["claude-code", "direct", 2.66],
+			["codex", "direct", 2.66],
+			["codex", "reproduce-first", 2.66],
 		]);
 		expect(swapped.reason).toBe(
-			"A hard bug fix: two attempts at once, Relay reproducing the problem first and Claude Code. On hard tasks a second attempt and a good pick did better than one attempt in Relay's tests. This is Relay's starting table until 5 hard bug fixes worked the same way have finished here; none have so far. To learn, Codex planning first takes the place of Relay reproducing the problem first on this task: hard bug fixes worked with these attempts have no results here yet, too few for the router to choose them itself (it needs 5). About one task in 10 tries a way like this. Each may spend up to $4.00, with $2.00 kept for checking the results.",
+			"A hard bug fix: three attempts at once, Relay reproducing the problem first, Claude Code and Codex. On hard tasks a second attempt and a good pick did better than one attempt in Relay's tests; Codex joins as a third once it is installed and signed in here. This is Relay's starting table until 5 hard bug fixes worked the same way have finished here; none have so far. To learn, Codex reproducing the problem first takes the place of Relay reproducing the problem first on this task: hard bug fixes worked with these attempts have no results here yet, too few for the router to choose them itself (it needs 5). About one task in 10 tries a way like this. Each may spend up to $2.66, with $2.00 kept for checking the results.",
 		);
 
 		const added = plan("t0003", "docs", "easy", { usability: RELAY_ONLY });

@@ -704,8 +704,13 @@ describe("the meta-harness's arms write the task's log as they work (E1)", () =>
 		const runArms = createRunArms({
 			dir: join(queueDir, "meta", "arms"),
 			drivers: {
-				"claude-code": cliArmDriver({ harness: CLAUDE_CODE, env: env({ FAKE_CLAUDE_MODE: "log" }) }),
-				codex: cliArmDriver({ harness: CODEX, env: env({}) }),
+				// E8: the fakes read what to do from FAKE_* variables, which the arm's clean environment lets through here.
+				"claude-code": cliArmDriver({
+					harness: CLAUDE_CODE,
+					env: env({ FAKE_CLAUDE_MODE: "log" }),
+					allowEnv: ["FAKE_*"],
+				}),
+				codex: cliArmDriver({ harness: CODEX, env: env({}), allowEnv: ["FAKE_*"] }),
 			},
 			onEvent: log.onEvent,
 		});
@@ -766,6 +771,7 @@ describe("the meta-harness's arms write the task's log as they work (E1)", () =>
 				"claude-code": cliArmDriver({
 					harness: CLAUDE_CODE,
 					env: env({ FAKE_CLAUDE_MODE: "file", FAKE_CLAUDE_DELAY_MS: "900" }),
+					allowEnv: ["FAKE_*"],
 				}),
 			},
 			onEvent: log.onEvent,

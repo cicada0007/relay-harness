@@ -5,8 +5,8 @@ import type { RelayArch } from "./schema.js";
 export const RELAY_ARCH: RelayArch = {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 18,
-	"hash": "a8ba06771670af6123d9c52726347f1f1ee16f4234279930a7d04755cc280379",
+	"version": 19,
+	"hash": "8d71a9959c3e499f29ad0636c2551bb21eef32b00a8c285bbf43f979b77a098e",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -830,9 +830,14 @@ export const RELAY_ARCH: RelayArch = {
 							"harness": "relay",
 							"strategy": "direct"
 						}
+					},
+					{
+						"harness": "codex",
+						"strategy": "direct",
+						"optional": true
 					}
 				],
-				"words": "On hard tasks a second attempt and a good pick did better than one attempt in Relay's tests."
+				"words": "On hard tasks a second attempt and a good pick did better than one attempt in Relay's tests; Codex joins as a third once it is installed and signed in here."
 			},
 			{
 				"id": "hard",
@@ -851,9 +856,14 @@ export const RELAY_ARCH: RelayArch = {
 							"harness": "relay",
 							"strategy": "plan-first"
 						}
+					},
+					{
+						"harness": "codex",
+						"strategy": "direct",
+						"optional": true
 					}
 				],
-				"words": "On hard tasks a second attempt and a good pick did better than one attempt in Relay's tests."
+				"words": "On hard tasks a second attempt and a good pick did better than one attempt in Relay's tests; Codex joins as a third once it is installed and signed in here."
 			}
 		],
 		"verifierShare": 0.2,
@@ -882,6 +892,12 @@ export const RELAY_ARCH: RelayArch = {
 			{
 				"harness": "claude-code",
 				"evidence": "Round 1 of Relay's benchmark (October 2026), Terminal-Bench: Relay plus Claude Code with a good pick solved 86 to 87 percent, Claude Code alone 83 percent."
+			}
+		],
+		"startingHarnesses": [
+			{
+				"harness": "codex",
+				"why": "Relay's start rule since 30 Oct 2026: a hard task starts Claude Code and Codex beside Relay, each signed in as you."
 			}
 		],
 		"learnSchedule": "0 6 * * 1"

@@ -169,8 +169,9 @@ describe("arms on the person's plan (D-107)", () => {
 		return createRunArms({
 			dir: join(root, "queue", "meta", "arms"),
 			drivers: {
-				"claude-code": cliArmDriver({ harness: CLAUDE_CODE, ...options }),
-				codex: cliArmDriver({ harness: CODEX, ...options }),
+				// E8: the fakes read what to do from FAKE_* variables, which the arm's clean environment lets through here.
+				"claude-code": cliArmDriver({ harness: CLAUDE_CODE, allowEnv: ["FAKE_*"], ...options }),
+				codex: cliArmDriver({ harness: CODEX, allowEnv: ["FAKE_*"], ...options }),
 			},
 		});
 	}
@@ -314,6 +315,9 @@ describe("arms on the person's plan (D-107)", () => {
 		const first = JSON.parse(readFileSync(join(home, "codex-call.json"), "utf8")) as { args: string[] };
 		// On a plan, Codex keeps its session file: that is where it says its windows.
 		expect(first.args).not.toContain("--ephemeral");
+		// And it is sandboxed as off the plan (E8): no network and no web search.
+		expect(first.args).toContain("sandbox_workspace_write.network_access=false");
+		expect(first.args).toContain('web_search="disabled"');
 		expect(git(repo, "show", "relay/t0001-a1:half.txt")).toBe("half done");
 		clock.advanceTo(target.getTime() + 60_000);
 		const [attempt] = await running;
@@ -429,6 +433,7 @@ describe("a queue task that waits for its plan's reset, under the real superviso
 				worktreesDir: join(stateDir, "worktrees"),
 				e2b: false,
 				env,
+				armEnv: ["FAKE_*"],
 				plan: { store: meter, shares: new PlanShares(), clock, graceMs: 60_000 },
 				keepAwake,
 			}),

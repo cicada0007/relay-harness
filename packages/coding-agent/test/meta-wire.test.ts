@@ -240,6 +240,7 @@ describe("the parts' wiring (D-103)", () => {
 		expect(plan.arms.map((arm) => [arm.harness, arm.strategy, arm.budgetUsd])).toEqual([
 			["relay", "reproduce-first", Number.POSITIVE_INFINITY],
 			["claude-code", "direct", Number.POSITIVE_INFINITY],
+			["codex", "direct", Number.POSITIVE_INFINITY],
 		]);
 		expect(plan.reason).toContain("The task has no spend limit, so its attempts have none either.");
 	});
@@ -817,6 +818,8 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 				worktreesDir: join(queueDir, "worktrees"),
 				e2b: false,
 				env,
+				// E8: the fakes read what to do from FAKE_* variables, which the person's allow-list lets through.
+				armEnv: ["FAKE_*"],
 				switches: env,
 				// The person's environment for checks (`relay env`), which the queue's own checks get.
 				commandEnv: { SERVICE_URL: "http://localhost:4000" },
