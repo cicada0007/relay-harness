@@ -124,10 +124,21 @@ const ALL_USABLE: Record<HarnessId, Usability> = {
 	"claude-code": { usable: true, why: "Claude Code is installed and signed in here" },
 	codex: { usable: true, why: "Codex is installed and signed in here" },
 };
+/** Neither Claude Code nor Codex can be used: only Relay's own arm. */
 const NO_CLAUDE: Record<HarnessId, Usability> = {
 	...ALL_USABLE,
 	"claude-code": { usable: false, why: "Claude Code is not installed here" },
 	codex: { usable: false, why: "Codex is not installed here" },
+};
+/** Claude Code can be used, Codex cannot. */
+const CLAUDE_ONLY: Record<HarnessId, Usability> = {
+	...ALL_USABLE,
+	codex: { usable: false, why: "Codex is not installed here" },
+};
+/** Codex can be used, Claude Code cannot. */
+const CODEX_ONLY: Record<HarnessId, Usability> = {
+	...ALL_USABLE,
+	"claude-code": { usable: false, why: "Claude Code is not signed in here" },
 };
 
 type Arm = { harness: HarnessId; strategy: ArmSpec["strategy"] };
@@ -195,16 +206,19 @@ function cellSets(local: readonly ArmOutcome[], shared: readonly ArmOutcome[] = 
 }
 
 describe("the switch (D-101)", () => {
-	it("is off by default and reads the same yes and no words as every switch", () => {
+	it("is on by default with the meta-harness, off with RELAY_META=0, and reads the same yes and no words as every switch", () => {
+		// Decision 10 (30 Oct 2026): the meta-harness is on unless RELAY_META=0, and the router with it. Its own default
+		// is only what it is with the meta-harness off.
 		expect(META_ROUTER_DEFAULT).toBe(false);
-		expect(metaRouterEnabled({})).toBe(false);
+		expect(metaRouterEnabled({})).toBe(true);
+		expect(metaRouterEnabled({ RELAY_META: "0" })).toBe(false);
 		for (const yes of ["1", "true", "yes", "on", " ON "])
-			expect(metaRouterEnabled({ RELAY_META_ROUTER: yes })).toBe(true);
+			expect(metaRouterEnabled({ RELAY_META: "0", RELAY_META_ROUTER: yes })).toBe(true);
 		for (const no of ["0", "false", "no", "off"]) expect(metaRouterEnabled({ RELAY_META_ROUTER: no })).toBe(false);
 	});
 
 	it("gives the meta-harness the plain stand-ins while it is off, which record nothing", async () => {
-		const parts = routerParts({ agentDir, env: {} });
+		const parts = routerParts({ agentDir, env: { RELAY_META_ROUTER: "0" } });
 		expect(parts.route).toBe(standInRoute);
 		const plan = await parts.route(metaTask(), profile("bug", "hard"));
 		expect(plan.arms).toEqual([
@@ -221,15 +235,31 @@ describe("the switch (D-101)", () => {
 		expect(existsSync(join(queueDir, "meta"))).toBe(false);
 	});
 
-	it("has no relay router command while it is off", () => {
-		expect(PUBLIC_COMMAND_NAMES.has("router")).toBe(false);
-		expect(COMMAND_SPECS.some((spec) => spec.path[0] === "router")).toBe(false);
+	it("has no relay router command while it is off", async () => {
+		// On by default (decision 10): the registry this file imported, with RELAY_META unset, has it.
+		expect(PUBLIC_COMMAND_NAMES.has("router")).toBe(true);
+		expect(COMMAND_SPECS.some((spec) => spec.path[0] === "router")).toBe(true);
 		expect(ROUTER_COMMAND_SPECS.map((spec) => spec.path.join(" "))).toEqual([
 			"router",
 			"router learn",
 			"router allow",
 			"router disallow",
 		]);
+		const before = process.env.RELAY_META;
+		const beforeRouter = process.env.RELAY_META_ROUTER;
+		process.env.RELAY_META = "0";
+		delete process.env.RELAY_META_ROUTER;
+		try {
+			vi.resetModules();
+			const registry = await import("../src/cli/command-registry.js");
+			expect(registry.PUBLIC_COMMAND_NAMES.has("router")).toBe(false);
+			expect(registry.COMMAND_SPECS.some((spec) => spec.path[0] === "router")).toBe(false);
+		} finally {
+			if (before === undefined) delete process.env.RELAY_META;
+			else process.env.RELAY_META = before;
+			if (beforeRouter !== undefined) process.env.RELAY_META_ROUTER = beforeRouter;
+			vi.resetModules();
+		}
 	});
 
 	it("has relay router, with its help, while it is on", async () => {
@@ -270,7 +300,7 @@ describe("the switch (D-101)", () => {
 	});
 
 	it("starts no weekly job in the background service while it is off", () => {
-		expect(startRouterLearning({ agentDir, log: () => {}, env: {} })).toBeUndefined();
+		expect(startRouterLearning({ agentDir, log: () => {}, env: { RELAY_META: "0" } })).toBeUndefined();
 		expect(existsSync(join(agentDir, "meta"))).toBe(false);
 	});
 });
@@ -488,79 +518,128 @@ describe("the starting table (D-101)", () => {
 		const lines = describeArch(ARCH, "test");
 		expect(lines).toContain("Router (D-101)");
 		expect(lines).toContain(
-			"    hard-bug: hard bug and test tasks get Relay (reproduce-first), Claude Code, else Relay and Codex (only when it can be used). On hard tasks a second attempt and a good pick did better than one attempt in Relay's tests; Codex joins as a third once it is installed and signed in here.",
+			"    hard-bug: hard bug and test tasks get Codex, else Claude Code (reproduce-first) and Claude Code, else Codex (reproduce-first). Two agents race, codex and claude, each signed in as you: on hard tasks a second attempt and a good pick did better than one in Relay's tests. With one of them signed in it races itself, reproducing the bug first the second time; with neither, Relay's own agent does.",
+		);
+		expect(lines).toContain(
+			"    easy: easy tasks get Codex, else Claude Code. One agent: codex when it is signed in here, else claude, else Relay's own. On easy tasks a second attempt added nothing in Relay's tests and doubled the cost.",
 		);
 		expect(lines.some((line) => line.includes("D-101 A set of arms the outcomes of tasks like it here choose"))).toBe(
 			true,
 		);
 	});
 
-	it("gives an easy task and a medium one one Relay arm, with the checks' share kept back", () => {
+	it("gives an easy task and a medium one one Codex arm, Claude Code without Codex, Relay without either, with the checks' share kept back", () => {
 		const easy = plan("docs", "easy");
 		expect(easy.arms).toEqual([
-			{ id: "a1", harness: "relay", model: "default", strategy: "direct", budgetUsd: 8, where: "local" },
+			{ id: "a1", harness: "codex", model: "default", strategy: "direct", budgetUsd: 8, where: "local" },
 		]);
 		expect(easy.budgetUsd).toBe(10);
 		expect(easy.reason).toBe(
-			"An easy docs change: one Relay attempt. On easy tasks a second attempt added nothing in Relay's tests and doubled the cost. This is Relay's starting table until 5 easy docs changes worked the same way have finished here; none have so far. It may spend up to $8.00, with $2.00 kept for checking the result.",
+			"An easy docs change: one Codex attempt. One agent: codex when it is signed in here, else claude, else Relay's own. On easy tasks a second attempt added nothing in Relay's tests and doubled the cost. This is Relay's starting table until 5 easy docs changes worked the same way have finished here; none have so far. It may spend up to $8.00, with $2.00 kept for checking the result.",
 		);
-		expect(plan("feature", "medium").arms.map((arm) => `${arm.harness}:${arm.strategy}`)).toEqual(["relay:direct"]);
-	});
-
-	it("gives a hard task three arms, Relay, Claude Code and Codex, splitting what the checks leave (E8)", () => {
-		const hard = plan("feature", "hard");
-		expect(hard.arms.map((arm) => [arm.id, arm.harness, arm.strategy, arm.budgetUsd])).toEqual([
-			["a1", "relay", "direct", 2.66],
-			["a2", "claude-code", "direct", 2.66],
-			["a3", "codex", "direct", 2.66],
-		]);
-		expect(hard.reason).toContain("A hard feature: three attempts at once, Relay, Claude Code and Codex.");
-		expect(hard.reason).toContain("Each may spend up to $2.66, with $2.00 kept for checking the results.");
-		const bug = plan("bug", "hard");
-		expect(bug.arms.map((arm) => `${arm.harness}:${arm.strategy}`)).toEqual([
-			"relay:reproduce-first",
-			"claude-code:direct",
+		expect(plan("feature", "medium").arms.map((arm) => `${arm.harness}:${arm.strategy}`)).toEqual(["codex:direct"]);
+		expect(plan("docs", "easy", CODEX_ONLY).arms.map((arm) => `${arm.harness}:${arm.strategy}`)).toEqual([
 			"codex:direct",
 		]);
-		expect(bug.reason).toContain(
-			"A hard bug fix: three attempts at once, Relay reproducing the problem first, Claude Code and Codex.",
-		);
-		// Relay's own arm stays in every row (decision 5).
-		for (const row of RULES.table) expect(row.arms.some((arm) => arm.harness === "relay")).toBe(true);
-	});
-
-	it("leaves Codex out, never replacing it, when it is not installed or not signed in (E8)", () => {
-		for (const why of ["Codex is not installed here", "Codex is not signed in here"]) {
-			const bug = plan("bug", "hard", { ...ALL_USABLE, codex: { usable: false, why } });
-			expect(bug.arms.map((arm) => [arm.harness, arm.strategy, arm.budgetUsd])).toEqual([
-				["relay", "reproduce-first", 4],
-				["claude-code", "direct", 4],
-			]);
-			expect(bug.reason).toContain(`${why}, so it is left out.`);
-			expect(bug.reason).toContain("Each may spend up to $4.00, with $2.00 kept for checking the results.");
-		}
-		// Neither Claude Code nor Codex: two Relay arms, as before.
-		expect(plan("bug", "hard", NO_CLAUDE).arms.map((arm) => `${arm.harness}:${arm.strategy}`)).toEqual([
-			"relay:direct",
-			"relay:reproduce-first",
+		// Codex cannot be used: Claude Code takes its place.
+		const claude = plan("docs", "easy", CLAUDE_ONLY);
+		expect(claude.arms.map((arm) => [arm.harness, arm.strategy, arm.budgetUsd])).toEqual([
+			["claude-code", "direct", 8],
 		]);
-		// Easy and medium tasks never start Codex.
-		expect(plan("feature", "medium").arms.map((arm) => arm.harness)).toEqual(["relay"]);
+		expect(claude.reason).toContain("An easy docs change: one Claude Code attempt.");
+		expect(claude.reason).toContain(
+			"Codex is not installed here, so Claude Code working straight at it takes its place.",
+		);
+		expect(plan("feature", "medium", CLAUDE_ONLY).arms.map((arm) => `${arm.harness}:${arm.strategy}`)).toEqual([
+			"claude-code:direct",
+		]);
+		// Neither: Relay's own arm.
+		const relay = plan("docs", "easy", NO_CLAUDE);
+		expect(relay.arms.map((arm) => [arm.harness, arm.strategy, arm.budgetUsd])).toEqual([["relay", "direct", 8]]);
+		expect(relay.reason).toContain("An easy docs change: one Relay attempt.");
+		expect(relay.reason).toContain("Codex is not installed here, so Relay working straight at it takes its place.");
+		expect(plan("feature", "medium", NO_CLAUDE).arms.map((arm) => `${arm.harness}:${arm.strategy}`)).toEqual([
+			"relay:direct",
+		]);
 	});
 
-	it("gives a hard task two Relay arms that go about it differently when Claude Code cannot be used", () => {
+	it("gives a hard task two arms, Claude Code and Codex, splitting what the checks leave (decision 10)", () => {
+		const hard = plan("feature", "hard");
+		expect(hard.arms.map((arm) => [arm.id, arm.harness, arm.strategy, arm.budgetUsd])).toEqual([
+			["a1", "claude-code", "direct", 4],
+			["a2", "codex", "direct", 4],
+		]);
+		expect(hard.reason).toContain(
+			"A hard feature: two attempts at once, Claude Code and Codex. Two agents race, codex and claude, each signed in as you: on hard tasks a second attempt and a good pick did better than one in Relay's tests.",
+		);
+		expect(hard.reason).toContain("Each may spend up to $4.00, with $2.00 kept for checking the results.");
+		expect(hard.reason).not.toContain("takes its place");
+		const bug = plan("bug", "hard");
+		expect(bug.arms.map((arm) => `${arm.harness}:${arm.strategy}`)).toEqual(["claude-code:direct", "codex:direct"]);
+		expect(bug.reason).toContain("A hard bug fix: two attempts at once, Claude Code and Codex.");
+		// Relay's own arm is in no row (decision 10): it only takes a place neither Claude Code nor Codex can.
+		for (const row of RULES.table) expect(row.arms.some((arm) => arm.harness === "relay")).toBe(false);
+	});
+
+	it("races the one that can be used against itself, going about it differently the second time (decision 10)", () => {
+		const claudeBug = plan("bug", "hard", CLAUDE_ONLY);
+		expect(claudeBug.arms.map((arm) => [arm.harness, arm.strategy, arm.budgetUsd])).toEqual([
+			["claude-code", "direct", 4],
+			["claude-code", "reproduce-first", 4],
+		]);
+		expect(claudeBug.reason).toContain(
+			"A hard bug fix: two Claude Code attempts at once, one working straight at it and one reproducing the problem first.",
+		);
+		expect(claudeBug.reason).toContain(
+			"Codex is not installed here, so Claude Code reproducing the problem first takes its place.",
+		);
+		expect(claudeBug.reason).toContain("Each may spend up to $4.00, with $2.00 kept for checking the results.");
+		const codexBug = plan("bug", "hard", CODEX_ONLY);
+		expect(codexBug.arms.map((arm) => `${arm.harness}:${arm.strategy}`)).toEqual([
+			"codex:direct",
+			"codex:reproduce-first",
+		]);
+		expect(codexBug.reason).toContain(
+			"Claude Code is not signed in here, so Codex reproducing the problem first takes its place.",
+		);
+		// Other hard tasks plan first the second time.
+		expect(plan("feature", "hard", CLAUDE_ONLY).arms.map((arm) => `${arm.harness}:${arm.strategy}`)).toEqual([
+			"claude-code:direct",
+			"claude-code:plan-first",
+		]);
+		const codexRefactor = plan("refactor", "hard", CODEX_ONLY);
+		expect(codexRefactor.arms.map((arm) => `${arm.harness}:${arm.strategy}`)).toEqual([
+			"codex:direct",
+			"codex:plan-first",
+		]);
+		expect(codexRefactor.reason).toContain(
+			"A hard refactor: two Codex attempts at once, one working straight at it and one planning first.",
+		);
+		// Easy and medium tasks never get a second arm.
+		expect(plan("feature", "medium", CLAUDE_ONLY).arms).toHaveLength(1);
+	});
+
+	it("gives a hard task two Relay arms that go about it differently when neither Claude Code nor Codex can be used", () => {
+		const refactor = plan("refactor", "hard", NO_CLAUDE);
+		expect(refactor.arms.map((arm) => `${arm.harness}:${arm.strategy}`)).toEqual([
+			"relay:direct",
+			"relay:plan-first",
+		]);
+		expect(refactor.reason).toContain(
+			"A hard refactor: two Relay attempts at once, one working straight at it and one planning first.",
+		);
+		expect(refactor.reason).toContain(
+			"Codex is not installed here, so Relay working straight at it takes its place.",
+		);
+		expect(refactor.reason).toContain("Claude Code is not installed here, so Relay planning first takes its place.");
+		// A hard bug fix the same: the second Relay arm takes the first way of going about it the first has not
+		// (`distinctRelay` in route.ts), which is planning first.
 		const bug = plan("bug", "hard", NO_CLAUDE);
-		expect(bug.arms.map((arm) => `${arm.harness}:${arm.strategy}`)).toEqual([
-			"relay:direct",
-			"relay:reproduce-first",
-		]);
+		expect(bug.arms.map((arm) => `${arm.harness}:${arm.strategy}`)).toEqual(["relay:direct", "relay:plan-first"]);
 		expect(bug.reason).toContain(
-			"A hard bug fix: two Relay attempts at once, one working straight at it and one reproducing the problem first.",
+			"A hard bug fix: two Relay attempts at once, one working straight at it and one planning first.",
 		);
-		expect(bug.reason).toContain(
-			"Claude Code is not installed here, so Relay working straight at it takes its place.",
-		);
-		expect(plan("refactor", "hard", NO_CLAUDE).arms.map((arm) => arm.strategy)).toEqual(["direct", "plan-first"]);
+		expect(bug.reason).toContain("Each may spend up to $4.00, with $2.00 kept for checking the results.");
 	});
 
 	it("never spends more than the task's budget, and drops the second arm when the budget is too small for it", () => {
@@ -572,12 +651,15 @@ describe("the starting table (D-101)", () => {
 			expect(spent).toBeLessThanOrEqual(budgetUsd * (1 - RULES.verifierShare) + 0.01);
 		}
 		const small = plan("bug", "hard", ALL_USABLE, 1);
-		expect(small.arms.map((arm) => [arm.harness, arm.budgetUsd])).toEqual([["relay", 0.8]]);
+		expect(small.arms.map((arm) => [arm.harness, arm.budgetUsd])).toEqual([["codex", 0.8]]);
 		expect(small.reason).toContain(
-			"The budget leaves less than $0.50 an attempt for more, so the extra attempts are left out.",
+			"The budget leaves less than $0.50 an attempt for more, so the extra attempt is left out.",
 		);
-		// Codex is the first left out when the budget fits two.
-		expect(plan("bug", "hard", ALL_USABLE, 1.25).arms.map((arm) => arm.harness)).toEqual(["relay", "claude-code"]);
+		// Both fit at $1.25: $0.50 each.
+		expect(plan("bug", "hard", ALL_USABLE, 1.25).arms.map((arm) => [arm.harness, arm.budgetUsd])).toEqual([
+			["claude-code", 0.5],
+			["codex", 0.5],
+		]);
 		expect(small.reason).not.toContain("takes its place");
 		const none = plan("bug", "hard", ALL_USABLE, 0);
 		expect(none.arms.map((arm) => [arm.harness, arm.budgetUsd])).toEqual([["relay", 0]]);
@@ -588,11 +670,11 @@ describe("the starting table (D-101)", () => {
 	});
 
 	it("puts Relay's arms in E2B only when the run may and the repository has a runnable snapshot", () => {
-		const base = { task: metaTask(), rules: RULES, minSamples: MIN, usability: ALL_USABLE };
+		// Relay's arms only work a task when neither Claude Code nor Codex can be used (decision 10).
+		const base = { task: metaTask(), rules: RULES, minSamples: MIN, usability: NO_CLAUDE };
 		expect(planRoute({ ...base, profile: profile("bug", "hard"), e2b: true }).arms.map((arm) => arm.where)).toEqual([
 			"e2b",
-			"local",
-			"local",
+			"e2b",
 		]);
 		expect(
 			planRoute({
@@ -600,12 +682,17 @@ describe("the starting table (D-101)", () => {
 				profile: profile("bug", "hard", { runnable: { ok: false, checks: [] } }),
 				e2b: true,
 			}).arms.map((arm) => arm.where),
-		).toEqual(["local", "local", "local"]);
+		).toEqual(["local", "local"]);
 		expect(planRoute({ ...base, profile: profile("bug", "hard") }).arms.map((arm) => arm.where)).toEqual([
 			"local",
 			"local",
-			"local",
 		]);
+		// Claude Code and Codex run on the person's own install and login, so on this machine, even with E2B.
+		expect(
+			planRoute({ ...base, usability: ALL_USABLE, profile: profile("bug", "hard"), e2b: true }).arms.map(
+				(arm) => `${arm.harness}:${arm.where}`,
+			),
+		).toEqual(["claude-code:local", "codex:local"]);
 	});
 });
 
@@ -626,11 +713,7 @@ describe("the learned choice (D-101)", () => {
 	it("lets the starting table stand below the minimum number of results", () => {
 		const few = [...runs([RELAY], MIN - 1, MIN - 1, { usd: 0.5 }), ...runs([RELAY_REPRO, CLAUDE], 3, 1)];
 		const plan = learnedPlan(few);
-		expect(plan.arms.map((arm) => `${arm.harness}:${arm.strategy}`)).toEqual([
-			"relay:reproduce-first",
-			"claude-code:direct",
-			"codex:direct",
-		]);
+		expect(plan.arms.map((arm) => `${arm.harness}:${arm.strategy}`)).toEqual(["claude-code:direct", "codex:direct"]);
 		expect(plan.reason).toContain(
 			`This is Relay's starting table until ${MIN} hard bug fixes worked the same way have finished here; ${MIN - 1} have so far.`,
 		);
@@ -720,10 +803,7 @@ describe("the learned choice (D-101)", () => {
 			"Relay and Claude Code together did better here, but Claude Code is not installed here.",
 		);
 		const only = learnedPlan(runs([RELAY, CLAUDE], 6, 6), { usability: NO_CLAUDE });
-		expect(only.arms.map((arm) => `${arm.harness}:${arm.strategy}`)).toEqual([
-			"relay:direct",
-			"relay:reproduce-first",
-		]);
+		expect(only.arms.map((arm) => `${arm.harness}:${arm.strategy}`)).toEqual(["relay:direct", "relay:plan-first"]);
 		expect(only.reason).toContain(
 			"This is Relay's starting table: what did best here needs Claude Code, and Claude Code is not installed here.",
 		);

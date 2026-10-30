@@ -611,12 +611,14 @@ describe("the router and declared harnesses (D-101, amended 25 Oct 2026)", () =>
 // ── Harness watch ──
 
 describe("harness watch (D-93 and D-101, amended 25 Oct 2026)", () => {
-	it("is off by default and follows the one switch", () => {
+	it("is on by default and follows the one switch, off with RELAY_META=0 or its own =0 (decision 10)", () => {
 		expect(HARNESS_WATCH_DEFAULT).toBe(false);
-		expect(harnessWatchEnabled({})).toBe(false);
+		expect(harnessWatchEnabled({})).toBe(true);
+		expect(harnessWatchEnabled({ RELAY_META: "0" })).toBe(false);
+		expect(harnessWatchEnabled({ RELAY_HARNESS_WATCH: "0" })).toBe(false);
 		expect(harnessWatchEnabled({ RELAY_META: "1" })).toBe(true);
 		expect(harnessWatchEnabled({ RELAY_META: "1", RELAY_HARNESS_WATCH: "0" })).toBe(false);
-		expect(harnessWatchEnabled({ RELAY_HARNESS_WATCH: "yes" })).toBe(true);
+		expect(harnessWatchEnabled({ RELAY_META: "0", RELAY_HARNESS_WATCH: "yes" })).toBe(true);
 	});
 
 	it("knows the first version it finds of a harness, and every one after it is new from then", () => {
@@ -654,13 +656,15 @@ describe("harness watch (D-93 and D-101, amended 25 Oct 2026)", () => {
 				profile("bug", "hard"),
 			);
 		const harnesses = async () => (await route()).arms.map((each) => each.harness);
-		expect(await harnesses()).toEqual(["relay", "claude-code"]);
+		// Codex is not installed: Claude Code races itself on the starting table (decision 10).
+		expect(await harnesses()).toEqual(["claude-code", "claude-code"]);
 
 		version = "2.1.301";
 		const held = await route();
+		// Neither can be used now: Relay's own arms take both places.
 		expect(held.arms.map((each) => each.harness)).toEqual(["relay", "relay"]);
 		expect(held.reason).toContain(
-			"Claude Code 2.1.301 is new here and has not won on Relay's exam yet, so Relay working straight at it takes its place.",
+			"Claude Code 2.1.301 is new here and has not won on Relay's exam yet, so Relay planning first takes its place.",
 		);
 		// Fewer exam results at that version than it takes: still held.
 		const at = (count: number) =>
@@ -680,12 +684,12 @@ describe("harness watch (D-93 and D-101, amended 25 Oct 2026)", () => {
 		);
 		expect(await harnesses()).toEqual(["relay", "relay"]);
 		importSharedOutcomes(agentDir, jsonl(at(1)));
-		expect(await harnesses()).toEqual(["relay", "claude-code"]);
+		expect(await harnesses()).toEqual(["claude-code", "claude-code"]);
 
 		version = "2.1.302";
 		expect(await harnesses()).toEqual(["relay", "relay"]);
 		setHarnessAllowed(agentDir, "claude-code", true);
-		expect(await harnesses()).toEqual(["relay", "claude-code"]);
+		expect(await harnesses()).toEqual(["claude-code", "claude-code"]);
 	});
 
 	it("changes nothing while it is off: no version is read or recorded", async () => {
@@ -703,7 +707,7 @@ describe("harness watch (D-93 and D-101, amended 25 Oct 2026)", () => {
 				env: { RELAY_META_ROUTER: "1", RELAY_HARNESS_WATCH: "0" },
 				arch: NO_EXPLORE,
 			})(metaTask(), profile("bug", "hard"));
-			expect(plan.arms.map((arm) => arm.harness)).toEqual(["relay", "claude-code"]);
+			expect(plan.arms.map((arm) => arm.harness)).toEqual(["claude-code", "claude-code"]);
 		}
 		expect(existsSync(harnessWatchPath(agentDir))).toBe(false);
 	});
