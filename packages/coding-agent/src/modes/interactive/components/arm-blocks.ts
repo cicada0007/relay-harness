@@ -37,7 +37,9 @@
  * It reads only the chat surface's board; it never reads the queue itself.
  */
 
-import type { TaskLogEntry } from "@relay/supervisor";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { queueDirFor, resolveRepoIdentity, type TaskLogEntry } from "@relay/supervisor";
 import {
 	type Component,
 	formatCount,
@@ -52,7 +54,8 @@ import {
 } from "@relay/tui";
 import type { TaskBoard } from "../../../cli/task-verbs.js";
 import { taskRef } from "../../../cli/task-words.js";
-import { APP_NAME } from "../../../config.js";
+import { APP_NAME, getAgentDir } from "../../../config.js";
+import { RUNNABLE_FILE } from "../../../core/meta/understand/snapshot.js";
 import { taskEventsOfLog } from "../../../core/tasks/log.js";
 import { reduceTaskEvents } from "../../../core/tasks/reduce.js";
 import type { ArmView, PlanProvider, TaskView } from "../../../core/tasks/view.js";
@@ -64,6 +67,7 @@ import { withOverlayVerbs } from "./overlays-part.js";
 import { baseBranchOf, machineKind, RaceBlock, raceBlocksAt } from "./race-block.js";
 import { type AgentItem, agentRows, editSize, isTestFile, liveWord, pathList, providerWord } from "./race-rows.js";
 import { WalkAwayCard } from "./walk-away.js";
+import { walkAwayProjection } from "./walk-away-projection.js";
 
 export const TASK_WINDOW_PCT = 25;
 
@@ -347,6 +351,8 @@ export interface ArmBlocksOptions {
 	machine?: () => string;
 	/** True while another block shows these tasks (Home live at the end of the chat, T04/T23): draw nothing then. */
 	hidden?: () => boolean;
+	/** Added 31 Oct 2026 (canvas round 2): the repository's runnable snapshot, for the race block's Snapshot step. */
+	snapshot?: () => { id: string; cached: boolean } | undefined;
 }
 
 /** T10's question row in the prompt's place: the question between two rules, as the canvas draws it. */
@@ -384,6 +390,13 @@ export class ArmBlocks implements Component {
 	private started = false;
 	/** T10's question, while it stands in the prompt's place. */
 	private question: StopQuestionPrompt | undefined;
+	/**
+	 * Tasks already worked when the chat opened: Home has them, until the person says something in the chat. Then
+	 * their race blocks go in first, above what was said (C04: the agents, then "› while that runs — …").
+	 */
+	private readonly deferred = new Set<string>();
+	/** C04's ctrl+t: the race blocks' task lines unfolded into their steps. */
+	private expanded = false;
 
 	constructor(
 		private readonly host: ChatSurfaceHost,
@@ -401,8 +414,10 @@ export class ArmBlocks implements Component {
 		if (board) this.started = true;
 		for (const task of this.tasks) {
 			// Already worked when the chat opened: Home's Running section has it (T04), so no block after Home.
-			if (first && board) this.raced.add(task.view.id);
-			else this.raceBlockFor(task);
+			if (first && board) {
+				this.raced.add(task.view.id);
+				this.deferred.add(task.view.id);
+			} else this.raceBlockFor(task);
 		}
 		this.syncQuestion();
 		this.syncClock();
@@ -485,6 +500,18 @@ export class ArmBlocks implements Component {
 	handleKey(data: string, context: { editorFocused: boolean; editorEmpty: boolean; streaming: boolean }): boolean {
 		if (this.tasks.length === 0 || this.transcriptShown) return false;
 		if (this.picking) return this.pickingKey(data);
+		if (matchesKey(data, "enter") && context.editorFocused && !context.editorEmpty) {
+			// Something said while agents work: their blocks go in above it (never taken: the prompt sends it).
+			if (!this.host.editorText().trimStart().startsWith("/")) this.raceDeferred();
+			return false;
+		}
+		if (matchesKey(data, "ctrl+t") && this.raced.size > this.deferred.size && !this.hidden()) {
+			if (!raceBlocksAt(this.host.columns(), this.host.rows())) return false;
+			// C04 "(ctrl+t to expand)": the task lines unfold into their steps, and fold again.
+			this.expanded = !this.expanded;
+			this.host.requestRender();
+			return true;
+		}
 		if (this.hidden()) return false;
 		if (this.pending) return this.pendingKey(data);
 		if (matchesKey(data, "ctrl+d")) {
@@ -534,7 +561,9 @@ export class ArmBlocks implements Component {
 			this.options.openTranscript(task, armName);
 			return;
 		}
-		const working = task.arms.findIndex((activity) => !activity.arm.ended);
+		// The agent still at work (C05 opens on claude while codex waits for its proof), else any not ended.
+		const busy = task.arms.findIndex((activity) => !activity.arm.ended && !saidDone(activity));
+		const working = busy >= 0 ? busy : task.arms.findIndex((activity) => !activity.arm.ended);
 		const named = armName ? task.arms.findIndex((activity) => activity.arm.name === armName) : -1;
 		const id = task.view.id;
 		const view = new ArmTranscript({
@@ -562,6 +591,17 @@ export class ArmBlocks implements Component {
 		}
 	}
 
+	/** The race blocks of the tasks Home had, put in the chat now (see `deferred`). */
+	private raceDeferred(): void {
+		for (const id of this.deferred) {
+			const task = this.tasks.find((each) => each.view.id === id);
+			if (!task) continue;
+			this.raced.delete(id);
+			this.raceBlockFor(task);
+		}
+		this.deferred.clear();
+	}
+
 	/** C04: the race's block, put in the chat once per task while it is worked. */
 	private raceBlockFor(task: WorkedTask): void {
 		if (this.raced.has(task.view.id)) return;
@@ -575,19 +615,32 @@ export class ArmBlocks implements Component {
 			rows: () => this.host.rows(),
 			base: () => this.options.base?.(),
 			machine: () => this.options.machine?.() ?? "machine",
+			snapshot: () => this.options.snapshot?.(),
+			expanded: () => this.expanded,
 		});
 		this.host.appendToChat(block);
 	}
 
+	/**
+	 * T10's question for one task, asked from elsewhere (the watch view's `/stop`, T09): the chat shows it with `arm`
+	 * chosen. False when the task is not worked here or none of its agents can be stopped.
+	 */
+	askStop(taskId: string, arm?: string): boolean {
+		if (this.picking) return false;
+		this.pending = undefined;
+		return this.startPicking(taskId, arm);
+	}
+
 	/** `s` or esc: T10's question, which agent to stop. False when nothing could be stopped. */
-	private startPicking(): boolean {
-		const task = this.tasks[0];
+	private startPicking(taskId?: string, chosen?: string): boolean {
+		const task = taskId ? this.tasks.find((each) => each.view.id === taskId) : this.tasks[0];
 		if (!task) return false;
 		const arms = task.arms.filter((activity) => !activity.arm.ended);
 		if (arms.length === 0) return false;
 		// Working agents first: the one a person most likely means.
 		const ordered = [...arms].sort((left, right) => Number(saidDone(left)) - Number(saidDone(right)));
-		this.picking = { taskId: task.view.id, arms: ordered.map((activity) => activity.arm.name), selected: 0 };
+		const names = ordered.map((activity) => activity.arm.name);
+		this.picking = { taskId: task.view.id, arms: names, selected: Math.max(0, chosen ? names.indexOf(chosen) : 0) };
 		this.syncQuestion();
 		this.host.requestRender();
 		return true;
@@ -902,29 +955,49 @@ export function detachNote(tasks: readonly WorkedTask[]): string {
 	return `${lines.join("\n")}\n`;
 }
 
+/** The chat's T10 question, while the chat's arm blocks are installed (one chat per process). */
+let stopAsker: ((taskId: string, arm?: string) => boolean) | undefined;
+
+/**
+ * Asks T10's "Stop which agent?" in the chat for a task, with `arm` chosen (the watch view's `/stop`, T09). False when
+ * no chat is open or the task has no agent to stop; the caller then asks its own way.
+ */
+export function askStopInChat(taskId: string, arm?: string): boolean {
+	return stopAsker?.(taskId, arm) ?? false;
+}
+
 /** The part that puts the arm blocks in the live region, feeds them each board, and gives them their keys. */
 export function armBlocksPart(options: ArmBlocksOptions = {}): ChatSurfacePart {
 	return {
 		id: "arm-blocks",
 		install(surface: ChatSurface, host: ChatSurfaceHost) {
 			let base: string | undefined | null = null;
+			let snapshot: { id: string; cached: boolean } | undefined;
+			void readRunnableSnapshot(host.cwd()).then((read) => {
+				snapshot = read;
+				if (read) host.requestRender();
+			});
 			const blocks = new ArmBlocks(withOverlayVerbs(host), {
+				snapshot: () => snapshot,
 				base: () => {
 					if (base === null) base = baseBranchOf(host.cwd());
 					return base;
 				},
 				machine: machineKind,
-				walkAway: () => new WalkAwayCard({ host }),
+				walkAway: () => new WalkAwayCard({ host, projection: () => walkAwayProjection(host.board(), host.now()) }),
 				hidden: () => surface.homeShowing(),
 				...options,
 			});
 			const stopBlock = surface.addLiveBlock({ id: "arm-blocks", order: 20, component: blocks });
+			const asker = (taskId: string, arm?: string) => blocks.askStop(taskId, arm);
+			stopAsker = asker;
 			const stopBoard = surface.onBoard((board) => blocks.setBoard(board));
 			const stopKeys = surface.addKeyHandler({
 				id: "arm-blocks.keys",
 				handle: (data, context) => blocks.handleKey(data, context),
 			});
 			return () => {
+				if (stopAsker === asker) stopAsker = undefined;
 				stopKeys();
 				stopBoard();
 				stopBlock();
@@ -932,4 +1005,21 @@ export function armBlocksPart(options: ArmBlocksOptions = {}): ChatSurfacePart {
 			};
 		},
 	};
+}
+
+/**
+ * The repository's runnable snapshot as Understand last recorded it (`runnable.json` in the queue's folder): the race
+ * block's Snapshot step, "snap_9f2c · cached". Undefined outside a repository or before Understand made one.
+ */
+export async function readRunnableSnapshot(cwd: string): Promise<{ id: string; cached: boolean } | undefined> {
+	try {
+		const repo = await resolveRepoIdentity(cwd);
+		const queueDir = queueDirFor(join(getAgentDir(), "supervisor"), repo);
+		const record = JSON.parse(await readFile(join(queueDir, RUNNABLE_FILE), "utf8")) as { snapshotId?: unknown };
+		return typeof record.snapshotId === "string" && record.snapshotId
+			? { id: record.snapshotId, cached: true }
+			: undefined;
+	} catch {
+		return undefined;
+	}
 }

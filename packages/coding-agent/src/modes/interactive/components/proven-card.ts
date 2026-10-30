@@ -33,6 +33,7 @@ import { runningGlyph } from "@relay/tui";
 import { taskRef } from "../../../cli/task-words.js";
 import { APP_NAME } from "../../../config.js";
 import type { ArmView, ProofCheck, ProofLevel, TaskView } from "../../../core/tasks/view.js";
+import { shortModelName } from "../onboarding-agents.js";
 import { theme } from "../theme/theme.js";
 import {
 	agentChip,
@@ -247,7 +248,8 @@ export class ProvenCard extends ChatCard {
 		field("Not verified", theme.fg("text", notVerifiedOf(view, false).join(" · ")), "warning");
 		const scope = proof?.scope;
 		if (scope) field("Scope", theme.fg("text", scopeWords(scope, true)));
-		if (proof?.review) field("Review", theme.fg("text", `${proof.review.by}: "${proof.review.quote}"`));
+		if (proof?.review)
+			field("Review", theme.fg("text", `${shortModelName(proof.review.by)}: "${proof.review.quote}"`));
 		field("Log", theme.fg("text", logWords(view)));
 		if (view.arms.length > 1) {
 			rows.push(BOX_RULE, theme.bold(theme.fg("text", "The race")));
@@ -307,7 +309,9 @@ export class ProvenCard extends ChatCard {
 				change,
 				arm.usage5hPct === undefined ? "" : theme.fg("text", `${arm.name} ${arm.usage5hPct}%`),
 				ended?.durationMs === undefined ? "" : theme.fg("text", took(ended.durationMs)),
-				ended?.picked ? `${theme.fg("text", "picked")}   ${theme.fg("muted", `${arm.model}, as configured`)}` : "",
+				ended?.picked
+					? `${theme.fg("text", "picked")}   ${theme.fg("muted", `${shortModelName(arm.model)}, as configured`)}`
+					: "",
 			].filter((part) => part);
 			return `${name}${theme.fg("success", pad("proven ✓", 11))}${parts.join("   ")}`;
 		}
@@ -338,7 +342,7 @@ export class ProvenCard extends ChatCard {
 			view.times.startedAt === undefined ? "" : ` in ${taskTook(view, context.now)}`
 		}`;
 		const after = [
-			picked ? `${picked.model}, as configured` : undefined,
+			picked ? `${shortModelName(picked.model)}, as configured` : undefined,
 			picked?.usage5hPct !== undefined && picked.plan
 				? `used ${picked.usage5hPct}% of your ${planWord(picked.plan.provider)} 5-hour window`
 				: undefined,
@@ -390,7 +394,7 @@ export class ProvenCard extends ChatCard {
 		if (tests.length > 0) field("tests", tests.join(" · "));
 		if (proof?.scope) field("scope", scopeWords(proof.scope, false));
 		field("not verified", notVerifiedOf(view).join(" · "));
-		if (proof?.review) field("review", `${proof.review.by}: "${proof.review.quote}"`);
+		if (proof?.review) field("review", `${shortModelName(proof.review.by)}: "${proof.review.quote}"`);
 		if (view.arms.length > 0) {
 			lines.push("");
 			for (const arm of view.arms) lines.push(cutCells(this.flatArmRow(arm), width));

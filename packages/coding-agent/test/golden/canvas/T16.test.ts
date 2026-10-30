@@ -5,6 +5,7 @@
  * row 40. Rows 37 and 39 are the prompt's rules and the rest of row 40 the status line (lane "home").
  */
 
+import { type Component, visibleWidth } from "@relay/tui";
 import { beforeAll, describe, expect, test } from "vitest";
 import type { TaskLessons } from "../../../src/cli/task-verbs.js";
 import { lessonSourceWords, type RepoLesson } from "../../../src/core/meta/lessons/index.js";
@@ -130,6 +131,35 @@ describe("T16 · /lessons as drawn", () => {
 		expect(goldenRows("T16")[39]).toContain(`0 need you · ${countWords(listed())}`);
 	});
 
+	test("rows 37–39: in a chat that can, the question stands in the prompt's place between its rules", async () => {
+		const { host, calls } = canvasHost({ columns: 137, rows: 40 });
+		let inPrompt: (Component & { handleInput?(data: string): void }) | undefined;
+		const chat = {
+			...host,
+			replacePrompt: (component: Component | undefined) => {
+				inPrompt = component;
+			},
+			promptReplacement: () => inPrompt,
+		};
+		const surface = new ChatSurface();
+		surface.attach(chat, []);
+		const accepted: string[] = [];
+		const block = new LessonsBlock(chat, ports(accepted), surface).start();
+		await flush();
+		// The block ends with its last sentence; the question is not drawn twice. (Row 15's column: as above.)
+		const golden = goldenRange("T16", 1, 17);
+		golden[14] = golden[14]!.replace("    imported from", "  imported from");
+		expect(plainRows(block.render(137))).toEqual(golden);
+		expect(plainRows(inPrompt!.render(137))).toEqual(goldenRange("T16", 37, 39));
+		// Its keys work there: Y accepts lesson 1; esc says later and the prompt comes back.
+		inPrompt!.handleInput!("Y");
+		await flush();
+		expect(accepted).toEqual(["repo:l-limits"]);
+		inPrompt!.handleInput!("\x1b");
+		expect(inPrompt).toBeUndefined();
+		expect(calls.typed).toEqual([]);
+	});
+
 	test("each run is drawn in the theme token for its role", async () => {
 		const { lines } = await shown();
 		expectRole(lines[0], "› /lessons", "white");
@@ -137,6 +167,8 @@ describe("T16 · /lessons as drawn", () => {
 		expectRole(lines[2], "from what happened to Relay's pull requests · nothing applies until you accept", "dim");
 		// Row 5: the chosen proposal sits on the selected tint, all of it.
 		expect(lines[4]!.startsWith(theme.bg("selectedBg", "\u0000").split("\u0000")[0]!)).toBe(true);
+		// The tint is 117 cells wide, as drawn (golden.roles.json row 5: one "text on selected" run of 117 cells).
+		expect(visibleWidth(lines[4]!)).toBe(117);
 		expectRole(
 			lines[5],
 			"from your edit to PR #231 · src/middleware/rateLimit.ts:16 · 60 → LIMITS.uploadWindowSec",

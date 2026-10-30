@@ -215,6 +215,11 @@ export type ArmEnding =
 
 /** What an arm left when it stopped (D-98), for the verifier (D-99). */
 export interface FinishedAttempt {
+	/**
+	 * Added 31 Oct 2026 (canvas round 2). What the task had used of this arm's plan's 5-hour window when it ended, in
+	 * percent, for an arm on a Claude or ChatGPT plan (`ArmRunOutput.planUsedPct`).
+	 */
+	planUsedPct?: number;
 	arm: ArmSpec;
 	/** A git worktree on this machine holding the arm's result (copied back from E2B when it ran there). */
 	worktree: string;
@@ -275,6 +280,8 @@ export interface VerifierCheck {
 	 */
 	failing?: string[];
 	allowed?: string[];
+	/** Added 31 Oct 2026 (canvas round 2, C08). For a project check: how many tests passed and failed, as its run said. */
+	tests?: { passed: number; failed: number };
 }
 
 /** Added by D-99's amendment of 30 Oct 2026 (E5). One existing test an attempt changed, skipped or deleted. */

@@ -247,7 +247,7 @@ describe("the status line (M03)", () => {
 
 	test("counts by state", () => {
 		// The canvas counts proven tasks among those that need you (T04, T23); they are also counted on their own.
-		expect(taskCounts(BUSY)).toEqual({ needYou: 3, working: 1, waiting: 1, queued: 1, proven: 1 });
+		expect(taskCounts(BUSY)).toEqual({ needYou: 3, working: 1, waiting: 1, queued: 1, proven: 1, verifying: 0 });
 	});
 });
 

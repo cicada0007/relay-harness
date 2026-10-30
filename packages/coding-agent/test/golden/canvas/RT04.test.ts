@@ -30,7 +30,12 @@ describe("RT04 · Where should it run?, as drawn", () => {
 			139,
 		);
 		expectCanvas("RT04", lines, 27, [
-			{ row: 37, decision: "drawn 10 columns past the window's edge", pastTheEdge: 139 },
+			{
+				row: 37,
+				decision: "drawn 10 columns past the window's edge · decision 13, the T-pages status line",
+				pastTheEdge: 139,
+				tForm: true,
+			},
 		]);
 	});
 

@@ -223,7 +223,7 @@ describe("the part: the status line's keys, and /merge shows the proof first (P4
 		surface.publishBoard(boardOf([uploadLimitsRacing]));
 		const hint = () =>
 			surface
-				.statusSegments("left")
+				.statusSegments("keys")
 				.map((segment) => segment.render({ columns: 140, board: undefined }))
 				.filter((text) => text)
 				.map((text) => stripAnsi(text ?? ""));

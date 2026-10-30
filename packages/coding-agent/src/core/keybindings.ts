@@ -19,6 +19,8 @@ export interface AppKeybindings {
 	"app.exit": true;
 	"app.suspend": true;
 	"app.model.select": true;
+	"app.history.search": true;
+	"app.screen.clear": true;
 	"app.model.toggleScope": true;
 	"app.configuration.previousTab": true;
 	"app.tools.expand": true;
@@ -87,7 +89,13 @@ export const KEYBINDINGS = {
 		defaultKeys: process.platform === "win32" ? [] : "ctrl+z",
 		description: "Suspend to background",
 	},
-	"app.model.select": { defaultKeys: "ctrl+l", description: "Open model selector" },
+	/* No key since 31 Oct 2026: ctrl+l is T19's "clear the screen" and /model opens the picker. A person who wants a key
+	   for it binds one in keys.json. */
+	"app.model.select": { defaultKeys: [], description: "Open model selector" },
+	/* T19, "search your history": the newest earlier prompt with what is typed; again goes further back. */
+	"app.history.search": { defaultKeys: "ctrl+r", description: "Search your prompt history" },
+	/* T19, "clear the screen · scrollback is kept". */
+	"app.screen.clear": { defaultKeys: "ctrl+l", description: "Clear the screen, keep the scrollback" },
 	"app.model.toggleScope": { defaultKeys: "alt+s", description: "Toggle model selector scope" },
 	"app.configuration.previousTab": { defaultKeys: "shift+tab", description: "Select previous configuration tab" },
 	"app.tools.expand": { defaultKeys: "ctrl+o", description: "Toggle tool output", defaultKeyScope: "editor" },
@@ -120,8 +128,9 @@ export const KEYBINDINGS = {
 		defaultKeys: "alt+a",
 		description: "Open child agents",
 	},
+	/* No key since 31 Oct 2026: ctrl+r is T19's history search; /heartbeats opens them. */
 	"app.heartbeats.open": {
-		defaultKeys: "ctrl+r",
+		defaultKeys: [],
 		description: "Manage heartbeats",
 	},
 	"app.heartbeats.openSelected": {

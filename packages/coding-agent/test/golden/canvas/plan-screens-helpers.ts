@@ -80,6 +80,17 @@ export interface CanvasException {
 	 * words and colours are compared with each run of spaces taken as one, and the row must fit the terminal.
 	 */
 	pastTheEdge?: number;
+	/**
+	 * Decision 13 (the T-pages status line everywhere): the design's "scriptonia · main · …" status row is drawn
+	 * "scriptonia main · …", the repository bright and the rest quiet. Compared as `pastTheEdge` rows are, with that
+	 * one change.
+	 */
+	tForm?: boolean;
+}
+
+/** Decision 13: "scriptonia · main · keys" as the chat's status line says it, "scriptonia main · keys". */
+export function tFormRow(row: string): string {
+	return row.replace(/^(\S+) · (\S+)/u, "$1 $2");
 }
 
 /** Each run of spaces as one: "a   b" and "a b" are the same row. */
@@ -111,10 +122,17 @@ export function expectCanvas(
 			.join("")
 			.trimEnd();
 		if (exception?.pastTheEdge !== undefined) {
+			const design = exception.tForm ? tFormRow(rows[at] ?? "") : (rows[at] ?? "");
 			got.push(squeeze(text));
-			want.push(squeeze(rows[at] ?? ""));
+			want.push(squeeze(design));
 			gotRoles.push(`${at}: ${squeeze(letters(line))}`);
-			wantRoles.push(`${at}: ${squeeze(designLetters(id, at, rows[at] ?? ""))}`);
+			let roles = designLetters(id, at, rows[at] ?? "");
+			if (exception.tForm) {
+				// The repository bright, " ·" gone after it, the rest as drawn.
+				const repo = (rows[at] ?? "").split(" ")[0] ?? "";
+				roles = `${"w".repeat(repo.length)}${roles.slice(repo.length + 2)}`;
+			}
+			wantRoles.push(`${at}: ${squeeze(roles)}`);
 			expect(text.length, `row ${at} fits ${exception.pastTheEdge} columns`).toBeLessThanOrEqual(
 				exception.pastTheEdge,
 			);

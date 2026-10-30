@@ -20,6 +20,7 @@ import {
 	draftRoute,
 	editDraft,
 	looksLikeTask,
+	readShareOf,
 	requirementChanges,
 	requirementsFromRequest,
 	type TaskDraft,
@@ -166,6 +167,24 @@ describe("the draft", () => {
 		);
 		expect(draft.writtenBy).toBe("criteria");
 		expect(draft.requirements).toHaveLength(3);
+	});
+
+	test("T06's 'under 1% of Claude': what reading used of the plan the contract call ran on, from the plan meter", async () => {
+		let reads = 0;
+		const usage = () => [{ provider: "claude" as const, fiveHourPct: reads++ === 0 ? 21.6 : 22.1, weekPct: 48 }];
+		const onPlan = ports({
+			usage,
+			requirements: async () => ({
+				value: { requirements: [{ id: "R1", text: "11th upload returns 429" }], assumptions: [] },
+				costUsd: 0,
+				model: "claude-plan/claude-haiku-5",
+			}),
+		});
+		const draft = await understandRequest(REQUEST, onPlan);
+		expect(draft.readShare).toEqual({ provider: "claude", pct: 0.5 });
+		// On an API key nothing of a plan was used, so the card says nothing about one.
+		expect((await understandRequest(REQUEST, ports({ usage }))).readShare).toBeUndefined();
+		expect(readShareOf("openai-codex/gpt-6.1-sol", [], [])).toEqual({ provider: "codex", pct: 0 });
 	});
 
 	test("fillers are not requirements; the title is the first clause", () => {
@@ -364,7 +383,8 @@ describe("the card in the chat", () => {
 		opened.card!.render(139);
 		await flush();
 		expect(replacement).toBeUndefined();
-		// Below the hand-off's width (T06's fields) the prompt stays.
+		// Below the hand-off's width (T06's fields) there is no empty P1 hold: T06's own question stands in the prompt's
+		// place (#280, canvas round 2 stack).
 		const narrow = await openCard();
 		let other: Component | undefined;
 		narrow.host.replacePrompt = (component) => {
@@ -372,7 +392,7 @@ describe("the card in the chat", () => {
 		};
 		narrow.card!.render(110);
 		await flush();
-		expect(other).toBeUndefined();
+		expect(other?.render(110).length ?? 1).toBeGreaterThan(0);
 	});
 
 	test("a task said first is P1's hand-off; after a question in this chat it is C03's card, at 140 columns", async () => {
@@ -416,6 +436,55 @@ describe("the card in the chat", () => {
 		expect(card.layout(120)).toBe("fields");
 	});
 
+	test("C03: 'yes do that, …' after the chat offered a task opens C03's card, reading the offer and the reply together", async () => {
+		const surface = new ChatSurface();
+		const { host, chat, calls } = fakeHost();
+		const { start } = fakeStart();
+		const asked: string[] = [];
+		surface.attach(host, [
+			taskCardPart({
+				understand: (request) => {
+					asked.push(request);
+					return understandRequest(request, ports());
+				},
+				start: () => start,
+			}),
+		]);
+		calls.editor =
+			"why does upload.ts accept anonymous uploads at all? is anything stopping someone from hammering it?";
+		expect(surface.dispatchKey(ENTER, { editorFocused: true, editorEmpty: false, streaming: false })).toBe(false);
+		const offer = [
+			"If you want this fixed, I can turn it into a task, for example:",
+			"limit uploads to 10/min per signed-in user and 5/min per IP for anonymous ones,",
+			"returning 429 with Retry-After.",
+		].join("\n");
+		surface.publishAgentEvent({
+			type: "agent_end",
+			messages: [
+				{ role: "assistant", content: [{ type: "text", text: `Nothing limits it.\n\n${offer}` }] } as never,
+			],
+		});
+		calls.editor = "yes do that, 10/min per user, 429 with retry-after, anonymous by IP";
+		expect(surface.dispatchKey(ENTER, { editorFocused: true, editorEmpty: false, streaming: false })).toBe(true);
+		await flush();
+		await flush();
+		const card = chat.find((each): each is TaskCard => each instanceof TaskCard)!;
+		expect(card.layout(145)).toBe("card");
+		expect(asked[0]).toContain(
+			"limit uploads to 10/min per signed-in user and 5/min per IP for anonymous ones, returning 429",
+		);
+		expect(asked[0]).toContain(
+			"returning 429 with Retry-After.; 10/min per user, 429 with retry-after, anonymous by IP",
+		);
+		expect(asked[0]).not.toContain("for example");
+		// Without an offer, "yes" is just chat.
+		const other = new ChatSurface();
+		const second = fakeHost();
+		other.attach(second.host, [taskCardPart({ understand: async () => ({}) as TaskDraft })]);
+		second.calls.editor = "yes thanks";
+		expect(other.dispatchKey(ENTER, { editorFocused: true, editorEmpty: false, streaming: false })).toBe(false);
+	});
+
 	test("at 80 columns nothing is wider than the terminal and the keys are shorter", async () => {
 		const { card } = await openCard();
 		const raw = card!.render(80);
@@ -435,9 +504,11 @@ describe("the card in the chat", () => {
 		expect(runs()).toBe(1);
 		expect(card!.state()).toBe("settled");
 		expect(calls.refreshed).toBe(1);
-		const text = plain(card!.render(137)).join("\n");
-		expect(text).toContain("● Started upload-limits · codex · attached to this chat · /watch upload-limits");
-		expect(text).not.toMatch(/^\? Start/mu);
+		// Attached to this chat, the card folds to the request; the race block under it draws the steps (T08).
+		expect(plain(card!.render(137))).toEqual([
+			"",
+			"› add rate limiting to @src/api/upload.ts, 10 req/min per user, 429 with retry-after",
+		]);
 	});
 
 	test("q queues it without starting; n sends the message to the chat as it was; esc puts it back in the prompt", async () => {
@@ -505,9 +576,7 @@ describe("the card in the chat", () => {
 		await flush();
 		await flush();
 		expect(runs()).toBe(1);
-		expect(plain(card.render(137)).join("\n")).toContain(
-			"● Started upload-limits · 2 agents · attached to this chat",
-		);
+		expect(plain(card.render(137)).join("\n")).not.toContain("? Start 2 agents");
 	});
 
 	test("r says how the route is chosen, and nothing starts", async () => {
@@ -671,7 +740,7 @@ describe("the card's choices behind the canvas (C03, T07)", () => {
 		await flush();
 		await flush();
 		expect(choices).toEqual([{ only: ["codex"] }]);
-		expect(plain(card.render(145)).join("\n")).toContain("● Started upload-limits · codex · attached to this chat");
+		expect(plain(card.render(145)).join("\n")).not.toContain("Just codex");
 		const plan = {
 			arms: [
 				{

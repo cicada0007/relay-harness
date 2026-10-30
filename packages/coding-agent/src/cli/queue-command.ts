@@ -62,6 +62,7 @@ import {
 	resumeQueueWork,
 	runDirFor,
 	runningSupervisor,
+	runningSupervisorPid,
 	runSupervisor,
 	SET_UP_PARKED_REASON,
 	type SetUpOptions,
@@ -202,6 +203,7 @@ import {
 	readContractAnswer,
 	readFirstTaskChoice,
 } from "./first-task-screen.js";
+import { queuedRow } from "./queued-row.js";
 
 /** Kept here for callers that read it from the queue command; it lives with the other issue rules (D-06, D-28). */
 export { priorityFromLabels };
@@ -436,7 +438,15 @@ async function repositoryForRun(cwd: string, attachedTo: number | undefined): Pr
 	return path;
 }
 
-async function queueAdd(args: string[], cwd: string): Promise<number> {
+/**
+ * T11: `relay queue "<text>"` and `relay queue "#219"`, a sentence or an issue said to the queue: added as `queue add`
+ * adds it, and said as the canvas's "✓ Queued …" row (`queued-row.ts`).
+ */
+export async function queueSaid(args: string[], cwd = process.cwd()): Promise<number> {
+	return queueAdd(args, cwd, true);
+}
+
+async function queueAdd(args: string[], cwd: string, said = false): Promise<number> {
 	const { values, positionals } = parseArgs({
 		args,
 		allowPositionals: true,
@@ -463,9 +473,14 @@ async function queueAdd(args: string[], cwd: string): Promise<number> {
 		throw new Error(`Usage: ${APP_NAME} queue add <text | #issue | --from-label <label>>`);
 	}
 
-	const { identity, store } = await openQueue(cwd);
+	const { identity, store, dir } = await openQueue(cwd);
 	await queuePlanState(identity);
 	const budgets = givenBudgets(turns, usd);
+	const say = async (task: Task, created: boolean) => {
+		if (!said) return formatAdded(task, created);
+		const runAlive = (await runningSupervisorPid(dir)) !== undefined;
+		return queuedRow(task, created, await store.read(), { runAlive });
+	};
 	// D-56: a budget above a ceiling in force is refused before anything is added.
 	checkTaskBudgets(await policyOf(await store.read()), budgets);
 	const shared = {
@@ -475,7 +490,7 @@ async function queueAdd(args: string[], cwd: string): Promise<number> {
 	const issueNumber = text.match(/^#(\d+)$/u)?.[1];
 	if (label === undefined && issueNumber === undefined) {
 		const { task } = await store.addTask({ title: text, brief: text, ...(priority ? { priority } : {}), ...shared });
-		console.log(formatAdded(task, true));
+		console.log(await say(task, true));
 		return 0;
 	}
 
@@ -502,7 +517,7 @@ async function queueAdd(args: string[], cwd: string): Promise<number> {
 			priority: priority ?? priorityFromLabels(issue.labels),
 			...shared,
 		});
-		console.log(formatAdded(task, created));
+		console.log(await say(task, created));
 	}
 	return 0;
 }

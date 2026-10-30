@@ -41,6 +41,14 @@ describe("T15 · the honest stop card, flat", () => {
 		expect(screenDiffs(g, 36, 38, lines.slice(-3))).toEqual({});
 	});
 
+	test("a snapshot that lacks a package (needs-package with 'missing') is this card, not P5's", () => {
+		const { host, chat } = fakeChat(at(10, 50));
+		const lacking = { ...t15View, stop: { ...t15View.stop!, kind: "needs-package" as const, missing: "WebKit" } };
+		const card = new StopCard(host, lacking, undefined);
+		chat.push(card);
+		expect(screenDiffs(g, 8, 23, card.render(137).slice(0, 16))).toEqual(EXCEPTIONS);
+	});
+
 	test("each coloured run takes its role from the theme", () => {
 		const { lines } = render();
 		expect(rolesOf(g, 8, 23, lines.slice(0, 16), [23])).toEqual([]);

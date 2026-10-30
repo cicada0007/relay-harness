@@ -235,7 +235,7 @@ The command output is sent to the model. Use `!!command` to run a command withou
 
 ### Switch Models
 
-Use `/model` or Ctrl+L to choose a model. Use `/effort` to set the reasoning level. Use Ctrl+P / Shift+Ctrl+P to cycle through scoped models.
+Use `/model` to choose a model. Use `/effort` to set the reasoning level. Use Ctrl+P / Shift+Ctrl+P to cycle through scoped models.
 
 ### Continue Later
 

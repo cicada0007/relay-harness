@@ -99,3 +99,37 @@ describe("editor autocomplete overlay", () => {
 		tui.stop();
 	});
 });
+
+describe("editor autocomplete drawn inline (T05)", () => {
+	const fileProvider: AutocompleteProvider = {
+		async getSuggestions() {
+			return {
+				prefix: "@src/api/up",
+				items: [
+					{ value: "@src/api/upload.ts", label: "src/api/upload.ts" },
+					{ value: "@src/api/upload.test.ts", label: "src/api/upload.test.ts" },
+				],
+			};
+		},
+		applyCompletion: autocompleteProvider.applyCompletion,
+	};
+
+	it("draws the suggestions as the editor's first rows, flush left, above its rule, and opens no overlay", async () => {
+		const tui = new TUI(new VirtualTerminal(60, 20));
+		const editor = new Editor(tui, defaultEditorTheme, { autocompleteInline: true, promptPrefix: "› " });
+		tui.setFocus(editor);
+		editor.setAutocompleteProvider(fileProvider);
+		editor.handleInput("@");
+		// "@" suggestions wait out a short debounce.
+		await new Promise((resolve) => setTimeout(resolve, 60));
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.equal(editor.isShowingAutocomplete(), true);
+		const lines = editor.render(60).map((line) => line.replace(/\x1b\[[0-9;]*m/gu, ""));
+		const rule = lines.findIndex((line) => /^─+$/u.test(line));
+		assert.ok(rule > 0, "the list comes before the top rule");
+		assert.ok(lines.slice(0, rule).some((line) => line.includes("src/api/upload.ts")));
+		// No prompt-prefix inset: the list's own rows, as it draws them at the full width.
+		assert.ok(!lines.slice(0, rule).some((line) => line.startsWith("    ")), "not inset by the prompt prefix");
+		assert.equal((tui as unknown as { overlayStack: unknown[] }).overlayStack.length, 0);
+	});
+});

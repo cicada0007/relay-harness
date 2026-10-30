@@ -67,7 +67,8 @@ describe("ENG-4529 leading newline before %%bash", () => {
 		component.updateResult({ content: [], details: { status: "ok" }, isError: false });
 
 		const rendered = stripAnsi(component.render(100).join("\n"));
-		expect(rendered).toContain("✓ bash · cd /tmp · ↑ 1 line");
+		// Canvas round 2 (C02): a finished one-command bash cell is the canvas's tool row.
+		expect(rendered).toContain("● Bash cd /tmp");
 		expect(rendered).not.toContain("✓ python");
 	});
 });

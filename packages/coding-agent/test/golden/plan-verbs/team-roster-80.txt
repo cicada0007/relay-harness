@@ -24,3 +24,4 @@ Scriptonia · Team · October
 
   Cloud caps, the policy and invites are on the Team page:
   https://relayevals.com/control/team
+scriptonia main                 claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%

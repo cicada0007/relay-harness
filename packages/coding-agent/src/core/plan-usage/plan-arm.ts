@@ -95,8 +95,29 @@ function clockText(at: number): string {
 	return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
-/** Works one arm on the person's plan, waiting out its plan's limits. `ready` is the harness's path. */
+/**
+ * Works one arm on the person's plan, waiting out its plan's limits. `ready` is the harness's path. What it ends with
+ * carries the task's share of the plan's 5-hour window used so far (`planUsedPct`, T13 and T17's "used 11%").
+ */
 export async function runArmOnPlan(
+	input: ArmRunInput,
+	harness: CliHarness,
+	ready: string,
+	env: NodeJS.ProcessEnv,
+	plan: PlanArmOptions,
+	ended: (
+		stream: HarnessStream,
+		exit: { code: number | null; stderr: string[]; atBudget: boolean; aborted: boolean },
+	) => ArmRunOutput,
+	log?: (line: string) => void,
+	network = false,
+): Promise<ArmRunOutput> {
+	const output = await workArmOnPlan(input, harness, ready, env, plan, ended, log, network);
+	const used = plan.shares.of(input.task.id, harness.planProvider).usedPct;
+	return Number.isFinite(used) ? { ...output, planUsedPct: used } : output;
+}
+
+async function workArmOnPlan(
 	input: ArmRunInput,
 	harness: CliHarness,
 	ready: string,

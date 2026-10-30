@@ -37,6 +37,7 @@ import { type Component, type Focusable, matchesKey, truncateToWidth, visibleWid
 import type { TaskLessons } from "../../../cli/task-verbs.js";
 import type { LessonRow } from "../../../cli/task-words.js";
 import { theme } from "../theme/theme.js";
+import { rule } from "./card-frame.js";
 import type { ChatSurface, ChatSurfaceHost } from "./chat-surface.js";
 import { keyChar, LineDraft } from "./overlay-frame.js";
 import type { ChatViewContext, OverlayPorts } from "./overlay-ports.js";
@@ -61,6 +62,8 @@ export class LessonsBlock implements Component, Focusable {
 	private busy = false;
 	private open = true;
 	private readonly disposers: Array<() => void> = [];
+	/** T16: the question between the prompt's two rules, in the prompt's place, while it holds that place. */
+	private inPrompt: LessonsQuestion | undefined;
 
 	constructor(
 		private readonly host: ChatSurfaceHost,
@@ -86,14 +89,53 @@ export class LessonsBlock implements Component, Focusable {
 					id: "lessons",
 					side: "left",
 					order: 40,
+					// T16: "idle · 0 need you · 3 active lessons · 2 proposed".
+					zeroNeedYou: true,
 					render: () => (this.isOpen() && this.listed ? dim(countWords(this.listed)) : undefined),
 				}),
 			);
+			this.takePrompt();
 		} else {
 			this.host.focus(this);
 		}
 		void this.load();
 		return this;
+	}
+
+	/**
+	 * T16 rows 37–39: the question stands where the prompt is, between its rules, and the prompt is hidden while it
+	 * asks. Only when the chat can do that, nothing is typed, and no other part holds the place.
+	 */
+	private takePrompt(): void {
+		const replace = this.host.replacePrompt;
+		if (!replace || this.inPrompt) return;
+		if (this.host.promptReplacement?.() !== undefined || this.host.editorText() !== "") return;
+		this.inPrompt = new LessonsQuestion(this);
+		replace.call(this.host, this.inPrompt);
+	}
+
+	/** Gives the prompt back, if the question holds its place. */
+	private givePrompt(): void {
+		const question = this.inPrompt;
+		if (!question) return;
+		this.inPrompt = undefined;
+		const now = this.host.promptReplacement?.();
+		if (now === undefined || now === question) this.host.replacePrompt?.(undefined);
+	}
+
+	/** A key in the prompt's place: the question's keys, or typing, which gives the prompt back with the key. */
+	promptKey(data: string): void {
+		if (this.isOpen() && this.handleKey(data)) {
+			this.host.requestRender();
+			return;
+		}
+		this.givePrompt();
+		this.host.typeIntoEditor(data);
+	}
+
+	/** The question row, for the prompt's place. */
+	questionRow(): string | undefined {
+		return this.isOpen() ? this.question(this.rows()) : undefined;
 	}
 
 	async load(): Promise<void> {
@@ -119,6 +161,7 @@ export class LessonsBlock implements Component, Focusable {
 		this.open = false;
 		this.rewording = undefined;
 		for (const dispose of this.disposers.splice(0)) dispose();
+		this.givePrompt();
 		// Without a surface it had the keyboard: give it back to the prompt.
 		if (this.focused || !this.surface) this.host.focusEditor();
 		this.host.requestRender();
@@ -265,7 +308,9 @@ export class LessonsBlock implements Component, Focusable {
 				const text = `${selected ? "›" : " "} ${row.number}  ${row.lesson.text}`;
 				lines.push(
 					"",
-					selected ? theme.bg("selectedBg", theme.fg("text", padTo(text, width))) : theme.fg("text", text),
+					selected
+						? theme.bg("selectedBg", theme.fg("text", padTo(text, tintWidth(width))))
+						: theme.fg("text", text),
 				);
 				if (row.lesson.source) lines.push(`     ${dim(row.lesson.source)}`);
 			}
@@ -298,7 +343,8 @@ export class LessonsBlock implements Component, Focusable {
 		}
 		if (open) {
 			if (this.notice) lines.push("", this.notice);
-			lines.push("", this.question(rows));
+			// In the prompt's place (T16 row 38) when it holds it, else under the block.
+			if (!this.inPrompt) lines.push("", this.question(rows));
 		} else if (this.notice) {
 			lines.push("", this.notice);
 		}
@@ -330,10 +376,34 @@ export class LessonsBlock implements Component, Focusable {
 	}
 }
 
+/** T16 rows 37–39: the lessons question between two rules, standing in the prompt's place. */
+class LessonsQuestion implements Component, Focusable {
+	focused = false;
+
+	constructor(private readonly block: LessonsBlock) {}
+
+	render(width: number): string[] {
+		const row = this.block.questionRow();
+		if (row === undefined) return [];
+		return [rule(width), visibleWidth(row) > width ? truncateToWidth(row, width, "…") : row, rule(width)];
+	}
+
+	handleInput(data: string): void {
+		this.block.promptKey(data);
+	}
+
+	invalidate(): void {}
+}
+
 /** "3 active lessons · 2 proposed": the status line's words while the question is asked (T16 row 40). */
 export function countWords(listed: TaskLessons): string {
 	const active = listed.active.length;
 	return `${active} active ${active === 1 ? "lesson" : "lessons"} · ${listed.proposed.length} proposed`;
+}
+
+/** T16: the selected row's tint stops 20 columns short of the edge from 100 columns (117 of 137), else runs to it. */
+export function tintWidth(width: number): number {
+	return width >= 100 ? width - 20 : width;
 }
 
 function padTo(text: string, width: number): string {

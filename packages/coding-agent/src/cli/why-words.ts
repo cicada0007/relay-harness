@@ -188,14 +188,20 @@ function pickRows(view: TaskView): WhyRow[] {
 }
 
 function usedRows(view: TaskView, evidence: WhyEvidence | undefined): WhyRow[] {
-	const understand = evidence?.understand;
+	// What Understand used: the router's evidence when it has it, else what the task card measured (T06's reading).
+	const understand =
+		evidence?.understand ??
+		(view.understandPct !== undefined
+			? { agent: view.understandProvider ?? "claude", usage5hPct: view.understandPct }
+			: undefined);
 	const arms = view.arms.filter((arm) => arm.usage5hPct !== undefined);
 	if (arms.length === 0 && !understand) return [];
 	const totals = new Map<string, number>();
 	const add = (name: string, pct: number) => totals.set(name, (totals.get(name) ?? 0) + pct);
 	let line = "  ";
 	if (understand) {
-		line += `${"understand".padEnd(USED_LABEL)}${`${understand.agent} ${understand.usage5hPct}%`.padEnd(USED_LABEL)}`;
+		const pct = understand.usage5hPct < 1 ? "<1" : String(Math.round(understand.usage5hPct));
+		line += `${"understand".padEnd(USED_LABEL)}${`${understand.agent} ${pct}%`.padEnd(USED_LABEL)}`;
 		add(understand.agent, understand.usage5hPct);
 	}
 	for (const arm of arms) {

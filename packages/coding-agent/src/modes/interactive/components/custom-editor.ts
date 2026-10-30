@@ -148,7 +148,11 @@ export class CustomEditor extends Editor {
 	}
 
 	override render(width: number): string[] {
-		let lines = super.render(width);
+		// T05: the @ suggestions drawn inline sit above the frame; the rows below are the frame, as before.
+		const above = this.inlineAutocompleteRows(width).length;
+		const all = super.render(width);
+		const head = all.slice(0, above);
+		let lines = all.slice(above);
 		/* These rows replace ones the base class already framed, so they are built
 		   at the frame's inner width and bracketed back into it. Building them at
 		   the full width instead drew the prompt box with no sides on exactly the
@@ -167,7 +171,7 @@ export class CustomEditor extends Editor {
 				...lines.slice(1),
 			];
 		}
-		return lines;
+		return head.length > 0 ? [...head, ...lines] : lines;
 	}
 
 	setPlaceholder(placeholder: EditorPlaceholder | undefined): void {

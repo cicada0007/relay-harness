@@ -11,6 +11,7 @@ import { renderDiffSeparator, renderRichDiff } from "./diff.js";
 import { countChangedLines, FILE_CHANGE_DIFF_INDENT, formatFileChangeSummaryLine } from "./edit-summary.js";
 import { formatToolDuration } from "./format-duration.js";
 import { expandCollapseHint } from "./keybinding-hints.js";
+import { renderToolRow, type ToolRow, toolRowOf } from "./tool-row.js";
 
 export interface IPythonCellContentBlock {
 	type: string;
@@ -357,6 +358,12 @@ export class IPythonCellComponent implements Component {
 			return cached;
 		}
 
+		// C02 (canvas round 2): a cell that runs one shell command is drawn as the canvas draws a tool call ("● Read …",
+		// "● Search …", "● Bash …" with its first line of output), collapsed; expanding shows the cell as before.
+		// Only once it is done: while it runs it keeps its live tail, and a failure keeps its error name and traceback.
+		const canvasRow = this.state.expanded || this.statusKind(details) !== "done" ? undefined : this.toolRow(details);
+		if (canvasRow) return this.renderCache.set(safeWidth, cacheVersion, renderToolRow(canvasRow, "done", safeWidth));
+
 		// The top line is identical whether collapsed or expanded — same marker,
 		// counts, duration, and expand hint — so toggling never shifts the layout
 		// or indentation; expanding only attaches code and output below it.
@@ -381,6 +388,20 @@ export class IPythonCellComponent implements Component {
 
 		this.renderOutput(lines, safeWidth, details, hasCode);
 		return this.renderCache.set(safeWidth, cacheVersion, lines);
+	}
+
+	/** The canvas's tool row for a cell that is one shell command with nothing else to show (C02), else undefined. */
+	private toolRow(details: IpythonDetails): ToolRow | undefined {
+		if (details.kernelNotice || (details.diffs?.length ?? 0) > 0 || (details.sentAgentMessages?.length ?? 0) > 0) {
+			return undefined;
+		}
+		if (details.error || details.backgroundOutput?.trim()) return undefined;
+		const code = this.state.code.trim();
+		const bash = parseIpythonBashCell(code)?.body.trim();
+		const command = bash ?? (/^![^\n]+$/u.test(code) ? code.slice(1).trim() : undefined);
+		if (!command) return undefined;
+		const output = details.stdout ?? textFromBlocks(this.state.content);
+		return toolRowOf(command, output, this.state.cwd);
 	}
 
 	private collapsedLine(details: IpythonDetails): string {

@@ -439,7 +439,7 @@ export function homePart(options: Omit<HomeBlockOptions, "foldAfter"> = {}): Cha
 			// P3: while its choices hold the prompt's place, the status line says the keys.
 			const stopSegment = surface.addStatusSegment({
 				id: "home.recap",
-				side: "left",
+				side: "keys",
 				order: 20,
 				render: () => (block.choicesOpen() ? theme.fg("muted", RECAP_KEYS) : undefined),
 			});

@@ -1,13 +1,15 @@
 /**
- * T08 · Running, live region (137×40), and the same rows at T10 and T11's later moment. This lane draws the live region
- * above the prompt: the task's line, one row per agent, and the keys (rows 29–35). Rows 0–13 (the task card's steps
- * and the side question) are task-in's; rows 36–39 (the composer and status line) are home's.
+ * T08 · Running, live region (137×40), and the same rows at T10 and T11's later moment. This lane draws the task's
+ * steps in the chat under the request (rows 1–5, the race block at this size) and the live region above the prompt:
+ * the task's line, one row per agent, and the keys (rows 29–35). Row 0 is the task card folded to its request
+ * (task-card.test.ts); rows 7–13 (the side question) and 36–39 (the composer and status line) are other lanes'.
  */
 
 import { setMotionMode } from "@relay/tui";
 import { beforeAll, describe, expect, test } from "vitest";
-import { ArmBlocks } from "../../../src/modes/interactive/components/arm-blocks.js";
-import { at, liveHost, t08Board, t10Board } from "./running-fixtures.js";
+import { ArmBlocks, workedTasks } from "../../../src/modes/interactive/components/arm-blocks.js";
+import { RaceBlock } from "../../../src/modes/interactive/components/race-block.js";
+import { at, liveHost, SNAPSHOT, t08Board, t10Board } from "./running-fixtures.js";
 import { expectGoldenRows, useRelayTheme } from "./running-golden.js";
 
 beforeAll(() => {
@@ -16,7 +18,26 @@ beforeAll(() => {
 	setMotionMode("full");
 });
 
+/** The race block in the chat at T08's size: the task's steps under the request (rows 1–5). */
+function stepsAt(board: () => ReturnType<typeof t08Board>, now: number): string[] {
+	const task = workedTasks(board())[0];
+	return new RaceBlock({
+		task: () => task,
+		now: () => now,
+		tick: () => 1,
+		columns: () => 137,
+		rows: () => 40,
+		base: () => "main",
+		machine: () => "machine",
+		snapshot: () => SNAPSHOT,
+	}).render(137);
+}
+
 describe("T08 · running, live region", () => {
+	test("under the request, the task's steps while every agent works: quiet dots (rows 1–5)", () => {
+		expectGoldenRows("T08", stepsAt(t08Board, at(4, 12)), { at: 1 });
+	});
+
 	test("the task's line, a row per agent and the keys are the design's rows 29–35", () => {
 		const blocks = new ArmBlocks(liveHost(t08Board, at(4, 12)));
 		blocks.setBoard(t08Board());
@@ -33,6 +54,14 @@ describe("T08 · running, live region", () => {
 });
 
 describe("T10 · stopping an agent (s)", () => {
+	test("once an agent said done, the steps are ticks (rows 1–5)", () => {
+		expectGoldenRows(
+			"T10",
+			stepsAt(() => t10Board(), at(7, 20)),
+			{ at: 1 },
+		);
+	});
+
 	test("s asks which agent, claude first, and says what stopping keeps (rows 25–35, question row 37)", () => {
 		const verbs: string[] = [];
 		const blocks = new ArmBlocks(liveHost(() => t10Board(), at(7, 20), verbs));

@@ -23,9 +23,9 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { type Component, formatElapsed, runningGlyph, truncateToWidth } from "@relay/tui";
+import { type Component, formatElapsed, runningGlyph, truncateToWidth, visibleWidth } from "@relay/tui";
 import { theme } from "../theme/theme.js";
-import type { ArmActivity, WorkedTask } from "./arm-blocks.js";
+import { type ArmActivity, racing, TASK_WINDOW_PCT, type WorkedTask } from "./arm-blocks.js";
 import {
 	type AgentItem,
 	agentChip,
@@ -60,6 +60,13 @@ export interface RaceBlockSource {
 	/** The branch the sandboxes copied ("main"), and the kind of machine ("laptop"). */
 	base(): string | undefined;
 	machine(): string;
+	/**
+	 * Added 31 Oct 2026 (canvas round 2): the repository's runnable snapshot as Understand last recorded it, for the
+	 * Snapshot step (T08 "snap_9f2c · cached"). Unset or undefined: the step is left out.
+	 */
+	snapshot?(): { id: string; cached: boolean } | undefined;
+	/** Added 31 Oct 2026 (same): true while ctrl+t has the task line unfolded into its steps (C04). */
+	expanded?(): boolean;
 }
 
 /** "09:14", local time. */
@@ -78,6 +85,96 @@ export function startedLine(task: WorkedTask, base: string | undefined, machine:
 	return `${theme.fg("success", "●")} ${theme.fg("text", words)}${theme.fg("text", base ?? "main")}${theme.fg("muted", ` · ${tail}`)}`;
 }
 
+/** A task's share of the 5-hour window, on a plan only: "up to 25% of a 5-hour window". */
+function windowWords(task: WorkedTask): string | undefined {
+	if (!task.arms.some((activity) => activity.arm.plan)) return undefined;
+	return `up to ${TASK_WINDOW_PCT}% of a 5-hour window`;
+}
+
+/** "R1–R4", "R1", or nothing before the requirements are known. */
+export function requirementSpan(count: number): string | undefined {
+	if (count <= 0) return undefined;
+	return count === 1 ? "R1" : `R1–R${count}`;
+}
+
+/** "feature · hard · R1–R4": what Understand made of the task. */
+function understoodWords(task: WorkedTask): string {
+	const { view } = task;
+	return [view.profile?.kind, view.profile?.difficulty, requirementSpan(view.requirements.length)]
+		.filter(Boolean)
+		.join(" · ");
+}
+
+/** "a, b and c". */
+function andList(words: readonly string[]): string {
+	if (words.length <= 1) return words.join("");
+	return `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+}
+
+/**
+ * C04's folded task line, above the agents: "● Task upload-limits · feature · hard · R1–R4 · each up to 25% of a
+ * 5-hour window  (ctrl+t to expand)".
+ */
+export function foldedTaskLine(task: WorkedTask): string {
+	const window = windowWords(task);
+	const tail = [understoodWords(task), window && task.arms.length > 1 ? `each ${window}` : (window ?? "")]
+		.filter(Boolean)
+		.join(" · ");
+	return `${theme.fg("success", "●")} ${theme.bold("Task")} ${theme.fg("text", task.view.name)}${theme.fg("muted", `${tail ? ` · ${tail}` : ""}  (ctrl+t to expand)`)}`;
+}
+
+/** The steps' text column (T08: "● Understood    feature · …") and the column their quiet tail starts at. */
+const STEP_LABEL_COLUMN = 16;
+const STEP_TAIL_COLUMN = 64;
+
+/**
+ * T08's and T10's steps under the request: Understood, Snapshot, Route, Started. While every agent still works they
+ * are quiet dots (T08, with "/why to expand"); once one has said it is done they are ticks (T10).
+ */
+export function stepRows(
+	task: WorkedTask,
+	options: { snapshot?: { id: string; cached: boolean } | undefined; machine: string; started?: boolean },
+): string[] {
+	const done = racing(task);
+	const row = (label: string, text: string, tail?: string) => {
+		const head = done ? `${theme.fg("success", "✓")} ${theme.fg("muted", label)}` : theme.fg("muted", `● ${label}`);
+		const pad = " ".repeat(Math.max(1, STEP_LABEL_COLUMN - visibleWidth(`● ${label}`)));
+		let line = `${head}${pad}${theme.fg("text", text)}`;
+		if (tail) {
+			const gap = Math.max(1, STEP_TAIL_COLUMN - STEP_LABEL_COLUMN - visibleWidth(text));
+			line += `${" ".repeat(gap)}${theme.fg("muted", tail)}`;
+		}
+		return line;
+	};
+	const rows: string[] = [];
+	const understood = understoodWords(task);
+	if (understood) rows.push(row("Understood", understood, done ? undefined : "/why to expand"));
+	if (options.snapshot) {
+		rows.push(row("Snapshot", `${options.snapshot.id}${options.snapshot.cached ? " · cached" : ""}`));
+	}
+	if (task.arms.length > 0) {
+		const window = windowWords(task);
+		const names = task.arms.map((activity) => activity.arm.name).join(" + ");
+		const each = task.arms.length > 1 ? " each" : "";
+		rows.push(row("Route", window ? `${names} · ${window}${each}, then it pauses` : names));
+	}
+	if (options.started !== false && task.arms.length > 0) {
+		const count = task.arms.length;
+		const sandboxes = task.arms.map((activity) => activity.arm.sandbox).join(", ");
+		const startedAt = task.view.times.startedAt;
+		const where = [
+			`${count} agent${count === 1 ? "" : "s"}`,
+			`sandbox ${sandboxes} on this ${options.machine}`,
+			startedAt === undefined ? "" : clockAt(startedAt),
+		]
+			.filter(Boolean)
+			.join(" · ");
+		const models = task.arms.map((activity) => activity.arm.model).filter((model) => model && model !== "default");
+		rows.push(row("Started", where, models.length > 0 ? `· ${andList(models)}, as configured` : undefined));
+	}
+	return rows;
+}
+
 /** The C04 block. One per started task; `armBlocksPart` puts it in the chat. */
 export class RaceBlock implements Component {
 	private last: WorkedTask | undefined;
@@ -85,12 +182,23 @@ export class RaceBlock implements Component {
 	constructor(private readonly source: RaceBlockSource) {}
 
 	render(width: number): string[] {
-		if (!raceBlocksAt(this.source.columns(), this.source.rows())) return [];
 		const task = this.source.task() ?? this.last;
 		if (!task) return [];
 		this.last = task;
+		const snapshot = this.source.snapshot?.();
+		const machine = this.source.machine();
+		const lines = [""];
+		if (!raceBlocksAt(this.source.columns(), this.source.rows())) {
+			// T08, T10: the task's steps; its agents are the live region's rows.
+			lines.push(...stepRows(task, { snapshot, machine }));
+			return lines.map((line) => truncateToWidth(line, width, ""));
+		}
+		// C04: the task folded to one line (ctrl+t unfolds its steps), then the agents' blocks.
+		lines.push(foldedTaskLine(task));
+		if (this.source.expanded?.()) lines.push(...stepRows(task, { snapshot, machine, started: false }));
+		if (task.arms.length === 0) return lines.map((line) => truncateToWidth(line, width, ""));
 		const now = this.source.now();
-		const lines = [startedLine(task, this.source.base(), this.source.machine())];
+		lines.push(startedLine(task, this.source.base(), machine));
 		task.arms.forEach((activity, index) => {
 			lines.push("", ...armBlockRows(activity, now, this.source.tick(), index + 1));
 		});
