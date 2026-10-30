@@ -1,17 +1,16 @@
 /**
- * THE HOME BLOCK (C01, T03, T04, T23; wave 2 C-a, 30 Oct 2026). Home is not a screen (decision 2): it is one block in
- * the chat, right after the top, with this repository's tasks by what they need:
+ * THE HOME BLOCK (C01, T03, T04, T23; wave 2 C-a, 30 Oct 2026; drawn exactly as the canvas draws it since the "match
+ * the canvas" pass of the same day). Home is one block in the chat, right after the top, with this repository's tasks
+ * by what they need (T04), the empty Home with what Relay found here (T03), or, on the first run and after an update,
+ * C01's welcome banner with Needs you and Running inside it. How each row reads is `home-render.ts`:
  *
  *     Needs you
- *       ? #230      Export timezones         needs your answer · "UTC or the viewer's timezone?"       ↵ answer
- *       ✗ #214      Login loops on Safari    stopped · your snapshot has no WebKit                      ↵ see why
- *       ✓ PR #231   upload-limits            proven L2 · codex · 14 passed · PR #231            o open   d diff
+ *       ? #230      Export timezones         needs your answer · claude · "UTC or the viewer's timezone?"     ↵ answer
+ *                   parked 12m ago at 4% of Claude · nothing else waited on it · bell sent
+ *       ✗ #214      Login loops on Safari    stopped · your snapshot has no WebKit                            ↵ see why
+ *       ✓ PR #231   upload-limits            proven · codex · 14 passed · 0 failed · +74 −2 · Codex 8%        o open   d diff
  *
- *     Running
- *       ⠼ stream-exports                     Working 6m 03s · 2 agents · claude 8% · codex 5% of 5h  w watch   s stop
- *           codex    ⠹ Verifying · said done · not verified yet
- *
- *     Waiting / Queued …
+ *     Running / Waiting / Queued / Since yesterday / This week …
  *
  * - **Order** is M02's urgency order (needs an answer, stopped, proven, running, waiting, queued), re-sorted at most
  *   once a second. The status line's counts change first; rows move after.
@@ -21,42 +20,37 @@
  *   only show something (why, watch, diff) run at once. Every key is a slash command the chat already has.
  * - **Live, then still.** The block follows the tasks while it is the last thing in the chat. Once anything is said
  *   after it, it keeps the rows it last showed and stops moving (M07: finished output goes to scrollback once).
- * - **80×24** (T23): the agents column and the key hints go (the selected row keeps its keys), titles are cut with
- *   "…", and past `foldAfter` rows the rest folds into "… 4 more · /status shows all". Nothing wraps.
+ * - **80×24** (T23): the agents' rows and the key hints go (the selected row keeps its keys), titles are cut with "…",
+ *   and the finished week folds into "… 4 more proven this week · /status shows all". Nothing wraps.
+ * - **Nothing going on** (T03): 1–3 on an empty prompt put one of "From this repo" in the prompt to send.
  * - One moving cell per running row, on the shared clock (M01); reduced motion draws ● and never freezes timers.
  *
  * It reads tasks only through the chat surface's board (`TaskView`s from `queueTaskPorts`, D-104).
  */
 
-import {
-	type Component,
-	type Focusable,
-	matchesKey,
-	motionClock,
-	runningGlyph,
-	STALLED_GLYPH,
-	truncateToWidth,
-	visibleWidth,
-} from "@relay/tui";
+import { type Component, type Focusable, matchesKey, motionClock, truncateToWidth } from "@relay/tui";
 import type { TaskBoard, TaskVerb } from "../../../cli/task-verbs.js";
-import { boardOrder, taskRef, taskRow } from "../../../cli/task-words.js";
-import type { ArmView, TaskState, TaskView } from "../../../core/tasks/view.js";
+import { boardOrder, taskRef } from "../../../cli/task-words.js";
+import { AWAY_THRESHOLD_MS } from "../../../core/notify/away.js";
+import type { TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
+import { RECAP_KEYS, RecapChoices, type RecapData, recapLines, recapOf } from "./away-recap.js";
 import type { ChatSurface, ChatSurfaceHost, ChatSurfacePart } from "./chat-surface.js";
+import {
+	boardLines,
+	emptyLines,
+	HOME_WIDE,
+	type HomeHistory,
+	type HomeSuggestion,
+	historyOf,
+	isMerged,
+	type WelcomeData,
+	welcomeLines,
+} from "./home-render.js";
+import type { Seen } from "./home-seen.js";
 
-/** The block's sections, in M02's order. Proven tasks need the person too: a merge. */
-const SECTIONS: ReadonlyArray<{ title: string; states: readonly TaskState[] }> = [
-	{ title: "Needs you", states: ["needs-answer", "stopped", "proven"] },
-	{ title: "Running", states: ["running"] },
-	{ title: "Waiting", states: ["waiting"] },
-	{ title: "Queued", states: ["queued"] },
-];
+export { HOME_WIDE } from "./home-render.js";
 
-/** At this width and above, rows carry the agents column, every row's key hints, and running agents' own rows. */
-export const HOME_WIDE = 100;
-const NAME_COLUMN = 10;
-const TITLE_COLUMN = 24;
-const NARROW_TITLE_COLUMN = 20;
 /** Rows re-sort at most this often (M02). */
 export const RESORT_MS = 1000;
 
@@ -116,73 +110,26 @@ export function rowActions(view: TaskView): RowAction[] {
 	return [];
 }
 
-/** The glyph a row starts with, coloured (T00): inverse means "needs you", green only from Relay's own proof. */
-function rowGlyph(view: TaskView, tick: number, live: boolean, offset: number): string {
-	switch (view.state) {
-		case "needs-answer":
-			return theme.inverse("?");
-		case "stopped":
-			return theme.fg("error", "✗");
-		case "proven":
-			return theme.fg("success", "✓");
-		case "waiting":
-			return theme.fg("dim", "◷");
-		case "queued":
-			return theme.fg("dim", "○");
-		case "running":
-			if (view.phase === "stalled") return theme.fg("warning", STALLED_GLYPH);
-			if (view.phase === "said-done") return theme.fg("dim", "◇");
-			return theme.fg("working", live ? runningGlyph(tick, { offset }) : "●");
-	}
-	return "·";
-}
-
-function armWords(arm: ArmView): string {
-	if (arm.ended) return arm.ended.proven ? "proven" : arm.ended.ending;
-	const words: string[] = [];
-	if (arm.phase === "verifying") words.push("Verifying");
-	else if (arm.phase === "said-done") words.push("said done · not verified yet");
-	else if (arm.phase === "stalled") words.push("no output");
-	else words.push("Working");
-	if (arm.step) words.push(`${arm.step.index}/${arm.step.of} · ${arm.step.text}`);
-	return words.join(" · ");
-}
-
-function armGlyph(arm: ArmView, tick: number, live: boolean, offset: number): string {
-	if (arm.ended) return arm.ended.proven ? theme.fg("success", "✓") : theme.fg("dim", "·");
-	if (arm.phase === "stalled") return theme.fg("warning", STALLED_GLYPH);
-	if (arm.phase === "said-done") return theme.fg("dim", "◇");
-	return theme.fg("working", live ? runningGlyph(tick, { offset }) : "●");
-}
-
-function clockOf(at: number): string {
-	const date = new Date(at);
-	return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
-}
-
-function cutTo(text: string, width: number): string {
-	if (width <= 0) return "";
-	return visibleWidth(text) <= width ? text : truncateToWidth(text, width, "…");
-}
-
-/** "stream-exports" of "Stream exports": how a title becomes a task's name. */
-function slugOf(title: string): string {
-	return title
-		.toLowerCase()
-		.replace(/[^a-z0-9]+/gu, "-")
-		.replace(/^-+|-+$/gu, "");
-}
-
-function padTo(text: string, width: number): string {
-	return text + " ".repeat(Math.max(0, width - visibleWidth(text)));
-}
-
 export interface HomeBlockOptions {
 	/** Rows after which the rest folds into "… N more"; by default from the terminal's height. */
 	foldAfter?: number;
-	/** Drawn under the rows while the block shows them (C01's What's new). */
-	footer?: Component;
+	/** C01: the welcome banner, drawn instead of the sections on the first run and after an update. */
+	welcome?: () => WelcomeData | undefined;
+	/** T03: what Relay found here, read once when the board turns out empty. */
+	suggestions?: () => Promise<readonly HomeSuggestion[]>;
+	/** T04's Since yesterday and This week; by default what the board itself says (`historyOf`). */
+	history?: (views: readonly TaskView[], now: number) => HomeHistory;
+	/**
+	 * P3: when the person last looked at these tasks (and what the plans read then). On a start three minutes or more
+	 * after it, with news since, Home draws "While you were away" instead of its sections, and its choices take the
+	 * prompt's place. `markSeen` is told the time and readings as the board is shown, at most once a minute.
+	 */
+	lastSeen?: () => Seen | undefined;
+	markSeen?: (seen: Seen) => void;
 }
+
+/** How often Home tells `markSeen` it is still being looked at. */
+const SEEN_EVERY_MS = 60_000;
 
 /** The Home block. One per chat; `homePart` puts it into the chat. */
 export class HomeBlock implements Component, Focusable {
@@ -195,6 +142,13 @@ export class HomeBlock implements Component, Focusable {
 	private frozen = false;
 	private tick = 0;
 	private stopClock: (() => void) | undefined;
+	private suggestions: readonly HomeSuggestion[] = [];
+	private suggestionsAsked = false;
+	/** P3: decided on the first board, then kept. */
+	private recap: RecapData | undefined;
+	private recapDecided = false;
+	private choices: RecapChoices | undefined;
+	private seenAt = Number.NEGATIVE_INFINITY;
 
 	constructor(
 		private readonly host: ChatSurfaceHost,
@@ -207,12 +161,81 @@ export class HomeBlock implements Component, Focusable {
 		this.board = board;
 		this.resort(false);
 		this.syncClock();
+		if (board && !this.recapDecided) this.decideRecap(board);
+		if (board && this.views().length === 0) this.askSuggestions();
+		if (board) this.markSeen(board);
+	}
+
+	/** True while P3's choices hold the prompt's place. */
+	choicesOpen(): boolean {
+		return this.choices !== undefined;
+	}
+
+	private decideRecap(board: TaskBoard): void {
+		this.recapDecided = true;
+		const seen = this.options.lastSeen?.();
+		const now = this.host.now();
+		if (!seen || now - seen.at < AWAY_THRESHOLD_MS) return;
+		const data = recapOf({
+			board,
+			summary: { awayMs: now - seen.at, since: seen.at },
+			...(seen.usage ? { usageBefore: seen.usage } : {}),
+		});
+		if (!data || data.rows.length === 0) return;
+		this.recap = data;
+		if (data.choices.length > 0 && this.host.replacePrompt) {
+			this.choices = new RecapChoices(this.host, data.choices, () => this.closeChoices());
+			this.host.replacePrompt(this.choices);
+		}
+	}
+
+	private closeChoices(): void {
+		if (!this.choices) return;
+		this.choices = undefined;
+		this.host.replacePrompt?.(undefined);
+		this.host.requestRender();
+	}
+
+	private markSeen(board: TaskBoard): void {
+		const now = this.host.now();
+		if (!this.options.markSeen || now - this.seenAt < SEEN_EVERY_MS) return;
+		this.seenAt = now;
+		this.options.markSeen({ at: now, ...(board.planUsage ? { usage: board.planUsage } : {}) });
+	}
+
+	/** T03's "From this repo", shown while nothing is going on. */
+	shownSuggestions(): readonly HomeSuggestion[] {
+		return !this.frozen && this.views().length === 0 && !this.options.welcome?.() ? this.suggestions.slice(0, 3) : [];
+	}
+
+	/** 1–3 on an empty prompt: the suggestion goes into the prompt, for the person to send. */
+	pickSuggestion(number: number): boolean {
+		const suggestion = this.shownSuggestions()[number - 1];
+		if (!suggestion) return false;
+		this.host.setEditorText(suggestion.prompt);
+		this.host.requestRender();
+		return true;
+	}
+
+	private askSuggestions(): void {
+		if (this.suggestionsAsked || !this.options.suggestions) return;
+		this.suggestionsAsked = true;
+		void this.options
+			.suggestions()
+			.then((found) => {
+				if (this.frozen) return;
+				this.suggestions = found;
+				this.host.requestRender();
+			})
+			.catch(() => {
+				// Nothing found is said as nothing: Home stays "Nothing needs you. Nothing is running."
+			});
 	}
 
 	/** The tasks the rows show, in their order. */
 	views(): TaskView[] {
 		const byId = new Map((this.board?.views ?? []).map((view) => [view.id, view]));
-		return this.order.map((id) => byId.get(id)).filter((view): view is TaskView => !!view);
+		return this.order.map((id) => byId.get(id)).filter((view): view is TaskView => !!view && !isMerged(view));
 	}
 
 	selected(): TaskView | undefined {
@@ -227,6 +250,7 @@ export class HomeBlock implements Component, Focusable {
 	freeze(): void {
 		if (this.frozen) return;
 		this.frozen = true;
+		this.closeChoices();
 		this.selectedId = undefined;
 		if (this.focused) this.host.focusEditor();
 		this.syncClock();
@@ -289,93 +313,52 @@ export class HomeBlock implements Component, Focusable {
 	render(width: number): string[] {
 		if (!this.frozen && !this.host.isLatestInChat(this)) this.freeze();
 		const board = this.board;
+		const now = this.host.now();
+		const motion = { tick: this.tick, live: !this.frozen };
+		const welcome = this.options.welcome?.();
+		if (welcome) {
+			return ["", ...welcomeLines(welcome, this.views(), { now, width, motion })];
+		}
 		if (!board) return [];
-		const wide = width >= HOME_WIDE;
+		if (this.recap)
+			return ["", ...recapLines(this.recap, width, now)].map((line) => truncateToWidth(line, width, ""));
 		const views = this.views();
 		const lines: string[] = [];
 		if (views.length === 0) {
-			lines.push(` ${theme.fg("text", "Nothing needs you. Nothing is running.")}`);
+			lines.push(...emptyLines(this.shownSuggestions(), width));
 		} else {
-			const fold = this.options.foldAfter ?? (this.host.rows() < 30 ? 6 : 14);
-			let shown = 0;
-			let hidden = 0;
-			for (const section of SECTIONS) {
-				const inSection = views.filter((view) => section.states.includes(view.state));
-				if (inSection.length === 0) continue;
-				const rows: string[] = [];
-				for (const view of inSection) {
-					if (shown >= fold) {
-						hidden += 1;
-						continue;
-					}
-					shown += 1;
-					rows.push(...this.rowLines(view, views.indexOf(view), width, wide));
-				}
-				if (rows.length > 0) lines.push(` ${theme.bold(theme.fg("text", section.title))}`, ...rows, "");
-			}
-			if (lines[lines.length - 1] === "") lines.pop();
-			if (hidden > 0) {
-				lines.push("", ` ${theme.fg("dim", `… ${hidden} more · /status shows all`)}`);
-			}
-		}
-		if (this.focused) {
-			lines.push("", ` ${theme.fg("dim", "↑↓ choose · keys act on the row · esc back to the prompt")}`);
-		}
-		lines.unshift("");
-		if (this.options.footer) lines.push(...this.options.footer.render(width));
-		return lines.map((line) => truncateToWidth(line, width, ""));
-	}
-
-	invalidate(): void {
-		this.options.footer?.invalidate();
-	}
-
-	dispose(): void {
-		this.stopClock?.();
-		this.stopClock = undefined;
-	}
-
-	private rowLines(view: TaskView, index: number, width: number, wide: boolean): string[] {
-		const selected = this.focused && view.id === this.selectedId;
-		const live = !this.frozen;
-		const row = taskRow(view, this.host.now(), clockOf);
-		const glyph = rowGlyph(view, this.tick, live, index);
-		const nameWidth = NAME_COLUMN;
-		const titleWidth = wide ? TITLE_COLUMN : NARROW_TITLE_COLUMN;
-		const label = view.pullRequest && view.state === "proven" ? `PR #${view.pullRequest.number}` : view.name;
-		// A task named by its own title ("stream-exports") says it once, across both columns (T04).
-		const once = label === view.name && slugOf(view.title) === view.name;
-		const name = once
-			? padTo(cutTo(view.name, nameWidth + 2 + titleWidth), nameWidth + 2 + titleWidth)
-			: padTo(cutTo(label, nameWidth), nameWidth);
-		const title = once ? "" : `  ${padTo(cutTo(view.title, titleWidth), titleWidth)}`;
-		const lead = selected ? theme.fg("accent", "›") : " ";
-		const head = `${lead} ${glyph} ${theme.fg(selected ? "accent" : "text", name)}${theme.fg("text", title)}  `;
-		const keys =
-			live && (wide || selected)
-				? rowActions(view)
-						.map((action) => `${theme.fg("muted", action.label)} ${theme.fg("dim", action.verb)}`)
-						.join("   ")
-				: "";
-		const room = width - visibleWidth(head) - (keys ? visibleWidth(keys) + 3 : 0) - 1;
-		const detail = theme.fg("muted", cutTo(row.detail, Math.max(0, room)));
-		const left = `${head}${detail}`;
-		const line = keys
-			? `${left}${" ".repeat(Math.max(3, width - 1 - visibleWidth(left) - visibleWidth(keys)))}${keys}`
-			: left;
-		const lines = [cutTo(line, width)];
-		if (wide && view.state === "running") {
-			for (const [armIndex, arm] of view.arms.slice(0, 3).entries()) {
-				const armName = padTo(cutTo(arm.name, 8), 8);
+			const wide = width >= HOME_WIDE;
+			const history = (this.options.history ?? historyOf)(board.views, now);
+			lines.push(
+				...boardLines(views, {
+					now,
+					width,
+					motion,
+					foldAfter: this.options.foldAfter ?? (this.host.rows() < 30 ? 6 : 14),
+					...(this.focused && this.selectedId ? { selectedId: this.selectedId } : {}),
+					hints: !this.frozen,
+					history,
+				}),
+			);
+			if (this.focused) {
 				lines.push(
-					cutTo(
-						`      ${theme.fg("muted", armName)} ${armGlyph(arm, this.tick, live, index + armIndex + 1)} ${theme.fg("dim", armWords(arm))}`,
-						width,
+					"",
+					theme.fg(
+						"muted",
+						wide ? "↑↓ choose · keys act on the row · esc back to the prompt" : "↑↓ choose · esc back",
 					),
 				);
 			}
 		}
-		return lines;
+		lines.unshift("");
+		return lines.map((line) => truncateToWidth(line, width, ""));
+	}
+
+	invalidate(): void {}
+
+	dispose(): void {
+		this.stopClock?.();
+		this.stopClock = undefined;
 	}
 
 	private async act(action: RowAction): Promise<void> {
@@ -441,22 +424,32 @@ export class HomeBlock implements Component, Focusable {
  * The part that puts Home into the chat: the block after what the chat already shows, fed each board, and ↓ on an
  * empty prompt to move into it. `interactive-mode.ts` lists it in `chat-surface-parts.ts`.
  */
-export function homePart(options: { footer?: () => Component | undefined } = {}): ChatSurfacePart {
+export function homePart(options: Omit<HomeBlockOptions, "foldAfter"> = {}): ChatSurfacePart {
 	return {
 		id: "home",
 		install(surface: ChatSurface, host: ChatSurfaceHost) {
-			const block = new HomeBlock(host, { footer: options.footer?.() });
+			const block = new HomeBlock(host, options);
 			host.appendToChat(block);
 			const stopBoard = surface.onBoard((board) => block.setBoard(board));
+			// P3: while its choices hold the prompt's place, the status line says the keys.
+			const stopSegment = surface.addStatusSegment({
+				id: "home.recap",
+				side: "left",
+				order: 20,
+				render: () => (block.choicesOpen() ? theme.fg("muted", RECAP_KEYS) : undefined),
+			});
 			const stopKeys = surface.addKeyHandler({
 				id: "home.enter",
 				handle(data, context) {
-					if (!context.editorEmpty || !matchesKey(data, "down")) return false;
+					if (!context.editorEmpty) return false;
+					if (/^[1-3]$/u.test(data) && host.isLatestInChat(block)) return block.pickSuggestion(Number(data));
+					if (!matchesKey(data, "down")) return false;
 					return block.enter();
 				},
 			});
 			return () => {
 				stopKeys();
+				stopSegment();
 				stopBoard();
 				block.dispose();
 			};

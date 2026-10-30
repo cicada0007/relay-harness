@@ -1599,6 +1599,14 @@ export function getEditorTheme(): EditorTheme {
 	};
 }
 
+/**
+ * The chat's own prompt (T00, the bottom three rows): the input between two rules in the rule colour, on the terminal's
+ * own background, never a painted surface.
+ */
+export function getPromptEditorTheme(): EditorTheme {
+	return { ...getEditorTheme(), backgroundColor: undefined };
+}
+
 export function getSettingsListTheme(): import("@relay/tui").SettingsListTheme {
 	return {
 		label: (text: string, selected: boolean) => (selected ? theme.fg("accent", text) : text),

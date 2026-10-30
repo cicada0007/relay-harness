@@ -1,0 +1,461 @@
+{
+ "id": "M03",
+ "title": "M03 · Status line, title, notifications",
+ "page": "motion",
+ "explanation": true,
+ "font": "JetBrains Mono",
+ "snippets": [
+  {
+   "n": 1,
+   "label": "full · drawn at 92 columns (tier ≥76)",
+   "rows": [
+    {
+     "row": 0,
+     "text": "scriptonia · main · 2 need you · auto         claude 5h 34% · wk 52% │ codex 5h 18% · wk 30%",
+     "runs": [
+      {
+       "col": 0,
+       "text": "scriptonia",
+       "role": "white",
+       "fg": "#F5F5F5",
+       "bg": null
+      },
+      {
+       "col": 11,
+       "text": "· main ·",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      },
+      {
+       "col": 20,
+       "text": "2 need you",
+       "role": "amber",
+       "fg": "#FBBF24",
+       "bg": null
+      },
+      {
+       "col": 31,
+       "text": "· auto         claude 5h 34% · wk 52% │ codex 5h 18% · wk 30%",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 2,
+   "label": "compact · drawn at 68 columns (tier 52–75)",
+   "rows": [
+    {
+     "row": 0,
+     "text": "scriptonia · main · 2 need you · auto   claude 34%·52 │ codex 18%·30",
+     "runs": [
+      {
+       "col": 0,
+       "text": "scriptonia",
+       "role": "white",
+       "fg": "#F5F5F5",
+       "bg": null
+      },
+      {
+       "col": 11,
+       "text": "· main ·",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      },
+      {
+       "col": 20,
+       "text": "2 need you",
+       "role": "amber",
+       "fg": "#FBBF24",
+       "bg": null
+      },
+      {
+       "col": 31,
+       "text": "· auto   claude 34%·52 │ codex 18%·30",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 3,
+   "label": "minimal · drawn at 50 columns (tier <52) · below 80% usage is hidden; second line: claude reaches 86%",
+   "rows": [
+    {
+     "row": 0,
+     "text": "scriptonia · main · 2 need you · auto",
+     "runs": [
+      {
+       "col": 0,
+       "text": "scriptonia",
+       "role": "white",
+       "fg": "#F5F5F5",
+       "bg": null
+      },
+      {
+       "col": 11,
+       "text": "· main ·",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      },
+      {
+       "col": 20,
+       "text": "2 need you",
+       "role": "amber",
+       "fg": "#FBBF24",
+       "bg": null
+      },
+      {
+       "col": 31,
+       "text": "· auto",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 1,
+     "text": "scriptonia · main · 2 need you · auto   claude 86%",
+     "runs": [
+      {
+       "col": 0,
+       "text": "scriptonia",
+       "role": "white",
+       "fg": "#F5F5F5",
+       "bg": null
+      },
+      {
+       "col": 11,
+       "text": "· main ·",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      },
+      {
+       "col": 20,
+       "text": "2 need you",
+       "role": "amber",
+       "fg": "#FBBF24",
+       "bg": null
+      },
+      {
+       "col": 31,
+       "text": "· auto",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      },
+      {
+       "col": 40,
+       "text": "claude 86%",
+       "role": "amber",
+       "fg": "#FBBF24",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 4,
+   "label": "COLOUR ESCALATION · EACH VALUE ON ITS OWN",
+   "rows": [
+    {
+     "row": 0,
+     "text": "claude 5h 34% · wk 52%",
+     "runs": [
+      {
+       "col": 0,
+       "text": "claude 5h 34% · wk 52%",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 5,
+   "label": "under 80% · quiet text",
+   "rows": [
+    {
+     "row": 0,
+     "text": "claude 5h 62% ↻21:00 · wk 52%",
+     "runs": [
+      {
+       "col": 0,
+       "text": "claude 5h 62% ↻21:00 · wk 52%",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 6,
+   "label": "5h at 50% or more · its reset time appears",
+   "rows": [
+    {
+     "row": 0,
+     "text": "claude 5h 86% ↻21:00 · wk 61%",
+     "runs": [
+      {
+       "col": 0,
+       "text": "claude 5h",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      },
+      {
+       "col": 10,
+       "text": "86% ↻21:00",
+       "role": "amber",
+       "fg": "#FBBF24",
+       "bg": null
+      },
+      {
+       "col": 21,
+       "text": "· wk 61%",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 7,
+   "label": "80–94% · amber (y class)",
+   "rows": [
+    {
+     "row": 0,
+     "text": "codex 5h 97% ↻19:40 · wk 88%",
+     "runs": [
+      {
+       "col": 0,
+       "text": "codex 5h",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      },
+      {
+       "col": 9,
+       "text": "97% ↻19:40",
+       "role": "red",
+       "fg": "#F87171",
+       "bg": null
+      },
+      {
+       "col": 20,
+       "text": "· wk",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      },
+      {
+       "col": 25,
+       "text": "88%",
+       "role": "amber",
+       "fg": "#FBBF24",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 8,
+   "label": "TERMINAL BELL + DESKTOP",
+   "rows": [
+    {
+     "row": 0,
+     "text": "relay · #230 needs your answer (claude): \"UTC",
+     "runs": [
+      {
+       "col": 0,
+       "text": "relay · #230 needs your answer (claude): \"UTC",
+       "role": "white",
+       "fg": "#F5F5F5",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 1,
+     "text": "or the viewer's timezone?\"",
+     "runs": [
+      {
+       "col": 0,
+       "text": "or the viewer's timezone?\"",
+       "role": "white",
+       "fg": "#F5F5F5",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 9,
+   "label": "PHONE PUSH",
+   "rows": [
+    {
+     "row": 0,
+     "text": "relay · PR #231 proven L2 (codex) · 14 passed",
+     "runs": [
+      {
+       "col": 0,
+       "text": "relay · PR #231 proven L2 (codex) · 14 passed",
+       "role": "white",
+       "fg": "#F5F5F5",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 10,
+   "label": "WHILE YOU WERE AWAY · FIRST LINE BACK AFTER 3+ MINUTES UNFOCUSED",
+   "rows": [
+    {
+     "row": 0,
+     "text": "While you were away 42m · ✓ 1 proven · ? 1 needs you · ✗ 1 stopped · claude 5h +9% · codex 5h +6%",
+     "runs": [
+      {
+       "col": 0,
+       "text": "While you were away",
+       "role": "white bold",
+       "fg": "#F5F5F5",
+       "bg": null
+      },
+      {
+       "col": 20,
+       "text": "42m ·",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      },
+      {
+       "col": 26,
+       "text": "✓ 1 proven",
+       "role": "green",
+       "fg": "#4ADE80",
+       "bg": null
+      },
+      {
+       "col": 37,
+       "text": "·",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      },
+      {
+       "col": 39,
+       "text": "? 1 needs you",
+       "role": "amber",
+       "fg": "#FBBF24",
+       "bg": null
+      },
+      {
+       "col": 53,
+       "text": "·",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      },
+      {
+       "col": 55,
+       "text": "✗ 1 stopped",
+       "role": "red",
+       "fg": "#F87171",
+       "bg": null
+      },
+      {
+       "col": 67,
+       "text": "· claude 5h +9% · codex 5h +6%",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 11,
+   "label": "window title",
+   "rows": [
+    {
+     "row": 0,
+     "text": "scriptonia — relay",
+     "runs": [
+      {
+       "col": 0,
+       "text": "scriptonia — relay",
+       "role": "dim",
+       "fg": "#9A9A9A",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 12,
+   "label": "window title",
+   "rows": [
+    {
+     "row": 0,
+     "text": "1 working — scriptonia — relay",
+     "runs": [
+      {
+       "col": 0,
+       "text": "1 working — scriptonia — relay",
+       "role": "dim",
+       "fg": "#9A9A9A",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 13,
+   "label": "window title",
+   "rows": [
+    {
+     "row": 0,
+     "text": "2 need you · 1 working — scriptonia — relay",
+     "runs": [
+      {
+       "col": 0,
+       "text": "2 need you · 1 working — scriptonia — relay",
+       "role": "dim",
+       "fg": "#9A9A9A",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "size": {
+  "cols": 137,
+  "rows": 40
+ }
+}

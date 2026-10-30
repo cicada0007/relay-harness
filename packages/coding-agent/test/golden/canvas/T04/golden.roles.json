@@ -1,0 +1,588 @@
+{
+ "id": "T04",
+ "title": "T04 · Home, a normal day",
+ "page": "tui",
+ "explanation": false,
+ "font": "JetBrains Mono",
+ "size": {
+  "cols": 137,
+  "rows": 40
+ },
+ "statedSize": "137x40",
+ "windowTitle": "3 need you · 1 working — scriptonia — relay — 137×40",
+ "overflowRows": 0,
+ "overflowCols": 0,
+ "rows": [
+  {
+   "row": 0,
+   "text": "~/code/scriptonia $ relay",
+   "runs": [
+    {
+     "col": 0,
+     "text": "~/code/scriptonia $",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    },
+    {
+     "col": 20,
+     "text": "relay",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 1,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 2,
+   "text": "relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · ~/code/scriptonia · main",
+   "runs": [
+    {
+     "col": 0,
+     "text": "relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · ~/code/scriptonia · main",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 3,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 4,
+   "text": "Needs you",
+   "runs": [
+    {
+     "col": 0,
+     "text": "Needs you",
+     "role": "white",
+     "fg": "#F4F4F4",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 5,
+   "text": "  ? #230      Export timezones         needs your answer · claude · \"UTC or the viewer's timezone?\"     ↵ answer",
+   "runs": [
+    {
+     "col": 2,
+     "text": "? ",
+     "role": "faint on inverse",
+     "fg": "#101010",
+     "bg": "#E4E4E4"
+    },
+    {
+     "col": 4,
+     "text": "#230      Export timezones",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    },
+    {
+     "col": 39,
+     "text": "needs your answer",
+     "role": "white",
+     "fg": "#F4F4F4",
+     "bg": null
+    },
+    {
+     "col": 57,
+     "text": "· claude · \"UTC or the viewer's timezone?\"",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    },
+    {
+     "col": 104,
+     "text": "↵ answer",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 6,
+   "text": "              parked 12m ago at 4% of Claude · nothing else waited on it · bell + phone sent",
+   "runs": [
+    {
+     "col": 14,
+     "text": "parked 12m ago at 4% of Claude · nothing else waited on it · bell + phone sent",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 7,
+   "text": "  ✗ #214      Login loops on Safari    stopped · your snapshot has no WebKit                            ↵ see why",
+   "runs": [
+    {
+     "col": 2,
+     "text": "✗",
+     "role": "red",
+     "fg": "#F07167",
+     "bg": null
+    },
+    {
+     "col": 4,
+     "text": "#214      Login loops on Safari",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    },
+    {
+     "col": 39,
+     "text": "stopped",
+     "role": "red",
+     "fg": "#F07167",
+     "bg": null
+    },
+    {
+     "col": 47,
+     "text": "· your snapshot has no WebKit",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    },
+    {
+     "col": 104,
+     "text": "↵ see why",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 8,
+   "text": "  ✓ PR #231   upload-limits            proven · codex · 14 passed · 0 failed · +74 −2 · Codex 8%        o open   d diff",
+   "runs": [
+    {
+     "col": 2,
+     "text": "✓",
+     "role": "green",
+     "fg": "#5BD08B",
+     "bg": null
+    },
+    {
+     "col": 4,
+     "text": "PR #231   upload-limits",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    },
+    {
+     "col": 39,
+     "text": "proven",
+     "role": "green",
+     "fg": "#5BD08B",
+     "bg": null
+    },
+    {
+     "col": 46,
+     "text": "· codex · 14 passed · 0 failed · +74 −2 · Codex 8%",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    },
+    {
+     "col": 104,
+     "text": "o open   d diff",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 9,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 10,
+   "text": "Running",
+   "runs": [
+    {
+     "col": 0,
+     "text": "Running",
+     "role": "white",
+     "fg": "#F4F4F4",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 11,
+   "text": "  ⠼ stream-exports                     Working 6m 03s · 2 agents · Claude 8% · Codex 5% of 5h           w watch   s stop",
+   "runs": [
+    {
+     "col": 2,
+     "text": "⠼ stream-exports                     Working 6m 03s · 2 agents · Claude 8% · Codex 5% of 5h",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    },
+    {
+     "col": 104,
+     "text": "w watch   s stop",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 12,
+   "text": "      codex    ⠹ Verifying  said done · not verified yet · Relay running pnpm test on a clean copy",
+   "runs": [
+    {
+     "col": 6,
+     "text": "codex    ⠹ Verifying",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    },
+    {
+     "col": 28,
+     "text": "said done · not verified yet · Relay running pnpm test on a clean copy",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 13,
+   "text": "      claude   ◌ no output for 1m30s  3/7 · writing the test for chunked export",
+   "runs": [
+    {
+     "col": 6,
+     "text": "claude",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    },
+    {
+     "col": 15,
+     "text": "◌ no output for 1m30s",
+     "role": "amber",
+     "fg": "#FBBF24",
+     "bg": null
+    },
+    {
+     "col": 38,
+     "text": "3/7 · writing the test for chunked export",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 14,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 15,
+   "text": "Queued",
+   "runs": [
+    {
+     "col": 0,
+     "text": "Queued",
+     "role": "white",
+     "fg": "#F4F4F4",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 16,
+   "text": "  ○ #219      Dark mode flicker        queued · from GitHub · starts after stream-exports",
+   "runs": [
+    {
+     "col": 2,
+     "text": "○",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    },
+    {
+     "col": 4,
+     "text": "#219      Dark mode flicker        queued · from GitHub · starts after stream-exports",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 17,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 18,
+   "text": "Since yesterday",
+   "runs": [
+    {
+     "col": 0,
+     "text": "Since yesterday",
+     "role": "white",
+     "fg": "#F4F4F4",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 19,
+   "text": "  ✓ PR #229   merged without edits     codex +1 on fixes here",
+   "runs": [
+    {
+     "col": 2,
+     "text": "✓",
+     "role": "green",
+     "fg": "#5BD08B",
+     "bg": null
+    },
+    {
+     "col": 4,
+     "text": "PR #229   merged without edits",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    },
+    {
+     "col": 39,
+     "text": "codex +1 on fixes here",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 20,
+   "text": "  ✗ PR #226   reverted by you          1 lesson proposed · /lessons",
+   "runs": [
+    {
+     "col": 2,
+     "text": "✗",
+     "role": "red",
+     "fg": "#F07167",
+     "bg": null
+    },
+    {
+     "col": 4,
+     "text": "PR #226   reverted by you",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    },
+    {
+     "col": 39,
+     "text": "1 lesson proposed · /lessons",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 21,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 22,
+   "text": "This week    7 tasks · 5 proven · 2 stopped · Relay used 31% of your Claude week, 12% of ChatGPT",
+   "runs": [
+    {
+     "col": 0,
+     "text": "This week    7 tasks · 5 proven · 2 stopped · Relay used 31% of your Claude week, 12% of ChatGPT",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 23,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 24,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 25,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 26,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 27,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 28,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 29,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 30,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 31,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 32,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 33,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 34,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 35,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 36,
+   "text": "─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+   "runs": [
+    {
+     "col": 0,
+     "text": "─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+     "role": "faint",
+     "fg": "#2C2C2C",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 37,
+   "text": "›  describe a task, or / for commands · enter send · ctrl+j newline · ctrl+g editor",
+   "runs": [
+    {
+     "col": 0,
+     "text": "›",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    },
+    {
+     "col": 2,
+     "text": " ",
+     "role": "text on inverse",
+     "fg": "#101010",
+     "bg": "#E4E4E4"
+    },
+    {
+     "col": 3,
+     "text": "describe a task, or / for commands · enter send · ctrl+j newline · ctrl+g editor",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 38,
+   "text": "─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+   "runs": [
+    {
+     "col": 0,
+     "text": "─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+     "role": "faint",
+     "fg": "#2C2C2C",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 39,
+   "text": "scriptonia main · 1 running · 1 queued ·  3  need you                          claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%    ? keys",
+   "runs": [
+    {
+     "col": 0,
+     "text": "scriptonia",
+     "role": "white",
+     "fg": "#F4F4F4",
+     "bg": null
+    },
+    {
+     "col": 11,
+     "text": "main · 1 running · 1 queued ·",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    },
+    {
+     "col": 41,
+     "text": " ",
+     "role": "text on inverse",
+     "fg": "#101010",
+     "bg": "#E4E4E4"
+    },
+    {
+     "col": 42,
+     "text": "3",
+     "role": "faint on inverse",
+     "fg": "#101010",
+     "bg": "#E4E4E4"
+    },
+    {
+     "col": 43,
+     "text": "  ",
+     "role": "text on inverse",
+     "fg": "#101010",
+     "bg": "#E4E4E4"
+    },
+    {
+     "col": 45,
+     "text": "need you                          claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%    ? keys",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    }
+   ]
+  }
+ ]
+}
