@@ -73,7 +73,12 @@ describe("RT01 · relay plans (Free), as drawn", () => {
 	it("renders the canvas's rows and colours at 139 columns", () => {
 		// Row 14 is the shell's own prompt; relay prints from the blank row under it to the status line.
 		expectCanvas("RT01", plansScreen(RT01_SHEET, 139), 15, [
-			{ row: 37, decision: "drawn 10 columns past the window's edge", pastTheEdge: 139 },
+			{
+				row: 37,
+				decision: "drawn 10 columns past the window's edge · decision 13, the T-pages status line",
+				pastTheEdge: 139,
+				tForm: true,
+			},
 		]);
 	});
 

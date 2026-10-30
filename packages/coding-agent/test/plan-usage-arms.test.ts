@@ -27,6 +27,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cliArmDriver } from "../src/core/meta/arms/cli-arm.js";
 import { CLAUDE_CODE, CODEX } from "../src/core/meta/arms/harnesses.js";
 import { createRunArms } from "../src/core/meta/arms/run-arms.js";
+import { armRows } from "../src/core/meta/arms/table.js";
 import { armBaseCommit } from "../src/core/meta/arms/worktrees.js";
 import { setMetaPart } from "../src/core/meta/parts.js";
 import { queueRunnerFor } from "../src/core/meta/queue-runner.js";
@@ -244,6 +245,9 @@ describe("arms on the person's plan (D-107)", () => {
 			lines,
 		)(task, PROFILE, plan([arm("a1", "claude-code")]));
 		expect(attempt?.ending).toBe("stopped-at-budget");
+		// T13, T17: what the task used of the window is kept with the attempt, for its rows and /why.
+		expect(attempt?.planUsedPct).toBe(30);
+		expect(armRows([attempt!], null)[0]?.usage5hPct).toBe(30);
 		expect(attempt?.diff).toContain("+++ b/claude.txt");
 		expect(lines).toContain(
 			"t0001 arm a1 (Claude Code) is stopped: the task used 30% of your Claude plan's 5-hour window, its 25% share",

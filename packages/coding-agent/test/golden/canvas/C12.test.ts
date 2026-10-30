@@ -182,7 +182,7 @@ describe("C12 · the learned card as drawn", () => {
 		surface.publishBoard({ repo: "scriptonia", views: [VIEW] });
 		expect(goldenRows("C12")[41]).toContain(LEARNED_KEYS);
 		const status = surface
-			.statusSegments("left")
+			.statusSegments("keys")
 			.map((segment) => segment.render({ columns: 145, board: undefined }));
 		expect(plainRows(status.map((each) => each ?? ""))).toContain(LEARNED_KEYS);
 		expect(surface.dispatchKey("1", { editorFocused: true, editorEmpty: true, streaming: false })).toBe(true);

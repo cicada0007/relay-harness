@@ -16,7 +16,7 @@
  * calls it yet but the tests and the lanes building on it.
  */
 
-import { harnessActor, type QueueFile, type Task, type TaskLogEntry } from "@relay/supervisor";
+import { harnessActor, type QueueFile, runTestCounts, type Task, type TaskLogEntry } from "@relay/supervisor";
 import { bestAttemptBranch } from "../meta/arms/kept.js";
 import type { ArmEnding, ArmOutcome, ArmSpec, HarnessId, PickResult, VerifierCheck } from "../meta/types.js";
 import type { StoredUnderstanding } from "../meta/understand/understanding.js";
@@ -156,7 +156,9 @@ export function taskViewFromRecords(records: TaskRecords): TaskView {
 			model: modelId(row?.model ?? spec.model),
 			sandbox: sandboxLetter(index),
 			...(plan ? { plan: { provider: plan } } : {}),
-			// TODO(E2): the plan's name ("Claude Max") and `usage5hPct` come from the plan-usage meter.
+			// The share of its plan's 5-hour window the task had used when the arm ended (the pick's row, 31 Oct 2026).
+			...(row?.usage5hPct !== undefined ? { usage5hPct: row.usage5hPct } : {}),
+			// TODO(E2): the plan's name ("Claude Max") comes from the plan-usage meter.
 			// E1: `step`, `tokens`, `phase` and `change` come from the task's log, below.
 		};
 		if (row) {
@@ -199,6 +201,11 @@ export function taskViewFromRecords(records: TaskRecords): TaskView {
 			lessons: [...understanding.lessons],
 			edited: understanding.writtenBy === "person",
 		};
+		// What reading the request used of a plan, as the card measured it (T06, C08, T17).
+		if (understanding.readShare) {
+			view.understandPct = understanding.readShare.pct;
+			view.understandProvider = understanding.readShare.provider;
+		}
 	}
 
 	// E1: each agent's step, tokens, phase and change, and the task's said-done or stalled phase, from its own log.
@@ -215,6 +222,10 @@ export function taskViewFromRecords(records: TaskRecords): TaskView {
 				...(from.tokens === undefined ? {} : { tokens: from.tokens }),
 				...(from.phase && !arm.ended ? { phase: from.phase } : {}),
 				...(from.change ? { change: from.change } : {}),
+				// Relay's checks on its attempt, from the log (C07, T12: the ✓ ⠼ ○ progress rows), when the pick has none.
+				...(from.checks && from.checks.length > 0 && !(arm.checks && arm.checks.length > 0)
+					? { checks: from.checks.map((check) => ({ ...check })) }
+					: {}),
 			};
 		});
 	}
@@ -420,6 +431,17 @@ function proofOf(
 			...(level ? levelGaps(level) : task.pullRequest ? ["your CI hasn't run yet (L2)", "your approval (L3)"] : []),
 		);
 	}
+	// C08 "Tests 419 passed · 0 failed": what the project checks' runs said, added up (round 2); a check recorded
+	// before the counts were kept says them only in its words ("exit 0 · 14 passed · 0 failed").
+	const counted = (verifierChecks ?? [])
+		.filter((check) => check.kind === "project" && check.passed !== null)
+		.map((check) => check.tests ?? runTestCounts(check.detail));
+	if (counted.length > 0 && counted.every((count) => count !== undefined)) {
+		proof.tests = {
+			passed: counted.reduce((sum, count) => sum + (count?.passed ?? 0), 0),
+			failed: counted.reduce((sum, count) => sum + (count?.failed ?? 0), 0),
+		};
+	}
 	const integrity = verifierChecks?.find((check) => check.kind === "integrity");
 	if (integrity && integrity.passed !== null) proof.testsTouched = (integrity.touched ?? []).length;
 	const review = verifierChecks?.find((check) => check.kind === "review" && check.passed !== null);
@@ -507,6 +529,7 @@ interface PickRow {
 	model?: string;
 	error?: string;
 	durationMs?: number;
+	usage5hPct?: number;
 }
 
 /** The rows of a `meta.pick` event (`ArmRow`, `arms/table.ts`), by arm id, skipping any that are not well formed. */
@@ -522,6 +545,7 @@ function armRowsOf(value: unknown): Map<string, PickRow> {
 			...(typeof item.model === "string" ? { model: item.model } : {}),
 			...(typeof item.error === "string" ? { error: item.error } : {}),
 			...(typeof item.durationMs === "number" ? { durationMs: item.durationMs } : {}),
+			...(typeof item.usage5hPct === "number" ? { usage5hPct: item.usage5hPct } : {}),
 		});
 	}
 	return rows;

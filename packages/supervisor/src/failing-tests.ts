@@ -88,3 +88,40 @@ export function onlyAllowedFailures(
 	if (!failing) return undefined;
 	return failing.every((test) => isAllowedFailure(test, allowed)) ? failing : undefined;
 }
+
+/** How many tests a run passed and failed, as its summary line says. */
+export interface TestCounts {
+	passed: number;
+	failed: number;
+}
+
+/**
+ * Added 31 Oct 2026 (canvas round 2, C08's "Tests 419 passed · 0 failed"). The counts a test run's own summary prints,
+ * from its last line that says how many passed: vitest ("Tests  1 failed | 418 passed (419)"), jest ("Tests: 1 failed,
+ * 418 passed, 419 total"), pytest ("418 passed, 1 failed in 3.2s"), mocha ("418 passing", "1 failing"), cargo ("test
+ * result: ok. 12 passed; 0 failed") and TAP ("# pass 12", "# fail 0"). `undefined` when no line says it.
+ */
+export function runTestCounts(output: string): TestCounts | undefined {
+	let counts: TestCounts | undefined;
+	let tapPass: number | undefined;
+	let tapFail: number | undefined;
+	let mochaFailing: number | undefined;
+	for (const raw of output.replace(ANSI, "").split(/\r?\n/u)) {
+		const line = raw.trim();
+		const tap = /^#\s+(pass|fail)\s+(\d+)\s*$/u.exec(line);
+		if (tap) {
+			if (tap[1] === "pass") tapPass = Number(tap[2]);
+			else tapFail = Number(tap[2]);
+			continue;
+		}
+		const passed = /(\d+)\s+(?:passed|passing)\b/u.exec(line);
+		const failed = /(\d+)\s+(?:failed|failing)\b/u.exec(line);
+		if (passed) {
+			counts = { passed: Number(passed[1]), failed: failed ? Number(failed[1]) : 0 };
+			mochaFailing = undefined;
+		} else if (failed && counts && /failing/u.test(line)) mochaFailing = Number(failed[1]);
+	}
+	if (counts && mochaFailing !== undefined) counts = { ...counts, failed: mochaFailing };
+	if (!counts && tapPass !== undefined) counts = { passed: tapPass, failed: tapFail ?? 0 };
+	return counts;
+}

@@ -39,6 +39,7 @@ import { parseArgs } from "node:util";
 import { APP_NAME, getAgentDir } from "../config.js";
 import { changeRemote, remoteAgent } from "../core/fleet/remote.js";
 import { offerRemoteSync, type SyncOfferPorts } from "../core/fleet/sync-offer.js";
+import type { PlanUsage } from "../core/plan-usage/types.js";
 import { relayServerOrigin } from "../core/relay-account/constants.js";
 import {
 	cachedPlan,
@@ -56,7 +57,8 @@ import { signInFirstEnabled } from "../core/relay-account/sign-in-first.js";
 import { isRelayAccountLinked } from "../core/relay-account/store.js";
 import { detectNoBrowser } from "../utils/headless.js";
 import { openUrl } from "../utils/open-url.js";
-import { cliPaint, type Paint, paintLine, whereWords } from "./plan-screens/paint.js";
+import { cliPaint, type Paint, paintLine, statusLine, whereWords } from "./plan-screens/paint.js";
+import { usageParts } from "./plan-screens/plans-sheet.js";
 import { checkoutLines, pickerLines } from "./plan-screens/upgrade-sheet.js";
 import { personAtTerminal, signInHere } from "./relay-sign-in-here.js";
 import { stdinKeys, type TerminalKeys, type TerminalSignInOutcome } from "./relay-sign-in-terminal.js";
@@ -269,6 +271,8 @@ export interface UpgradeCommandOptions extends SyncOfferOptions {
 	paint?: Paint;
 	/** The repository and branch for the picker's status line; read from git when absent. */
 	where?: readonly string[];
+	/** The plan meter's last readings, for the status line under what changed; the machine's meter when absent. */
+	usage?: () => PlanUsage[];
 }
 
 /**
@@ -415,6 +419,11 @@ export async function runUpgradeCommand(args: string[], options: UpgradeCommandO
 		log("");
 		if (outcome.kind === "changed") {
 			for (const line of planOnLines(state, outcome.state, pick, columns, paint)) log(line);
+			// Decision 13: the status line under it, in the T-pages form, with the new plan's cloud time.
+			const usage = options.usage ?? (await import("./plans-command.js")).meterUsageFor(agentDir, env);
+			const status = statusLine([], usageParts(usage(), outcome.state), columns, options.where ?? whereWords());
+			log("");
+			log(paintLine(status, paint ?? ((_, text) => text)));
 		} else if (outcome.kind === "cancelled") {
 			log(
 				`Stopped waiting. Nothing has changed on this machine yet; once checkout is done, ${APP_NAME} plans shows the new plan within a minute.`,

@@ -148,6 +148,12 @@ export class StopCard extends ChatCard {
 		return view.state === "stopped";
 	}
 
+	/** T15: "#214 stopped" on the status line while this card is the last thing in the chat. */
+	override statusWords(): string | undefined {
+		if (this.isFrozen() || this.view.state !== "stopped") return undefined;
+		return `${this.view.name} stopped`;
+	}
+
 	protected override endWords(view: TaskView): string | undefined {
 		return view.state === "queued" || view.state === "running" ? `${view.name} is back in the queue.` : undefined;
 	}
@@ -254,7 +260,10 @@ export class StopCard extends ChatCard {
 	}
 
 	protected rows(context: CardContext): string[] {
-		if (this.view.stop?.kind === "needs-package") return this.packageRows(context);
+		// P5 is a package the person's rules don't allow (`stop.package`). A package missing from Relay's own sandbox
+		// (`stop.missing`, C10's WebKit) is C10's red box at 140 columns, as its menu already is (round 2, 31 Oct 2026).
+		const stop = this.view.stop;
+		if (stop?.kind === "needs-package" && stop.package) return this.packageRows(context);
 		return boxed(context.width) ? this.boxedRows(context) : this.flatRows(context);
 	}
 

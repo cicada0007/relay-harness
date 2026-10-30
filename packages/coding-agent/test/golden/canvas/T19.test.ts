@@ -3,10 +3,9 @@
  * theme token for its role. Rows 1–4 (header and Running) and 37–40 (the prompt and the status line) are the home
  * lane's and stay in view: the list is drawn just above the prompt.
  *
+ * ^R (history search) and ^L (clear the screen, scrollback kept) are built since 31 Oct 2026 (canvas round 2).
  * Not one of decisions 9–12; reported as not built (a row is never drawn for a key that does nothing):
- * - "^R  search your history": the prompt has no history search, and ctrl+r opens heartbeats.
  * - "#   pick agents": typing # picks nothing yet.
- * - "^L  clear the screen · scrollback is kept": ctrl+l opens the model picker.
  * - "⇥  queue · after the turn": the follow-up is bound to alt+enter (⌥↵); tab completes in the prompt. The row shows
  *   the key the person's own bindings have.
  */
@@ -38,16 +37,11 @@ describe("T19 · keys", () => {
 		expect(rows.slice(0, 4)).toEqual(golden.slice(0, 4));
 		expect(rows[4]).toBe(golden[4]!.replace("⇥    queue", "⌥↵   queue"));
 		expect(rows[5]).toBe(golden[5]);
-		// WRITING has no ^R or # row, so "@" moves up two and the other columns stay where they are.
-		expect(rows.slice(6, 9)).toEqual([
-			"@    file or folder         w    watch the log           r    retry                   esc  back",
-			"                            s    stop an agent           c    comment, as follow-up",
-			"                            ^O   full transcript",
-		]);
-		// The second band as drawn, without ^L.
-		expect(rows.slice(9)).toEqual(
-			golden.slice(9).map((row) => row.replace(/ {2}\^L {3}clear the screen · scrollback is kept$/u, "").trimEnd()),
-		);
+		expect(rows.slice(6, 8)).toEqual(golden.slice(6, 8));
+		// WRITING has no # row (not built), so "^O" stays on the row under "@" alone.
+		expect(rows[8]).toBe(golden[8]!.replace("#    pick agents", " ".repeat(16)));
+		// The second band as drawn, ^L included.
+		expect(rows.slice(9)).toEqual(golden.slice(9));
 		expectRole(lines[0], "Keys", "white");
 		expectRole(lines[0], "the same letter means the same thing on every screen", "dim");
 		expectRole(lines[2], "WRITING", "dim");

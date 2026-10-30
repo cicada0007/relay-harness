@@ -170,13 +170,16 @@ export async function understandRequest(request: string, ports: DraftPorts): Pro
 	let model: string | undefined;
 	let costUsd: number | undefined;
 	let shown: string[] = [];
+	let readShare: TaskDraft["readShare"];
 	if (ports.requirements) {
+		const before = ports.usage?.() ?? [];
 		const files = ports.facts ? await contractFiles(area, ports.facts).catch(() => []) : [];
 		shown = files.map((file) => file.path);
 		const reply = await ports
 			.requirements({ request: read, lessons, files, max: ports.max })
 			.catch((error: unknown): ModelReply<ContractAnswer> => ({ error: String(error), costUsd: 0 }));
 		if (reply.costUsd > 0) costUsd = reply.costUsd;
+		readShare = readShareOf(reply.model, before, ports.usage?.() ?? []);
 		if (reply.value && reply.value.requirements.length > 0) {
 			requirements = reply.value.requirements.map((each) => ({ ...each }));
 			assumptions = reply.value.assumptions;
@@ -223,7 +226,33 @@ export async function understandRequest(request: string, ports: DraftPorts): Pro
 		...(proof.length > 0 ? { proof } : {}),
 		...(snapshot ? { snapshot } : {}),
 		...(usage.length > 0 ? { usage } : {}),
+		...(readShare ? { readShare } : {}),
 	};
+}
+
+/** The model providers that run on a person's plan, and whose plan: Claude Code's login, Codex's. */
+const PLAN_OF_MODEL_PROVIDER: Readonly<Record<string, PlanProvider>> = {
+	"claude-plan": "claude",
+	"openai-codex": "codex",
+};
+
+/**
+ * What reading the request used of a plan (T06's "under 1% of Claude"): when the contract call ran on a model that
+ * runs on the person's plan, the rise of that plan's 5-hour window across the call, as the plan meter read it before and
+ * after. Unset when the call ran on an API key, on Relay's stand-in, or no model answered: nothing of a plan was used.
+ */
+export function readShareOf(
+	model: string | undefined,
+	before: readonly PlanUsage[],
+	after: readonly PlanUsage[],
+): TaskDraft["readShare"] {
+	const provider = model ? PLAN_OF_MODEL_PROVIDER[model.split("/")[0] ?? ""] : undefined;
+	if (!provider) return undefined;
+	const pct = (list: readonly PlanUsage[]) => list.find((usage) => usage.provider === provider)?.fiveHourPct;
+	const start = pct(before);
+	const end = pct(after);
+	const rise = start === undefined || end === undefined ? 0 : Math.max(0, end - start);
+	return { provider, pct: Math.round(rise * 10) / 10 };
 }
 
 /**
@@ -395,4 +424,51 @@ export function looksLikeTask(message: string): boolean {
 	if (words.length < 3) return false;
 	const verb = (words[0] ?? "").toLowerCase().replace(/[^a-z]/gu, "");
 	return TASK_VERBS.has(verb);
+}
+
+/** "yes", "yes do that,", "ok go ahead", "do it": a reply that takes up what the chat just offered. */
+const ACCEPTANCE =
+	/^(?:(?:ok(?:ay)?|alright|yes|yeah|yep|sure|great|please|pls)\b[\s,.!:-]*)*(?:(?:yes|yeah|yep)\b(?![\s,.!-]*(?:but|thanks|thank)\b)|do (?:that|it|this)\b|go ahead\b|let'?s do (?:it|that)\b|make (?:it|that) a task\b)/iu;
+
+/**
+ * Added 31 Oct 2026 (canvas round 2, C03). The task the chat's own reply offered to make, as its words say it: the
+ * lines after "I can turn it into a task, for example:" (C02 "limit uploads to 10/min per signed-in user and 5/min per
+ * IP for anonymous ones, returning 429 with Retry-After."). Undefined when the reply offered no task.
+ */
+export function offeredTask(reply: string): string | undefined {
+	// The offer is what follows the line that makes it: "…turn it into a task, for example:" then its words.
+	const match = /\b(?:turn (?:it|this|that) into|make (?:it|this|that)|start) a task\b[^\n]*(?:\n|$)([\s\S]*)$/iu.exec(
+		reply,
+	);
+	if (!match) return undefined;
+	const lines: string[] = [];
+	for (const raw of (match[1] ?? "").split("\n")) {
+		const line = raw.trim();
+		if (!line) {
+			if (lines.length > 0) break;
+			continue;
+		}
+		lines.push(line);
+	}
+	const text = lines.join(" ").replace(/\*\*/gu, "").trim();
+	return text.length > 0 ? text : undefined;
+}
+
+/**
+ * True when a message takes up a task the chat just offered (C03: "yes do that, 10/min per user, 429 with
+ * retry-after, anonymous by IP" after C02's offer). Never for a question or a command.
+ */
+export function acceptsOffer(message: string): boolean {
+	const text = message.trim();
+	if (text.length === 0 || text.length > 2000 || /^[/!]/u.test(text) || /\?\s*$/u.test(text)) return false;
+	return ACCEPTANCE.test(text);
+}
+
+/** The person's own words after taking up an offer: "10/min per user, …" of "yes do that, 10/min per user, …". */
+export function afterAcceptance(message: string): string {
+	return message
+		.trim()
+		.replace(ACCEPTANCE, "")
+		.replace(/^[\s,.!:;-]+/u, "")
+		.trim();
 }

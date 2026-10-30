@@ -38,10 +38,19 @@ import {
 	truncateToWidth,
 } from "@relay/tui";
 import { APP_NAME } from "../../../config.js";
-import { editDraft, looksLikeTask, type TaskDraft, understandRequest } from "../../../core/tasks/draft.js";
+import {
+	acceptsOffer,
+	afterAcceptance,
+	editDraft,
+	looksLikeTask,
+	offeredTask,
+	type TaskDraft,
+	understandRequest,
+} from "../../../core/tasks/draft.js";
 import type { TaskRequirement } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
-import type { ChatSurface, ChatSurfaceHost, ChatSurfacePart } from "./chat-surface.js";
+import { rule } from "./card-frame.js";
+import type { ChatAgentEvent, ChatSurface, ChatSurfaceHost, ChatSurfacePart } from "./chat-surface.js";
 import type { TaskStartPorts } from "./task-card-ports.js";
 import {
 	CARD_BOX_MIN_WIDTH,
@@ -51,7 +60,9 @@ import {
 	changedWords,
 	cutLine,
 	type EditingState,
+	editingKeys,
 	editingView,
+	fieldsQuestion,
 	fieldsView,
 	HANDOFF_MENU,
 	HANDOFF_MIN_WIDTH,
@@ -100,6 +111,8 @@ export class TaskCard implements Component, Focusable {
 	private readonly startedAt: number;
 	private checkTimer: ReturnType<typeof setTimeout> | undefined;
 	private width = 0;
+	/** T06, T07 rows 37–39: the question, or the editing keys, in the prompt's place while the card holds it. */
+	private inPrompt: TaskCardPrompt | undefined;
 
 	constructor(
 		private readonly host: ChatSurfaceHost,
@@ -169,9 +182,20 @@ export class TaskCard implements Component, Focusable {
 		return this.phase.kind === "understanding" || this.phase.kind === "gate" || this.phase.kind === "editing";
 	}
 
-	/** The status line's words while the card asks (C03, T06, T07, P1). */
+	/**
+	 * The status line's words for the task while the card asks, in the activity's place (T06 "upload-limits · not
+	 * started, your call", T07 "… · not started · editing requirements"). **Amendment, 31 Oct 2026 (canvas round 2,
+	 * decision 13).** Every drawing says these now; C03's and P1's keys moved to `keyHint`, which the status line draws
+	 * where T05 draws a hint.
+	 */
 	statusWords(): string | undefined {
 		if (this.phase.kind === "editing") return `${this.draft?.name ?? "task"} · not started · editing requirements`;
+		if (this.phase.kind !== "gate") return undefined;
+		return `${this.draft?.name ?? "task"} · not started, your call`;
+	}
+
+	/** The menu's keys while the card asks: C03's "↑↓ or 1–4 choose · …", P1's "enter go · esc cancel"; T06 says its own. */
+	keyHint(): string | undefined {
 		if (this.phase.kind !== "gate") return undefined;
 		const layout = this.layout();
 		if (layout === "card") {
@@ -179,7 +203,7 @@ export class TaskCard implements Component, Focusable {
 			return `↑↓ or 1–${count} choose · enter confirm · esc back to chat, draft kept`;
 		}
 		if (layout === "handoff") return "enter go · esc cancel";
-		return `${this.draft?.name ?? "task"} · not started, your call`;
+		return undefined;
 	}
 
 	handleInput(data: string): void {
@@ -187,6 +211,36 @@ export class TaskCard implements Component, Focusable {
 		else if (this.phase.kind === "editing") this.editKey(data, this.phase);
 		else if (this.phase.kind === "understanding" && (matchesKey(data, "escape") || matchesKey(data, "ctrl+c"))) {
 			this.back();
+		}
+		this.syncPrompt();
+	}
+
+	/**
+	 * The row that stands in the prompt's place now: T06's question on the fields, T07's keys while editing; none on
+	 * C03's card and P1's hand-off (their numbered questions are in the card), or once answered.
+	 */
+	promptRow(width: number): string | undefined {
+		const draft = this.draft;
+		if (!draft) return undefined;
+		if (this.phase.kind === "editing") return editingKeys(width);
+		if (this.phase.kind === "gate" && this.layout(width) === "fields") return fieldsQuestion(draft, width);
+		return undefined;
+	}
+
+	/** Takes the prompt's place while there is a row for it and the place is free; gives it back after. */
+	syncPrompt(): void {
+		const wanted = this.promptRow(this.width || this.host.columns()) !== undefined;
+		const replace = this.host.replacePrompt;
+		if (!replace) return;
+		if (wanted && !this.inPrompt) {
+			if (this.host.promptReplacement?.() !== undefined || this.host.editorText() !== "") return;
+			this.inPrompt = new TaskCardPrompt(this);
+			replace.call(this.host, this.inPrompt);
+		} else if (!wanted && this.inPrompt) {
+			const held = this.inPrompt;
+			this.inPrompt = undefined;
+			const now = this.host.promptReplacement?.();
+			if (now === undefined || now === held) replace.call(this.host, undefined);
 		}
 	}
 
@@ -211,7 +265,12 @@ export class TaskCard implements Component, Focusable {
 			} else if (this.phase.kind === "failed") lines.push(cutLine(theme.fg("warning", this.phase.line), width));
 			return lines;
 		}
-		if (this.phase.kind === "editing") return ["", ...editingView(draft, this.phase.state, width)];
+		// The row in the prompt's place is not drawn twice (and the place is taken after this frame).
+		if (this.promptRow(width) !== undefined) queueMicrotask(() => this.syncPrompt());
+		if (this.phase.kind === "editing") {
+			const editing = editingView(draft, this.phase.state, width);
+			return ["", ...(this.inPrompt ? editing.slice(0, -2) : editing)];
+		}
 		// Started and attached to this chat: the request alone; the race block under it says the rest (T08, C04).
 		if (this.phase.kind === "settled" && this.phase.folded)
 			return ["", cutLine(theme.fg("text", `› ${draft.request}`), width)];
@@ -264,7 +323,7 @@ export class TaskCard implements Component, Focusable {
 			}
 			default:
 				return fieldsView(draft, width, {
-					question: asking,
+					question: asking && !this.inPrompt,
 					fullRead: this.phase.kind === "gate" && this.phase.fullRead === true,
 				});
 		}
@@ -499,10 +558,34 @@ export class TaskCard implements Component, Focusable {
 
 	private settle(line: string, folded = false): void {
 		this.phase = { kind: "settled", line, ...(folded ? { folded } : {}) };
+		this.syncPrompt();
 		this.dispose();
 		if (this.focused) this.host.focusEditor();
 		this.host.requestRender();
 	}
+}
+
+/** T06, T07: the card's question, or its editing keys, between the prompt's two rules, in the prompt's place. */
+class TaskCardPrompt implements Component, Focusable {
+	focused = false;
+
+	constructor(private readonly card: TaskCard) {}
+
+	render(width: number): string[] {
+		const row = this.card.promptRow(width);
+		if (row === undefined) {
+			queueMicrotask(() => this.card.syncPrompt());
+			return [];
+		}
+		return [rule(width), truncateToWidth(row, width, "…"), rule(width)];
+	}
+
+	/** Its keys are the card's. */
+	handleInput(data: string): void {
+		this.card.handleInput(data);
+	}
+
+	invalidate(): void {}
 }
 
 /** What `r` says: the route is the router's, chosen at the start. */
@@ -572,15 +655,34 @@ export function taskCardPart(options: TaskCardPartOptions = {}): ChatSurfacePart
 				});
 			// C03 or P1: whether something was said in this chat before the task (a question, an answer).
 			let conversation = false;
+			// The chat's own last reply, as text, for the task it may have offered (C02 → C03).
+			let lastReply: string | undefined;
+			const stopReplies = surface.onAgentEvent((event) => {
+				if (event.type !== "agent_end") return;
+				const text = replyText(event.messages);
+				if (text) {
+					lastReply = text;
+					conversation = true;
+				}
+			});
 			// T06/T07: the status line's left side says the task waits on the person while the card asks.
-			const stopSegment = surface.addStatusSegment({
+			// The task's own words ("upload-limits · not started, your call") stand in for the counts (focus); the card's
+			// keys (C03, P1) are a hint on the right, where T05 draws one.
+			const stopFocus = surface.addStatusSegment({
 				id: "task-card.state",
 				side: "left",
-				order: 40,
+				order: 5,
+				focus: true,
 				render: () => {
 					const words = open?.statusWords();
 					return words ? theme.fg("muted", words) : undefined;
 				},
+			});
+			const stopHint = surface.addStatusSegment({
+				id: "task-card.keys",
+				side: "keys",
+				order: 30,
+				render: () => open?.keyHint(),
 			});
 			const stopKeys = surface.addKeyHandler({
 				id: "task-card.detect",
@@ -600,12 +702,20 @@ export function taskCardPart(options: TaskCardPartOptions = {}): ChatSurfacePart
 						}
 						return true;
 					}
-					if (!looksLikeTask(text) || completingFileName(text)) {
+					// C03: "yes do that, …" takes up the task the chat's last reply offered (C02's "I can turn it into a
+					// task, for example: …"); the offer and the person's words are read together.
+					const offer = conversation && lastReply ? offeredTask(lastReply) : undefined;
+					const accepted = offer !== undefined && acceptsOffer(text);
+					if ((!accepted && !looksLikeTask(text)) || completingFileName(text)) {
 						if (text.trim() && !/^[/!]/u.test(text.trim())) conversation = true;
 						return false;
 					}
 					const card = new TaskCard(host, text.trim(), {
-						understand: (request) => understand(request, host),
+						understand: (request) =>
+							understand(
+								accepted ? [offer, afterAcceptance(request)].filter(Boolean).join("; ") : request,
+								host,
+							),
 						start: start(host),
 						check: (requirement) => check(requirement, host),
 						afterConversation: conversation || host.isStreaming(),
@@ -625,11 +735,32 @@ export function taskCardPart(options: TaskCardPartOptions = {}): ChatSurfacePart
 			});
 			return () => {
 				stopKeys();
-				stopSegment();
+				stopFocus();
+				stopHint();
+				stopReplies();
 				open?.dispose();
 			};
 		},
 	};
+}
+
+/** The text of the last assistant message among a reply's messages, or undefined. */
+export function replyText(messages: ChatAgentEvent["messages"]): string | undefined {
+	for (const message of [...(messages ?? [])].reverse()) {
+		if (message.role !== "assistant") continue;
+		const content = (message as { content?: unknown }).content;
+		if (typeof content === "string") return content;
+		if (!Array.isArray(content)) return undefined;
+		const text = content
+			.map((part) =>
+				part && typeof part === "object" && (part as { type?: unknown }).type === "text"
+					? String((part as { text?: unknown }).text ?? "")
+					: "",
+			)
+			.join("");
+		return text || undefined;
+	}
+	return undefined;
 }
 
 /** True while the prompt ends in an @ file name being completed, where ↵ picks the file rather than sending. */

@@ -658,7 +658,7 @@ export function learnedPart(options: { ports?: (host: ChatSurfaceHost) => Learne
 			});
 			const stopStatus = surface.addStatusSegment({
 				id: "learned.keys",
-				side: "left",
+				side: "keys",
 				order: 40,
 				render: () => (card?.isOpen() ? dim(LEARNED_KEYS) : undefined),
 			});

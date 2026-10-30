@@ -155,7 +155,7 @@ export function plansChoice(sheet: PlansSheet, columns: number, selected = 0): L
 		...box(choiceLines(sheet.choices, selected, columns - 4, { detailAt: PLANS_DETAIL_AT }), columns, "green").map(
 			trimEnd,
 		),
-		statusLine([...sheet.where, ...plansKeys(sheet.choices, selected)], sheet.usage, columns),
+		statusLine(plansKeys(sheet.choices, selected), sheet.usage, columns, sheet.where),
 	];
 }
 

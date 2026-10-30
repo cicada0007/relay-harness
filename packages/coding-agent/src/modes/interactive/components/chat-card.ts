@@ -179,6 +179,15 @@ export abstract class ChatCard implements Component {
 	}
 
 	/**
+	 * Added 31 Oct 2026 (canvas round 2, decision 13): what the status line says for this card's task while the card is
+	 * the last thing in the chat, in place of "1 running" or "idle" (T12 "upload-limits ⠧ verifying", T15 "#214
+	 * stopped"). Undefined for a card the canvas gives no words (T13's proven card: the counts stay).
+	 */
+	statusWords(): string | undefined {
+		return undefined;
+	}
+
+	/**
 	 * A newer view of the task. A still card ignores it. Returns false when the card no longer fits the task (a question
 	 * answered, verifying over): the card then keeps what it showed and lets its menu go.
 	 */

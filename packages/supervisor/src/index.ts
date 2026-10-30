@@ -172,6 +172,8 @@ export {
 	isAllowedFailure,
 	MAX_FAILING_TEST_NAMES,
 	onlyAllowedFailures,
+	runTestCounts,
+	type TestCounts,
 } from "./failing-tests.js";
 export {
 	describeNothingToSuggest,

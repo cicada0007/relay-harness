@@ -64,9 +64,13 @@ describe("a running command shows what it is printing", () => {
 	test("takes the tail away when the command settles, leaving its one-line summary", () => {
 		const settled = cell({ isPartial: false, details: { stdout: STREAM, durationMs: 432_000, status: "ok" } });
 
-		expect(settled).toHaveLength(1);
-		expect(stripAnsi(settled[0] ?? "")).toContain("7m 12s");
-		expect(stripAnsi(settled[0] ?? "")).not.toContain("mutant");
+		// Canvas round 2 (C02): settled, a one-command cell is the canvas's tool row: the command, its first line of
+		// output under └, and how many more lines there are; the live tail is gone.
+		const rows = settled.map((row) => stripAnsi(row));
+		expect(rows[0]).toBe("● Bash node scripts/mutate.js --file limiter.ts");
+		expect(rows[1]).toMatch(/^ {2}└ {2}/u);
+		expect(rows[2]).toMatch(/^ {5}… \+\d+ lines · ctrl\+o full transcript$/u);
+		expect(rows).toHaveLength(3);
 	});
 
 	test("shows no tail before there is anything to show", () => {
