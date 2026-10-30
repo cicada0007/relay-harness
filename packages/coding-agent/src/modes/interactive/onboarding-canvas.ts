@@ -32,6 +32,7 @@ const G2 = "  ";
 /** The last row: keys on the left, where Relay is on the right, the right part ending at the last column. */
 export function keysRow(width: number, keys: string, right: string): string {
 	const gap = width - visibleWidth(keys) - visibleWidth(right);
+	// Too narrow for both: the keys alone (where Relay is is also in the title and the prompt).
 	if (gap < 2) return ink.dim(keys);
 	return ink.dim(`${keys}${" ".repeat(gap)}${right}`);
 }
@@ -344,7 +345,7 @@ export function agentDetectedRow(view: AgentRowView): string {
 			? `${ink.green("✓")} ${ink.text(`signed in${view.plan ? ` · ${view.plan}` : ""}`)}`
 			: ink.amber("✗ not signed in");
 	const next = view.next ?? (view.installed && view.signedIn ? "ready" : "");
-	return `${G2}${ink.text(pad(view.name, 9))}${pad(install, 20)}${pad(signed, 21)}${next ? ink.dim(`→ ${next}`) : ""}`.replace(
+	return `${G2}${ink.text(pad(view.name, 9, 2))}${pad(install, 20, 2)}${signed ? pad(signed, 21, 2) : " ".repeat(21)}${next ? ink.dim(`→ ${next}`) : ""}`.replace(
 		/\s+$/u,
 		"",
 	);
@@ -579,7 +580,7 @@ export const REPO_NEXT_CHOICES: readonly Choice[] = [
 export function repoFoldedRows(runs: readonly BaselineRowView[], verdict: string, green: boolean): string[] {
 	return [
 		...runs.map(
-			(run) => `    ${ink.dim(`${run.state === "pass" ? "✓" : "✗"} ${pad(run.command, 17)}${run.detail}`)}`,
+			(run) => `    ${ink.dim(`${run.state === "pass" ? "✓" : "✗"} ${pad(run.command, 17, 3)}${run.detail}`)}`,
 		),
 		"",
 		ink.dim(green ? `✓ main is green · ${verdict} · used no AI` : `✗ main is red · ${verdict}`),

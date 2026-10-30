@@ -1,5 +1,5 @@
 import type { Api, Model } from "@relay/ai";
-import { type Component, Container, type Focusable, getKeybindings, type TUI } from "@relay/tui";
+import { type Component, Container, type Focusable, getKeybindings, type TUI, visibleWidth } from "@relay/tui";
 import { VERSION } from "../../../config.js";
 import type { AuthStorage } from "../../../core/auth-storage.js";
 import type { FoundAi } from "../../../core/found-ai.js";
@@ -22,6 +22,7 @@ import { ModelSelectorComponent } from "./model-selector.js";
 import { type AuthSelectorAction, type AuthSelectorProvider, OAuthSelectorComponent } from "./oauth-selector.js";
 import { OnboardingHeaderComponent } from "./onboarding-header.js";
 import { FirstRunSignInBody } from "./onboarding-sign-in.js";
+import { wrapHanging } from "./onboarding-wrap.js";
 import { type RelaySignInAction, RelaySignInComponent, type RelaySignInState, SIGN_IN_WAYS } from "./relay-sign-in.js";
 import { type MachineWord, machineWord } from "./spend-gate-panel.js";
 
@@ -350,7 +351,13 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 		const last = [...body].reverse().find((line) => line.trim() !== "") ?? "";
 		const boxed = /╯\S*$/u.test(last.replace(/\x1b\[[0-9;]*m/gu, "").trimEnd());
 		while (boxed && body.length > 0 && body[body.length - 1]?.trim() === "") body.pop();
-		const all = [...this.history, ...body, ...(boxed ? [] : [""]), keys];
+		// A row wider than the screen wraps under its own text, never cut (a narrow terminal, 80×24).
+		const fitRow = (line: string): string[] => {
+			if (visibleWidth(line) <= width) return [line];
+			const indent = /^ */u.exec(line.replace(/\x1b\[[0-9;]*m/gu, ""))?.[0].length ?? 0;
+			return wrapHanging(line, width, Math.min(indent + 2, 12));
+		};
+		const all = [...this.history, ...body, ...(boxed ? [] : [""])].flatMap(fitRow).concat(fitRow(keys));
 		const rows = this.options.getRows?.() ?? all.length;
 		if (!Number.isFinite(rows) || rows <= 0) return all;
 		if (all.length >= rows) return all.slice(all.length - rows);
