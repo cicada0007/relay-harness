@@ -388,7 +388,8 @@ export class StopCard extends ChatCard {
 			"",
 		];
 		const field = (label: string, value: string, quiet = false) => {
-			const folded = fold(value, MEASURE - 12);
+			// T00 rule 7: at 80 columns a value folds at the terminal's edge rather than being cut.
+			const folded = fold(value, Math.min(MEASURE, width) - 12);
 			folded.forEach((part, index) => {
 				const text = quiet ? theme.fg("muted", part) : theme.fg("text", part);
 				lines.push(cutCells(`  ${index === 0 ? labelled(label, 10, text) : `${" ".repeat(10)}${text}`}`, width));
