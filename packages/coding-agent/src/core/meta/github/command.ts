@@ -27,7 +27,7 @@
 
 import { join } from "node:path";
 import { changeGitHubTasks, GITHUB_TASK_REF, type GitHubTaskRecord, readGitHubTasks } from "./records.js";
-import { readGitHubTaskFacts, viewOfFacts } from "./replies.js";
+import { isVerifying, readGitHubTaskFacts } from "./replies.js";
 import { GITHUB_TASKS_OFF_MESSAGE, githubTasksEnabled } from "./switch.js";
 
 /** GitHub's rules for an owner and a repository's name, as `clone.ts` reads them. */
@@ -280,7 +280,7 @@ async function settled(record: GitHubTaskRecord, home: string): Promise<string |
 	if (facts.task.status !== "queued" && facts.task.status !== "running") {
 		return `Relay already finished ${words}, so its requirements can no longer change.`;
 	}
-	if (viewOfFacts(facts).phase === "verifying") {
+	if (isVerifying(facts)) {
 		return "Relay is already verifying the work against these requirements, so they can no longer change. Comment @relay on the pull request to ask for more.";
 	}
 	return undefined;

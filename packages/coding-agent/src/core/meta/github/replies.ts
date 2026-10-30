@@ -204,6 +204,23 @@ export function viewOfFacts(facts: GitHubTaskFacts): TaskView {
 }
 
 /**
+ * Whether Relay is checking the latest attempt: the task view's `verifying` phase, or the verifier's checks logged
+ * since that attempt started (`meta.checks`, written just before its pick). Its requirements can no longer change.
+ */
+export function isVerifying(facts: GitHubTaskFacts): boolean {
+	if (facts.task.status !== "running") return false;
+	if (viewOfFacts(facts).phase === "verifying") return true;
+	let started = -1;
+	for (let index = facts.events.length - 1; index >= 0; index--) {
+		if (facts.events[index]?.type === "attempt.started") {
+			started = index;
+			break;
+		}
+	}
+	return facts.events.slice(started + 1).some((event) => event.type === "meta.checks");
+}
+
+/**
  * The revision of the requirements the snapshot reports: the record's, one more while a correction is under way and
  * Understand has already written the list again since it was asked (`correctionLanded`).
  */

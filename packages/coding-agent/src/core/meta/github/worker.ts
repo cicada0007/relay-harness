@@ -96,7 +96,7 @@ import { readUnderstanding, understandingFile } from "../understand/understandin
 import { readProof } from "../verify/proof.js";
 import { taskWords } from "./command.js";
 import { type GitHubTaskRecord, readGitHubTasks, updateGitHubTask } from "./records.js";
-import { correctionLanded, readTaskRunEvents, viewOfFacts } from "./replies.js";
+import { correctionLanded, isVerifying, readTaskRunEvents } from "./replies.js";
 import { GitHubTaskRefused, type RepoTokenSource, siteTokens } from "./site.js";
 
 /** Getting a task ready is tried this many times for a reason that may pass, then it stops. */
@@ -566,14 +566,8 @@ async function correct(record: GitHubTaskRecord, input: AdvanceInput, now: () =>
 	// Applied, and not written again yet.
 	if (task.status !== "running") return;
 	const events = await readTaskRunEvents(scope.dir, task.id);
-	const view = viewOfFacts({
-		task,
-		queueDir: scope.dir,
-		events,
-		log: [],
-		...(understanding ? { understanding } : {}),
-	});
-	if (view.phase === "verifying") return letGo("the attempt reached verifying with the list it had");
+	const facts = { task, queueDir: scope.dir, events, log: [], ...(understanding ? { understanding } : {}) };
+	if (isVerifying(facts)) return letGo("the attempt reached verifying with the list it had");
 	if ((correction.pauses ?? 0) < MAX_CORRECTION_PAUSES && resumedSince(events, correction.at)) {
 		await forgetRequirements(scope.dir, task.id);
 		await input.work.pause(scope, task, PAUSED_FOR_CORRECTION);
