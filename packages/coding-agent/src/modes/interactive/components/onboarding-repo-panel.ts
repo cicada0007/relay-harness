@@ -26,6 +26,7 @@ import {
 import { firstRunKeysHint } from "../onboarding-stepper.js";
 import { theme } from "../theme/theme.js";
 import { MenuPanel } from "./menu-panel.js";
+import { wrapHanging, wrapKeys } from "./onboarding-wrap.js";
 
 export interface OnboardingRepoPanelOptions {
 	header: Component;
@@ -56,11 +57,7 @@ class RepoBody implements Component {
 			return lines;
 		}
 		if (state.stage === "pick") {
-			const others = state.repos.filter((repo) => !repo.here).length;
-			const note =
-				state.repos.length === 0
-					? "no git repos here or under ~/code"
-					: `${others} git repo${others === 1 ? "" : "s"} under ~/code and the usual folders, most recent first`;
+			const note = formatRepoCount(state.repos);
 			wrap(
 				`${theme.fg("accent", "●")} ${theme.bold(theme.fg("text", "Which repo should Relay work in?"))}   ${theme.fg("muted", note)}`,
 			);
@@ -88,7 +85,7 @@ class RepoBody implements Component {
 					"muted",
 					`${formatRepoRow(repo, now, index === 0)}${repo.here ? " · this folder" : ""}`,
 				);
-				lines.push(truncateToWidth(`  ${pointer}${name}${where}${detail}`, width));
+				lines.push(...wrapHanging(`  ${pointer}${name}${where}${detail}`, width, 4 + nameWidth));
 			}
 			lines.push(theme.fg("dim", "    ↑↓ move · enter pick · or cd into any repo and run relay there"));
 			return lines;
@@ -118,7 +115,7 @@ class RepoBody implements Component {
 			const commandWidth = Math.max(...state.commands.map((command) => command.command.length)) + 3;
 			for (const command of state.commands) {
 				const row = state.rows.find((each) => each.command === command.command);
-				lines.push(truncateToWidth(this.commandLine(command.command, command.kind, row, commandWidth), width));
+				lines.push(...wrapHanging(this.commandLine(command.command, command.kind, row, commandWidth), width, 6));
 			}
 		}
 		if (state.error) {
@@ -182,9 +179,10 @@ class RepoBody implements Component {
 				const pointer = selected ? theme.fg("accent", "❯ ") : "  ";
 				const label = `${index + 1}. ${choice.label}`.padEnd(labelWidth);
 				lines.push(
-					truncateToWidth(
+					...wrapHanging(
 						`${pointer}${selected ? theme.bold(theme.fg("accent", label)) : theme.fg("text", label)}${theme.fg("muted", choice.detail ?? "")}`,
 						width,
+						labelWidth + 2,
 					),
 				);
 			}
@@ -216,7 +214,7 @@ export class OnboardingRepoPanel extends Container implements Focusable {
 		panel.addChild(new RepoBody(options));
 		panel.addChild({
 			invalidate() {},
-			render: (width: number) => ["", ...wrapTextWithAnsi(theme.fg("dim", this.hint()), width)],
+			render: (width: number) => ["", ...wrapKeys(this.hint(), width, (line) => theme.fg("dim", line))],
 		});
 	}
 
@@ -253,4 +251,19 @@ export class OnboardingRepoPanel extends Container implements Focusable {
 			else if (stage === "commands" && flow.state.commands.length > 0) void flow.choose(1);
 		}
 	}
+}
+
+/**
+ * What the repo list counts (first-run fixes, 30 Oct 2026): every repo it shows, this folder included. It used to count
+ * only the others, so a lone repo here read "0 git repos under ~/code" above the one repo listed.
+ */
+export function formatRepoCount(repos: readonly { here?: boolean }[]): string {
+	if (repos.length === 0) return "no git repos here or under ~/code";
+	const here = repos.some((repo) => repo.here);
+	const others = repos.length - (here ? 1 : 0);
+	if (here && others === 0) return "1 git repo: this folder · none other under ~/code and the usual folders";
+	const total = `${repos.length} git repo${repos.length === 1 ? "" : "s"}`;
+	return here
+		? `${total}: this folder, then ~/code and the usual folders, most recent first`
+		: `${total} under ~/code and the usual folders, most recent first`;
 }

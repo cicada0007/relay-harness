@@ -394,7 +394,7 @@ import {
 	OnboardingAgentsFlow,
 	type OnboardingAgentsPorts,
 } from "./onboarding-agents.js";
-import { DEFAULT_PREFS, renderRelayConfig, writeRelayConfig } from "./onboarding-prefs.js";
+import { DEFAULT_PREFS, dontShare, renderRelayConfig, writeRelayConfig } from "./onboarding-prefs.js";
 import {
 	defaultRepoPorts,
 	displayPath,
@@ -1858,7 +1858,9 @@ export class InteractiveMode {
 		const [fdPath, rgResult] = await Promise.all([ensureTool("fd"), ensureToolWithStatus("rg")]);
 		this.fdPath = fdPath;
 		if (rgResult.status === "unavailable") {
-			this.showWarning(formatMissingRipgrepMessage(rgResult));
+			// One quiet line: ripgrep is optional (first-run fixes, 30 Oct 2026).
+			this.chatContainer.addChild(new Spacer(1));
+			this.chatContainer.addChild(new Text(theme.fg("dim", formatMissingRipgrepMessage(rgResult)), 1, 0));
 		}
 
 		this.ui.addChild(this.headerContainer);
@@ -2836,7 +2838,7 @@ export class InteractiveMode {
 					onTelemetry: (share) => {
 						if (settled) return;
 						if (share) markCountsNoticeShown();
-						else this.settingsManager.setTelemetryEnabled(false);
+						else dontShare(this.settingsManager);
 						this.countsNoticeUnderWelcome = true;
 						menu.markStepComplete("prefs");
 						afterPrefs();

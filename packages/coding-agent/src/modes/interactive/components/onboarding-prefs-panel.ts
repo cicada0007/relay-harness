@@ -8,14 +8,7 @@
  * esc goes back a step; ctrl+c leaves. The panel only renders and reports; the flow (interactive-mode) saves.
  */
 
-import {
-	type Component,
-	Container,
-	type Focusable,
-	getKeybindings,
-	truncateToWidth,
-	wrapTextWithAnsi,
-} from "@relay/tui";
+import { type Component, Container, type Focusable, getKeybindings, wrapTextWithAnsi } from "@relay/tui";
 import {
 	type FirstRunPrefs,
 	formatRules,
@@ -27,6 +20,7 @@ import {
 } from "../onboarding-prefs.js";
 import { theme } from "../theme/theme.js";
 import { MenuPanel } from "./menu-panel.js";
+import { wrapHanging, wrapKeys } from "./onboarding-wrap.js";
 
 export type PrefsStage = "rules" | "saving" | "telemetry";
 
@@ -82,7 +76,7 @@ export class OnboardingPrefsPanel extends Container implements Focusable {
 				const shown = compact ? row.lines.filter((_, index) => index === 0 || row.label === "Tell me") : row.lines;
 				for (const [index, text] of shown.entries()) {
 					const label = index === 0 ? theme.fg("text", row.label.padEnd(10)) : " ".repeat(10);
-					lines.push(...wrapTextWithAnsi(`  ${label}${theme.fg(index === 0 ? "text" : "muted", text)}`, width));
+					lines.push(...wrapHanging(`  ${label}${theme.fg(index === 0 ? "text" : "muted", text)}`, width, 12));
 				}
 				if (!compact) lines.push("");
 			}
@@ -90,12 +84,10 @@ export class OnboardingPrefsPanel extends Container implements Focusable {
 		}
 		if (this.stage === "rules") {
 			lines.push(
-				...wrapTextWithAnsi(
-					theme.fg(
-						"dim",
-						"enter save · b bell · d desktop · m motion · esc back · ctrl+c quit (nothing half-done is kept)",
-					),
+				...wrapKeys(
+					"enter save · b bell · d desktop · m motion · esc back · ctrl+c quit (nothing half-done is kept)",
 					width,
+					(line) => theme.fg("dim", line),
 				),
 			);
 			return lines;
@@ -114,9 +106,10 @@ export class OnboardingPrefsPanel extends Container implements Focusable {
 		lines.push("");
 		for (const [index, text] of TELEMETRY_SENT_ONLY.entries()) {
 			lines.push(
-				...wrapTextWithAnsi(
+				...wrapHanging(
 					`  ${index === 0 ? theme.fg("text", "Sent only".padEnd(12)) : " ".repeat(12)}${theme.fg("muted", text)}`,
 					width,
+					14,
 				),
 			);
 		}
@@ -125,17 +118,17 @@ export class OnboardingPrefsPanel extends Container implements Focusable {
 			const selected = index === this.selected;
 			const label = `${index + 1}. ${choice.label}`.padEnd(34);
 			lines.push(
-				truncateToWidth(
+				...wrapHanging(
 					`${selected ? theme.fg("accent", "❯ ") : "  "}${selected ? theme.bold(theme.fg("accent", label)) : theme.fg("text", label)}${theme.fg("muted", choice.detail)}`,
 					width,
+					36,
 				),
 			);
 		}
 		lines.push("");
 		lines.push(
-			...wrapTextWithAnsi(
-				theme.fg("dim", "enter choose · esc back · ctrl+c quit (nothing half-done is kept)"),
-				width,
+			...wrapKeys("enter choose · esc back · ctrl+c quit (nothing half-done is kept)", width, (line) =>
+				theme.fg("dim", line),
 			),
 		);
 		return lines;
