@@ -71,7 +71,20 @@ export interface LiveBlock {
 	id: string;
 	order: number;
 	component: Component;
+	/**
+	 * Where it draws: just above the prompt (the default, the live region M07 keeps small), or just below it, between
+	 * the prompt and the status line. Below is for what C11 draws there, the / palette while it is open; it has no
+	 * row cap of its own, so only a block that goes away when its question is answered belongs there.
+	 */
+	place?: "above" | "below";
 }
+
+/**
+ * The zero-width mark the live region puts on the row just above the prompt while a part holds it
+ * (`holdPromptAnchor`). An overlay shown with `aboveMarker: PROMPT_ANCHOR, offsetY: 1` sits on the rows just above the
+ * prompt, over the chat, and leaves the prompt and the status line in view: T18's palette and T19's keys.
+ */
+export const PROMPT_ANCHOR = "\x1b_relay:prompt-anchor\x07";
 
 export interface StatusSegmentContext {
 	/** The whole status line's width. M03's tiers: full at 76 and up, compact 52–75, minimal under 52. */
@@ -123,6 +136,8 @@ export class ChatSurface {
 	private readonly boardListeners = new Set<(board: TaskBoard | undefined) => void>();
 	private readonly disposers: Dispose[] = [];
 	private host: ChatSurfaceHost | undefined;
+	private anchorHolds = 0;
+	private taskInFocus: string | undefined;
 
 	/** Installs each part once, in order. A part that throws is skipped; the chat never fails for one. */
 	attach(host: ChatSurfaceHost, parts: readonly ChatSurfacePart[]): void {
@@ -176,8 +191,38 @@ export class ChatSurface {
 		this.host?.requestRender();
 	}
 
-	liveBlocks(): readonly LiveBlock[] {
-		return this.blocks;
+	/** The blocks drawn on one side of the prompt, in order. */
+	liveBlocks(place: "above" | "below" = "above"): readonly LiveBlock[] {
+		return this.blocks.filter((block) => (block.place ?? "above") === place);
+	}
+
+	/** Puts `PROMPT_ANCHOR` on the row above the prompt until the returned function is called. */
+	holdPromptAnchor(): Dispose {
+		this.anchorHolds++;
+		this.host?.requestRender();
+		let held = true;
+		return () => {
+			if (!held) return;
+			held = false;
+			this.anchorHolds--;
+			this.host?.requestRender();
+		};
+	}
+
+	get promptAnchorHeld(): boolean {
+		return this.anchorHolds > 0;
+	}
+
+	/**
+	 * The task this chat is about now (C11's "ON THIS TASK · upload-limits"): the last one a part said the chat turned
+	 * to, by a card put in the chat or a task verb run here. Undefined until then, and the / palette shows T18's.
+	 */
+	noteTask(taskId: string | undefined): void {
+		this.taskInFocus = taskId;
+	}
+
+	notedTask(): string | undefined {
+		return this.taskInFocus;
 	}
 
 	statusSegments(side: StatusSegment["side"]): StatusSegment[] {
@@ -208,6 +253,8 @@ export class ChatSurface {
 		this.segments.length = 0;
 		this.keys.length = 0;
 		this.boardListeners.clear();
+		this.anchorHolds = 0;
+		this.taskInFocus = undefined;
 		this.host = undefined;
 	}
 
@@ -218,13 +265,21 @@ export class ChatSurface {
 	}
 }
 
-/** The live region: every live block, in order, at most `LIVE_REGION_MAX_ROWS` rows, nothing wider than the line. */
+/**
+ * The live region: every live block on its side of the prompt, in order, nothing wider than the line. Above the
+ * prompt it is at most `LIVE_REGION_MAX_ROWS` rows, and ends with `PROMPT_ANCHOR`'s row while a part holds it; below
+ * the prompt it is as tall as its blocks.
+ */
 export class LiveRegionComponent implements Component {
-	constructor(private readonly surface: ChatSurface) {}
+	constructor(
+		private readonly surface: ChatSurface,
+		private readonly place: "above" | "below" = "above",
+	) {}
 
 	render(width: number): string[] {
+		const cap = this.place === "above" ? LIVE_REGION_MAX_ROWS : Number.POSITIVE_INFINITY;
 		const lines: string[] = [];
-		for (const block of this.surface.liveBlocks()) {
+		for (const block of this.surface.liveBlocks(this.place)) {
 			let rendered: string[];
 			try {
 				rendered = block.component.render(width);
@@ -232,12 +287,14 @@ export class LiveRegionComponent implements Component {
 				continue;
 			}
 			lines.push(...rendered);
-			if (lines.length >= LIVE_REGION_MAX_ROWS) break;
+			if (lines.length >= cap) break;
 		}
-		return lines.slice(0, LIVE_REGION_MAX_ROWS).map((line) => truncateToWidth(line, width, ""));
+		const out = lines.slice(0, cap).map((line) => truncateToWidth(line, width, ""));
+		if (this.place === "above" && this.surface.promptAnchorHeld) out.push(PROMPT_ANCHOR);
+		return out;
 	}
 
 	invalidate(): void {
-		for (const block of this.surface.liveBlocks()) block.component.invalidate();
+		for (const block of this.surface.liveBlocks(this.place)) block.component.invalidate();
 	}
 }

@@ -1137,6 +1137,8 @@ export class InteractiveMode {
 	 */
 	private readonly chatSurface = new ChatSurface();
 	private readonly liveRegion = new LiveRegionComponent(this.chatSurface);
+	/** C11: what a part draws between the prompt and the status line (the / palette while it is open). */
+	private readonly liveRegionBelow = new LiveRegionComponent(this.chatSurface, "below");
 	private taskBoard: TaskBoard | undefined;
 	private taskBoardTimer: NodeJS.Timeout | undefined;
 	private taskBoardReading: Promise<TaskBoard | undefined> | undefined;
@@ -1928,6 +1930,7 @@ export class InteractiveMode {
 		}
 		this.mainContainer.addChild(this.liveRegion);
 		this.mainContainer.addChild(this.editorContainer);
+		this.mainContainer.addChild(this.liveRegionBelow);
 		this.mainContainer.addChild(this.subagentSummaryLine);
 		this.mainContainer.addChild(this.widgetContainerBelow);
 		this.footerSlot.addChild(this.statusLine);

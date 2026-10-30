@@ -35,7 +35,7 @@ import {
 	overlayHeight,
 	scrollTop,
 } from "./overlay-frame.js";
-import type { OverlayPorts } from "./overlay-ports.js";
+import type { ChatViewContext, OverlayPorts } from "./overlay-ports.js";
 
 export class LessonsOverlay extends EscOverlay {
 	private listed: TaskLessons | undefined;
@@ -230,4 +230,9 @@ export class LessonsOverlay extends EscOverlay {
 		}
 		return `${theme.fg("accent", "?")} ${theme.fg("text", `Lesson ${row.number} is active.`)}   ${hint("x", "remove it")}`;
 	}
+}
+
+/** Opens it in the chat (`/lessons`), for the overlays part and any other part that offers it. */
+export function openLessons(context: ChatViewContext): void {
+	new LessonsOverlay(context.host, context.ports).open(false);
 }

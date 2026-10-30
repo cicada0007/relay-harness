@@ -26,7 +26,7 @@ import { planUsageLine } from "../../../cli/task-words.js";
 import { theme } from "../theme/theme.js";
 import type { ChatSurfaceHost } from "./chat-surface.js";
 import { bodyRows, EscOverlay, frame, hints, keyChar, overlayHeight, scrollTop } from "./overlay-frame.js";
-import type { OverlayPorts } from "./overlay-ports.js";
+import type { ChatViewContext, OverlayPorts } from "./overlay-ports.js";
 
 /** One `key = value` line of the file. */
 export interface ConfigRow {
@@ -248,4 +248,9 @@ export class ConfigOverlay extends EscOverlay {
 /** "task_five_hour_pct" as a person reads it: "task five hour pct". */
 function label(key: string): string {
 	return key.replace(/_/gu, " ");
+}
+
+/** Opens it in the chat (`/config`), for the overlays part and any other part that offers it. */
+export function openConfig(context: ChatViewContext): void {
+	new ConfigOverlay(context.host, context.ports).open(false);
 }

@@ -14,7 +14,7 @@ import { formatWhy, taskRef } from "../../../cli/task-words.js";
 import { theme } from "../theme/theme.js";
 import type { ChatSurfaceHost } from "./chat-surface.js";
 import { bodyRows, EscOverlay, frame, hints, keyChar, overlayHeight } from "./overlay-frame.js";
-import type { OverlayPorts } from "./overlay-ports.js";
+import type { ChatViewContext, OverlayPorts } from "./overlay-ports.js";
 
 const HEADINGS = ["Why these agents", "Why this pick", "What it used", "Not verified"];
 
@@ -96,4 +96,9 @@ export class WhyOverlay extends EscOverlay {
 			keys: hints(keys),
 		}).slice(0, height);
 	}
+}
+
+/** Opens it in the chat (`/why`), for the overlays part and any other part that offers it. */
+export function openWhy(context: ChatViewContext, taskId: string, openLog?: (taskId: string) => void): void {
+	new WhyOverlay(context.host, context.ports, taskId, openLog).open(false);
 }

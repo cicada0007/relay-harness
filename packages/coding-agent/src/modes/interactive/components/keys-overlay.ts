@@ -21,6 +21,7 @@ import { getKeysAliasPath } from "../../../core/keybindings.js";
 import { theme } from "../theme/theme.js";
 import { formatKeyText } from "./keybinding-hints.js";
 import { bodyRows, EscOverlay, fitLine, frame, hints, keyChar, overlayHeight } from "./overlay-frame.js";
+import type { ChatViewContext } from "./overlay-ports.js";
 
 /** One row: the key as shown, and what it does. */
 export interface KeyRow {
@@ -229,4 +230,9 @@ export class KeysOverlay extends EscOverlay {
 function shortHome(path: string): string {
 	const home = process.env.HOME;
 	return home && path.startsWith(home) ? `~${path.slice(home.length)}` : path;
+}
+
+/** Opens it in the chat (`?` on an empty prompt, `/keys`). */
+export function openKeys(context: ChatViewContext): void {
+	new KeysOverlay(context.host).open(false);
 }
