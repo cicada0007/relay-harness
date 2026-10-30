@@ -560,7 +560,9 @@ export class ArmBlocks implements Component {
 			this.options.openTranscript(task, armName);
 			return;
 		}
-		const working = task.arms.findIndex((activity) => !activity.arm.ended);
+		// The agent still at work (C05 opens on claude while codex waits for its proof), else any not ended.
+		const busy = task.arms.findIndex((activity) => !activity.arm.ended && !saidDone(activity));
+		const working = busy >= 0 ? busy : task.arms.findIndex((activity) => !activity.arm.ended);
 		const named = armName ? task.arms.findIndex((activity) => activity.arm.name === armName) : -1;
 		const id = task.view.id;
 		const view = new ArmTranscript({
@@ -618,15 +620,26 @@ export class ArmBlocks implements Component {
 		this.host.appendToChat(block);
 	}
 
+	/**
+	 * T10's question for one task, asked from elsewhere (the watch view's `/stop`, T09): the chat shows it with `arm`
+	 * chosen. False when the task is not worked here or none of its agents can be stopped.
+	 */
+	askStop(taskId: string, arm?: string): boolean {
+		if (this.picking) return false;
+		this.pending = undefined;
+		return this.startPicking(taskId, arm);
+	}
+
 	/** `s` or esc: T10's question, which agent to stop. False when nothing could be stopped. */
-	private startPicking(): boolean {
-		const task = this.tasks[0];
+	private startPicking(taskId?: string, chosen?: string): boolean {
+		const task = taskId ? this.tasks.find((each) => each.view.id === taskId) : this.tasks[0];
 		if (!task) return false;
 		const arms = task.arms.filter((activity) => !activity.arm.ended);
 		if (arms.length === 0) return false;
 		// Working agents first: the one a person most likely means.
 		const ordered = [...arms].sort((left, right) => Number(saidDone(left)) - Number(saidDone(right)));
-		this.picking = { taskId: task.view.id, arms: ordered.map((activity) => activity.arm.name), selected: 0 };
+		const names = ordered.map((activity) => activity.arm.name);
+		this.picking = { taskId: task.view.id, arms: names, selected: Math.max(0, chosen ? names.indexOf(chosen) : 0) };
 		this.syncQuestion();
 		this.host.requestRender();
 		return true;
@@ -941,6 +954,17 @@ export function detachNote(tasks: readonly WorkedTask[]): string {
 	return `${lines.join("\n")}\n`;
 }
 
+/** The chat's T10 question, while the chat's arm blocks are installed (one chat per process). */
+let stopAsker: ((taskId: string, arm?: string) => boolean) | undefined;
+
+/**
+ * Asks T10's "Stop which agent?" in the chat for a task, with `arm` chosen (the watch view's `/stop`, T09). False when
+ * no chat is open or the task has no agent to stop; the caller then asks its own way.
+ */
+export function askStopInChat(taskId: string, arm?: string): boolean {
+	return stopAsker?.(taskId, arm) ?? false;
+}
+
 /** The part that puts the arm blocks in the live region, feeds them each board, and gives them their keys. */
 export function armBlocksPart(options: ArmBlocksOptions = {}): ChatSurfacePart {
 	return {
@@ -964,12 +988,15 @@ export function armBlocksPart(options: ArmBlocksOptions = {}): ChatSurfacePart {
 				...options,
 			});
 			const stopBlock = surface.addLiveBlock({ id: "arm-blocks", order: 20, component: blocks });
+			const asker = (taskId: string, arm?: string) => blocks.askStop(taskId, arm);
+			stopAsker = asker;
 			const stopBoard = surface.onBoard((board) => blocks.setBoard(board));
 			const stopKeys = surface.addKeyHandler({
 				id: "arm-blocks.keys",
 				handle: (data, context) => blocks.handleKey(data, context),
 			});
 			return () => {
+				if (stopAsker === asker) stopAsker = undefined;
 				stopKeys();
 				stopBoard();
 				stopBlock();

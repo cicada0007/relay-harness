@@ -466,7 +466,10 @@ export function resetDisplayOptions(): void {
  */
 const DIFF_TINT_ALPHA = 0.15;
 const DIFF_BASE: Record<DiffPalette, { added: Rgb; removed: Rgb }> = {
-	default: { added: { r: 46, g: 160, b: 67 }, removed: { r: 248, g: 81, b: 73 } },
+	// Removed is a purer red than GitHub's #f85149 (31 Oct 2026, canvas round 2, C05): at 15% on a dark background
+	// that one blends to a grey-brown, which reads as no tint at all; this one reads red and is darker, so the red
+	// line colour on it holds more contrast, not less.
+	default: { added: { r: 46, g: 160, b: 67 }, removed: { r: 255, g: 40, b: 40 } },
 	"colour-blind": { added: { r: 56, g: 139, b: 253 }, removed: { r: 240, g: 136, b: 62 } },
 };
 const COLOUR_BLIND_LINE: Record<"dark" | "light", { added: string; removed: string }> = {

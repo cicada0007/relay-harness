@@ -6,10 +6,10 @@
 
 import { setMotionMode } from "@relay/tui";
 import { beforeAll, describe, expect, test } from "vitest";
-import { workedTasks } from "../../../src/modes/interactive/components/arm-blocks.js";
+import { ArmBlocks, workedTasks } from "../../../src/modes/interactive/components/arm-blocks.js";
 import { ArmTranscript } from "../../../src/modes/interactive/components/arm-transcript.js";
 import { theme } from "../../../src/modes/interactive/theme/theme.js";
-import { at, c05Board, liveHost, meter } from "./running-fixtures.js";
+import { at, c05Board, liveHost, meter, t10Board } from "./running-fixtures.js";
 import { expectGoldenRows, useRelayTheme } from "./running-golden.js";
 
 beforeAll(() => {
@@ -44,9 +44,8 @@ describe("C05 · inside one agent", () => {
 		const rows = transcript().render(150);
 		expect(rows).toHaveLength(44);
 		expectGoldenRows("C05", rows.slice(0, 3), { at: 0 });
-		// Row 33's removed line: the theme's diff tint (M05, 15% over the terminal's background, held to 4.5:1 contrast)
-		// reads as a grey band to the kit, where the canvas draws a saturated red one; its text and signs match.
-		expectGoldenRows("C05", rows.slice(4, 41), { at: 4, colourSkipRows: [33] });
+		// Row 33's removed line on the removed tint: a red that reads red and holds 4.5:1 (theme-display.test.ts).
+		expectGoldenRows("C05", rows.slice(4, 41), { at: 4 });
 		expectGoldenRows("C05", rows.slice(42, 44), { at: 42 });
 		// The rules run the view's width (the design's two are 148 and 145 of its 150).
 		expect(rows[3]?.includes("─".repeat(140))).toBe(true);
@@ -73,5 +72,22 @@ describe("C05 · inside one agent", () => {
 		const view = transcript();
 		view.handleInput("\x0f");
 		expect(view.render(150).join("\n")).not.toContain("more lines (ctrl+o to expand)");
+	});
+
+	test("ctrl+o in the chat opens on the agent still at work, not the one that said done", () => {
+		const overlays: unknown[] = [];
+		const host = {
+			...liveHost(() => t10Board(), at(7, 20)),
+			showOverlay: (component: unknown) => {
+				overlays.push(component);
+				return { hide: () => {}, setHidden: () => {}, isHidden: () => false };
+			},
+		} as never;
+		const blocks = new ArmBlocks(host);
+		blocks.setBoard(t10Board());
+		expect(blocks.handleKey("\x0f", { editorFocused: true, editorEmpty: true, streaming: false })).toBe(true);
+		const view = overlays[0] as ArmTranscript;
+		// codex said done and waits for Relay's check; claude still writes the test for R2.
+		expect(view.selected()).toBe(1);
 	});
 });

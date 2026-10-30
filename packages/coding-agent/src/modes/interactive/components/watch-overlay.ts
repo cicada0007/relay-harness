@@ -33,7 +33,7 @@ import { matchTask } from "../../../cli/task-verbs.js";
 import { boardOrder, taskRef } from "../../../cli/task-words.js";
 import type { TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
-import { latestAttemptLines, workedTaskOf } from "./arm-blocks.js";
+import { askStopInChat, latestAttemptLines, workedTaskOf } from "./arm-blocks.js";
 import { ArmTranscript } from "./arm-transcript.js";
 import type { ChatSurfaceHost } from "./chat-surface.js";
 import { FullView, type LeaderAction, statusRow } from "./full-view.js";
@@ -657,9 +657,12 @@ export class WatchOverlay extends FullView {
 			this.asking = false;
 			const view = this.view();
 			const watched = this.watched();
-			if ((data === "y" || data === "Y") && view && watched)
+			if ((data === "y" || data === "Y") && view && watched) {
 				void this.host.runTaskVerb("stop", `${taskRef(view)} ${watched}`);
-			return true;
+				return true;
+			}
+			// N, ↵ and esc keep it running; any other key was typing, and goes on to the composer.
+			if (data === "n" || data === "N" || matchesKey(data, "enter") || matchesKey(data, "escape")) return true;
 		}
 		if (matchesKey(data, "up") || matchesKey(data, "alt+up")) {
 			move(this.selected - 1);
@@ -763,8 +766,18 @@ export class WatchOverlay extends FullView {
 			return;
 		}
 		const watched = this.watched();
-		if (text === "/stop" && watched) {
+		if ((text === "/stop" || text.startsWith("/stop ")) && watched) {
 			this.draft.clear();
+			// T10: the chat asks which agent, the watched one chosen, and says what stopping keeps ("/stop codex" picks
+			// codex). Without the chat's question, this view asks about the watched agent itself.
+			const named = text
+				.split(/\s+/u)
+				.slice(1)
+				.find((word) => view.arms.some((arm) => arm.name === word));
+			if (askStopInChat(view.id, named ?? watched)) {
+				this.close();
+				return;
+			}
 			this.asking = true;
 			return;
 		}
