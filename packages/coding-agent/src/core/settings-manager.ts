@@ -176,6 +176,8 @@ export interface Settings {
 	onboardingCompleted?: boolean;
 	/** The first-run step a person left without finishing or saying "not now", so the next start resumes there. */
 	onboardingStep?: string;
+	/** C01 (30 Oct 2026): the version the chat's welcome banner last showed for; it shows again only after an update. */
+	lastWelcomeVersion?: string;
 	defaultProvider?: string;
 	defaultModel?: string;
 	recentModels?: string[]; // "provider/id" keys, most-recently-used first
@@ -868,6 +870,17 @@ export class SettingsManager {
 	setOnboardingShown(shown: boolean): void {
 		this.globalSettings.onboardingShown = shown;
 		this.markModified("onboardingShown");
+		this.save();
+	}
+
+	/** C01: the version the welcome banner last showed for, or undefined before the first run's banner. */
+	getLastWelcomeVersion(): string | undefined {
+		return this.settings.lastWelcomeVersion;
+	}
+
+	setLastWelcomeVersion(version: string): void {
+		this.globalSettings.lastWelcomeVersion = version;
+		this.markModified("lastWelcomeVersion");
 		this.save();
 	}
 

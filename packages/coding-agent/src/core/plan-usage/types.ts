@@ -1,31 +1,23 @@
 /**
  * PLAN USAGE (D-107): how much of a person's Claude or ChatGPT plan is used, as the plan itself says it.
  *
- * `PlanUsage` is the shape the redesign's shared contract (S0, `core/tasks/view.ts`) names. S0 had not landed on main
- * when this was built, so the same shape is defined here; once `core/tasks/view.ts` exists, this file re-exports its
- * type and keeps only what is Relay's own (`PlanReading`, `PlanLimit`).
+ * `PlanUsage` and `PlanProvider` are the redesign's shared contract (S0, `core/tasks/view.ts`) and are defined there
+ * only; this file re-exports them and keeps what is the meter's own (`PlanReading`, `PlanLimit`).
  *
  * Every percentage is 0 to 100, as `claude /usage` and Codex's `/status` print them. Every time is epoch milliseconds.
  */
 
-/** The plans Relay reads: Claude's (Pro, Max, Team) and ChatGPT's (Plus, Pro, Team), as Codex uses it. */
-export type PlanProvider = "claude" | "codex";
+import type { PlanProvider, PlanUsage } from "../tasks/view.js";
 
+export type { PlanProvider, PlanUsage };
+
+/** The plans Relay reads: Claude's (Pro, Max, Team) and ChatGPT's (Plus, Pro, Team), as Codex uses it. */
 export const PLAN_PROVIDERS: readonly PlanProvider[] = ["claude", "codex"];
 
-/** S0's contract: one provider's plan, as last read. A value its plan has not said yet is undefined. */
-export interface PlanUsage {
-	provider: PlanProvider;
-	/** How much of the 5-hour window is used, 0 to 100. */
-	fiveHourPct: number | undefined;
-	/** How much of the weekly window is used, 0 to 100. */
-	weekPct: number | undefined;
-	/** When the 5-hour window resets, epoch milliseconds. */
-	resetsAt: number | undefined;
-}
-
 /** A reading as Relay keeps it: S0's shape, when it was read, and when the week resets. */
-export interface PlanReading extends PlanUsage {
+export interface PlanReading extends Omit<PlanUsage, "plan" | "resetsAt"> {
+	/** When the 5-hour window resets, epoch milliseconds; always present on a reading, undefined when unknown. */
+	resetsAt: number | undefined;
 	/** When it was read, epoch milliseconds. */
 	at: number;
 	/** When the weekly window resets, epoch milliseconds. */

@@ -43,6 +43,8 @@ import { readOutcomes } from "../core/meta/router/store.js";
 import { understandEnabled } from "../core/meta/understand/switch.js";
 import { verifierModel } from "../core/meta/verify/switch.js";
 import { ModelHealth } from "../core/model-team.js";
+import { PlanUsageStore } from "../core/plan-usage/store.js";
+import { toPlanUsage } from "../core/plan-usage/types.js";
 import { resolveModel } from "../core/queue/models.js";
 import { loadRouting } from "../core/queue/router.js";
 import { forgetLearningEntry, listLearning } from "../core/refinement/learning-store.js";
@@ -50,6 +52,7 @@ import { getGlobalHarnessStateDir } from "../core/refinement/refinement.js";
 import { createAgentSessionServices } from "../core/sdk.js";
 import { storeAnswer } from "../core/tasks/answers.js";
 import { type LoggedTaskEvent, taskViewFromRecords } from "../core/tasks/from-records.js";
+import type { PlanUsage } from "../core/tasks/view.js";
 import { openUrl } from "../utils/open-url.js";
 import { logLinesOfRecords } from "./task-log.js";
 import type { TaskBoard, TaskDiff, TaskLessons, TaskVerbPorts } from "./task-verbs.js";
@@ -331,14 +334,34 @@ export function localClock(at: number, seconds = false): string {
 
 async function readBoard({ identity, dir, store }: Here): Promise<TaskBoard> {
 	const repo = identity.github ? identity.name : basename(identity.path);
-	if (!(await store.exists())) return { repo, views: [] };
+	const planUsage = readPlanUsage();
+	const withUsage = planUsage.length > 0 ? { planUsage } : {};
+	if (!(await store.exists())) return { repo, views: [], ...withUsage };
 	const queue = await store.read();
 	const events = readRunEvents(dir);
 	const outcomes = readOutcomes(dir);
 	return {
 		repo,
-		views: queue.tasks.map((task) => taskViewFromRecords({ task, repo: { name: repo }, events, outcomes })),
+		views: queue.tasks.map((task) =>
+			taskViewFromRecords({ task, repo: { name: repo }, events, outcomes, ...withUsage }),
+		),
+		...withUsage,
 	};
+}
+
+/**
+ * The plan meter's latest reading per provider (D-107), as `TaskRecords.planUsage` and the board's usage line take it:
+ * what any Relay process on this machine last read of the plan. Empty when it has read nothing yet. Never throws.
+ */
+export function readPlanUsage(agentDir: string = getAgentDir()): PlanUsage[] {
+	try {
+		return new PlanUsageStore(agentDir)
+			.list()
+			.filter((reading) => reading.fiveHourPct !== undefined || reading.weekPct !== undefined)
+			.map(toPlanUsage);
+	} catch {
+		return [];
+	}
 }
 
 /** Every line of every run's event log, runs in the order they started (their ids begin with the start time). */

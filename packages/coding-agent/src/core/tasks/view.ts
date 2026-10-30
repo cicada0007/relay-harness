@@ -57,17 +57,21 @@ export type PlanProvider = "claude" | "codex";
 /**
  * How much of one subscription plan is used right now (E2). The status line's right side ("claude 5h 34% · wk 52%",
  * M03), C01's banner, and every "% of 5h" on a task. Percentages are 0 to 100.
+ *
+ * This is the one definition: the plan meter (`core/plan-usage/types.ts`, D-107) re-exports it and adds only what is
+ * its own (`PlanReading`, `PlanLimit`). **Amendment, 30 Oct 2026 (C-a):** a window the plan has not said yet is
+ * `undefined` rather than a guessed 0, as the meter has always kept it; a screen leaves an unknown value out.
  */
 export interface PlanUsage {
 	provider: PlanProvider;
 	/** The plan's name as the provider says it: "Claude Max", "ChatGPT Pro". C01's banner and one-line header. */
 	plan?: string;
-	/** Share of the 5-hour window used. Status line "5h 34%"; amber from 80, red from 95 (M03). */
-	fiveHourPct: number;
-	/** Share of the weekly limit used. Status line "wk 52%". */
-	weekPct: number;
+	/** Share of the 5-hour window used. Status line "5h 34%"; amber from 80, red from 95 (M03). Unknown: undefined. */
+	fiveHourPct: number | undefined;
+	/** Share of the weekly limit used. Status line "wk 52%". Unknown: undefined. */
+	weekPct: number | undefined;
 	/** When the 5-hour window resets. Status line "↻HH:MM" once 5h reaches 50% (M03); the waiting row's "resets 21:00". */
-	resetsAt?: number;
+	resetsAt?: number | undefined;
 }
 
 /**

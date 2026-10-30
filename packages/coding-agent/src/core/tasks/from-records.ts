@@ -69,7 +69,7 @@ export interface TaskRecords {
 	log?: readonly TaskLogEntry[];
 	/**
 	 * E1's stub for E2: the plan-usage meter's reading, when it has one. A waiting task with no reset time of its own
-	 * resumes at its plan's `resetsAt`. Nothing passes it until the meter lands.
+	 * resumes at its plan's `resetsAt`. `task-ports.ts` passes the meter's latest readings (`readPlanUsage`).
 	 */
 	planUsage?: readonly PlanUsage[];
 }
