@@ -132,6 +132,12 @@ export interface TaskVerbPorts {
 	diff(view: TaskView): Promise<TaskDiff | undefined>;
 	/** Puts a stopped task back in the queue; says which try it gets. */
 	retry(view: TaskView): Promise<{ try: string }>;
+	/**
+	 * Added 30 Oct 2026 (the audit's fixes). In the chat: starts the queue's run, attached to this chat, the way the task
+	 * card's Y starts one, so a retry works the task rather than leaving it queued. "already-running" when a run is
+	 * working the queue and takes it. Unset for `relay retry`, which only puts the task back, as `queue retry` does.
+	 */
+	startRun?(): Promise<"started" | "already-running">;
 	/** Stops a task: now when nothing is working it, else at the end of the agent's turn. Its branch is kept. */
 	stopTask(view: TaskView): Promise<"now" | "end-of-turn">;
 	/** `relay snapshot`: `queue runnable`'s answer, printed through `print`. */
@@ -272,8 +278,24 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 				);
 			}
 			const retried = await ports.retry(view);
-			if (json) printJson({ task: view.id, state: "queued", try: retried.try });
-			else ports.print(`${view.name} is back in the queue for its ${retried.try}  ${view.title}`);
+			// In the chat the retry starts it too, as the task card's Y does: a retried task never sits at "1 queued".
+			const run = ports.startRun ? await ports.startRun() : undefined;
+			if (json) {
+				printJson({
+					task: view.id,
+					state: run ? "running" : "queued",
+					try: retried.try,
+					...(run ? { run } : {}),
+				});
+			} else if (run) {
+				const where =
+					run === "already-running"
+						? "the run already working this repo's queue took it"
+						: "attached to this chat";
+				ports.print(
+					`Started ${view.name} again for its ${retried.try} · ${where} · /watch ${view.name}  ${view.title}`,
+				);
+			} else ports.print(`${view.name} is back in the queue for its ${retried.try}  ${view.title}`);
 			return 0;
 		}
 		case "stop": {

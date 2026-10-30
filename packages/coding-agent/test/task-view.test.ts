@@ -376,6 +376,47 @@ describe("taskViewFromRecords", () => {
 		expect(view.stop).toBeUndefined();
 	});
 
+	it("reads the verifier's verdicts from the run's log once the runner no longer holds its pick (chat, relay status)", () => {
+		const checks = {
+			type: "meta.checks",
+			taskId: "upload-limits",
+			attempt: 1,
+			checks: { a1: CODEX_CHECKS, a2: [{ ...CODEX_CHECKS[2]!, passed: false, detail: "not met" }, 7] },
+		};
+		const pick = { ...pickEvent("a1"), notVerified: ["behaviour against your production Redis"] };
+		const view = taskViewFromRecords({
+			task: fakeTask({
+				status: "verified",
+				commit: "a4c9e12f00",
+				doneCriteria: ["the 11th upload in 60s returns 429", "a 429 carries Retry-After"],
+				pullRequest: { number: 231, url: "https://github.com/scriptonia/scriptonia/pull/231" },
+			}),
+			repo: { name: "scriptonia" },
+			// No `pick`: a board read from disk has only what the run logged.
+			events: [routeEvent(), checks, pick],
+		});
+		const requirementChecks = view.proof?.checks.filter((check) => check.kind === "requirement");
+		expect(requirementChecks).toEqual([
+			{ name: "R1", kind: "requirement", passed: true, detail: "met", requirement: "R1" },
+			{ name: "R2", kind: "requirement", passed: true, detail: "met", requirement: "R2" },
+		]);
+		expect(view.proof?.by).toBe("codex");
+		expect(view.proof?.notVerified).toEqual([
+			"behaviour against your production Redis",
+			"your CI hasn't run yet (L2)",
+			"your approval (L3)",
+		]);
+		// a2's own verdict: its requirement failed, so it is not proven; a malformed check is skipped.
+		expect(view.arms.find((arm) => arm.name === "claude")?.ended?.proven).toBe(false);
+		// A run that has not picked yet gives no verdicts: the proof is the gates, as before.
+		const verifying = taskViewFromRecords({
+			task: fakeTask({ status: "running" }),
+			repo: { name: "scriptonia" },
+			events: [routeEvent(), checks],
+		});
+		expect(verifying.proof).toBeUndefined();
+	});
+
 	it("views a verified task without the meta-harness by the supervisor's own gates", () => {
 		const view = taskViewFromRecords({
 			task: fakeTask({

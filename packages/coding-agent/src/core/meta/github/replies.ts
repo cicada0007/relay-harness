@@ -26,9 +26,8 @@ import { join } from "node:path";
 import { QueueStore, readTaskLog, type Task, type TaskLogEntry } from "@relay/supervisor";
 import { PanelState } from "../../../panel/state.js";
 import { PLAN_TASK_SHARE_PCT } from "../../plan-usage/budget.js";
-import { type LoggedTaskEvent, taskViewFromRecords } from "../../tasks/from-records.js";
+import { type LoggedTaskEvent, pickOfEvents, taskViewFromRecords } from "../../tasks/from-records.js";
 import type { TaskView } from "../../tasks/view.js";
-import type { PickResult, VerifierCheck } from "../types.js";
 import { readUnderstanding, type StoredUnderstanding } from "../understand/understanding.js";
 import { type ProofLevelRecord, readProofLevel } from "../verify/levels.js";
 import type { GitHubTaskRecord } from "./records.js";
@@ -148,45 +147,6 @@ export async function readTaskRunEvents(queueDir: string, taskId: string): Promi
 		}
 	}
 	return events;
-}
-
-/**
- * The verifier's checks on the latest attempt, as its run logged them (`meta.checks`, then `meta.pick`), so the view's
- * proof is the meta-harness's and not only the queue's gates. Undefined when the latest attempt was not picked by it.
- */
-export function pickOfEvents(
-	events: readonly LoggedTaskEvent[],
-): Pick<PickResult, "picked" | "checks" | "notVerified"> | undefined {
-	let route = -1;
-	for (let index = events.length - 1; index >= 0; index--) {
-		if (events[index]?.type === "meta.route") {
-			route = index;
-			break;
-		}
-	}
-	if (route < 0) return undefined;
-	const after = events.slice(route + 1);
-	const pick = lastOf(after, "meta.pick");
-	if (!pick) return undefined;
-	const logged = lastOf(after, "meta.checks")?.checks;
-	const checks: Record<string, VerifierCheck[]> = {};
-	if (logged && typeof logged === "object") {
-		for (const [arm, list] of Object.entries(logged as Record<string, unknown>)) {
-			if (Array.isArray(list)) checks[arm] = list.filter(isCheck);
-		}
-	}
-	return { picked: typeof pick.picked === "string" ? pick.picked : null, checks, notVerified: [] };
-}
-
-function lastOf(events: readonly LoggedTaskEvent[], type: string): LoggedTaskEvent | undefined {
-	for (let index = events.length - 1; index >= 0; index--) if (events[index]?.type === type) return events[index];
-	return undefined;
-}
-
-function isCheck(value: unknown): value is VerifierCheck {
-	if (!value || typeof value !== "object") return false;
-	const check = value as Record<string, unknown>;
-	return typeof check.name === "string" && typeof check.kind === "string" && "passed" in check;
 }
 
 /** The task view of a GitHub task's queue task, with the verifier's checks its run logged. */

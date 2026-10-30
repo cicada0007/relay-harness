@@ -22,6 +22,7 @@ import {
 	resolveRepoIdentity,
 	runningSupervisor,
 	sendControl,
+	TASK_REPORTS_DIR,
 	type TaskLogEntry,
 	tryWord,
 } from "@relay/supervisor";
@@ -78,7 +79,13 @@ interface Here {
 /** The ports for the repository at `cwd`, printing with `print`. */
 export function queueTaskPorts(
 	cwd: string,
-	options: { print?: (line: string) => void; chat?: boolean; width?: number } = {},
+	options: {
+		print?: (line: string) => void;
+		chat?: boolean;
+		width?: number;
+		/** The chat's start of the queue's run (`queueStartPorts().run`), so a retry there works the task at once. */
+		startRun?: () => Promise<"started" | "already-running">;
+	} = {},
 ): TaskVerbPorts {
 	let here: Promise<Here | undefined> | undefined;
 	const repoHere = () => {
@@ -107,6 +114,7 @@ export function queueTaskPorts(
 		clock: localClock,
 		...(options.width === undefined ? {} : { width: options.width }),
 		...(options.chat ? { chat: true } : {}),
+		...(options.startRun ? { startRun: options.startRun } : {}),
 		async board() {
 			const found = await repoHere();
 			if (!found) return undefined;
@@ -414,7 +422,12 @@ export function readRunEvents(queueDir: string): LoggedTaskEvent[] {
 	});
 }
 
-/** The change on `branch` since it left `base`, or undefined when the branch is not here or has no commits of its own. */
+/**
+ * The change on `branch` since it left `base`, or undefined when the branch is not here or has no commits of its own.
+ * The task's run report (`.relay/reports/*.md`) is its own commit on the branch by design (D-35), and the pull request's
+ * body is the same text, so the diff leaves it out, as the supervisor's own review diff does: the review shows the
+ * agent's change only.
+ */
 export async function branchDiff(repo: string, base: string, branch: string): Promise<TaskDiff | undefined> {
 	const git = (...args: string[]) =>
 		execFileAsync("git", args, { cwd: repo, maxBuffer: 64 * 1024 * 1024 }).then((result) => result.stdout);
@@ -424,7 +437,8 @@ export async function branchDiff(repo: string, base: string, branch: string): Pr
 		return undefined;
 	}
 	const range = `${base}...${branch}`;
-	const numstat = await git("diff", "--numstat", range);
+	const notReports = ["--", ".", `:(exclude)${TASK_REPORTS_DIR}`];
+	const numstat = await git("diff", "--numstat", range, ...notReports);
 	const files = numstat
 		.split("\n")
 		.filter(Boolean)
@@ -433,7 +447,7 @@ export async function branchDiff(repo: string, base: string, branch: string): Pr
 			// A binary file is "-": it counts as a file with no lines.
 			return { path: path.join("\t"), added: Number(added) || 0, removed: Number(removed) || 0 };
 		});
-	return { branch, base, files, patch: files.length > 0 ? await git("diff", range) : "" };
+	return { branch, base, files, patch: files.length > 0 ? await git("diff", range, ...notReports) : "" };
 }
 
 /** Squash-merges a pull request; GitHub's own reason when it will not. */

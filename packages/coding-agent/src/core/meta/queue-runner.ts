@@ -817,6 +817,8 @@ export class MetaTaskRunner implements TaskRunner {
 			attempts: armRows(shownAttempts(final, pick), pick.picked),
 			...(kept ? { kept: kept.sentence } : {}),
 			...verdictFields(pick),
+			// What the checks did not cover, so a board read after the run says it as the runner's own pick does.
+			...(pick.notVerified && pick.notVerified.length > 0 ? { notVerified: pick.notVerified } : {}),
 		});
 		log?.(`${task.id} ${pick.picked ? `keeps ${pick.picked}` : "keeps no attempt"}: ${pick.reason}`);
 		const picked = pick.picked

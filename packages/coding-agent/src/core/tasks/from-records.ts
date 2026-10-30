@@ -127,6 +127,9 @@ function sandboxLetter(index: number): string {
 export function taskViewFromRecords(records: TaskRecords): TaskView {
 	const { task } = records;
 	const events = (records.events ?? []).filter((event) => event.taskId === undefined || event.taskId === task.id);
+	// The verifier's verdicts: the runner's while it holds them, else the ones its run logged (`meta.checks`, `meta.pick`),
+	// so a board read after the run (the chat, `relay status`) shows each requirement met or not, not "not checked".
+	const pick = records.pick ?? pickOfEvents(events);
 	const outcomes = (records.outcomes ?? []).filter((line) => line.taskId === task.id);
 	const state = stateOfTask(task);
 
@@ -139,7 +142,7 @@ export function taskViewFromRecords(records: TaskRecords): TaskView {
 	const specs = armSpecsOf(route?.arms);
 	const rows = armRowsOf(pickEvent?.attempts);
 	const picked =
-		records.pick?.picked ??
+		pick?.picked ??
 		(typeof pickEvent?.picked === "string" ? pickEvent.picked : undefined) ??
 		(typeof provenEvent?.arm === "string" ? provenEvent.arm : undefined);
 	const kept = typeof pickEvent?.kept === "string";
@@ -157,7 +160,7 @@ export function taskViewFromRecords(records: TaskRecords): TaskView {
 			// E1: `step`, `tokens`, `phase` and `change` come from the task's log, below.
 		};
 		if (row) {
-			const proven = outcome ? (outcome.proven ?? outcome.verified) : provenOf(records.pick?.checks[spec.id]);
+			const proven = outcome ? (outcome.proven ?? outcome.verified) : provenOf(pick?.checks[spec.id]);
 			arm.ended = {
 				ending: row.ending,
 				picked: row.picked || spec.id === picked,
@@ -170,7 +173,7 @@ export function taskViewFromRecords(records: TaskRecords): TaskView {
 	});
 
 	const understanding = records.understanding?.taskId === task.id ? records.understanding : undefined;
-	const requirements = requirementsOf(task, records.pick, picked, understanding);
+	const requirements = requirementsOf(task, pick, picked, understanding);
 	const view: TaskView = {
 		id: task.id,
 		name: task.source.kind === "issue" ? `#${task.source.number}` : task.slug,
@@ -225,7 +228,7 @@ export function taskViewFromRecords(records: TaskRecords): TaskView {
 		records.proofLevel.pullRequest.number === task.pullRequest.number
 			? records.proofLevel
 			: undefined;
-	const proof = proofOf(task, state, records.pick, picked, requirements, specs, level);
+	const proof = proofOf(task, state, pick, picked, requirements, specs, level);
 	if (proof) view.proof = proof;
 	const stop = stopOf(task, kept);
 	if (stop) {
@@ -258,6 +261,38 @@ export function taskViewFromRecords(records: TaskRecords): TaskView {
 		if (provider === "claude" || provider === "codex") view.waitingFor = provider;
 	}
 	return view;
+}
+
+/**
+ * The verifier's checks on the latest attempt, as its run logged them (`meta.checks`, then `meta.pick`), so the view's
+ * proof is the meta-harness's and not only the queue's gates, with what the checks did not cover. Undefined when the
+ * latest attempt was not picked by it. Amended 30 Oct 2026 (the audit's fixes): moved here from the GitHub replies so
+ * every reader of the records gets it, and `notVerified` is read from `meta.pick` when the run wrote it.
+ */
+export function pickOfEvents(
+	events: readonly LoggedTaskEvent[],
+): Pick<PickResult, "picked" | "checks" | "notVerified"> | undefined {
+	const route = lastIndex(events, "meta.route");
+	if (route < 0) return undefined;
+	const after = events.slice(route + 1);
+	const pick = lastOf(after, "meta.pick");
+	if (!pick) return undefined;
+	const logged = lastOf(after, "meta.checks")?.checks;
+	const checks: Record<string, VerifierCheck[]> = {};
+	if (isRecord(logged)) {
+		for (const [arm, list] of Object.entries(logged)) {
+			if (Array.isArray(list)) checks[arm] = list.filter(isCheck);
+		}
+	}
+	const notVerified = Array.isArray(pick.notVerified)
+		? pick.notVerified.filter((item): item is string => typeof item === "string")
+		: [];
+	return { picked: typeof pick.picked === "string" ? pick.picked : null, checks, notVerified };
+}
+
+function isCheck(value: unknown): value is VerifierCheck {
+	if (!isRecord(value)) return false;
+	return typeof value.name === "string" && typeof value.kind === "string" && "passed" in value;
 }
 
 /**

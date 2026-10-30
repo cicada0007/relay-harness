@@ -531,6 +531,38 @@ describe("relay open, merge, diff, retry and stop", () => {
 		);
 	});
 
+	it("in the chat, a retry starts the queue's run too, as the task card's Y does", async () => {
+		for (const answer of ["started", "already-running"] as const) {
+			const state = fake({ boards: [BOARD], chat: true });
+			const order: string[] = [];
+			const retry = state.ports.retry.bind(state.ports);
+			state.ports.retry = async (view) => {
+				order.push("retry");
+				return retry(view);
+			};
+			state.ports.startRun = async () => {
+				order.push("run");
+				return answer;
+			};
+			expect(await runTaskVerb("retry", ["214"], state.ports)).toBe(0);
+			expect(order).toEqual(["retry", "run"]);
+			expect(state.printed).toEqual([
+				answer === "started"
+					? "Started #214 again for its second try · attached to this chat · /watch #214  Login loops on Safari"
+					: "Started #214 again for its second try · the run already working this repo's queue took it · /watch #214  Login loops on Safari",
+			]);
+		}
+		const json = fake({ boards: [BOARD], chat: true });
+		json.ports.startRun = async () => "started";
+		await runTaskVerb("retry", ["214", "--json"], json.ports);
+		expect(JSON.parse(json.printed.join("\n"))).toEqual({
+			task: "214",
+			state: "running",
+			try: "second try",
+			run: "started",
+		});
+	});
+
 	it("stops a running task at the end of its turn, its branch kept", async () => {
 		const { printed, stopped } = await run("stop", ["upload-limits"], {
 			boards: [[uploadLimitsRacing]],
