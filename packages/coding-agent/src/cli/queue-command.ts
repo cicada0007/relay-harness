@@ -1963,6 +1963,8 @@ async function runForeground(
 					projectKey: `${identity.owner}/${identity.name}`,
 					queueDir: dir,
 					commands: runCommands,
+					// The model a "default" Relay arm runs on, so its row names it from the start.
+					relayModel: routing.defaultModel,
 					relayRunner: (arm, since, start) => {
 						if (arm.where === "e2b" && !e2bTasks) return undefined;
 						return new QueueTaskRunner({

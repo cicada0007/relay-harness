@@ -209,6 +209,8 @@ export function taskViewFromRecords(records: TaskRecords): TaskView {
 			if (!from) return arm;
 			return {
 				...arm,
+				// The model its start named (the one it runs on) in place of the route's "default".
+				...(arm.model === "default" && from.model && from.model !== "default" ? { model: from.model } : {}),
 				...(from.step ? { step: from.step } : {}),
 				...(from.tokens === undefined ? {} : { tokens: from.tokens }),
 				...(from.phase && !arm.ended ? { phase: from.phase } : {}),

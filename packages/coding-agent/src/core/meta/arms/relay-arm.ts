@@ -50,6 +50,8 @@ export interface RelayArmOptions {
 	 * where it asks.
 	 */
 	runnerFor: (arm: ArmSpec, runnable?: Runnable) => TaskRunner | undefined;
+	/** Added 30 Oct 2026 (the audit's fixes). The queue's default model (`provider/id`): what a "default" arm runs on. */
+	defaultModel?: string;
 }
 
 export class RelayArmDriver implements ArmDriver {
@@ -67,6 +69,15 @@ export class RelayArmDriver implements ArmDriver {
 
 	async run(input: ArmRunInput): Promise<ArmRunOutput> {
 		return this.work(input);
+	}
+
+	/**
+	 * The model the arm's session will run on, before it starts: its own, else the task's routed one, else the queue's
+	 * default, as the queue's runner picks it. Undefined when none is known.
+	 */
+	modelFor(arm: ArmSpec): string | undefined {
+		if (arm.model !== "default") return arm.model;
+		return this.options.request.task.route?.model ?? this.options.defaultModel;
 	}
 
 	/**

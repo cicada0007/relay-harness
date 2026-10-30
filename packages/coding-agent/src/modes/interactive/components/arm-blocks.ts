@@ -165,6 +165,7 @@ export function workedTaskOf(view: TaskView, log: readonly TaskLogEntry[] | unde
 		if (!from) return arm;
 		return {
 			...arm,
+			...(arm.model === "default" && from.model && from.model !== "default" ? { model: from.model } : {}),
 			...(arm.step || !from.step ? {} : { step: from.step }),
 			...(arm.tokens !== undefined || from.tokens === undefined ? {} : { tokens: from.tokens }),
 			...(arm.phase || !from.phase || arm.ended ? {} : { phase: from.phase }),
@@ -530,7 +531,7 @@ export class ArmBlocks implements Component {
 		const earlier = activity.tools.length - tools.length;
 		const header = fitParts(
 			[
-				`${theme.bold(theme.fg("text", arm.name))}${arm.model ? ` ${theme.fg("text", arm.model)}` : ""}`,
+				`${theme.bold(theme.fg("text", arm.name))}${arm.model && arm.model !== "default" ? ` ${theme.fg("text", arm.model)}` : ""}`,
 				theme.fg("muted", planWords(arm) ?? (arm.name === "relay" ? "Relay's own agent" : "")),
 				theme.fg("muted", `sandbox ${arm.sandbox}`),
 				arm.usage5hPct === undefined ? "" : theme.fg("muted", `${Math.round(arm.usage5hPct)}% of 5h`),

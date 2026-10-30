@@ -243,7 +243,7 @@ export class ArmTranscript implements Component, Focusable {
 		const elapsed =
 			arm.ended?.durationMs ?? (activity.startedAt === undefined ? undefined : now - activity.startedAt);
 		const parts = [
-			`${theme.bold(theme.fg("text", arm.name))}${arm.model ? ` ${theme.fg("text", arm.model)}` : ""}`,
+			`${theme.bold(theme.fg("text", arm.name))}${arm.model && arm.model !== "default" ? ` ${theme.fg("text", arm.model)}` : ""}`,
 			planWords(arm) ?? (arm.name === "relay" ? "Relay's own agent" : ""),
 			`sandbox ${arm.sandbox}`,
 			elapsed === undefined ? "" : elapsedSlot(elapsed).trimStart(),

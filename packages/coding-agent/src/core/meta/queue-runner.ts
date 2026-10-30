@@ -211,6 +211,11 @@ export interface MetaTaskRunnerOptions {
 	 */
 	relayRunner: (arm: ArmSpec, since: number, start?: { snapshotId?: string }) => TaskRunner | undefined;
 	/**
+	 * Added 30 Oct 2026 (the audit's fixes). The model Relay's own worker runs a "default" arm on (`provider/id`, the
+	 * queue's default model), so the arm's row names it from its start rather than "default".
+	 */
+	relayModel?: string;
+	/**
 	 * Added in round 3 (D-98): the queue's E2B check machine, each check's sandbox from the repository's runnable
 	 * snapshot. Given only when the queue's checks run in the person's E2B account and no runner of theirs takes its place.
 	 */
@@ -434,6 +439,7 @@ export class MetaTaskRunner implements TaskRunner {
 		let snapshotRunner: CheckRunner | undefined;
 		const relay = new RelayArmDriver({
 			request,
+			...(options.relayModel ? { defaultModel: options.relayModel } : {}),
 			runnerFor: (arm, runnable) =>
 				options.relayRunner(arm, since, runnable?.snapshotId ? { snapshotId: runnable.snapshotId } : undefined),
 		});
