@@ -8,6 +8,10 @@
  */
 
 import type { ChatSurfacePart } from "./chat-surface.js";
+import { taskCardPart } from "./task-card.js";
 
 /** The chat installs these, in this order, after the Home block. */
-export const CHAT_SURFACE_PARTS: readonly ChatSurfacePart[] = [];
+export const CHAT_SURFACE_PARTS: readonly ChatSurfacePart[] = [
+	// C-b: a chat message that reads as a task opens its card and gate (C03, T06, T07, T20).
+	taskCardPart(),
+];
