@@ -1,0 +1,40 @@
+› add rate limiting to @src/api/upload.ts, 10 req/min per user, 429 with retry-after                                                     
+                                                                                                                                         
+Understood in 6s · Read src/api/upload.ts, src/lib/redis.ts +3 · under 1% of Claude · ctrl+o full transcript                             
+                                                                                                                                         
+  Kind          feature                                                                                                                  
+  Difficulty    hard           ~4 files · touches middleware                                                                             
+  History       2 similar tasks in this repo                                                                                             
+  Lesson        Redis only through lib/redis, never a client per request                                                                 
+                                                                                                                                         
+  Requirements  Relay runs tests for each of these itself, on a clean copy · the agent's word doesn't count                              
+    R1  11th POST /api/upload in 60s from one user returns 429                                                                           
+    R2  the 429 carries Retry-After between 1 and 60 seconds                                                                             
+    R3  two users are limited independently                                                                                              
+    R4  anonymous uploads are limited by IP                      inferred · upload.ts:31 allows anonymous                                
+                                                                                                                                         
+  Assumed       store is Redis (already a dependency)                                                                                    
+                                                                                                                                         
+  Snapshot      snap_9f2c · tests pass on main · cached                                                                                  
+  Route         codex          gpt-6.1-sol    ~10% of 5h   ChatGPT Pro · 5 of 6 proven on features here                                  
+                claude         opus-5.5       ~15% of 5h   Claude Max · 5 of 8                                                           
+                up to 25% of a 5-hour window each, then it pauses · first proven stops the other                                         
+  Scope         edit code and tests · never main, ~, .env, new packages or the internet                                                  
+                anything else gets parked as a question; it won't stop to ask mid-run                                                    
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? Start 2 agents with these requirements?   Y yes   n no   e edit requirements   r change route   q queue it                             
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+scriptonia main · upload-limits · not started, your call                       claude 5h 22% · wk 48%  │  codex 5h 10% · wk 27%    ? keys

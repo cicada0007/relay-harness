@@ -478,16 +478,18 @@ relay queue run
 
 ## Several attempts at once
 
-Off unless you turn it on. With it on, `relay queue run` sizes up each task, chooses the attempts that suit it, works them at the same time, each in its own copy of the repository, checks each finished attempt on a clean copy, and keeps the proven one: the change on the task's branch and in its pull request is that attempt's, and the pull request carries the proof. Nothing else about the queue changes: the kept change is committed, checked again in a clean checkout and published exactly as a single attempt's is.
+On unless you turn it off (since 30 Oct 2026; before that it was off unless turned on). With it on, `relay queue run` sizes up each task, chooses the attempts that suit it, works them at the same time, each in its own copy of the repository, checks each finished attempt on a clean copy, and keeps the proven one: the change on the task's branch and in its pull request is that attempt's, and the pull request carries the proof. Nothing else about the queue changes: the kept change is committed, checked again in a clean checkout and published exactly as a single attempt's is.
 
-**Turn it on.** One variable turns on all of it:
+**Who works a task.** The router's starting table races the agents you already use, each signed in as you: an easy or medium task gets one, codex when it is signed in here, else claude; a hard one gets two, codex and claude, each in its own copy, and the first proven stops the other. With only one of them signed in, a hard task races two attempts of that one, the second going about it another way. Relay's own agent works the task only when neither is installed and signed in here. What this repository's own results show later takes the table's place ([the router](#the-router)).
+
+**Turn it off.** One variable turns off all of it:
 
 ```bash
-export RELAY_META=1
+export RELAY_META=0
 relay queue run
 ```
 
-With `RELAY_META=1`, every part is on unless its own variable says off (D-103):
+Unset or `RELAY_META=1`, every part is on unless its own variable says off (D-103):
 
 | Part | What it does | Turn it off |
 |---|---|---|
@@ -498,7 +500,7 @@ With `RELAY_META=1`, every part is on unless its own variable says off (D-103):
 
 A part that is off is replaced by its plain stand-in: the queue's own checks and the task's size instead of Understand, one Relay attempt (or `meta.attempts` of them) instead of the router, nothing written down, and the first attempt whose change passes the queue's checks instead of the verifier. `relay arch` lists the parts and this rule.
 
-`RELAY_META=0`, or leaving it unset, keeps the queue as it was, whatever the parts' own variables say: no queue task is worked by the meta-harness. A part's own variable then turns on only what it did before on its own (`RELAY_META_UNDERSTAND=1` gives `relay queue runnable`, `RELAY_META_ROUTER=1` gives `relay router`, its weekly job and its note). [GitHub tasks](remote.md) have their own switch, `RELAY_GITHUB_TASKS`, since they decide what relayevals.com may hand this machine, not how a task is worked.
+`RELAY_META=0` keeps the queue as it was before the meta-harness, whatever the parts' own variables say: no queue task is worked by the meta-harness. A part's own variable then turns on only what it did before on its own (`RELAY_META_UNDERSTAND=1` gives `relay queue runnable`, `RELAY_META_ROUTER=1` gives `relay router`, its weekly job and its note). [GitHub tasks](remote.md) have their own switch, `RELAY_GITHUB_TASKS`, since they decide what relayevals.com may hand this machine, not how a task is worked.
 
 With the router off, each task is worked by one Relay attempt, as the queue does without the meta-harness, in a copy of the repository of its own. To have several Relay attempts at each task then, set `meta.attempts` (1 to 5) in your settings:
 

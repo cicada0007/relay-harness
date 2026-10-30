@@ -54,6 +54,11 @@ export interface ChatSurfaceHost {
 	setEditorText(text: string): void;
 	/** Gives the prompt the keyboard and hands it this key, as if typed there. */
 	typeIntoEditor(data: string): void;
+	/**
+	 * Puts a component where the prompt is, with the keyboard (P3's choices), or the prompt back with `undefined`.
+	 * Optional: a host without it leaves the prompt where it is.
+	 */
+	replacePrompt?(component: Component | undefined): void;
 	/** Opens a link in the person's browser (a pull request). */
 	openUrl(url: string): void;
 	/** Runs a task verb in the chat exactly as its slash command does: `/why 214` prints into the chat. */
@@ -120,6 +125,18 @@ export interface ChatKeyHandler {
 	handle(data: string, context: KeyContext): boolean;
 }
 
+/**
+ * What the chat's own agent did, as parts are told it (added 30 Oct 2026 for C02's answer line): a reply started,
+ * a tool call ended, the reply ended with its messages. Only the fields parts read; the chat passes its events as
+ * they are.
+ */
+export interface ChatAgentEvent {
+	type: string;
+	toolName?: string;
+	isError?: boolean;
+	messages?: ReadonlyArray<{ role?: string; provider?: string; model?: string }>;
+}
+
 /** One piece of the redesigned chat. `install` registers what it needs and may return its own clean-up. */
 export interface ChatSurfacePart {
 	id: string;
@@ -134,6 +151,7 @@ export class ChatSurface {
 	private readonly segments: StatusSegment[] = [];
 	private readonly keys: ChatKeyHandler[] = [];
 	private readonly boardListeners = new Set<(board: TaskBoard | undefined) => void>();
+	private readonly agentListeners = new Set<(event: ChatAgentEvent) => void>();
 	private readonly disposers: Dispose[] = [];
 	private host: ChatSurfaceHost | undefined;
 
@@ -175,6 +193,23 @@ export class ChatSurface {
 		const board = this.host?.board();
 		if (board) listener(board);
 		return () => this.boardListeners.delete(listener);
+	}
+
+	/** Told each event of the chat's own agent (C02's answer line). */
+	onAgentEvent(listener: (event: ChatAgentEvent) => void): Dispose {
+		this.agentListeners.add(listener);
+		return () => this.agentListeners.delete(listener);
+	}
+
+	/** The chat calls this with each event of its own agent. */
+	publishAgentEvent(event: ChatAgentEvent): void {
+		for (const listener of [...this.agentListeners]) {
+			try {
+				listener(event);
+			} catch {
+				// A listener that throws misses this event.
+			}
+		}
 	}
 
 	/** The chat calls this after each read of the tasks. */
@@ -221,6 +256,7 @@ export class ChatSurface {
 		this.segments.length = 0;
 		this.keys.length = 0;
 		this.boardListeners.clear();
+		this.agentListeners.clear();
 		this.host = undefined;
 	}
 

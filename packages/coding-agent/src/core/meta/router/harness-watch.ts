@@ -19,7 +19,7 @@
  * A version that cannot be read (the command prints none) is not held: there is nothing to tell apart.
  *
  * THE SWITCH: `RELAY_HARNESS_WATCH=1` turns it on and `=0` off; unset, it is on while the meta-harness is
- * (`RELAY_META=1`, D-103), else HARNESS_WATCH_DEFAULT, which is false. Off, no version is read or recorded, and the
+ * (on unless `RELAY_META=0`, D-103), else HARNESS_WATCH_DEFAULT, which is false. Off, no version is read or recorded, and the
  * router treats a harness as it did before. It acts only inside the router, which has its own switch (D-101).
  */
 
@@ -30,7 +30,7 @@ import { metaPartEnabled } from "../switch.js";
 import type { ArmOutcome, HarnessId } from "../types.js";
 import { armProvenIn, machineRouterDir, runKey, writeJsonFile } from "./store.js";
 
-/** What the switch is when RELAY_HARNESS_WATCH does not say. Off until the founders turn it on. */
+/** What the switch is when RELAY_HARNESS_WATCH does not say. On with the meta-harness; this is only for `RELAY_META=0`. */
 export const HARNESS_WATCH_DEFAULT = false;
 
 export const HARNESS_WATCH_ENV = "RELAY_HARNESS_WATCH";

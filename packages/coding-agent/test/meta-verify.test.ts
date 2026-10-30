@@ -261,13 +261,18 @@ const PROFILE: TaskProfile = {
 };
 
 describe("the verifier's switch (D-99)", () => {
-	it("is off unless RELAY_META_VERIFY turns it on, with the adapter's yes and no words", () => {
-		expect(metaVerifyEnabled({})).toBe(false);
+	it("is on by default with the meta-harness, off with RELAY_META=0 unless RELAY_META_VERIFY turns it on, with the adapter's yes and no words", () => {
+		// Decision 10 (30 Oct 2026): the meta-harness is on unless RELAY_META=0, and the verifier with it.
+		expect(metaVerifyEnabled({})).toBe(true);
+		expect(metaVerifyEnabled({ RELAY_META: "0" })).toBe(false);
 		for (const on of ["1", "true", "yes", "on", " ON "])
-			expect(metaVerifyEnabled({ [META_VERIFY_ENV]: on })).toBe(true);
-		for (const off of ["0", "false", "no", "off", "maybe"]) {
+			expect(metaVerifyEnabled({ RELAY_META: "0", [META_VERIFY_ENV]: on })).toBe(true);
+		for (const off of ["0", "false", "no", "off"]) {
 			expect(metaVerifyEnabled({ [META_VERIFY_ENV]: off })).toBe(false);
 		}
+		// A word that is neither yes nor no leaves it to the one switch.
+		expect(metaVerifyEnabled({ [META_VERIFY_ENV]: "maybe" })).toBe(true);
+		expect(metaVerifyEnabled({ RELAY_META: "0", [META_VERIFY_ENV]: "maybe" })).toBe(false);
 	});
 
 	it("leaves the arm runner's stand-in in place while off, without reading the verifier's options", async () => {
@@ -283,10 +288,12 @@ describe("the verifier's switch (D-99)", () => {
 			read++;
 			throw new Error("not while off");
 		};
-		expect(verifyPart(standIn, options, {})).toBe(standIn);
+		expect(verifyPart(standIn, options, { RELAY_META: "0" })).toBe(standIn);
 		expect(verifyPart(standIn, options, { [META_VERIFY_ENV]: "0" })).toBe(standIn);
 		expect(read).toBe(0);
 		expect(() => verifyPart(standIn, options, { [META_VERIFY_ENV]: "1" })).toThrow("not while off");
+		// On by default (decision 10): unset, the options are read.
+		expect(() => verifyPart(standIn, options, {})).toThrow("not while off");
 	});
 
 	it("runs on the tier relay.arch names, strong", () => {
@@ -370,8 +377,11 @@ describe("the verifier's switch (D-99)", () => {
 
 	it("gives no proof for the pull request while off", () => {
 		const pick: PickResult = { picked: "a1", checks: {}, repaired: false, reason: "r", costUsd: 0 };
-		expect(proofForPullRequest(pick, [], {})).toBeUndefined();
+		expect(proofForPullRequest(pick, [], { RELAY_META: "0" })).toBeUndefined();
+		expect(proofForPullRequest(pick, [], { [META_VERIFY_ENV]: "0" })).toBeUndefined();
 		expect(proofForPullRequest(pick, [], { [META_VERIFY_ENV]: "1" })).toContain("## Proof");
+		// On by default (decision 10).
+		expect(proofForPullRequest(pick, [], {})).toContain("## Proof");
 	});
 });
 

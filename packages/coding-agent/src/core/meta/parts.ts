@@ -20,7 +20,7 @@
  * checks, which is what the queue does without the meta-harness, in a worktree of its own.
  *
  * THE SWITCH (`switch.ts`): `RELAY_META=1` turns the meta-harness on for `relay queue run` and `=0` off; unset takes
- * META_DEFAULT, which is false. On, every part is on unless its own variable says off. Off, the queue runs every task
+ * META_DEFAULT, which is true since 30 Oct 2026 (decision 10). On, every part is on unless its own variable says off. Off, the queue runs every task
  * exactly as it did, and nothing here is used.
  */
 
