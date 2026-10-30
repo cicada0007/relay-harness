@@ -1,8 +1,0 @@
-- Added colour off per output stream (`NO_COLOR`, `--no-color`, `TERM=dumb`, or not a terminal), `--ascii`, a colour-blind diff palette (`"diffColors": "colour-blind"`, blue added and orange removed), and a built-in `high-contrast` theme. Bold and reverse survive colour off.
-- Changed diff backgrounds to a tint blended from the terminal's own background (OSC 11), asked again when the window regains focus; with no reply there is no tint.
-- Added short themes in `~/.relay/themes`, which build on a built-in with `"extends"` and may set `diff.added`, `diff.removed`, `diff.addedWord` and `diff.removedWord`.
-- Changed the window title to OSC 2 with counts only ("1 working — scriptonia — relay"); the previous title comes back on exit.
-- Added a bell, and a desktop notification (OSC 9 or OSC 777, wrapped for tmux) while the terminal is unfocused, for task transitions, plus focus reports and a "While you were away" trigger after three minutes away.
-- Changed ctrl+c to one step per press: cancel the running work (the draft stays), clear the prompt into history (up brings it back), arm exit for one second, then exit. Presses within a second of an interrupt are absorbed.
-- Changed ctrl+j to insert a newline on every terminal; toggling edit diffs moved from ctrl+j to alt+e.
-- Added `~/.relay/keys.json`, read as an alias of `keybindings.json`, and reserved ctrl+] as the leader key for attaching to an agent.

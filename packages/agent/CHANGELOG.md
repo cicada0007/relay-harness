@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.123] - 2026-10-30
+
+- Changed the license: Relay is closed source, under the Relay Terms; the notices for the third-party code it includes now ship in THIRD_PARTY_NOTICES.
+
 ## [0.6.119] - 2026-10-17
 
 - A reply that stops at the output limit with no tool call no longer ends the loop: the loop asks the model to continue, at most `MAX_LENGTH_STOP_CONTINUATIONS` (2) times in a row.

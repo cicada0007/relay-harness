@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.123] - 2026-10-30
+
+- Changed the license: Relay is closed source, under the Relay Terms; the notices for the third-party code it includes now ship in THIRD_PARTY_NOTICES.
+
 ## [0.6.122] - 2026-10-24
 
 - Added `listClosedPullRequests`, which returns the pull requests closed without a merge beside the merged ones from one listing (`listMergedPullRequests` is built on it), and a `taskId` on each "Needs you" item that is about one task, for Relay's self record (D-77).

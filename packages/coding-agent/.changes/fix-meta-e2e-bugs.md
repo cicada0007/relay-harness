@@ -1,6 +1,0 @@
-- Fixed `relay router learn` learning from no task when tasks have no spend limit: such outcome lines are now written without a limit and read back, including the ones already on disk.
-- Fixed the meta-harness picking a single attempt that fails the test written from the request: with one attempt the test stays a gate, and the attempt gets its repair try, then an honest stop.
-- Fixed the meta-harness picking, or recording as proven, an attempt whose session failed.
-- Fixed the meta-harness's record and report saying "default" for the model that ran, and the report counting 0 turns for a meta-worked task.
-- Fixed exploring replacing an easy task's only attempt with an unproven harness: it now adds a second attempt within the budget, or does not explore.
-- Fixed a lockfile an install made landing in the change of a repository that has none, and the "No attempt is good enough" message repeating a sentence.

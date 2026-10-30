@@ -1,2 +1,0 @@
-- Added the agents at work above the prompt while a task runs: a block per agent with its model, plan, sandbox, last edits and commands and a live line (one row per agent on narrow terminals), with `s` to stop, `w` to watch, `ctrl+o` for one agent's transcript and `ctrl+d` to leave while they keep running. The chat stays open for questions meanwhile.
-- Changed `relay status` and the chat's task board to read each running task's own log, so agents show their plan step, tokens and changes instead of only "Working".

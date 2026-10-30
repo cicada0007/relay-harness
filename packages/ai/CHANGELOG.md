@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.123] - 2026-10-30
+
+- Changed the license: Relay is closed source, under the Relay Terms; the notices for the third-party code it includes now ship in THIRD_PARTY_NOTICES.
+
 ## [0.6.119] - 2026-10-17
 
 - Claude models with adaptive thinking now get the model's full output limit when the caller sets none, instead of the shared 32,000-token default.

@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.123] - 2026-10-30
+
+- Changed the license: Relay is closed source, under the Relay Terms; the notices for the third-party code it includes now ship in THIRD_PARTY_NOTICES.
+
 ## [0.6.98] - 2026-09-19
 
 - `Input` has a `masked` flag that draws each character as `*` for secrets such as API keys. The value, editing and submit are unchanged.

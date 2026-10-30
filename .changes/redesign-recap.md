@@ -1,2 +1,0 @@
-- Added the "While you were away" recap to the chat: after three minutes or more away, one block with what was proven, what stopped and what needs you while you were gone, plan usage since you left, and numbered choices to answer, merge or read why. Esc or any other key clears the choices.
-- Added the "Relay learned" card after a merge in the chat: the task's outcome, each agent's proven count on that kind of task before and after it, the router's next pick, and each proposed lesson with keep, reword or drop keys.
