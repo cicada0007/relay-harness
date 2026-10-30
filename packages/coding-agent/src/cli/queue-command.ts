@@ -99,6 +99,7 @@ import { clientModelEnabled } from "../core/client/switch.js";
 import { aboutThePerson, budgetHabitUsd, runClientWords } from "../core/client/view.js";
 import { environmentFor } from "../core/connections/environment.js";
 import { countBlocked, countQueueRunStart } from "../core/counts/sender.js";
+import { countTaskMoment } from "../core/counts/task-moments.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
 import { readDeclaredHarnesses } from "../core/meta/arms/declared.js";
 import { ARM_PORTS_DIR, ArmPortBlocks } from "../core/meta/arms/ports.js";
@@ -2150,6 +2151,14 @@ async function runForeground(
 			onTaskEvent: (task, event) => {
 				// D-72: a task the queue had to park.
 				if (event.type === "task.parked") countBlocked("TASK_PARKED");
+				// The proof events (30 Oct 2026): started, proven and stopped, with where the task came from.
+				void countTaskMoment({
+					task,
+					event,
+					queueDir: dir,
+					agentDir: getAgentDir(),
+					attached: attachedTo !== undefined,
+				});
 				runner.recordTaskEvent(task, event);
 			},
 			readLearning: async (task) => readTaskLearning(task.sessionFile, startedAt),
