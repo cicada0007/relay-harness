@@ -21,6 +21,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { APP_NAME } from "../../config.js";
 import {
 	describeSubscription,
 	findClaudePlanExecutable,
@@ -145,7 +146,7 @@ export function agentChoices(name: AgentName, row: AgentRow, envKey: string | un
 		{
 			id: "skip",
 			label: `Skip ${name} for now`,
-			detail: "Relay still works with one agent · add it later: relay agents",
+			detail: `Relay still works with one agent · add it later: ${APP_NAME} agents`,
 		},
 	];
 	return choices;

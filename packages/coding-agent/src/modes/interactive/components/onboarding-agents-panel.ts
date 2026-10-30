@@ -8,6 +8,7 @@
  */
 
 import { type Component, Container, type Focusable, getKeybindings } from "@relay/tui";
+import { APP_NAME } from "../../../config.js";
 import {
 	AGENT_NAMES,
 	AGENT_PACKAGES,
@@ -135,7 +136,7 @@ class AgentsBody implements Component {
 				}
 				break;
 			case "skipped":
-				lines.push(`  ${ink.dim(`· ${name} skipped · add it later: relay agents`)}`);
+				lines.push(`  ${ink.dim(`· ${name} skipped · add it later: ${APP_NAME} agents`)}`);
 				break;
 			default:
 				break;

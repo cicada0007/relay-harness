@@ -17,6 +17,7 @@
  */
 
 import { visibleWidth } from "@relay/tui";
+import { APP_NAME } from "../../config.js";
 import { ink } from "./components/repo-screen-parts.js";
 import { BANNER_FRAMES, FIRST_RUN_STAGES, type FirstRunStage, type MotionMode } from "./onboarding-stepper.js";
 import { theme } from "./theme/theme.js";
@@ -439,7 +440,7 @@ export function howTaskRunsRows(agents: readonly string[]): string[] {
 			`${G2}${ink.text('An agent saying "done" counts for nothing until your tests pass.')} ${ink.dim("If both are proven, you see both and why one won;")}`,
 			`${G2}${ink.dim("the winner becomes the PR. Each agent spends its own plan's limits, never more than your task budget.")}`,
 			"",
-			`${G2}${ink.dim("Only one agent connected? Relay still works: it races two attempts of the same agent. Add the other any time: relay agents")}`,
+			`${G2}${ink.dim(`Only one agent connected? Relay still works: it races two attempts of the same agent. Add the other any time: ${APP_NAME} agents`)}`,
 		];
 	}
 	const only = agents[0] ?? "Relay's agent";
@@ -454,7 +455,7 @@ export function howTaskRunsRows(agents: readonly string[]): string[] {
 		`${G2}${ink.text('An agent saying "done" counts for nothing until your tests pass.')} ${ink.dim("If both are proven, you see both and why one won;")}`,
 		`${G2}${ink.dim("the winner becomes the PR. Each agent spends its own plan's limits, never more than your task budget.")}`,
 		"",
-		`${G2}${ink.dim("Only one agent connected? Relay still works: it races two attempts of the same agent. Add the other any time: relay agents")}`,
+		`${G2}${ink.dim(`Only one agent connected? Relay still works: it races two attempts of the same agent. Add the other any time: ${APP_NAME} agents`)}`,
 	];
 }
 

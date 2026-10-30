@@ -30,6 +30,9 @@ describe("InteractiveMode startup hints", () => {
 				messageCount,
 				isStreaming: false,
 			},
+			// Decision 4: the tray shows a dollar cap only on an API key.
+			budgetOnPlan: () => false,
+			spendCapLabel: undefined as string | undefined,
 		};
 		Object.setPrototypeOf(mode, InteractiveMode.prototype);
 		return mode;
@@ -109,11 +112,15 @@ describe("InteractiveMode startup hints", () => {
 		}
 	});
 
-	it("places the fresh-chat shortcut hint after the model and effort", () => {
+	it("T00 (canvas home, 30 Oct 2026): the tray names no model, effort or shortcuts; only a dollar cap on an API key", () => {
 		const mode = createMode();
-		const label = Reflect.get(InteractiveMode.prototype, "getTrayLocationLabel").call(mode);
+		const label = () => stripAnsi(Reflect.get(InteractiveMode.prototype, "getTrayLocationLabel").call(mode));
 
-		expect(stripAnsi(label)).toBe("test-model · high · ? for shortcuts");
+		expect(label()).toBe("");
+		mode.spendCapLabel = "cap $25 a task";
+		expect(label()).toBe("cap $25 a task");
+		mode.budgetOnPlan = () => true;
+		expect(label()).toBe("");
 	});
 
 	it("keeps fresh-chat guidance hidden when a mid-turn snapshot still has no committed messages", () => {
@@ -260,39 +267,26 @@ describe("InteractiveMode startup hints", () => {
 		expect(shutdown).not.toHaveBeenCalled();
 	});
 
-	it("keeps the lowercase agents hint while typing", () => {
+	it("T00: the way back to the agents view still works but the tray does not spell it", () => {
 		let editorText = "";
 		const mode = createMode(0, true, () => editorText);
 		const getLabel = () => Reflect.get(InteractiveMode.prototype, "getTrayLocationLabel").call(mode);
 
-		expect(stripAnsi(getLabel())).toBe("← agents/resume · test-model · high · ? for shortcuts");
+		expect(stripAnsi(getLabel())).toBe("");
 
 		editorText = "draft prompt";
-		expect(stripAnsi(getLabel())).toBe("← agents/resume · test-model · high");
+		expect(stripAnsi(getLabel())).toBe("");
 	});
 
-	it("hides the fresh-chat shortcut hint while the prompt has text", () => {
+	it("T00: no shortcuts hint in the tray, typed or not, new chat or not (the status line ends in ? keys)", () => {
 		let editorText = "";
 		const mode = createMode(0, false, () => editorText);
 		const getLabel = () => Reflect.get(InteractiveMode.prototype, "getTrayLocationLabel").call(mode);
 
-		expect(stripAnsi(getLabel())).toBe("test-model · high · ? for shortcuts");
-
+		expect(stripAnsi(getLabel())).toBe("");
 		editorText = "draft prompt";
-		expect(stripAnsi(getLabel())).toBe("test-model · high");
-
-		editorText = " ";
-		expect(stripAnsi(getLabel())).toBe("test-model · high");
-
-		editorText = "";
-		expect(stripAnsi(getLabel())).toBe("test-model · high · ? for shortcuts");
-	});
-
-	it("hides the tray shortcut guidance for chats with history", () => {
-		const mode = createMode(1);
-		const label = Reflect.get(InteractiveMode.prototype, "getTrayLocationLabel").call(mode);
-
-		expect(stripAnsi(label)).toBe("test-model · high");
+		expect(stripAnsi(getLabel())).toBe("");
+		expect(stripAnsi(Reflect.get(InteractiveMode.prototype, "getTrayLocationLabel").call(createMode(1)))).toBe("");
 	});
 
 	it("keeps the question-mark shortcut guide compact", () => {

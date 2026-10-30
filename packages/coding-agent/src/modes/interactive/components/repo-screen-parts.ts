@@ -15,6 +15,7 @@
  */
 
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@relay/tui";
+import { APP_NAME } from "../../../config.js";
 import { PLAN_TASK_SHARE_PCT, PLAN_WEEK_RESERVE_PCT } from "../../../core/plan-usage/budget.js";
 import type { AgentName, AgentStatus, PlanUsage } from "../onboarding-agents.js";
 import { theme } from "../theme/theme.js";
@@ -68,7 +69,7 @@ const INSTALLED_AS: Record<string, string> = { claude: "Claude Code", codex: "Co
 
 /** "your installed Claude Code · signed in · Claude Max" (P0, T02). */
 export function agentDescription(agent: ScreenAgent): string {
-	if (!agent.installed) return `not installed · relay agents add ${agent.name}`;
+	if (!agent.installed) return `not installed · ${APP_NAME} agents add ${agent.name}`;
 	const program = INSTALLED_AS[agent.name] ?? agent.name;
 	const signed = agent.signedIn ? `signed in${agent.plan ? ` · ${agent.plan}` : ""}` : "not signed in";
 	return `your installed ${program} · ${signed}`;

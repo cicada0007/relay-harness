@@ -3158,7 +3158,9 @@ export class InteractiveMode {
 					let here = "~";
 					try {
 						here = displayPath(this.getCurrentCwd(), os.homedir());
-					} catch {}
+					} catch {
+						// A folder that cannot be read back keeps "~": the keys row only says where Relay is.
+					}
 					return `${here} · relay ${VERSION}`;
 				},
 				getRows: () => this.ui.terminal.rows,
@@ -7178,8 +7180,9 @@ export class InteractiveMode {
 		this.footer.invalidate();
 		this.loadingAnimation?.markActivity();
 		this.updateConnectionStateFromEvent(event);
-		// C02: the chat's parts are told what its own agent does (the answer line under a reply).
-		this.chatSurface.publishAgentEvent(event as ChatAgentEvent);
+		// C02: the chat's parts are told what its own agent does (the answer line under a reply). Optional: a mode
+		// built without its chat surface (the event tests build one from the prototype) has no parts to tell.
+		this.chatSurface?.publishAgentEvent(event as ChatAgentEvent);
 		// A new user message resets the activity tracker to 0, so the in-flight baseline must
 		// reset with it. (agent_start on auto-retry does not reset the tracker.)
 		if (event.type === "message_start") {

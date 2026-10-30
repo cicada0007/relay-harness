@@ -35,7 +35,7 @@ import { type Component, type Focusable, getKeybindings, matchesKey, setMotionMo
 import { repoOutcomes } from "../../../cli/task-ports.js";
 import { planUsageLine } from "../../../cli/task-words.js";
 import type { WhyRole } from "../../../cli/why-words.js";
-import { getAgentDir } from "../../../config.js";
+import { APP_NAME, getAgentDir } from "../../../config.js";
 import { probeDeclaredHarness, readDeclaredHarnesses } from "../../../core/meta/arms/declared.js";
 import { githubTasksEnabled } from "../../../core/meta/github/switch.js";
 import { armProvenIn } from "../../../core/meta/router/store.js";
@@ -265,7 +265,7 @@ export async function readConfigFacts(context: ChatViewContext): Promise<ConfigF
 			...(model ? { model } : {}),
 			...(plan ? { plan } : {}),
 			...(record ? { record } : {}),
-			add: `relay agents add ${status.name}`,
+			add: `${APP_NAME} agents add ${status.name}`,
 		});
 	}
 	for (const { harness, probe } of declared) {
@@ -276,7 +276,7 @@ export async function readConfigFacts(context: ChatViewContext): Promise<ConfigF
 			on: probe.installed && probe.signedIn,
 			...(probe.installed ? {} : { missing: true }),
 			...(record ? { record } : {}),
-			add: `relay agents add ${harness.name}`,
+			add: `${APP_NAME} agents add ${harness.name}`,
 		});
 	}
 	let leader = "ctrl+]";

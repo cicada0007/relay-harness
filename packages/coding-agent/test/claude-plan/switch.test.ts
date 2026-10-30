@@ -375,6 +375,8 @@ describe("3. runs without a terminal", () => {
 				defaultModel: "claude-opus-5-5",
 				// The download a missing Claude starts: a stand-in npm that fails at once, so nothing reaches npm.
 				npmCommand: [process.execPath, "-e", "process.exit(1)"],
+				// M04's waits (8 s, 16 s, then 30 s) would outlast the CLI's timeout; the failure is the point here.
+				retry: { maxRetries: 3, baseDelayMs: 10, maxDelayMs: 10 },
 			}),
 		);
 		return workspace;
