@@ -1,0 +1,727 @@
+/**
+ * FIRST RUN, AS THE CANVAS DRAWS IT (O03–O09; 30 Oct 2026, "match the canvas exactly").
+ *
+ * First run is drawn the way the design draws it: flush left with a two-column gutter, full width, the newest lines at
+ * the bottom of the screen and the keys on the last row ("enter continue · esc back · ctrl+c quit (nothing half-done
+ * is kept)" on the left, where Relay is on the right: "~ · relay 0.6.122", "~/code/scriptonia · main"). What a step
+ * asked stays on screen above the next one, collapsed to its answer ("✓ 1. Your ChatGPT plan (Plus/Pro)"); a finished
+ * stage folds to the few lines worth keeping, in dim ("✓ main is green · 412 tests passed in 38s · used no AI").
+ *
+ * Every function here is a pure function of the data it is given, the words and numbers a step really found, and
+ * returns styled rows; the panels (components/onboarding-*.ts) put them together. Words that are labels, symbols, key
+ * hints and their order are the canvas's; data words come from real state.
+ *
+ * Three things the canvas draws are left out, by the founder's decisions (DECISIONS.md):
+ * - 9: signing in to Relay is required, so the sign-in step has no "s skip · Use without an account" row and no s key;
+ * - 11: no phone yet, so "Tell me" has no phone choice, no pairing code and no QR until phone push is built.
+ */
+
+import { visibleWidth } from "@relay/tui";
+import { ink } from "./components/repo-screen-parts.js";
+import { BANNER_FRAMES, FIRST_RUN_STAGES, type FirstRunStage, type MotionMode } from "./onboarding-stepper.js";
+import { theme } from "./theme/theme.js";
+
+export { ink };
+
+const pad = (text: string, width: number) => text + " ".repeat(Math.max(0, width - visibleWidth(text)));
+const G2 = "  ";
+
+/* ── frame: the keys row, boxes, the stepper ──────────────────────────── */
+
+/** The last row: keys on the left, where Relay is on the right, the right part ending at the last column. */
+export function keysRow(width: number, keys: string, right: string): string {
+	const gap = width - visibleWidth(keys) - visibleWidth(right);
+	if (gap < 2) return ink.dim(keys);
+	return ink.dim(`${keys}${" ".repeat(gap)}${right}`);
+}
+
+/** First run's keys, as drawn (O03–O07); signing in has no "s skip" (decision 9). */
+export function firstRunKeys(canSkip: boolean, enter = "continue"): string {
+	return `enter ${enter} · esc back${canSkip ? " · s skip" : ""} · ctrl+c quit (nothing half-done is kept)`;
+}
+
+/** Where Relay is, as the keys row says it: "~ · relay 0.6.122", or "~/code/scriptonia · main" once a repo is picked. */
+export function whereLabel(input: { place: string; version?: string; branch?: string }): string {
+	return input.branch ? `${input.place} · ${input.branch}` : `${input.place} · relay ${input.version ?? ""}`.trim();
+}
+
+/** A box `width` wide, `indent` in: each content row is one line inside "│ … │". */
+export function boxRows(
+	width: number,
+	content: readonly string[],
+	paint: (text: string) => string,
+	indent = 0,
+): string[] {
+	const inner = Math.max(1, width - 4);
+	const lead = " ".repeat(indent);
+	return [
+		`${lead}${paint(`╭${"─".repeat(width - 2)}╮`)}`,
+		...content.map((row) => `${lead}${paint("│")} ${pad(row, inner)} ${paint("│")}`),
+		`${lead}${paint(`╰${"─".repeat(width - 2)}╯`)}`,
+	];
+}
+
+export interface Choice {
+	label: string;
+	detail?: string;
+}
+
+/**
+ * A numbered choice in a box, the full width: "❯ 1. Your Claude plan (Pro/Max)   runs claude's own sign-in…". The
+ * selected row is green; details are dim and start together, `gap` after the longest label.
+ */
+export function choiceBox(
+	width: number,
+	options: {
+		title?: string;
+		choices: readonly Choice[];
+		selected: number;
+		focused: boolean;
+		gap?: number;
+		detailColumn?: number;
+	},
+): string[] {
+	const labels = options.choices.map((choice, index) => `${index + 1}. ${choice.label}`);
+	const labelWidth =
+		options.detailColumn ?? Math.max(...labels.map((label) => visibleWidth(label))) + (options.gap ?? 3);
+	const rows: string[] = [];
+	if (options.title) rows.push(options.title);
+	options.choices.forEach((choice, index) => {
+		const label = labels[index];
+		const detail = choice.detail ? ink.dim(choice.detail) : "";
+		if (index === options.selected) {
+			rows.push(`${ink.green(`❯ ${pad(label, labelWidth)}`)}${detail}`);
+		} else {
+			rows.push(`  ${ink.text(pad(label, labelWidth))}${detail}`);
+		}
+	});
+	return boxRows(width, rows, options.focused ? ink.green : ink.faint);
+}
+
+/**
+ * The stepper: "  ✓ Sign in   ● Connect agents   ○ Pick a repo   ○ First task        step 2 of 4 · about 1 min".
+ * Done stages are a green ✓ and a dim name, the one now a bold ●, the ones ahead dim. On the repo pages (stage 2 on)
+ * the note sits two columns further out, as drawn.
+ */
+export function stepperRow(stage: number, note: string, options: { noteGreen?: boolean; gap?: number } = {}): string {
+	const parts = FIRST_RUN_STAGES.map((label, index) => {
+		if (index < stage) return `${ink.green("✓")} ${ink.dim(label)}`;
+		if (index === stage) return ink.white(`● ${label}`);
+		return ink.dim(`○ ${label}`);
+	});
+	const gap = options.gap ?? (stage >= 2 ? 10 : 8);
+	return `${G2}${parts.join(ink.dim("   "))}${" ".repeat(gap)}${options.noteGreen ? ink.green(note) : ink.dim(note)}`;
+}
+
+/** What each stage says is left: the stepper's note. */
+export function stepperNote(stage: FirstRunStage, extra?: string): string {
+	if (stage === 0) return "step 1 of 4 · about 2 min";
+	if (stage === 1) return "step 2 of 4 · about 1 min";
+	if (stage === 2)
+		return extra === "rules" ? "step 3 of 4 · your rules · about 30s left" : "step 3 of 4 · about 1 min left";
+	return extra ?? "step 4 of 4";
+}
+
+/* ── O03 · the welcome ────────────────────────────────────────────────── */
+
+const LOGO = [
+	"   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄   ",
+	" ▄▀                  ▀▄ ",
+	"█                      █",
+	" ▀▄                  ▄▀ ",
+	"   ▀▀▀▀▀▀▀ ▀▀ ▀▀▀▀▀▀▀   ",
+];
+
+/**
+ * The welcome banner (O03): the capsule on a grid of dots, 11 rows. While it plays (15 frames at 10 a second, full
+ * motion only) arrows slide two columns a frame and are handed across the capsule; settled, nothing moves.
+ */
+export function welcomeBanner(frame: number, motion: MotionMode): string[] {
+	const W = 60;
+	const ROWS = 11;
+	const L0 = 18;
+	const TOP = 3;
+	const inset = [6, 2, 0, 0, 0, 0, 0, 0, 0, 2, 6];
+	const t = motion === "full" ? Math.min(frame, BANNER_FRAMES) : BANNER_FRAMES;
+	const playing = motion === "full" && t < BANNER_FRAMES;
+	const batons = [
+		{ r: 0, s: 8 },
+		{ r: 2, s: -4 },
+		{ r: 4, s: 4 },
+		{ r: 6, s: -8 },
+		{ r: 8, s: 22 },
+		{ r: 10, s: 30 },
+	];
+	const out: string[] = [];
+	for (let r = 0; r < ROWS; r++) {
+		const kind: Array<"" | "dot" | "logo" | "arrow"> = Array(W).fill("");
+		const chars: string[] = Array(W).fill(" ");
+		for (let c = inset[r]; c < W - inset[r]; c++) {
+			const onGrid = c % 4 === (r % 2 ? 2 : 0);
+			const inLogo = r >= TOP && r < TOP + 5 && c >= L0 - 2 && c <= L0 + 25;
+			if (onGrid && !inLogo) {
+				chars[c] = "·";
+				kind[c] = "dot";
+			}
+		}
+		if (r >= TOP && r < TOP + 5) {
+			const row = LOGO[r - TOP];
+			for (let i = 0; i < row.length; i++) {
+				if (row[i] !== " ") {
+					chars[L0 + i] = row[i];
+					kind[L0 + i] = "logo";
+				}
+			}
+		}
+		if (playing) {
+			for (const baton of batons) {
+				if (baton.r !== r) continue;
+				let p = baton.s + 2 * t;
+				if (r >= TOP && r < TOP + 5 && p >= L0 - 2) p += 28;
+				for (const [c, ch] of [
+					[p - 1, "─"],
+					[p, "→"],
+				] as const) {
+					if (c >= 0 && c < W) {
+						chars[c] = ch;
+						kind[c] = "arrow";
+					}
+				}
+			}
+		}
+		let line = "";
+		let run = "";
+		let runKind: string = "";
+		const flush = () => {
+			if (run === "") return;
+			line +=
+				runKind === "dot"
+					? ink.faint(run)
+					: runKind === "logo"
+						? ink.white(run)
+						: runKind === "arrow"
+							? theme.fg("accent", run)
+							: run;
+			run = "";
+		};
+		const last = chars.map((ch) => ch !== " ").lastIndexOf(true);
+		for (let c = 0; c <= last; c++) {
+			const k = chars[c] === " " ? "" : kind[c];
+			if (k !== runKind && chars[c] !== " ") {
+				flush();
+				runKind = k;
+			}
+			run += chars[c];
+		}
+		flush();
+		out.push(last < 0 ? "" : `${G2}${line}`);
+	}
+	return out;
+}
+
+/** "Welcome to Relay" and what it does, under the banner (O03). */
+export function welcomeRows(version: string, playing: boolean): string[] {
+	return [
+		`${G2}${theme.bold(theme.fg("mdLink", "Welcome to Relay"))}`,
+		`${G2}${ink.dim(playing ? "any key skips" : `relay ${version} · first run · this banner won't show again`)}`,
+		"",
+		`${G2}${ink.text("Give it a task.")}`,
+		`${G2}${ink.text("It runs claude and codex in parallel, proves the result with your tests, and opens a PR.")}`,
+		`${G2}${ink.text("You can walk away.")}`,
+	];
+}
+
+/** O03's last line: what Enter does. */
+export function pressEnterRow(): string {
+	return `${G2}${ink.text("Press enter to sign in to Relay.")} ${ink.dim("Your Claude and ChatGPT logins come next and stay with claude and codex.")}`;
+}
+
+/* ── O04 · signing in to Relay ────────────────────────────────────────── */
+
+/** What the Relay account holds, and that it is not the Claude or ChatGPT login. */
+export function signInIntroRows(): string[] {
+	return [
+		`${G2}${ink.white("Sign in to Relay")}`,
+		`${G2}${ink.text("Your Relay account holds your plan, the web inbox, phone pings and the GitHub app.")}`,
+		`${G2}${ink.text("It's separate from your Claude and ChatGPT logins.")} ${ink.text("Those stay with claude and codex (next step),")}`,
+		`${G2}${ink.dim("and Relay never sees them.")}`,
+	];
+}
+
+export interface DeviceCodeView {
+	/** The page to approve on, without the scheme: "relayevals.com/activate". */
+	page: string;
+	code: string;
+	/** Whether the browser was opened here; on a machine with none, the page is named for another device. */
+	opened: boolean;
+	/** Ways in the page offers. */
+	ways?: string;
+}
+
+/** The device code, in its box, and the keys for it (O04). There is no "s skip" (decision 9). */
+export function deviceCodeRows(view: DeviceCodeView): string[] {
+	const ways = view.ways ?? "GitHub · Google · email";
+	return [
+		`${G2}${ink.text(view.opened ? "Opening " : "Open ")}${ink.text(view.page)} ${ink.text(view.opened ? "in your browser…" : "in a browser")}`,
+		...boxRows(
+			69,
+			[
+				`${ink.dim(pad("code", 14))}${ink.white(view.code)}   ${ink.dim("check it matches the page, then approve")}`,
+				`${ink.dim(pad("on the page", 14))}${ink.text(ways)} ${ink.dim("· SSO for teams")}`,
+			],
+			ink.faint,
+			2,
+		),
+		`${G2}${ink.dim("c copy link · enter open again")}`,
+		`${G2}${ink.dim(`browser on another machine? open ${view.page} there and type the code`)}`,
+	];
+}
+
+/** "⠼ Waiting for approval in the browser 41s · code good for 14 more min · esc cancel". */
+export function waitingRow(spinner: string, seconds: number, minutesLeft: number): string {
+	return `${G2}${ink.white(spinner)} ${ink.text("Waiting for approval in the browser")} ${ink.white(`${seconds}s`)} ${ink.dim(`· code good for ${minutesLeft} more min · esc cancel`)}`;
+}
+
+export interface SignedInView {
+	/** "sathwik@…". */
+	who: string;
+	/** "Free plan". */
+	plan: string;
+	/** A trial the account started: its length in days and when it ends ("Nov 10"). */
+	trial?: { days: number; ends: string };
+}
+
+/** The signed-in lines (O04), and the one line a later screen keeps (O05). */
+export function signedInRows(view: SignedInView, full = true): string[] {
+	const head = `${G2}${ink.green("✓")} ${ink.white(`Signed in as ${view.who}`)} ${ink.dim("·")} ${ink.text(view.plan)}${
+		view.trial
+			? ` ${ink.dim("·")} ${ink.text(`${view.trial.days}-day Pro trial started`)} ${ink.dim("(no card)")}`
+			: ""
+	}`;
+	if (!full) return [head];
+	return [
+		head,
+		...(view.trial
+			? [
+					`    ${ink.dim(`trial ends ${view.trial.ends}, then back to Free unless you choose a plan · see it any time: relay plan`)}`,
+				]
+			: [`    ${ink.dim("see your plan any time: relay plan")}`]),
+		`    ${ink.dim("this machine is linked to your account · unlink: relay logout")}`,
+	];
+}
+
+/* ── O05/O06 · connecting claude and codex ────────────────────────────── */
+
+export interface AgentRowView {
+	name: string;
+	installed: boolean;
+	version?: string;
+	signedIn: boolean;
+	/** What is next for it: "sign in with claude's own login", "install it: npm i -g @openai/codex (asks first)". */
+	next?: string;
+	/** A signed-in agent's plan: "Claude Max". */
+	plan?: string;
+}
+
+export function agentsIntroRows(): string[] {
+	return [
+		`${G2}${ink.white("Connect your agents")}`,
+		`${G2}${ink.text("Relay drives the claude and codex CLIs you already use, signed in as you.")} ${ink.dim("Looked on PATH and in npm globals:")}`,
+	];
+}
+
+/** "claude   ✓ installed 2.1.x   ✗ not signed in      → sign in with claude's own login". */
+export function agentDetectedRow(view: AgentRowView): string {
+	const install = view.installed
+		? `${ink.green("✓")} ${ink.text(`installed ${view.version ?? ""}`.trim())}`
+		: ink.amber("✗ not installed");
+	const signed = !view.installed
+		? ""
+		: view.signedIn
+			? `${ink.green("✓")} ${ink.text(`signed in${view.plan ? ` · ${view.plan}` : ""}`)}`
+			: ink.amber("✗ not signed in");
+	const next = view.next ?? (view.installed && view.signedIn ? "ready" : "");
+	return `${G2}${ink.text(pad(view.name, 9))}${pad(install, 20)}${pad(signed, 21)}${next ? ink.dim(`→ ${next}`) : ""}`.replace(
+		/\s+$/u,
+		"",
+	);
+}
+
+export function agentsPromiseRow(): string {
+	return `${G2}${ink.white("Relay never reads, stores or proxies these logins.")} ${ink.dim("Each agent keeps its own; your plan limits stay the same as using it alone.")}`;
+}
+
+/** The title row of an agent's question box: "claude · how should claude sign in?". */
+export function agentQuestionTitle(name: string, installed: boolean): string {
+	return `${ink.white(name)} ${ink.dim(`·${installed ? "" : " not installed ·"} how should ${name} sign in?`)}`;
+}
+
+/** The question, once answered: one dim line and the answer after a green ✓. */
+export function answeredRow(question: string, answer: string): string {
+	return `${G2}${ink.dim(question)}  ${ink.green("✓")} ${ink.text(answer)}`;
+}
+
+/** "Install codex with npm i -g @openai/codex?  ✓ yes". */
+export function installAnsweredRow(name: string, command: string): string {
+	return `${G2}${ink.dim(`Install ${name} with `)}${ink.text(command)}${ink.dim("?")}  ${ink.green("✓")} ${ink.text("yes")}`;
+}
+
+export function doneRow(text: string, meta?: string): string {
+	return `${G2}${ink.green("✓")} ${ink.text(text)}${meta ? ` ${ink.dim(`· ${meta}`)}` : ""}`;
+}
+
+/** "claude's own sign-in · claude's screen, as claude draws it · Relay only waits for it to finish". */
+export function vendorLoginHead(name: string, title: string, note: string): string {
+	return `${G2}${ink.white(`${name}'s ${title}`)} ${ink.dim(`· ${name}'s screen, as ${name} draws it · ${note}`)}`;
+}
+
+/** A line of the vendor's own screen, under a faint bar. */
+export function vendorLine(text: string): string {
+	return `${G2}${ink.faint("│")} ${text}`;
+}
+
+/** "✓ claude signed in · Claude Max · Relay saw "signed in", never the login". */
+export function agentSignedInRow(name: string, plan: string | undefined): string {
+	return `${G2}${ink.green("✓")} ${ink.text(`${name} signed in`)}${plan ? ` ${ink.dim("·")} ${ink.text(plan)}` : ""} ${ink.dim('· Relay saw "signed in", never the login')}`;
+}
+
+export interface CheckView {
+	name: string;
+	ok: boolean;
+	model?: string;
+	plan?: string;
+	fiveHourPct?: number;
+	weekPct?: number;
+	seconds: number;
+	error?: string;
+}
+
+function checkWords(view: CheckView): string[] {
+	const words = [pad(view.name, 6)];
+	if (view.model) words.push(view.model);
+	if (view.plan) words.push(view.plan);
+	if (view.fiveHourPct !== undefined) words.push(`5h ${view.fiveHourPct}%`);
+	if (view.weekPct !== undefined) words.push(`wk ${view.weekPct}%`);
+	words.push(view.ok ? `answered in ${view.seconds.toFixed(1)}s` : (view.error ?? "did not answer"));
+	return words;
+}
+
+/** "✓ claude · opus-5.5 · Claude Max · 5h 12% · wk 30% · answered in 1.2s". */
+export function checkRow(view: CheckView): string {
+	const words = checkWords(view);
+	return `${G2}${view.ok ? ink.green("✓") : ink.red("✗")} ${words.map((word) => ink.text(word)).join(ink.dim(" · "))}`;
+}
+
+export function quickCheckHead(): string {
+	return `${G2}${ink.white("Quick check")} ${ink.dim("· one tiny prompt to each agent, to read its model, plan and limits")}`;
+}
+
+export function checkFootRow(): string {
+	return `${G2}${ink.dim("check used under 1% of each 5-hour window")}`;
+}
+
+/** How a task runs: both agents race, the better proven result wins (decision 10, race by default). */
+export function howTaskRunsRows(agents: readonly string[]): string[] {
+	if (agents.length >= 2) {
+		const [a, b] = agents;
+		return [
+			`${G2}${ink.white("How a task runs")}`,
+			`${G2}${ink.text("Each task can race both. The better proven result wins.")}`,
+			"",
+			`    ${ink.text(`task ─┬─ ${pad(a, 8)}`)}${ink.dim("works in its own copy")} ${ink.text("─┐")}`,
+			`          ${ink.text("│                                 ├─ Relay runs your tests on both ─→ ")}${ink.green("proven ✓")} ${ink.text("or")} ${ink.red("proof failed ✗")}`,
+			`          ${ink.text(`└─ ${pad(b, 8)}`)}${ink.dim("works in its own copy")} ${ink.text("─┘")}`,
+			"",
+			`${G2}${ink.text('An agent saying "done" counts for nothing until your tests pass.')} ${ink.dim("If both are proven, you see both and why one won;")}`,
+			`${G2}${ink.dim("the winner becomes the PR. Each agent spends its own plan's limits, never more than your task budget.")}`,
+			"",
+			`${G2}${ink.dim("Only one agent connected? Relay still works: it races two attempts of the same agent. Add the other any time: relay agents")}`,
+		];
+	}
+	const only = agents[0] ?? "Relay's agent";
+	return [
+		`${G2}${ink.white("How a task runs")}`,
+		`${G2}${ink.text("Each task races two attempts of the same agent. The better proven result wins.")}`,
+		"",
+		`    ${ink.text(`task ─┬─ ${pad(only, 8)}`)}${ink.dim("works in its own copy")} ${ink.text("─┐")}`,
+		`          ${ink.text("│                                 ├─ Relay runs your tests on both ─→ ")}${ink.green("proven ✓")} ${ink.text("or")} ${ink.red("proof failed ✗")}`,
+		`          ${ink.text(`└─ ${pad(only, 8)}`)}${ink.dim("works in its own copy")} ${ink.text("─┘")}`,
+		"",
+		`${G2}${ink.text('An agent saying "done" counts for nothing until your tests pass.')} ${ink.dim("If both are proven, you see both and why one won;")}`,
+		`${G2}${ink.dim("the winner becomes the PR. Each agent spends its own plan's limits, never more than your task budget.")}`,
+		"",
+		`${G2}${ink.dim("Only one agent connected? Relay still works: it races two attempts of the same agent. Add the other any time: relay agents")}`,
+	];
+}
+
+/** Connect agents, folded once it is done (O07's top): the checks and the race, in dim, flush left. */
+export function agentsFoldedRows(checks: readonly CheckView[], agents: readonly string[]): string[] {
+	return [
+		...checks.map((check) => ink.dim(`${check.ok ? "✓" : "✗"} ${checkWords(check).join(" · ")}`)),
+		ink.dim(
+			agents.length >= 2
+				? "Each task can race both. The better proven result wins."
+				: "Each task races two attempts of the same agent. The better proven result wins.",
+		),
+	];
+}
+
+/* ── O07 · the repo, its proof commands, main is green ────────────────── */
+
+export interface RepoRowView {
+	name: string;
+	/** "~/code/scriptonia". */
+	path: string;
+	/** "main · clean · last commit 2h ago · TypeScript · pnpm". */
+	detail: string;
+}
+
+/** "● Which repo should Relay work in?   4 git repos under ~/code, most recent first" and the repos. */
+export function repoListRows(
+	width: number,
+	repos: readonly RepoRowView[],
+	selected: number,
+	where: string,
+	options: { active?: boolean } = {},
+): string[] {
+	const count = `${repos.length} git repo${repos.length === 1 ? "" : "s"} under ${where}, most recent first`;
+	const rows = [`${ink.green("●")} ${ink.text("Which repo should Relay work in?")}   ${ink.dim(count)}`, ""];
+	repos.forEach((repo, index) => {
+		if (index === selected && options.active !== false) {
+			const words = repo.detail.split(" ");
+			const detail = words.map((word) => (word === "·" ? ink.dim(word) : ink.dim(word))).join(" ");
+			const line = `  ${ink.green("❯")} ${ink.white(pad(repo.name, 15))}${ink.text(pad(repo.path, 22))}${detail}`;
+			rows.push(theme.bg("selectedBg", pad(line, Math.max(visibleWidth(line), width - 25))));
+		} else {
+			rows.push(`    ${ink.text(pad(repo.name, 15))}${ink.dim(`${pad(repo.path, 22)}${repo.detail}`)}`);
+		}
+	});
+	rows.push(`    ${ink.dim("↑↓ move · enter pick · or cd into any repo and run relay there")}`);
+	return rows;
+}
+
+export interface ProofCommandView {
+	command: string;
+	/** What it runs: "vitest · 64 test files", "eslint". */
+	what: string;
+}
+
+/** "● Proof commands   found in package.json · Relay runs these itself, never an agent" and the commands. */
+export function proofRows(source: string, commands: readonly ProofCommandView[]): string[] {
+	return [
+		`${ink.green("●")} ${ink.text("Proof commands")}   ${ink.dim(`found in ${source} · Relay runs these itself, never an agent`)}`,
+		"",
+		...commands.map((command) => `    ${ink.white(pad(command.command, 17))}${ink.dim(command.what)}`),
+	];
+}
+
+/** "Run them once on main to check they pass?   ~40s · uses no AI" and its two choices on one line. */
+export function runOnMainRows(estimate: string | undefined, selected: number, answered?: number): string[] {
+	const first = "1. Run them now";
+	const second = "2. Skip, check on the first task";
+	const choices =
+		answered !== undefined
+			? `${G2}${ink.white(`› ${answered === 0 ? first : second}`)}`
+			: selected === 0
+				? `${G2}${ink.white(`› ${first}`)}     ${ink.dim(second)}`
+				: `${G2}${ink.dim(`  ${first}`)}     ${ink.white(`› ${second}`)}`;
+	return [
+		`${G2}${ink.text("Run them once on main to check they pass?")}   ${ink.dim(`${estimate ? `${estimate} · ` : ""}uses no AI`)}`,
+		choices,
+	];
+}
+
+export interface BaselineRowView {
+	command: string;
+	state: "pass" | "fail" | "running" | "queued";
+	/** "exit 0 · 0 problems · 4.1s". */
+	detail: string;
+}
+
+/** One proof command's run on main. */
+export function baselineRow(view: BaselineRowView, spinner = "⠋"): string {
+	const mark =
+		view.state === "pass"
+			? ink.green("✓")
+			: view.state === "fail"
+				? ink.red("✗")
+				: view.state === "running"
+					? ink.white(spinner)
+					: ink.dim("○");
+	return `    ${mark} ${ink.text(pad(view.command, 17))}${ink.dim(view.detail)}`;
+}
+
+/** "✓ main is green · 412 tests passed in 38s · used no AI", or red. */
+export function mainVerdictRow(green: boolean, words: string): string {
+	return green
+		? `${ink.green("✓")} ${ink.white(`main is green · ${words} · used no AI`)}`
+		: `${ink.red("✗")} ${ink.white(`main is red · ${words}`)}`;
+}
+
+/** Where the run was, and what a red main means. */
+export function baselineFootRows(commit: string): string[] {
+	return [
+		`${G2}${ink.dim(`main @ ${commit} · ran in a clean copy, not your working tree · full output: relay log baseline`)}`,
+		`${G2}${ink.dim("If main is red, Relay says which tests fail and why, and stops here. It can't prove changes on a red main:")}`,
+		`${G2}${ink.dim("fix it first, or mark the known failures (they're listed in the proof of every PR that relies on them).")}`,
+	];
+}
+
+export const REPO_NEXT_CHOICES: readonly Choice[] = [
+	{ label: "Continue — your rules and preferences", detail: "about 30s" },
+	{ label: "Pick another repo" },
+];
+
+/** The repo stage, folded once its rules are next (O08's top): the runs and the verdict, dim. */
+export function repoFoldedRows(runs: readonly BaselineRowView[], verdict: string, green: boolean): string[] {
+	return [
+		...runs.map(
+			(run) => `    ${ink.dim(`${run.state === "pass" ? "✓" : "✗"} ${pad(run.command, 17)}${run.detail}`)}`,
+		),
+		"",
+		ink.dim(green ? `✓ main is green · ${verdict} · used no AI` : `✗ main is red · ${verdict}`),
+	];
+}
+
+/* ── O08 · your rules, notifications, the one telemetry question ──────── */
+
+export interface RulesView {
+	repoName: string;
+	allowed: readonly string[];
+	never: readonly string[];
+	taskPct: number;
+	weekPct: number;
+	bell: boolean;
+	desktop: boolean;
+	motion: MotionMode;
+}
+
+const label = (text: string) => ink.dim(pad(text, 10));
+
+/**
+ * The rules rows (O08), as drawn without the phone (decision 11): the rows stay where the canvas has them, so the
+ * blank rows beside the pairing code are kept.
+ */
+export function rulesRows(view: RulesView): string[] {
+	const tick = (on: boolean) => (on ? ink.green("✓") : ink.dim("○"));
+	return [
+		`${ink.green("●")} ${ink.text(`Your rules for ${view.repoName}. Safe defaults; change any line now, or later with `)}${ink.white("relay config")}${ink.text(".")}`,
+		"",
+		`${G2}${label("Allowed")}${ink.text(view.allowed.join(" · "))}`,
+		`${G2}${label("Never")}${ink.text(view.never.join(" · "))}`,
+		"",
+		`${G2}${" ".repeat(10)}${ink.dim("each agent works in its own sandboxed copy, with its own port and env")}`,
+		"",
+		`${G2}${label("Budget")}${ink.text("a task may use up to ")}${ink.white(`${view.taskPct}%`)}${ink.text(" of a 5-hour window, then it pauses")}`,
+		`${G2}${" ".repeat(10)}${ink.text("keep ")}${ink.white(`${view.weekPct}%`)}${ink.text(" of each weekly limit for your own work")}`,
+		"",
+		`${G2}${" ".repeat(10)}${ink.dim("never buy extra usage or fall back to a weaker model without asking")}`,
+		"",
+		`${G2}${label("Tell me")}${ink.text("when a task is proven, stopped, has a question, or hits a limit")}`,
+		`${G2}${" ".repeat(10)}${tick(view.bell)} ${ink.text("this terminal")} ${ink.dim("(bell)")}   ${tick(view.desktop)} ${ink.text("desktop")}`,
+		"",
+		"",
+		"",
+		`${G2}${label("Look")}${ink.text(`theme auto · motion ${view.motion} · inline`)}`,
+		`${G2}${" ".repeat(10)}${ink.dim(`follows your terminal · one spinner, /motion reduced or off · your scrollback stays`)}`,
+	];
+}
+
+/** "✓ Saved to .relay/config — commit it to share with your team". */
+export function savedRow(kept = false): string {
+	return kept
+		? `${ink.green("✓")} ${ink.white("Kept your .relay/config")} ${ink.dim("— first run never overwrites it")}`
+		: `${ink.green("✓")} ${ink.white("Saved to .relay/config")} ${ink.dim("— commit it to share with your team")}`;
+}
+
+/** The one telemetry question (decision 6: nothing is sent before it). */
+export function telemetryRows(): string[] {
+	return [
+		`${ink.green("●")} ${ink.text("One question, asked once: share anonymous usage with Relay?")}   ${ink.dim("nothing has been sent so far")}`,
+		`${G2}${ink.dim(pad("Sent only", 12))}${ink.text("counts and timings of tasks, versions, errors · never code, paths, prompts or logins")}`,
+		`${G2}${" ".repeat(12)}${ink.dim("see exactly what's sent: relay telemetry show · kept for you on this machine, not in the repo")}`,
+	];
+}
+
+export const TELEMETRY_CHOICES: readonly Choice[] = [
+	{ label: "Share anonymous usage (helps us fix things)" },
+	{ label: "Don't share", detail: "Relay works the same either way · change it any time: relay telemetry" },
+];
+
+/** The rules, folded once first run goes on (O09's top). */
+export function rulesFoldedRows(motion: MotionMode, kept = false): string[] {
+	return [
+		`${G2}${ink.dim(`${pad("Look", 10)}theme auto · motion ${motion} · inline`)}`,
+		"",
+		ink.dim(
+			kept
+				? "✓ Kept your .relay/config — first run never overwrites it"
+				: "✓ Saved to .relay/config — commit it to share with your team",
+		),
+	];
+}
+
+/* ── O09 · the first task ─────────────────────────────────────────────── */
+
+export interface StarterView {
+	title: string;
+	/** "~5 min". */
+	minutes?: string;
+	/** "claude ~3% · codex ~2% of 5h". */
+	usage?: string;
+	/** Why it was found: "untested file · 6 exported functions, 0 tests · imported by 14 files". */
+	why: string;
+}
+
+/** "● Try a small task first   ~5 min · ~3% of your Claude 5-hour window · proven by your tests, like every task". */
+export function firstTaskRows(
+	width: number,
+	input: { repoName: string; estimate?: string; starters: readonly StarterView[]; selected: number },
+): string[] {
+	const count = ["no", "one", "two", "three", "four", "five"][input.starters.length] ?? String(input.starters.length);
+	const rows = [
+		`${ink.green("●")} ${ink.text("Try a small task first")}   ${ink.dim(`${input.estimate ? `${input.estimate} · ` : ""}proven by your tests, like every task`)}`,
+		`${G2}${ink.dim(`Relay read ${input.repoName} and found ${count} good starter${input.starters.length === 1 ? "" : "s"}:`)}`,
+		"",
+	];
+	const titleWidth = 66;
+	input.starters.forEach((starter, index) => {
+		const title = `${index + 1}. ${starter.title}`;
+		const cost = starter.minutes ? `${pad(title, titleWidth)}${starter.minutes}` : title;
+		const usage = starter.usage ? ` ${ink.dim(`· ${starter.usage}`)}` : "";
+		if (index === input.selected) {
+			const line = `  ${ink.green("❯")} ${ink.white(pad(title, titleWidth))}${starter.minutes ? ink.text(starter.minutes) : ""}${usage}`;
+			rows.push(theme.bg("selectedBg", pad(line, Math.max(visibleWidth(line), width - 29))));
+		} else {
+			rows.push(`    ${ink.white(cost)}${usage}`);
+		}
+		rows.push(`       ${ink.dim(starter.why)}`);
+		if (index < input.starters.length - 1) rows.push("");
+	});
+	rows.push("");
+	rows.push(
+		`${G2}${ink.dim('Or type your own. Picking one shows what "done" means and what it will use, before anything runs.')}`,
+	);
+	return rows;
+}
+
+/** The prompt's placeholder on the first task, as drawn. */
+export function firstTaskPlaceholder(count: number): string {
+	return count > 0
+		? `describe a task, or type 1–${count} to pick one · @ to mention a file`
+		: "describe a task · @ to mention a file";
+}
+
+/** The first task's prompt box (O09), with the cursor at the start of the placeholder. */
+export function promptBoxRows(width: number, placeholder: string): string[] {
+	return boxRows(width, [`${ink.white("›")} ${ink.inverse(" ")}${ink.dim(placeholder)}`], ink.faint);
+}
+
+/** O09's keys row: the prompt's keys, and where plan usage lives from now on. */
+export function firstTaskKeysRow(width: number): string {
+	return keysRow(
+		width,
+		"enter send · ctrl+j newline · ctrl+g editor · esc back · ctrl+c quit",
+		"new: your plan usage lives here from now on ↘",
+	);
+}
