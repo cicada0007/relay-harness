@@ -151,6 +151,11 @@ export interface TaskVerbPorts {
 	startRun?(): Promise<"started" | "already-running">;
 	/** Stops a task: now when nothing is working it, else at the end of the agent's turn. Its branch is kept. */
 	stopTask(view: TaskView): Promise<"now" | "end-of-turn">;
+	/**
+	 * Added 30 Oct 2026 (T10): stops one agent of a running task, by its name ("claude"): it is interrupted, its current
+	 * tool call finishes, its work is kept on `relay/<task>-<agent>`, and the other agents keep running.
+	 */
+	stopArm?(view: TaskView, arm: string): Promise<void>;
 	/** `relay snapshot`: `queue runnable`'s answer, printed through `print`. */
 	snapshot(args: string[]): Promise<number>;
 	lessons(): Promise<TaskLessons>;
@@ -325,6 +330,19 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 			return 0;
 		}
 		case "stop": {
+			// T10: `stop <task> <agent>` stops one agent; the others keep running.
+			if (positionals.length === 2 && ports.stopArm) {
+				const view = findTask(await boardHere(ports), positionals[0]!);
+				const arm = view.arms.find((each) => each.name === positionals[1] && !each.ended);
+				if (!arm) throw new Error(`${positionals[1]} is not working on ${view.name}.`);
+				await ports.stopArm(view, arm.name);
+				if (json) printJson({ task: view.id, arm: arm.name, stopping: "end-of-turn" });
+				else
+					ports.print(
+						`Stopping ${arm.name} on ${view.name}: it finishes its current tool call, then its work is kept on relay/${view.name}-${arm.name}.`,
+					);
+				return 0;
+			}
 			const view = await oneTask(ports, positionals, "stop <task|agent> [--json]");
 			if (view.state === "stopped" || view.state === "proven") {
 				throw new Error(`${view.name} is already ${view.state}; nothing is working on it.`);

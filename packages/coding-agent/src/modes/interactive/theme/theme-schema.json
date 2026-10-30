@@ -339,6 +339,10 @@
 					"$ref": "#/$defs/colorValue",
 					"description": "The chevron marking what you typed (falls back to accent)"
 				},
+				"info": {
+					"$ref": "#/$defs/colorValue",
+					"description": "An agent's own blue (codex's rows and chip); falls back to mdLink"
+				},
 				"diff.added": {
 					"$ref": "#/$defs/colorValue",
 					"description": "Added diff lines; wins over syntax colours on those lines"

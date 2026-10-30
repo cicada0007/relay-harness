@@ -15,7 +15,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { armProvenIn, readOutcomes } from "../router/store.js";
-import type { RequirementSpec, SimilarTasks, TaskKind } from "../types.js";
+import type { HarnessId, RequirementSpec, SimilarTasks, TaskKind } from "../types.js";
 
 export const UNDERSTANDING_VERSION = 1;
 
@@ -41,6 +41,8 @@ export interface StoredUnderstanding {
 	model?: string;
 	/** What writing them cost. */
 	costUsd?: number;
+	/** The agents the person chose on the task card (C03's "Just codex"); unset, the router's choice stands. */
+	onlyAgents?: HarnessId[];
 }
 
 /** Where a task's understanding is kept: `<queue>/meta/understanding/<task>.json`. */
@@ -106,6 +108,7 @@ export function parseUnderstanding(value: unknown, taskId?: string): StoredUnder
 		...(typeof value.editedAt === "string" ? { editedAt: value.editedAt } : {}),
 		...(typeof value.model === "string" ? { model: value.model } : {}),
 		...(typeof value.costUsd === "number" ? { costUsd: value.costUsd } : {}),
+		...(strings(value.onlyAgents).length > 0 ? { onlyAgents: strings(value.onlyAgents) as HarnessId[] } : {}),
 	};
 }
 

@@ -17,6 +17,7 @@ import {
 	type KeyContext,
 } from "../src/modes/interactive/components/chat-surface.js";
 import { CHAT_SURFACE_PARTS } from "../src/modes/interactive/components/chat-surface-parts.js";
+import { MergeCheckCard } from "../src/modes/interactive/components/merge-check-card.js";
 import { ProvenCard } from "../src/modes/interactive/components/proven-card.js";
 import { QuestionCard } from "../src/modes/interactive/components/question-card.js";
 import { RedMainCard } from "../src/modes/interactive/components/red-main-card.js";
@@ -214,12 +215,51 @@ describe("the part: one card per transition", () => {
 	});
 });
 
+describe("the part: the status line's keys, and /merge shows the proof first (P4)", () => {
+	test("the asking card's key hint is on the status line while it asks", () => {
+		const { host } = fakeHost();
+		const surface = new ChatSurface();
+		surface.attach(host, [taskCardsPart]);
+		surface.publishBoard(boardOf([uploadLimitsRacing]));
+		const hint = () =>
+			surface
+				.statusSegments("left")
+				.map((segment) => segment.render({ columns: 140, board: undefined }))
+				.filter((text) => text)
+				.map((text) => stripAnsi(text ?? ""));
+		expect(hint()).toEqual([]);
+		surface.publishBoard(boardOf([question]));
+		expect(hint()).toEqual(["↑↓ or 1–4 choose · enter answer · esc answer later"]);
+		surface.dispatchKey("\x1b", EMPTY);
+		expect(hint()).toEqual([]);
+		surface.dispose();
+	});
+
+	test("Enter on /merge <task> for a proven task shows the proof card instead of merging", () => {
+		const fake = fakeHost();
+		const board = boardOf([uploadLimitsProven]);
+		const host: ChatSurfaceHost = { ...fake.host, board: () => board };
+		const surface = new ChatSurface();
+		surface.attach(host, [taskCardsPart]);
+		host.setEditorText("/merge upload-limits");
+		expect(surface.dispatchKey("\r", { editorFocused: true, editorEmpty: false, streaming: false })).toBe(true);
+		expect(fake.calls.editor).toBe("");
+		expect(fake.chat.at(-1)).toBeInstanceOf(MergeCheckCard);
+		expect(fake.calls.verbs).toEqual([]);
+		// Anything else, or a task that is not proven, goes to the prompt as typed.
+		host.setEditorText("/merge 214");
+		expect(surface.dispatchKey("\r", { editorFocused: true, editorEmpty: false, streaming: false })).toBe(false);
+		surface.dispose();
+	});
+});
+
 describe("C06 the question card", () => {
 	test("the question, the command and its rule, the reason, and the choices with the recommended one", () => {
 		const { card } = shown((host) => new QuestionCard(host, question, boardOf([question])));
 		const text = plain(card).join("\n");
+		// Decision 11: the bell only, until phone push exists.
 		expect(text).toContain(
-			`? Needs your answer · claude · upload-limits · parked ${clockWords(question.question!.askedAt!)}`,
+			`╭─? Needs your answer · claude · upload-limits · parked ${clockWords(question.question!.askedAt!)} · bell sent─`,
 		);
 		expect(text).toContain("claude wants to run this before it goes on:");
 		expect(text).toMatch(/pnpm add -D ioredis-mock\s+blocked by your rule {2}never: add packages/u);
@@ -230,8 +270,9 @@ describe("C06 the question card", () => {
 		expect(text).toMatch(
 			/❯ 1\. No, use the Redis that's already in the sandbox\s+recommended · it picks up in ~1 minute/u,
 		);
-		expect(text).toContain("3. No, and tell it what to do instead…");
-		expect(text).toContain("↑↓ or 1–4 choose · enter answer · esc answer later");
+		expect(text).toMatch(/3\. No, and tell it what to do instead…\s+or just type below/u);
+		// The keys are the status line's (C06), not a row of the card.
+		expect(card.menu()?.hint).toBe("↑↓ or 1–4 choose · enter answer · esc answer later");
 	});
 
 	test("answering goes through /answer; a choice wanting words puts /answer in the prompt", async () => {
@@ -275,26 +316,39 @@ describe("C06 the question card", () => {
 });
 
 describe("T21 the plan-limit card", () => {
-	test("cause, the reset, the work kept, nothing bought or swapped, and the choices", async () => {
+	test("cause, the reset, the work kept, nothing bought or swapped, and the keys", async () => {
 		const { card, calls } = shown((host) => new CapCard(host, issue224, boardOf([issue224])));
 		const text = plain(card).join("\n");
 		const at = clockWords(CLAUDE_RESET);
-		expect(text).toContain(`◷ Plan limit reached on claude · next: resumes at ${at}`);
-		expect(text).toContain("cause: the task used its 25% of your Claude Max 5-hour window, not an error");
-		expect(text).toContain(`waiting for the ${at} reset · 2 files changed · work kept on relay/224`);
+		expect(text).toContain(
+			`◷ Plan limit reached on claude · cause: the task used its 25% of your Claude Max 5-hour window, not an error · next: resumes at ${at}`,
+		);
+		expect(text).toContain(
+			`◷ waiting for the ${at} reset · window at 44% · 2 files changed · checkpointed on relay/224`,
+		);
 		expect(text).toContain("nothing is lost, nothing is redone");
-		expect(text).toContain("Nothing was bought and nothing was swapped. claude stays on opus-5.5.");
-		expect(text).toContain("Relay never buys extra usage or falls back to a weaker model.");
-		expect(text).toContain(`claude 5h 44% · ↻${at} · wk 54% · Relay keeps 20% of your week for you.`);
-		expect(text).toMatch(new RegExp(`❯ 1\\. Wait, resume at ${at}\\s+recommended`, "u"));
-		expect(text).not.toMatch(/\$|buy extra/u);
-		card.handleKey("3", EMPTY);
-		card.handleKey("\r", EMPTY);
+		expect(text).toContain(
+			"Nothing was bought and nothing was swapped. claude stays on opus-5.5. Relay never buys extra usage",
+		);
+		expect(text).toContain(
+			`? While claude waits   Y wait, resume at ${at}   x stop the task   e opt in: buy extra Claude usage now`,
+		);
+		expect(text).not.toContain("$");
+		card.handleKey("x", EMPTY);
 		await flush();
 		expect(calls.editor).toBe("/stop 224");
 	});
 
-	test("only the agents on the plan that waits are named", () => {
+	test("e only says where extra usage is bought: Relay never buys it", async () => {
+		const { card, calls } = shown((host) => new CapCard(host, issue224, boardOf([issue224])));
+		card.handleKey("e", EMPTY);
+		await flush();
+		expect(calls.verbs).toEqual([]);
+		expect(calls.opened).toEqual([]);
+		expect(plain(card).join("\n")).toContain("Relay never buys it for you.");
+	});
+
+	test("only the agents on the plan that waits are named; the others keep going", () => {
 		const both: TaskView = {
 			...issue224,
 			waitingFor: "claude",
@@ -302,8 +356,10 @@ describe("T21 the plan-limit card", () => {
 		};
 		const { card } = shown((host) => new CapCard(host, both, boardOf([both])));
 		const text = plain(card).join("\n");
-		expect(text).toContain("Plan limit reached on claude · next");
-		expect(text).toContain("While claude waits");
+		expect(text).toContain("Plan limit reached on claude · cause");
+		expect(text).toContain("? While claude waits");
+		expect(text).toContain("c let codex finish alone");
+		expect(text).toContain("If codex is proven, claude isn't needed");
 		expect(text).not.toMatch(/codex +◷/u);
 	});
 
@@ -316,22 +372,35 @@ describe("T21 the plan-limit card", () => {
 });
 
 describe("T22 the main-is-red card", () => {
-	test("the cause on the repository's side, the failing tests, and allowing them runs relay snapshot --allow-failing", async () => {
+	test("the cause on the repository's side, the failing tests, and y runs relay snapshot --allow-failing", async () => {
 		const { card, calls } = shown((host) => new RedMainCard(host, redMain, boardOf([redMain])));
 		const text = plain(card).join("\n");
 		expect(text).toContain(
 			"✗ Main is red · cause: 3 tests fail on your main, before any agent ran · not the agents' or Relay's",
 		);
 		expect(text).toContain("No agents started, no plan usage spent.");
-		expect(text).toContain("pnpm test · 7c09d2e · Relay ran it on main in a clean copy");
 		expect(text).toContain("tests/auth.spec.ts › signs out on every device");
-		expect(text).toContain("Allow these 3 for scriptonia and continue?");
-		expect(text).toMatch(/2\. No, I'll fix main first\s+recommended/u);
-		card.handleKey("1", EMPTY);
-		card.handleKey("\r", EMPTY);
+		expect(text).toContain('? needs your answer: "Allow these 3 for scriptonia and continue?"  bell sent');
+		expect(text).toContain(
+			"? Allow these 3 for scriptonia and continue?   y allow   N stop, I'll fix main   t make fixing them a task first",
+		);
+		card.handleKey("y", EMPTY);
 		await flush();
 		expect(calls.verbs).toEqual(["snapshot --allow-failing", "retry 219"]);
 		expect(calls.refreshed).toBe(1);
+	});
+
+	test("Enter takes N, the default; t puts the failing tests in the prompt as a task", async () => {
+		const no = shown((host) => new RedMainCard(host, redMain, undefined));
+		expect(no.card.handleKey("\r", EMPTY)).toBe(true);
+		await flush();
+		expect(no.calls.verbs).toEqual([]);
+		const task = shown((host) => new RedMainCard(host, redMain, undefined));
+		task.card.handleKey("t", EMPTY);
+		await flush();
+		expect(task.calls.editor).toBe(
+			"fix the 3 tests failing on main: tests/auth.spec.ts › refreshes an expired session, tests/auth.spec.ts › rejects a revoked token, tests/auth.spec.ts › signs out on every device",
+		);
 	});
 
 	test("many failing tests fold; nothing wraps", () => {
@@ -351,30 +420,35 @@ describe("T22 the main-is-red card", () => {
 });
 
 describe("C10, T15, P5 the honest stop card", () => {
-	test("cause, whose, level none, what each agent tried with its branch, and the command", () => {
+	test("boxed from 140 columns: cause and whose, level none, what each agent tried with its branch, and the command", () => {
 		const { card } = shown((host) => new StopCard(host, stopped214, boardOf([stopped214])));
-		const text = plain(card).join("\n");
-		expect(text).toContain("✗ Stopped #214 · 14m 00s · used codex 7% · claude 8% of 5h (task budget 25%)");
-		expect(text).toContain("Cause         Relay's sandbox has no WebKit, so R1 couldn't be reproduced");
-		expect(text).toContain("Whose         Relay's setup, not your code, the agents or the providers");
-		expect(text).toContain("Level         none · nothing reached L1, so neither attempt became a pull request");
-		expect(text).toContain("Tests         0 existing tests changed, skipped or deleted");
-		expect(text).toContain("Not verified  the Safari login loop itself");
-		expect(text).toContain("Log           every command, by the agents and by Relay: relay log 214");
-		expect(text).toMatch(/codex {4}proof failed ✗ · 1 failed: reproduce R1\s+relay\/214-codex/u);
-		expect(text).toMatch(/claude {3}proof failed ✗ · 1 failed: reproduce R1\s+relay\/214-claude/u);
+		const text = plain(card, 140).join("\n");
+		expect(text).toContain(
+			"╭─✗ Stopped #214 · 14m · used claude 8% · codex 7% of a 5h window (task budget 25%)".replace(
+				"claude 8%",
+				"Claude 8%",
+			),
+		);
+		expect(text).toContain(
+			"│ Cause         Relay's sandbox has no WebKit, so R1 couldn't be reproduced · Relay's setup, not the agents' code or a provider",
+		);
+		expect(text).toContain("│ Level         none · nothing reached L1, so neither attempt became a pull request");
+		expect(text).toContain("│ Tests         0 existing tests changed, skipped or deleted");
+		expect(text).toContain("│ Not verified  the Safari login loop itself");
+		expect(text).toContain("│ Log           every command, by both agents and by Relay: relay log 214");
+		expect(text).toMatch(/codex {5}proof failed ✗ · 1 failed: reproduce R1 · relay\/214-codex/u);
 		expect(text).toContain("relay snapshot --add webkit && relay retry 214");
-		expect(text).toContain("Nothing was merged or pushed to main.");
-		expect(text).toContain("Retry #214 with webkit?");
-		expect(text).toMatch(/❯ 1\. Yes, add webkit and retry\s+recommended · up to 25% of a 5-hour window again/u);
-		expect(text).toContain("2. See the closest branch's change (relay/214-codex)");
+		expect(text).toContain("The same explanation is on the issue on GitHub. Nothing was merged or pushed to main.");
+		expect(text).toContain("│ Retry #214 with webkit?");
+		expect(text).toMatch(/❯ 1\. Yes, add webkit and retry\s+up to 25% of a 5-hour window again/u);
+		expect(text).toContain("2. Check out the closest branch (relay/214-codex) and take it from here");
 	});
 
 	test("Level none never says an attempt became a pull request, with one, two or no attempts", () => {
 		const level = (arms: TaskView["arms"]) => {
 			const view: TaskView = { ...stopped214, arms };
 			const { card } = shown((host) => new StopCard(host, view, undefined));
-			return plain(card).find((line) => line.includes("Level")) ?? "";
+			return plain(card, 140).find((line) => line.includes("Level")) ?? "";
 		};
 		const [codex, claude] = stopped214.arms;
 		expect(level([codex!])).toContain("nothing reached L1, so no pull request was opened");
@@ -383,54 +457,69 @@ describe("C10, T15, P5 the honest stop card", () => {
 		expect(level([codex!, claude!, { ...codex!, name: "relay" }])).toContain("so no attempt became a pull request");
 	});
 
-	test("What now: retry runs the stop's own command; the closest branch and why run now", async () => {
+	test("What now: retry runs the stop's own command; the closest branch goes to the prompt; close stops it", async () => {
 		const retry = shown((host) => new StopCard(host, stopped214, undefined));
+		retry.card.render(140);
 		retry.card.handleKey("\r", EMPTY);
 		await flush();
 		expect(retry.calls.verbs).toEqual(["snapshot --add webkit", "retry 214"]);
 
 		const branch = shown((host) => new StopCard(host, stopped214, undefined));
+		branch.card.render(140);
 		branch.card.handleKey("2", EMPTY);
 		branch.card.handleKey("\r", EMPTY);
-		const why = shown((host) => new StopCard(host, stopped214, undefined));
-		why.card.handleKey("3", EMPTY);
-		why.card.handleKey("\r", EMPTY);
+		const close = shown((host) => new StopCard(host, stopped214, undefined));
+		close.card.render(140);
+		close.card.handleKey("3", EMPTY);
+		close.card.handleKey("\r", EMPTY);
 		await flush();
-		expect(branch.calls.verbs).toEqual(["diff 214"]);
-		expect(why.calls.verbs).toEqual(["why 214"]);
+		expect(branch.calls.editor).toBe("!git switch relay/214-codex");
+		expect(close.calls.verbs).toEqual(["stop 214"]);
 	});
 
-	test("a next that is not Relay's verbs retries as it is; a stop the person made offers no retry", () => {
+	test("flat below 140: Y retries, b puts the closest branch in the prompt", async () => {
+		const { card, calls } = shown((host) => new StopCard(host, stopped214, undefined));
+		const text = plain(card, 137).join("\n");
+		expect(text).toContain("✗ stopped · nothing was proven · 14m");
+		expect(text).toContain("? Add webkit and retry now?   Y yes   n no   b check out the closest branch");
+		card.handleKey("b", EMPTY);
+		await flush();
+		expect(calls.editor).toBe("!git switch relay/214-codex");
+	});
+
+	test("a next that is not Relay's verbs retries as it is", () => {
 		const plainStop = shown((host) => new StopCard(host, issue214, undefined));
-		expect(plain(plainStop.card).join("\n")).toContain("1. Retry #214");
+		expect(plain(plainStop.card, 140).join("\n")).toContain("1. Yes, retry");
 		const yours: TaskView = { ...issue214, stop: { cause: "you took it off the queue", whose: "you" } };
 		const taken = shown((host) => new StopCard(host, yours, undefined));
-		const text = plain(taken.card).join("\n");
-		expect(text).toContain("Whose         your rules or your choice · not an agent or Relay error");
-		expect(text).not.toContain("Retry");
+		expect(plain(taken.card, 140).join("\n")).toContain("you took it off the queue · not an agent or Relay error");
 	});
 });
 
 describe("C07, T12 the verifying card", () => {
-	test("each candidate's checks as they run, what is done of each, and the levels to come", () => {
+	test("each candidate's checks as they run, what is done of each, and the live line", () => {
 		const { card } = shown((host) => new VerifyCard(host, uploadLimitsVerifying, undefined));
-		const text = plain(card).join("\n");
+		const text = plain(card, 140).join("\n");
 		expect(text).toContain(
-			"Verifying · Relay runs the proof itself, not the agent · clean copy of each final commit",
+			"╭─Verifying · Relay runs the proof itself, not the agent · clean copy of each final commit─",
 		);
-		expect(text).toContain("codex gpt-6.1-sol");
 		expect(text).toMatch(/✓ Reproduce\s+R1–R4 fail on main a41e1c/u);
 		expect(text).toMatch(/✓ Test integrity\s+0 existing tests changed, skipped or deleted/u);
-		expect(text).toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏●] R4\s+Running tests › limits anonymous uploads by IP · 3s/u);
 		expect(text).toContain("○ Cross-review by opus-5.5");
-		expect(text).toContain("○ lint · types");
-		expect(text).toContain(
-			"Stops as soon as one is proven. L1 when Relay's tests pass · L2 after your CI · L3 is your approval.",
-		);
+		expect(text).toContain("Stops as soon as codex is proven.");
 		expect(text).toMatch(
-			/Verifying upload-limits 8m 02s · codex 7 of 9 · claude 1 of 6 · codex 11% · claude 9% of 5h/u,
+			/Verifying upload-limits 8m 02s · codex 7 of 9 · claude 1 of 6 · codex 11% · Claude 9% of 5h/u,
 		);
 		expect(card.menu()).toBeUndefined();
+		card.dispose();
+	});
+
+	test("flat below 140: one row per candidate, and what the leader does now", () => {
+		const { card } = shown((host) => new VerifyCard(host, uploadLimitsVerifying, undefined));
+		const text = plain(card, 137).join("\n");
+		expect(text).toMatch(/reproduce {4}checks {4}R1 {3}R2 {3}R3 {3}R4 {4}review {4}repair/u);
+		expect(text).toContain("will show   L1 when Relay's tests pass · L2 after your CI · L3 is your approval");
+		expect(text).toContain("The first proven candidate stops the other agent.");
 		card.dispose();
 	});
 
@@ -440,47 +529,44 @@ describe("C07, T12 the verifying card", () => {
 			arms: [uploadLimitsVerifying.arms[0]!, { ...uploadLimitsVerifying.arms[1]!, checks: [], phase: "said-done" }],
 		};
 		const { card } = shown((host) => new VerifyCard(host, half, undefined));
-		expect(plain(card).join("\n")).toContain("◇ said done · not verified yet");
+		expect(plain(card, 140).join("\n")).toContain("◇ said done · not verified yet");
 		expect(card.update(uploadLimitsProven, undefined)).toBe(false);
 		card.dispose();
 	});
 });
 
 describe("C08, T13 the proven card", () => {
-	test("level, how, tests, reproduced, each requirement with its test, not verified, scope, review, the race and the PR", () => {
+	test("boxed from 140: level, how, tests, each requirement with its test, not verified, the race and the PR", () => {
 		const { card } = shown((host) => new ProvenCard(host, uploadLimitsProven, undefined));
 		const text = plain(card, 160).join("\n");
 		expect(text).toContain(
-			"✓ Proven L1 of 3 by codex · L2 when your CI passes · 9m 04s · used codex 11% · claude 9% of 5h",
+			"╭─✓ Proven L1 of 3 by codex · L2 when your CI passes · 9m 04s · used codex 11% · claude 9% of a 5h window─",
 		);
 		expect(text).toContain(
-			"How           Relay ran pnpm test · lint · types on commit a4c9e12 in a clean copy · exit 0",
+			"│ How           Relay ran pnpm test · lint · types on commit a4c9e12 in a clean copy · exit 0",
 		);
 		expect(text).toContain(
-			"Tests         419 passed · 0 failed · 4 new · 0 existing tests changed, skipped or deleted",
+			"│ Tests         419 passed · 0 failed · 4 new · 0 existing tests changed, skipped or deleted",
 		);
-		expect(text).toContain("Reproduced    R1–R4 fail on main a41e1c");
-		expect(text).toMatch(/✓ R1 {2}429 on the 11th request\s+upload\.limit\.test\.ts › rejects the 11th request/u);
 		expect(text).toContain(
-			"Not verified  behaviour against your production Redis · traffic above 50 requests/second · your CI hasn't run yet (L2) · your approval (L3)",
+			"│ ✓ R1  11th POST /api/upload in 60s f…  upload.limit.test.ts › rejects the 11th request",
 		);
-		expect(text).toContain("Scope         4 files, all in the plan · no new packages · +74 −2");
 		expect(text).toContain(
-			'Review        opus-5.5: "Clean, uses lib/redis as the lesson says. 60 could be a named constant."',
+			"│ Not verified  behaviour against your production Redis · traffic above 50 requests/second ",
 		);
-		expect(text).toMatch(/codex {4}proven ✓\s+4 files \+74 −2 {3}codex 11% {3}9m 04s {3}picked/u);
-		expect(text).toMatch(
-			/claude {3}stopped\s+stopped when codex was proven · 1 of 7 checks done {3}claude 9% {3}branch kept/u,
-		);
-		expect(text).toContain("PR #231  relay/upload-limits → main · draft · proof is in the PR body");
-		expect(text).toContain("What now?");
-		expect(text).toMatch(/❯ 1\. Review the diff here\s+recommended · 4 files/u);
-		expect(text).toMatch(/3\. Merge PR #231\s+your CI hasn't passed yet \(L2\)/u);
+		expect(text).toContain("│ Scope         4 files, all in the plan · no new packages · +74 −2");
+		expect(text).toMatch(/codex {5}proven ✓ {3}4 files \+74 −2 {3}codex 11% {3}9m 04s {3}picked/u);
+		expect(text).toContain("claude    ✗ stopped  when codex was proven · not verified · Claude 9% · branch kept");
+		expect(text).toContain("relay/upload-limits → main · draft · proof is in the PR body");
+		expect(text).toContain("│ What now?");
+		expect(text).toMatch(/❯ 1\. Review the diff here\s+4 files, about 2 minutes/u);
+		expect(text).toContain("3. Merge when CI passes");
 	});
 
-	test("What now: the diff and why run now, the PR opens, a merge waits in the prompt", async () => {
+	test("What now: the diff runs now, the PR opens, a merge waits in the prompt; T13's keys do the same", async () => {
 		const pick = async (key: string) => {
 			const fake = shown((host) => new ProvenCard(host, uploadLimitsProven, undefined));
+			fake.card.render(140);
 			fake.card.handleKey(key, EMPTY);
 			fake.card.handleKey("\r", EMPTY);
 			await flush();
@@ -491,17 +577,22 @@ describe("C08, T13 the proven card", () => {
 		const merge = await pick("3");
 		expect(merge.verbs).toEqual([]);
 		expect(merge.editor).toBe("/merge upload-limits");
-		expect((await pick("4")).verbs).toEqual(["why upload-limits"]);
-		const later = await pick("5");
-		expect(later.verbs).toEqual([]);
+		expect((await pick("4")).verbs).toEqual([]);
+		const flat = shown((host) => new ProvenCard(host, uploadLimitsProven, undefined));
+		expect(plain(flat.card, 137).join("\n")).toContain(
+			"o open the PR   d review the diff here   m merge when CI passes   /why how this was decided   or type to start something else",
+		);
+		flat.card.handleKey("d", EMPTY);
+		await flush();
+		expect(flat.calls.verbs).toEqual(["diff upload-limits"]);
 	});
 
 	test("once anything comes after it, it keeps what it showed and its menu goes", () => {
 		const { card, chat } = shown((host) => new ProvenCard(host, uploadLimitsProven, undefined));
 		chat.push({ render: () => ["a chat message"], invalidate: () => {} });
 		const text = plain(card).join("\n");
-		expect(text).toContain("✓ Proven L1 of 3 by codex");
-		expect(text).not.toContain("What now?");
+		expect(text).toContain("✓ Proven L1 by codex");
+		expect(text).not.toContain("o open the PR");
 		expect(card.handleKey("\r", EMPTY)).toBe(false);
 	});
 });

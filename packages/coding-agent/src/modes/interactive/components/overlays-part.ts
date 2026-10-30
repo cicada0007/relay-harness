@@ -88,13 +88,13 @@ export function openTaskOverlay(
 ): boolean {
 	const context = { host, ports, ...(surface ? { surface } : {}) };
 	const openLog = (taskId: string) => {
-		new WatchOverlay({ host, ports, taskId }).open(true);
+		new WatchOverlay({ host, ports, taskId }).open();
 	};
 	if (request.taskId) surface?.noteTask(request.taskId);
 	switch (request.command) {
 		case "watch":
 			if (!request.taskId) return false;
-			new WatchOverlay({ host, ports, taskId: request.taskId }).open(true);
+			new WatchOverlay({ host, ports, taskId: request.taskId }).open();
 			return true;
 		case "diff":
 			if (!request.taskId) return false;

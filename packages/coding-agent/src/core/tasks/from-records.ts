@@ -411,6 +411,11 @@ function proofOf(
 	const proof: ProofView = { checks, notVerified: [...(verifierChecks ? (pick?.notVerified ?? []) : [])] };
 	if (state === "proven") {
 		proof.level = level?.level ?? "L1";
+		// The pull request's CI as last read (C08 "CI ⠧ running 1m 12s"); `since` is when the reading began.
+		if (level) {
+			const since = Date.parse(level.since);
+			proof.ci = { state: level.ci.state, ...(Number.isNaN(since) ? {} : { since }) };
+		}
 		proof.notVerified.push(
 			...(level ? levelGaps(level) : task.pullRequest ? ["your CI hasn't run yet (L2)", "your approval (L3)"] : []),
 		);

@@ -1,0 +1,83 @@
+## snippet 1 · COLOUR · SEVEN VALUES, FIVE MEANINGS
+text
+
+## snippet 2 · COLOUR · SEVEN VALUES, FIVE MEANINGS
+#D6D6D6
+
+## snippet 3 · COLOUR · SEVEN VALUES, FIVE MEANINGS
+quiet
+
+## snippet 4 · COLOUR · SEVEN VALUES, FIVE MEANINGS
+labels,
+hints
+
+## snippet 5 · COLOUR · SEVEN VALUES, FIVE MEANINGS
+rule
+
+## snippet 6 · COLOUR · SEVEN VALUES, FIVE MEANINGS
+lines only
+
+## snippet 7 · COLOUR · SEVEN VALUES, FIVE MEANINGS
+proven
+
+## snippet 8 · COLOUR · SEVEN VALUES, FIVE MEANINGS
+Relay's
+check
+passed
+
+## snippet 9 · COLOUR · SEVEN VALUES, FIVE MEANINGS
+stopped
+
+## snippet 10 · COLOUR · SEVEN VALUES, FIVE MEANINGS
+fail,
+removed
+
+## snippet 11 · COLOUR · SEVEN VALUES, FIVE MEANINGS
+attention
+
+## snippet 12 · COLOUR · SEVEN VALUES, FIVE MEANINGS
+stalled,
+usage ≥80%
+
+## snippet 13 · COLOUR · SEVEN VALUES, FIVE MEANINGS
+ you
+
+## snippet 14 · COLOUR · SEVEN VALUES, FIVE MEANINGS
+needs you
+
+## snippet 15 · GLYPHS · SIX TASK STATES
+○  queued              ⠹  running (moves)
+◷  waiting for reset   ?  needs your answer
+✗  stopped             ✓  proven
+!  needs you to look   ◌  stalled (silent)
+·  not started         ●  running (static)
+›  selected, prompt    →  leads to
+
+## snippet 16 · LINE TYPES
+relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · scriptonia · main  header
+Needs you                                                       section · bright, no caps
+  ? #230   needs your answer "UTC or the viewer's timezone?"   question in the row
+  ! PR #231   upload-limits   proven ✓ L2 · codex · Codex 8%    row · state word first
+  ◷ #224      csv-unicode     waiting · Claude resets 21:00     waiting · never buys more
+› codex          on    gpt-6.1-sol    ChatGPT Pro · sandbox b     selected row
+? Start 2 agents with these requirements?  Y yes  n no  e edit one line, keys spelled
+  codex  ⠹ Working 4m 12s · 31.2k tok · esc to interrupt       live row · one cell moves
+claude 5h 84% ↻21:00 · wk 52%  │  codex 5h 18% · wk 30%    usage · amber 80%, red 95%
+w watch  s stop  esc interrupt  ^D detach  ^C^C exit            key hints · key then verb
+
+## snippet 17 · THE BOTTOM THREE ROWS
+› add rate limiting to the upl
+
+## snippet 18 · THE BOTTOM THREE ROWS
+scriptonia · main · 1 working ·  2  need you
+claude 5h 34% · wk 52% │ codex 5h 18% · wk 30%
+
+## snippet 19 · RULES THAT HOLD ON EVERY SCREEN
+1  Inline. Output goes into scrollback and stays there. Full-screen is only for watch and diff.
+2  Plan limits, never dollars. A task may use up to 25% of a 5-hour window, then it pauses.
+3  Nothing blocks. Scope is set up front; anything outside it is parked as a question.
+4  "said done" stays "not verified yet" until Relay's check: then proven ✓ or proof failed ✗.
+5  Every number has a source you can reach with /why. Every command is in relay log.
+6  A screen at rest shows nothing that isn't news. The title shows counts, never a spinner.
+7  Works at 80 × 24: columns drop from the right, finished rows fold, nothing wraps.
+

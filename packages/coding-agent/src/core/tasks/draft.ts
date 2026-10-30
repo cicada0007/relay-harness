@@ -18,7 +18,7 @@ import { type ContractAnswer, contractFiles, type ShownFile } from "../meta/unde
 import type { ModelReply } from "../meta/understand/model.js";
 import { difficultyByRules, kindByRules, type RepoFacts, type TouchedArea } from "../meta/understand/rules.js";
 import { LESSON_FILES, lessonsIn, relevantLessons } from "../meta/understand/understanding.js";
-import type { PlanProvider, TaskRequirement, TaskUnderstanding } from "./view.js";
+import type { PlanProvider, PlanUsage, TaskRequirement, TaskUnderstanding } from "./view.js";
 
 /** One agent the card proposes, with its likely share of its plan's 5-hour window. */
 export interface DraftRoute {
@@ -28,6 +28,12 @@ export interface DraftRoute {
 	plan?: { provider: PlanProvider; name?: string };
 	/** The likely share of the plan's 5-hour window, in percent: a fixed estimate by difficulty (`DRAFT_ESTIMATES`). */
 	estimatePct?: number;
+	/** The model the agent's own CLI runs: "gpt-6.1-sol", "opus-5.5" (C03, T06). Unset when it cannot be read. */
+	model?: string;
+	/** Its likely minutes on a task this hard (C03's "~8 min"). */
+	minutes?: number;
+	/** How it did on tasks of this kind here: C03's "5 of 6 proven on features here". Unset before any. */
+	record?: { proven: number; of: number };
 }
 
 /** A task as the card shows it before it starts. */
@@ -57,6 +63,18 @@ export interface TaskDraft {
 	baseCommit: string;
 	/** Typical minutes for a task this hard, the same estimate as the shares. */
 	minutes: number;
+	/** The branch the agents' copies start from: C03's "one copy of main per agent". */
+	baseBranch?: string;
+	/** What the size rests on besides the files: C03's "touches middleware". */
+	touches?: string;
+	/** The commands Relay runs as the proof, in a clean copy: C03's "pnpm test · lint · typecheck". */
+	proof?: string[];
+	/** The repository's runnable snapshot (T06 "snap_9f2c · tests pass on main · cached"), when Understand made one. */
+	snapshot?: { id: string; green: boolean; cached: boolean };
+	/** What reading the request used of a plan: T06's "under 1% of Claude". */
+	readShare?: { provider: PlanProvider; pct: number };
+	/** The person's plans as last read (P1's bars), Claude first. */
+	usage?: PlanUsage[];
 }
 
 /**
@@ -64,21 +82,27 @@ export interface TaskDraft {
  * as first run's starters have (`STARTER_ESTIMATES`), until the plan meter has measured tasks here. Every one is under
  * the 25% a task may use (decision 4).
  */
-export const DRAFT_ESTIMATES: Record<TaskDifficulty, { minutes: number; claude: number; codex: number }> = {
-	easy: { minutes: 5, claude: 4, codex: 3 },
-	medium: { minutes: 8, claude: 8, codex: 6 },
-	hard: { minutes: 12, claude: 15, codex: 10 },
+export const DRAFT_ESTIMATES: Record<
+	TaskDifficulty,
+	{ minutes: number; claude: number; codex: number; claudeMinutes: number; codexMinutes: number }
+> = {
+	easy: { minutes: 5, claude: 4, codex: 3, claudeMinutes: 4, codexMinutes: 3 },
+	medium: { minutes: 8, claude: 8, codex: 6, claudeMinutes: 7, codexMinutes: 6 },
+	hard: { minutes: 12, claude: 15, codex: 10, claudeMinutes: 9, codexMinutes: 8 },
 };
 
 /** The agents a card can propose: the person's own CLIs, signed in, with their plan's name. */
 export interface DraftAgent {
 	name: PlanProvider;
 	plan?: string;
+	/** The model its CLI runs, when its own config says. */
+	model?: string;
 }
 
 /**
- * The route the card proposes, before the router decides at the start. With the meta-harness off, the queue works the
- * task with Relay's own agent. On, a hard task gets two agents when two are signed in (the first proven stops the
+ * The route the card proposes, before the router decides at the start: the starting table's (decision 10, D-103's
+ * amendment of 30 Oct 2026). With the meta-harness off (`RELAY_META=0`), or neither CLI signed in, the queue works
+ * the task with Relay's own agent. On, a hard task gets two agents when two are signed in (the first proven stops the
  * other), any other task one: codex when it is signed in, else claude.
  */
 export function draftRoute(difficulty: TaskDifficulty, agents: readonly DraftAgent[], meta: boolean): DraftRoute[] {
@@ -90,6 +114,8 @@ export function draftRoute(difficulty: TaskDifficulty, agents: readonly DraftAge
 		agent: agent.name,
 		plan: { provider: agent.name, ...(agent.plan ? { name: agent.plan } : {}) },
 		estimatePct: estimate[agent.name],
+		minutes: agent.name === "codex" ? estimate.codexMinutes : estimate.claudeMinutes,
+		...(agent.model ? { model: agent.model } : {}),
 	}));
 }
 
@@ -110,6 +136,16 @@ export interface DraftPorts {
 	agents?: () => Promise<DraftAgent[]>;
 	/** Whether the queue works tasks with the meta-harness (`RELAY_META`). */
 	meta: boolean;
+	/** How an agent did on tasks of a kind here (the router's outcome store). */
+	record?: (agent: PlanProvider, kind: TaskKind) => { proven: number; of: number } | undefined;
+	/** The commands Relay runs as the proof (the blueprint's gates). */
+	proof?: () => Promise<string[]>;
+	/** The repository's runnable snapshot, as Understand last recorded it. */
+	snapshot?: () => Promise<TaskDraft["snapshot"]>;
+	/** The person's plans as last read. */
+	usage?: () => PlanUsage[];
+	/** The branch the agents' copies start from. */
+	baseBranch?: string;
 	/** The most requirements (relay.arch's `verify.maxRequirements`). */
 	max: number;
 	now?: () => number;
@@ -153,6 +189,14 @@ export async function understandRequest(request: string, ports: DraftPorts): Pro
 	}
 	const agents = (await ports.agents?.().catch(() => [])) ?? [];
 	const title = titleOf(text);
+	const route = draftRoute(difficulty, agents, ports.meta).map((row) => {
+		const record = row.agent === "relay" ? undefined : ports.record?.(row.agent as PlanProvider, kind);
+		return record && record.of > 0 ? { ...row, record } : row;
+	});
+	const proof = (await ports.proof?.().catch(() => [])) ?? [];
+	const snapshot = await ports.snapshot?.().catch(() => undefined);
+	const usage = ports.usage?.() ?? [];
+	const folder = area?.folders[0]?.path.split("/").filter(Boolean).at(-1);
 	return {
 		request: text,
 		title,
@@ -171,9 +215,14 @@ export async function understandRequest(request: string, ports: DraftPorts): Pro
 		tookMs: Math.max(0, now() - started),
 		...(model ? { model } : {}),
 		...(costUsd !== undefined ? { costUsd } : {}),
-		route: draftRoute(difficulty, agents, ports.meta),
+		route,
 		baseCommit: ports.baseCommit ?? "",
 		minutes: DRAFT_ESTIMATES[difficulty].minutes,
+		...(ports.baseBranch ? { baseBranch: ports.baseBranch } : {}),
+		...(folder ? { touches: `touches ${folder}` } : {}),
+		...(proof.length > 0 ? { proof } : {}),
+		...(snapshot ? { snapshot } : {}),
+		...(usage.length > 0 ? { usage } : {}),
 	};
 }
 

@@ -15,10 +15,13 @@ import { listLessons, proposeLesson } from "../src/core/meta/lessons/store.js";
 import type { AwaySummary } from "../src/core/notify/index.js";
 import type { TaskView } from "../src/core/tasks/view.js";
 import {
+	AwayLine,
+	awayLine,
 	awayWords,
 	choiceOf,
-	RecapBlock,
+	RecapChoices,
 	recapCountWords,
+	recapLines,
 	recapOf,
 	recapPart,
 	usageAt,
@@ -128,7 +131,7 @@ describe("the recap's contents", () => {
 		});
 		expect(data?.rows.map((view) => view.name)).toEqual(["#230", "#214", "#219"]);
 		expect(data?.counts).toEqual({ proven: 1, needsYou: 1, stopped: 1 });
-		expect(data?.choices.map((choice) => choice.label)).toEqual(["Answer #230", "Decide on #214", "Merge PR #233"]);
+		expect(data?.choices.map((choice) => choice.label)).toEqual(["Answer #230", "Merge PR #233", "Decide on #214"]);
 		// The proven change touched no existing test (E5's integrity check ran on it).
 		expect(data?.testsTouched).toBe(0);
 	});
@@ -138,7 +141,7 @@ describe("the recap's contents", () => {
 		expect(recapOf({ board: undefined, summary: AWAY })).toBeUndefined();
 	});
 
-	test("usage is what each 5-hour window gained since the person left, and says when one reset", () => {
+	test("usage is what each 5-hour window gained since the person left; after a reset, what the tasks used of it", () => {
 		const before = [
 			{ provider: "claude" as const, fiveHourPct: 35, weekPct: 50 },
 			{ provider: "codex" as const, fiveHourPct: 40, weekPct: 30 },
@@ -146,7 +149,8 @@ describe("the recap's contents", () => {
 		const data = recapOf({ board: board([uploadLimitsRacing]), summary: AWAY, usageBefore: before });
 		expect(data?.used).toEqual([
 			{ provider: "claude", pct: 9, reset: false },
-			{ provider: "codex", pct: 29, reset: true },
+			// codex's window reset meanwhile: what its arms on tasks changed since then used (none here).
+			{ provider: "codex", pct: 0, reset: true },
 		]);
 		expect(data?.week).toEqual([
 			{ provider: "claude", pct: 54 },
@@ -193,63 +197,68 @@ describe("the recap block", () => {
 			],
 		})!;
 
-	test("at 137 columns: M03's line, the rows, usage, integrity and P3's choices", () => {
+	test("M03: back in the open chat, one line that clears on the next key", () => {
 		const { host } = fakeHost(undefined);
-		const lines = plain(new RecapBlock(host, data()).render(137));
+		expect(plain([awayLine(data(), BACK)])).toEqual([
+			"While you were away 42m · ✓ 1 proven · ? 1 needs you · ✗ 1 stopped · claude 5h +9% · codex 5h +6%",
+		]);
+		const line = new AwayLine(host, data());
+		expect(plain(line.render(137))).toHaveLength(2);
+		line.clear();
+		expect(line.render(137)).toEqual([]);
+	});
+
+	test("P3 at 137 columns: the heading, the rows, usage and what Relay did not do", () => {
+		const lines = plain(recapLines(data(), 137, BACK));
 		const text = lines.join("\n");
-		expect(text).toContain(
-			"● While you were away · 42m   ✓ 1 proven · ? 1 needs you · ✗ 1 stopped · claude 5h +9% · codex 5h +6%",
+		expect(lines[0]).toBe("While you were away · 42m");
+		expect(text).toMatch(/ {2}\? #230 Export timezones +needs your answer {3}"Should exported dates use UTC/u);
+		expect(text).toContain("claude · parked at 4% of Claude · nothing else waited on it · bell sent");
+		expect(text).toMatch(
+			/ {2}✓ #219 Dark mode flicker +PR #233 {3}proven L2 · Relay's tests \+ your CI · ready to merge/u,
 		);
-		expect(text).toMatch(/\? #230 +Export timezones +needs your answer · "Should exported dates use UTC/u);
-		expect(text).toContain("claude · parked · nothing else waits on it");
-		expect(text).toMatch(/✓ PR #233 +Dark mode flicker +proven L2/u);
-		expect(text).toContain("Used while away: claude 9% · codex 6% of 5h · this week: claude 54% · codex 32%");
-		expect(text).toContain("No tests were changed to pass · every command is in relay log");
-		expect(text).toContain("❯ 1. Answer #230");
-		expect(text).toContain("  3. Merge PR #233");
+		expect(text).toContain("Used: claude 9% · codex 6% · weekly: claude 54%, codex 32%");
+		expect(text).toContain("Nothing pushed to main · no tests were changed to pass · every command is in relay log");
 		for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(137);
 	});
 
-	test("a task named by its own title says it once", () => {
-		const { host } = fakeHost(undefined);
-		const named: TaskView = {
-			...issue230,
-			id: "export-timezones",
-			name: "export-timezones",
-			title: "Export timezones",
-		};
-		const block = new RecapBlock(host, recapOf({ board: board([named]), summary: AWAY })!);
-		const text = plain(block.render(137)).join("\n");
-		expect(text).toMatch(/\? export-timezones +needs your answer/u);
-		expect(text).not.toContain("export-ti…");
-	});
-
 	test("at 80 columns nothing wraps and the question's second line goes", () => {
-		const { host } = fakeHost(undefined);
-		const lines = new RecapBlock(host, data()).render(80);
+		const lines = recapLines(data(), 80, BACK);
 		for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(80);
-		expect(plain(lines).join("\n")).not.toContain("parked · nothing else waits");
+		expect(plain(lines).join("\n")).not.toContain("nothing else waited");
 	});
 
-	test("keys: a number or enter chooses; esc dismisses; any other key clears the choices and is not taken", async () => {
+	test("P3's choices: answer, then merge, then read a proof, then decide on a stop", () => {
+		const draft: TaskView = { ...pr231, pullRequest: { ...pr231.pullRequest!, draft: true }, times: pr233.times };
+		const made = recapOf({ board: board([pr233, draft, stoppedWhileAway, issue230]), summary: AWAY })!;
+		expect(made.choices.map((choice) => choice.label)).toEqual([
+			"Answer #230",
+			"Merge PR #233",
+			"Read the proof for PR #231",
+			"Decide on #214",
+		]);
+		expect(made.choices[0]?.detail).toBe("it picks up in ~1 minute");
+	});
+
+	test("keys: a number or enter chooses; esc dismisses; the box gives the prompt back", async () => {
 		const { host, calls } = fakeHost(undefined);
-		const block = new RecapBlock(host, data());
-		expect(block.handleKey("\x1b[B")).toBe(true);
-		expect(block.handleKey("\r")).toBe(true);
+		let done = 0;
+		const choices = new RecapChoices(host, data().choices, () => {
+			done += 1;
+		});
+		const box = plain(choices.render(80));
+		expect(box[0]).toMatch(/^╭─+╮$/u);
+		expect(box[1]).toMatch(/^│ ❯ 1\. Answer #230 +it picks up in ~1 minute +│$/u);
+		choices.handleInput("\x1b[B");
+		choices.handleInput("\r");
+		await flush();
+		expect(calls.editor).toBe("/merge 219");
+		expect(done).toBe(1);
+		choices.handleInput("3");
 		await flush();
 		expect(calls.verbs).toEqual(["why 214"]);
-		expect(block.isOpen()).toBe(false);
-		expect(plain(block.render(137)).join("\n")).not.toContain("1. Answer");
-
-		const again = new RecapBlock(host, data());
-		expect(again.handleKey("3")).toBe(true);
-		expect(calls.editor).toBe("/merge 219");
-
-		const third = new RecapBlock(host, data());
-		expect(third.handleKey("x")).toBe(false);
-		expect(third.isOpen()).toBe(false);
-		// The summary stays in the chat.
-		expect(plain(third.render(137)).join("\n")).toContain("While you were away · 42m");
+		choices.handleInput("\x1b");
+		expect(done).toBe(3);
 	});
 });
 
@@ -269,7 +278,7 @@ describe("the recap part", () => {
 	}
 	const summary: AwaySummary = { ...AWAY, proven: 1, needsYou: 1, stopped: 1, limitReached: 0 };
 
-	test("on return it reads the board and puts one recap into the chat, with usage since the person left", async () => {
+	test("on return it reads the board and puts M03's line into the chat, with usage since the person left", async () => {
 		const returns = source();
 		const fake = fakeHost(board([uploadLimitsRacing], [{ provider: "claude", fiveHourPct: 35, weekPct: 50 }]));
 		const surface = new ChatSurface();
@@ -277,7 +286,6 @@ describe("the recap part", () => {
 		// A board seen before the person left: the plan reading the recap compares with.
 		fake.setNow(LEFT - MINUTE);
 		surface.publishBoard(fake.host.board());
-		// The same reading again, then a new one while away: the one from before stays the one compared with.
 		fake.setNow(LEFT + MINUTE);
 		surface.publishBoard(fake.host.board());
 		fake.setNow(BACK - MINUTE);
@@ -289,15 +297,16 @@ describe("the recap part", () => {
 		await flush();
 		expect(fake.chat).toHaveLength(1);
 		const text = plain(fake.chat[0]!.render(137)).join("\n");
+		expect(text).toContain("While you were away 42m · ✓ 1 proven");
 		expect(text).toContain("claude 5h +9%");
-		// Keys reach it only while the prompt is empty and it is the latest thing in the chat.
-		expect(surface.dispatchKey("1", { ...EMPTY, editorEmpty: false })).toBe(false);
-		expect((fake.chat[0] as RecapBlock).isOpen()).toBe(false);
+		// The next key clears it, and goes on to the prompt.
+		expect(surface.dispatchKey("h", EMPTY)).toBe(false);
+		expect(fake.chat[0]!.render(137)).toEqual([]);
 		surface.dispose();
 		expect(returns.count()).toBe(0);
 	});
 
-	test("nothing new means no block, and a later block closes the earlier one's choices", async () => {
+	test("nothing new means no line", async () => {
 		const returns = source();
 		const fake = fakeHost(board([provenBefore]));
 		const surface = new ChatSurface();
@@ -305,16 +314,6 @@ describe("the recap part", () => {
 		returns.fire(summary);
 		await flush();
 		expect(fake.chat).toHaveLength(0);
-		fake.setBoard(board([issue230]));
-		returns.fire(summary);
-		await flush();
-		expect(surface.dispatchKey("1", EMPTY)).toBe(true);
-		expect(fake.calls.editor).toBe("/answer 230 ");
-		returns.fire(summary);
-		await flush();
-		expect(fake.chat).toHaveLength(2);
-		fake.chat.push({ render: () => [], invalidate: () => {} });
-		expect(surface.dispatchKey("1", EMPTY)).toBe(false);
 	});
 });
 

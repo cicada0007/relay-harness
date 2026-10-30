@@ -261,9 +261,20 @@ async function runArms(
 				armWorktreeDir(options.dir, task.id, arm.id),
 				sandboxLetter(index),
 			);
-			const attempt = await runOneArm(options, task, profile, arm, signal, activity, () => others(arm));
+			// T10: a person may stop this one agent; the others go on.
+			const stopped = options.steering?.armSignal(harnessActor(arm.harness));
+			const armSignal = stopped ? AbortSignal.any([signal, stopped]) : signal;
+			const attempt = await runOneArm(options, task, profile, arm, armSignal, activity, () => others(arm));
 			working.delete(arm.id);
-			const ended = watch ? supersededBy(attempt, taskSignal, watch) : undefined;
+			const byPerson =
+				stopped?.aborted && !signal.aborted && attempt.ending !== "finished"
+					? {
+							...attempt,
+							ending: "cancelled" as const,
+							error: "a person stopped it; its work is kept on its branch",
+						}
+					: undefined;
+			const ended = byPerson ?? (watch ? supersededBy(attempt, taskSignal, watch) : undefined);
 			if (ended && watch) {
 				options.log?.(`${task.id} arm ${arm.id} (${describeArm(arm)}) was stopped: ${watch.stopReason()}`);
 			}

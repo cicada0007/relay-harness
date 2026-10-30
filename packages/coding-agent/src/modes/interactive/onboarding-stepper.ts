@@ -125,8 +125,9 @@ export function bannerFrame(frame: number, motion: MotionMode = "full"): string[
  * The lines under the banner, on the first screen only (O03).
  *
  * **Amendment, 30 Oct 2026 (first-run fixes).** Racing claude and codex is the meta-harness's, so the welcome says so
- * only while it is on (`RELAY_META`). Off, the default, a task is worked by Relay's own agent on the AI the chat is
- * connected to, and the welcome says that instead of a promise the run does not keep.
+ * only while it is on (`RELAY_META`; on by default since 30 Oct 2026, decision 10). With `RELAY_META=0` a task is worked
+ * by Relay's own agent on the AI the chat is connected to, and the welcome says that instead of a promise the run does
+ * not keep.
  */
 export function welcomeLines(meta: boolean): readonly string[] {
 	return [

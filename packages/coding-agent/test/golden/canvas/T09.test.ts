@@ -1,0 +1,80 @@
+/**
+ * T09 · Watching the task log (w), full screen (decision 12), 137×40. Every row is this lane's: the title with the
+ * filters, claude's rows with Relay's among them, the selected edit unfolded, the scrubber, the keys, the composer to
+ * claude, and the status line as drawn (its plan meter the chat's own, given here as the design's sample).
+ */
+
+import { setMotionMode } from "@relay/tui";
+import { beforeAll, describe, expect, test } from "vitest";
+import type { OverlayPorts } from "../../../src/modes/interactive/components/overlay-ports.js";
+import { WatchOverlay } from "../../../src/modes/interactive/components/watch-overlay.js";
+import { theme } from "../../../src/modes/interactive/theme/theme.js";
+import { ID, liveHost, meter, T09_NOW, t09Board } from "./running-fixtures.js";
+import { expectGoldenRows, useRelayTheme } from "./running-golden.js";
+
+beforeAll(() => {
+	process.env.TZ = "UTC";
+	useRelayTheme();
+	setMotionMode("full");
+});
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+async function watch(verbs: string[] = []) {
+	const board = t09Board();
+	const host = {
+		...liveHost(() => board, T09_NOW, verbs),
+		branch: () => "main",
+		planMeter: meter(theme.fg("muted", "claude 5h 33% · wk 51%  │  codex 5h 18% · wk 30%")),
+	};
+	const ports = {
+		board: () => board,
+		refreshBoard: async () => board,
+		logLines: async () => [],
+		taskLog: async () => board.logs?.[ID] ?? [],
+		send: async () => ({ route: "steer", said: "Queued for upload-limits." }),
+	} as unknown as OverlayPorts;
+	const view = new WatchOverlay({ host, ports, taskId: ID, refreshMs: 0 });
+	view.open();
+	await flush();
+	return view;
+}
+
+describe("T09 · watching the task log", () => {
+	test("the title, claude's log with the selected edit unfolded, the keys, composer and status line are the design's", async () => {
+		const view = await watch();
+		// The selection moves up to 0042, which unfolds its edit.
+		for (let press = 0; press < 6; press++) view.handleInput("\x1b[1;3A");
+		const rows = view.render(137);
+		expect(rows).toHaveLength(40);
+		expectGoldenRows("T09", rows.slice(0, 23), { at: 0 });
+		expectGoldenRows("T09", rows.slice(35, 40), { at: 35 });
+	});
+
+	test("/stop asks before stopping claude; esc asks too; ctrl+] then d goes back to the chat", async () => {
+		const verbs: string[] = [];
+		const view = await watch(verbs);
+		for (const key of "/stop") view.handleInput(key);
+		view.handleInput("\r");
+		await flush();
+		expect(view.render(137).join("\n")).toContain("? Stop claude?");
+		view.handleInput("y");
+		expect(verbs).toEqual(["stop upload-limits claude"]);
+		view.handleInput("\x1b");
+		expect(view.render(137).join("\n")).toContain("? Stop claude?");
+		view.handleInput("N");
+		view.handleInput("\x1d");
+		view.handleInput("d");
+		expect(view.isClosed).toBe(true);
+	});
+
+	test("alt+1 shows codex, alt+3 Relay's own lines, alt+0 all", async () => {
+		const view = await watch();
+		view.handleInput("\x1b1");
+		expect(view.render(137)[0]).toContain("watch codex");
+		view.handleInput("\x1b3");
+		expect(view.shown().every((row) => row.who === "relay")).toBe(true);
+		view.handleInput("\x1b0");
+		expect(view.render(137)[0]).toContain("watch upload-limits");
+	});
+});
