@@ -1,104 +1,97 @@
 /**
- * T17 · WHY (`/why <task>`; wave 2 of the redesign, C-f, 30 Oct 2026). An Esc overlay with the router's and the
- * verifier's reasons for one task: which agents ran and on what, why this pick (proven › complete › smallest › least
- * usage), what it used, and what was not verified.
+ * T17 · WHY (`/why <task>`; match the canvas, 30 Oct 2026). The router's and the verifier's reasons for one task,
+ * printed into the chat under the command, with the prompt and the status line where they were:
  *
- * Every line is `relay why`'s own (`formatWhy` in `task-words.ts`), from the task's records, so the overlay and the
- * shell never disagree (T00 rule 5: every number has a source reachable with /why). Headings are drawn bright, ✓ only
- * on Relay's own checks, and nothing wraps. `/why <task> --json` still prints the raw records into the chat.
+ *     › /why 231
+ *
+ *     Why these agents  router · feature · TypeScript · scriptonia · from 14 finished tasks
+ *     …
+ *     Every line here comes from the task log and arm-outcomes.jsonl.   /why 231 --json for the raw records · relay log 231
+ *
+ * Every row is `relay why`'s own (`whyRows` in `cli/why-words.ts`), with the router's evidence from this repository's
+ * outcomes (`cli/why-evidence.ts`), so the chat and the shell never disagree (T00 rule 5: every number has a source
+ * reachable with /why). It is a block in the chat, not an overlay: it scrolls with the chat and stays where it was put.
+ * Headings are bright, labels dim, proven ✓ green and a failed proof ✗ red; nothing wraps. `/why <task> --json` still
+ * prints the raw records into the chat.
+ *
+ * Amended 30 Oct 2026 (match the canvas): it was an Esc overlay at the bottom of the terminal; the canvas draws it as
+ * rows in the chat.
  */
 
-import { matchesKey } from "@relay/tui";
+import { type Component, truncateToWidth } from "@relay/tui";
+import { queueTaskPorts } from "../../../cli/task-ports.js";
 import { matchTask } from "../../../cli/task-verbs.js";
-import { formatWhy, taskRef } from "../../../cli/task-words.js";
+import type { WhyEvidence } from "../../../cli/why-evidence.js";
+import { type WhyRole, type WhyRow, whyRef, whyRows } from "../../../cli/why-words.js";
+import type { TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
-import type { ChatSurfaceHost } from "./chat-surface.js";
-import { bodyRows, EscOverlay, frame, hints, keyChar, overlayHeight } from "./overlay-frame.js";
-import type { ChatViewContext, OverlayPorts } from "./overlay-ports.js";
+import type { ChatViewContext } from "./overlay-ports.js";
 
-const HEADINGS = ["Why these agents", "Why this pick", "What it used", "Not verified"];
-
-/** One of `formatWhy`'s lines, coloured: headings bright, Relay's ✓ and ✗ in their state colours. */
-export function colourWhyLine(line: string): string {
-	const heading = HEADINGS.find((each) => line.startsWith(each));
-	if (heading) return `${theme.bold(theme.fg("text", heading))}${theme.fg("dim", line.slice(heading.length))}`;
-	if (line.startsWith("Every line here")) return theme.fg("dim", line);
-	return line
-		.replace(/✓( L\d)?/gu, (match) => theme.fg("success", match))
-		.replace(/✗/gu, (match) => theme.fg("error", match));
+/** A run of `/why`'s text in the theme's colour for its role. */
+export function paintWhy(text: string, role: WhyRole): string {
+	switch (role) {
+		case "white":
+			return theme.bold(theme.fg("text", text));
+		case "dim":
+			return theme.fg("muted", text);
+		case "green":
+			return theme.fg("success", text);
+		case "red":
+			return theme.fg("error", text);
+		default:
+			return theme.fg("text", text);
+	}
 }
 
-export class WhyOverlay extends EscOverlay {
-	private top = 0;
+function paintRow(row: WhyRow): string {
+	return row.map((each) => paintWhy(each.text, each.role)).join("");
+}
 
-	constructor(
-		host: ChatSurfaceHost,
-		private readonly ports: OverlayPorts,
-		private readonly taskId: string,
-		private readonly openLog?: (taskId: string) => void,
-	) {
-		super(host);
-	}
+/** The block `/why` puts in the chat: the command as typed, a blank row, then `relay why`'s rows. */
+export class WhyBlock implements Component {
+	private readonly lines: string[];
 
-	private lines(): string[] {
-		const board = this.ports.board();
-		const view = board ? matchTask(board.views, this.taskId) : undefined;
-		return view ? formatWhy(view) : [`No task "${this.taskId}" here any more.`];
-	}
-
-	protected handleKey(data: string): boolean {
-		const total = this.lines().length;
-		const rows = bodyRows(overlayHeight(this.host, total + 4));
-		const max = Math.max(0, total - rows);
-		if (matchesKey(data, "up") || keyChar(data) === "k") {
-			this.top = Math.max(0, this.top - 1);
-			return true;
-		}
-		if (matchesKey(data, "down") || keyChar(data) === "j") {
-			this.top = Math.min(max, this.top + 1);
-			return true;
-		}
-		if (matchesKey(data, "pageUp")) {
-			this.top = Math.max(0, this.top - rows);
-			return true;
-		}
-		if (matchesKey(data, "pageDown")) {
-			this.top = Math.min(max, this.top + rows);
-			return true;
-		}
-		if (keyChar(data) === "l" && this.openLog) {
-			this.close();
-			this.openLog(this.taskId);
-			return true;
-		}
-		return keyChar(data) !== undefined;
+	constructor(view: TaskView, evidence?: WhyEvidence) {
+		this.lines = [
+			paintWhy(`› /why ${whyRef(view)}`, "white"),
+			"",
+			...whyRows(view, evidence, { chat: true }).map(paintRow),
+		];
 	}
 
 	render(width: number): string[] {
-		const lines = this.lines();
-		const height = overlayHeight(this.host, lines.length + 4);
-		const rows = bodyRows(height);
-		this.top = Math.min(this.top, Math.max(0, lines.length - rows));
-		const board = this.ports.board();
-		const view = board ? matchTask(board.views, this.taskId) : undefined;
-		const title = `${theme.bold("why")} ${theme.fg("text", view ? taskRef(view) : this.taskId)}${
-			view?.pullRequest ? theme.fg("dim", ` · PR #${view.pullRequest.number}`) : ""
-		}`;
-		const keys: Array<readonly [string, string]> = [
-			...(lines.length > rows ? ([["↑↓", "scroll"]] as const) : []),
-			...(this.openLog ? ([["l", "log"]] as const) : []),
-			["esc", "close"],
-		];
-		return frame({
-			width,
-			title,
-			body: lines.slice(this.top, this.top + rows).map((line) => ` ${colourWhyLine(line)}`),
-			keys: hints(keys),
-		}).slice(0, height);
+		return this.lines.map((line) => truncateToWidth(line, width, "…"));
 	}
+
+	invalidate(): void {}
 }
 
-/** Opens it in the chat (`/why`), for the overlays part and any other part that offers it. */
-export function openWhy(context: ChatViewContext, taskId: string, openLog?: (taskId: string) => void): void {
-	new WhyOverlay(context.host, context.ports, taskId, openLog).open(false);
+/**
+ * Prints `/why <task>` into the chat (the overlays part and any other part that offers it). The router's evidence is
+ * read first, from this repository's outcomes; a task no longer on the board says so in the status area.
+ * `evidence` stands in for that read in tests.
+ */
+export function openWhy(
+	context: ChatViewContext,
+	taskId: string,
+	_openLog?: (taskId: string) => void,
+	evidence?: (view: TaskView) => Promise<WhyEvidence | undefined>,
+): void {
+	const { host, ports } = context;
+	const board = ports.board();
+	const view = board ? matchTask(board.views, taskId) : undefined;
+	if (!view) {
+		host.showStatus(`No task "${taskId}" here any more.`);
+		return;
+	}
+	const read =
+		evidence ??
+		((each: TaskView) =>
+			queueTaskPorts(host.cwd(), { chat: true, print: () => {} }).whyEvidence?.(each) ?? Promise.resolve(undefined));
+	void read(view)
+		.catch(() => undefined)
+		.then((found) => {
+			host.appendToChat(new WhyBlock(view, found));
+			host.requestRender();
+		});
 }

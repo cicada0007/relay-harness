@@ -32,12 +32,13 @@ import {
 	formatLog,
 	formatLogLine,
 	formatRows,
-	formatWhy,
 	type LessonRow,
 	taskRef,
 	taskRow,
 	watchEndLine,
 } from "./task-words.js";
+import type { WhyEvidence } from "./why-evidence.js";
+import { formatWhy } from "./why-words.js";
 
 export const TASK_VERBS = [
 	"status",
@@ -124,6 +125,11 @@ export interface TaskVerbPorts {
 	logLines(taskId?: string): Promise<TaskLogLine[]>;
 	/** The raw records a view was built from, for `why --json`. */
 	records?(view: TaskView): Promise<unknown>;
+	/**
+	 * Added 30 Oct 2026 (T17): what the router had to go on for this task, from this repository's outcomes
+	 * (`why-evidence.ts`). Unset, or undefined, when there is nothing to go on: the table keeps its columns, empty.
+	 */
+	whyEvidence?(view: TaskView): Promise<WhyEvidence | undefined>;
 	storeAnswer(answer: TaskAnswer): Promise<void>;
 	openUrl(url: string): void;
 	/** Merges the task's pull request; says into which branch and with which commit. */
@@ -204,7 +210,8 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 				printJson({ task: view, ...(records === undefined ? {} : { records }) });
 				return 0;
 			}
-			for (const line of formatWhy(view)) ports.print(line);
+			const evidence = ports.whyEvidence ? await ports.whyEvidence(view).catch(() => undefined) : undefined;
+			for (const line of formatWhy(view, evidence, { chat: ports.chat === true })) ports.print(line);
 			return 0;
 		}
 		case "watch":

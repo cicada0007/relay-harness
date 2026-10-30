@@ -43,6 +43,7 @@ import {
 } from "../core/meta/lessons/store.js";
 import { metaLessonsEnabled } from "../core/meta/lessons/switch.js";
 import { readOutcomes } from "../core/meta/router/store.js";
+import type { ArmOutcome } from "../core/meta/types.js";
 import { understandEnabled } from "../core/meta/understand/switch.js";
 import { verifierModel } from "../core/meta/verify/switch.js";
 import { ModelHealth } from "../core/model-team.js";
@@ -60,6 +61,7 @@ import { openUrl } from "../utils/open-url.js";
 import { logLinesOfRecords } from "./task-log.js";
 import type { TaskBoard, TaskDiff, TaskLessons, TaskVerbPorts } from "./task-verbs.js";
 import { cut } from "./task-words.js";
+import { whyEvidence } from "./why-evidence.js";
 
 const execFileAsync = promisify(execFile);
 const GITHUB_API = "https://api.github.com";
@@ -68,6 +70,18 @@ const KINDS = ["prompt", "memory", "skill", "subagent"] as const;
 /** Where every repository's queue lives: the same folder `relay queue` uses. */
 function supervisorHome(): string {
 	return join(getAgentDir(), "supervisor");
+}
+
+/**
+ * Added 30 Oct 2026 (T24): every agent outcome recorded in the repository at `cwd` (the router's store, D-101), for
+ * /config's "6 of 7 proven here". Empty outside a git repository.
+ */
+export async function repoOutcomes(cwd: string): Promise<ArmOutcome[]> {
+	try {
+		return readOutcomes(queueDirFor(supervisorHome(), await resolveRepoIdentity(cwd)));
+	} catch {
+		return [];
+	}
 }
 
 interface Here {
@@ -132,6 +146,12 @@ export function queueTaskPorts(
 				events: readRunEvents(dir).filter((event) => event.taskId === view.id),
 				outcomes: readOutcomes(dir).filter((outcome) => outcome.taskId === view.id),
 			};
+		},
+		async whyEvidence(view) {
+			const found = await repoHere();
+			if (!found) return undefined;
+			const board = await readBoard(found);
+			return whyEvidence({ view, outcomes: readOutcomes(found.dir), views: board.views });
 		},
 		async storeAnswer(answer) {
 			storeAnswer((await needRepo()).dir, answer);

@@ -19,7 +19,7 @@ import { ChatSurface, type ChatSurfaceHost } from "../src/modes/interactive/comp
 import { CHAT_SURFACE_PARTS } from "../src/modes/interactive/components/chat-surface-parts.js";
 import { CommandPalette, chooseRow, paletteRows } from "../src/modes/interactive/components/command-palette.js";
 import {
-	ConfigOverlay,
+	ConfigBlock,
 	nextValue,
 	parseConfig,
 	setConfigValue,
@@ -32,7 +32,7 @@ import { LessonsOverlay } from "../src/modes/interactive/components/lessons-over
 import { chatOverlayPorts, type OverlayPorts } from "../src/modes/interactive/components/overlay-ports.js";
 import { overlayRequest, overlaysPart, withOverlayVerbs } from "../src/modes/interactive/components/overlays-part.js";
 import { WatchOverlay, watchFilters, watchLineOf } from "../src/modes/interactive/components/watch-overlay.js";
-import { WhyOverlay } from "../src/modes/interactive/components/why-overlay.js";
+import { WhyBlock } from "../src/modes/interactive/components/why-overlay.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
 import { issue214, pr231, uploadLimitsRacing } from "./fixtures/task-views.js";
 
@@ -277,6 +277,11 @@ describe("the overlays part", () => {
 describe("other parts open the overlays (the wave-2 stack's wiring)", () => {
 	test("watch, diff and why from another part open their overlay; any other verb runs as before", async () => {
 		const { host, calls, open } = fakeHost();
+		// /why prints into the chat (T17, match the canvas): what the host was given is kept.
+		const appended: unknown[] = [];
+		host.appendToChat = (component) => {
+			appended.push(component);
+		};
 		const wrapped = withOverlayVerbs(host, () => fakePorts().ports);
 		// C-c's w on the arm blocks.
 		await wrapped.runTaskVerb("watch", "upload-limits");
@@ -285,7 +290,8 @@ describe("other parts open the overlays (the wave-2 stack's wiring)", () => {
 		await wrapped.runTaskVerb("diff", "231");
 		expect(open().at(-1)?.component).toBeInstanceOf(DiffReviewOverlay);
 		await wrapped.runTaskVerb("why", "214");
-		expect(open().at(-1)?.component).toBeInstanceOf(WhyOverlay);
+		await flush();
+		expect(appended.at(-1)).toBeInstanceOf(WhyBlock);
 		expect(calls.verbs).toEqual([]);
 		// Anything else, or a task the board does not have, is the chat's own verb.
 		await wrapped.runTaskVerb("stop", "upload-limits");
@@ -318,10 +324,8 @@ describe("every overlay closes with Esc and gives the prompt back", () => {
 		["watch", (host, ports) => new WatchOverlay({ host, ports, taskId: "upload-limits", refreshMs: 0 })],
 		["diff", (host, ports) => new DiffReviewOverlay({ host, ports, taskId: proven.id })],
 		["lessons", (host, ports) => new LessonsOverlay(host, ports)],
-		["why", (host, ports) => new WhyOverlay(host, ports, proven.id)],
 		["palette", (host) => new CommandPalette({ host, run: () => {} })],
 		["keys", (host) => new KeysOverlay(host)],
-		["config", (host, ports) => new ConfigOverlay(host, ports)],
 	];
 	for (const [name, make] of makers) {
 		test(name, async () => {
@@ -348,10 +352,8 @@ describe("nothing wraps: every line fits 80×24 and 137×40", () => {
 				new WatchOverlay({ host, ports, taskId: "upload-limits", refreshMs: 0 }),
 				new DiffReviewOverlay({ host, ports, taskId: proven.id }),
 				new LessonsOverlay(host, ports),
-				new WhyOverlay(host, ports, proven.id),
 				new CommandPalette({ host, run: () => {} }),
 				new KeysOverlay(host),
-				new ConfigOverlay(host, ports),
 			];
 			for (const overlay of overlays) overlay.open(true);
 			await flush();
@@ -556,11 +558,8 @@ describe("T16 lessons", () => {
 });
 
 describe("T17 why", () => {
-	test("shows relay why's own lines, with Relay's ✓", async () => {
-		const { host } = fakeHost();
-		const overlay = new WhyOverlay(host, fakePorts().ports, proven.id);
-		overlay.open(false);
-		const text = plain(overlay.render(137)).join("\n");
+	test("prints relay why's own lines into the chat, with Relay's ✓", () => {
+		const text = plain(new WhyBlock(proven).render(137)).join("\n");
 		expect(text).toContain("Why these agents");
 		expect(text).toContain("Why this pick  proven › complete › smallest › least usage");
 		expect(text).toContain("settled here");
@@ -644,24 +643,16 @@ describe("T24 config", () => {
 		]);
 	});
 
-	test("space toggles and saves as you go", async () => {
-		const { host, press } = fakeHost();
-		const fake = fakePorts();
-		const overlay = new ConfigOverlay(host, fake.ports);
-		overlay.open(false);
-		await flush();
-		press("\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", " ");
-		await flush();
-		expect(fake.config()).toContain("bell = false");
-		expect(plain(overlay.render(137)).join("\n")).toContain("bell is off · saved");
-	});
-
 	test("with no file it says how one is made", async () => {
 		const { host } = fakeHost();
-		const overlay = new ConfigOverlay(host, fakePorts({ readConfig: async () => undefined }).ports);
-		overlay.open(false);
-		await flush();
-		expect(plain(overlay.render(137)).join("\n")).toContain("no .relay/config.toml yet");
+		const block = new ConfigBlock(
+			{ host, ports: fakePorts({ readConfig: async () => undefined }).ports },
+			{
+				facts: async () => ({ agents: [], apiKey: false, diffColours: "default", leader: "ctrl+]", github: false }),
+			},
+		);
+		await block.load();
+		expect(plain(block.render(137)).join("\n")).toContain("no .relay/config.toml yet");
 	});
 });
 
