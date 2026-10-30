@@ -101,6 +101,7 @@ import type {
 	TaskReviewer,
 	TaskRouter,
 	TaskRunner,
+	TaskStop,
 	TokenBuckets,
 } from "./types.js";
 import { branchBaseOf, type TaskBase, taskBase } from "./upstreams.js";
@@ -143,6 +144,12 @@ export interface QueueCommands {
 	 * run leaves them out when Docker is not here, and the test commands out of its gates with them.
 	 */
 	services?: readonly BlueprintService[];
+	/**
+	 * E6 (D-99's amendment of 30 Oct 2026): the tests the blueprint allows to fail (`allowed_failures`), each a test's
+	 * name or part of it. A gate whose every failed test is one of them passes, and its run says which. Absent or empty,
+	 * every gate must exit 0, as before.
+	 */
+	allowedFailures?: readonly string[];
 }
 
 export interface SupervisorOptions {
@@ -499,6 +506,8 @@ async function runAttempt(
 	let outcome: AttemptOutcome;
 	let failure: string;
 	let failingCommand: string | undefined;
+	/** E6: the attempt's structured stop, when its runner gave one, and whether another try could change it. */
+	let runStop: { stop: TaskStop; final: boolean } | undefined;
 	let gates: GateResult[] | undefined;
 	let commit: string | undefined;
 	let changedFiles: string[] | undefined;
@@ -641,6 +650,7 @@ async function runAttempt(
 			);
 			return;
 		}
+		if (result.stop) runStop = { stop: result.stop, final: result.stopNow === true };
 		if (result.error) {
 			outcome = "error";
 			failure = `The agent run failed: ${result.error}`;
@@ -745,7 +755,12 @@ async function runAttempt(
 		}
 	}
 
-	const exhausted = attempt >= task.maxAttempts || (outcome === "blocked" && !blockedRetry) || outcome === "stuck";
+	// E6: a stop another try cannot change (main is red before any agent ran) parks the task now.
+	const exhausted =
+		attempt >= task.maxAttempts ||
+		(outcome === "blocked" && !blockedRetry) ||
+		outcome === "stuck" ||
+		runStop?.final === true;
 	const failed = record(outcome, {
 		detail: failure,
 		...(gates ? { gates } : {}),
@@ -774,6 +789,9 @@ async function runAttempt(
 		if (exhausted) {
 			current.parkedReason = parkedReason;
 			current.finishedAt = Date.now();
+			// E6: the structured stop of the attempt that parked it, when its runner gave one.
+			if (runStop) current.stop = runStop.stop;
+			else delete current.stop;
 		}
 		if (reportPath) {
 			current.reportPath = reportPath;
@@ -783,7 +801,13 @@ async function runAttempt(
 	await emit(options, log, saved, attemptFinished(failed));
 	if (exhausted) {
 		summary.parked++;
-		await emit(options, log, saved, { type: "task.parked", attempt, outcome, reason: saved.parkedReason });
+		await emit(options, log, saved, {
+			type: "task.parked",
+			attempt,
+			outcome,
+			reason: saved.parkedReason,
+			...(saved.stop ? { stop: saved.stop } : {}),
+		});
 		log(
 			`${task.id} set aside: ${saved.parkedReason}; its branch is kept${options.verbose ? `, at ${worktree}` : ""}`,
 		);

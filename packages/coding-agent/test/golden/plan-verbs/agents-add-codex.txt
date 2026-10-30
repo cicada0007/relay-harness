@@ -1,0 +1,3 @@
+✓ codex installed · 14s
+codex's own login · codex's screen, as codex draws it · Relay only waits for it to finish
+✓ codex signed in · ChatGPT · 5h 4% · wk 18% · Relay saw "signed in", never the login
