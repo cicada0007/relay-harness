@@ -280,7 +280,7 @@ function padTo(text: string, width: number): string {
 
 /** Joins parts with " · ", dropping the last ones until the line fits `width`; the first part always stays. */
 function fitParts(parts: readonly string[], width: number, separator = " · "): string {
-	const kept = parts.filter(Boolean);
+	const kept = parts.filter((part) => visibleWidth(part) > 0);
 	while (kept.length > 1 && visibleWidth(kept.join(separator)) > width) kept.pop();
 	return cutTo(kept.join(separator), width);
 }
@@ -525,22 +525,20 @@ export class ArmBlocks implements Component {
 
 	private armBlock(activity: ArmActivity, width: number, now: number, offset: number, toolRows: number): string[] {
 		const { arm } = activity;
+		const tools = toolRows > 0 ? activity.tools.slice(-toolRows) : [];
+		const earlier = activity.tools.length - tools.length;
 		const header = fitParts(
 			[
 				`${theme.bold(theme.fg("text", arm.name))}${arm.model ? ` ${theme.fg("text", arm.model)}` : ""}`,
 				theme.fg("muted", planWords(arm) ?? (arm.name === "relay" ? "Relay's own agent" : "")),
 				theme.fg("muted", `sandbox ${arm.sandbox}`),
 				arm.usage5hPct === undefined ? "" : theme.fg("muted", `${Math.round(arm.usage5hPct)}% of 5h`),
+				earlier > 0 ? theme.fg("dim", `${earlier} earlier step${earlier === 1 ? "" : "s"} folded`) : "",
 			],
 			width,
 		);
-		const tools = toolRows > 0 ? activity.tools.slice(-toolRows) : [];
-		const earlier = activity.tools.length - tools.length;
-		const toolLines = tools.map((tool, index) =>
-			cutTo(
-				`${theme.fg("dim", "●")} ${theme.fg("text", toolText(tool))}${index === 0 && earlier > 0 ? theme.fg("dim", `  · ${earlier} earlier`) : ""}`,
-				width,
-			),
+		const toolLines = tools.map((tool) =>
+			cutTo(`${theme.fg("dim", "●")} ${theme.fg("text", toolText(tool))}`, width),
 		);
 		return [header, ...toolLines, this.liveLine(activity, width, now, offset)];
 	}
@@ -576,13 +574,11 @@ export class ArmBlocks implements Component {
 			[
 				head,
 				...shown.map((column, index) =>
-					theme.fg(
-						column.colour,
-						index === shown.length - 1 ? cutTo(column.text, column.width) : padTo(column.text, column.width),
-					),
+					theme.fg(column.colour, index === shown.length - 1 ? column.text : padTo(column.text, column.width)),
 				),
 			].join("  ");
-		while (columns.length > 0 && visibleWidth(draw(columns)) > width) columns.pop();
+		// Columns drop from the right; the last one left takes the room there is and is cut there.
+		while (columns.length > 1 && visibleWidth(draw(columns)) > width) columns.pop();
 		return cutTo(draw(columns), width);
 	}
 
@@ -644,7 +640,8 @@ export function detachNote(tasks: readonly WorkedTask[]): string {
 	const lines = tasks.map((task) => {
 		const working = task.arms.filter((activity) => !activity.arm.ended).length;
 		const agents = working === 1 ? "1 agent keeps" : `${working} agents keep`;
-		return `Detached. ${task.view.name}: ${working > 0 ? agents : "Relay keeps"} running, each in its own sandbox; Relay re-runs the proof itself when they say done.`;
+		// Short lines: this goes to the shell, which wraps (T23).
+		return `Detached. ${task.view.name}: ${working > 0 ? agents : "Relay keeps"} running.\nRelay re-runs the proof itself when they say done.`;
 	});
 	const first = tasks[0];
 	const follow = first

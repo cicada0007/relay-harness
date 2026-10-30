@@ -383,7 +383,7 @@ describe("the keys while a task is worked", () => {
 		expect(blocks.handleKey("\x04", EMPTY)).toBe(false);
 		blocks.dispose();
 		expect(notes).toHaveLength(1);
-		expect(notes[0]).toContain("Detached. upload-limits: 2 agents keep running, each in its own sandbox;");
+		expect(notes[0]).toContain("Detached. upload-limits: 2 agents keep running.\nRelay re-runs the proof itself");
 		expect(notes[0]).toContain("status shows where it is ·");
 		expect(notes[0]).toContain("watch upload-limits follows it");
 		expect(detachNote([])).toBe("\n");
