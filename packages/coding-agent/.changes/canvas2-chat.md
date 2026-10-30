@@ -1,0 +1,1 @@
+- The status line takes the T-pages form on every screen, the chat's cards too: a card's key hint sits after the plan meter and gives way first, so the meter keeps its full form; a verifying or stopped task in focus is named where "1 running" or "idle" would be ("upload-limits ⠧ verifying · 0 need you", "#214 stopped").

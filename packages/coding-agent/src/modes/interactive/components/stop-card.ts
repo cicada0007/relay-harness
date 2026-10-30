@@ -148,6 +148,12 @@ export class StopCard extends ChatCard {
 		return view.state === "stopped";
 	}
 
+	/** T15: "#214 stopped" on the status line while this card is the last thing in the chat. */
+	override statusWords(): string | undefined {
+		if (this.isFrozen() || this.view.state !== "stopped") return undefined;
+		return `${this.view.name} stopped`;
+	}
+
 	protected override endWords(view: TaskView): string | undefined {
 		return view.state === "queued" || view.state === "running" ? `${view.name} is back in the queue.` : undefined;
 	}

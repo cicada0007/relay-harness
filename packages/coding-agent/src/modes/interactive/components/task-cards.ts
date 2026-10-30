@@ -202,14 +202,30 @@ export const taskCardsPart: ChatSurfacePart = {
 		// The asking card's keys, on the status line (C06, C08, C10, P4, P5).
 		const stopHint = surface.addStatusSegment({
 			id: "task-cards.keys",
-			side: "left",
+			side: "keys",
 			order: 40,
 			render: () => {
 				const hint = cards.activeCard()?.menu()?.hint;
 				return hint ? theme.fg("muted", hint) : undefined;
 			},
 		});
+		// The task in focus, in the activity's place (T12 "upload-limits ⠧ verifying", T15 "#214 stopped"): the newest
+		// card, while it is the last thing in the chat.
+		const stopFocus = surface.addStatusSegment({
+			id: "task-cards.focus",
+			side: "left",
+			order: 10,
+			replacesActivity: true,
+			zeroNeedYou: true,
+			render: () => {
+				const card = cards.all().at(-1);
+				if (!card || !host.isLatestInChat(card)) return undefined;
+				const words = card.statusWords();
+				return words ? theme.fg("muted", words) : undefined;
+			},
+		});
 		return () => {
+			stopFocus();
 			stopHint();
 			stopMerge();
 			stopKeys();

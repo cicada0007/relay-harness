@@ -334,6 +334,12 @@ export class VerifyCard extends ChatCard {
 		return lines;
 	}
 
+	/** T12: "upload-limits ⠧ verifying" while Relay checks the task's attempts. */
+	override statusWords(): string | undefined {
+		if (this.isFrozen() || !verifying(this.view)) return undefined;
+		return `${this.view.name} ${runningGlyph(this.tick)} verifying`;
+	}
+
 	/** One shared clock (M01), held only while the card is live and something runs. */
 	private syncClock(): void {
 		const moving = !this.isFrozen() && verifying(this.view);

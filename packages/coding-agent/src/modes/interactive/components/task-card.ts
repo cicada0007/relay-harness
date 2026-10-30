@@ -169,9 +169,20 @@ export class TaskCard implements Component, Focusable {
 		return this.phase.kind === "understanding" || this.phase.kind === "gate" || this.phase.kind === "editing";
 	}
 
-	/** The status line's words while the card asks (C03, T06, T07, P1). */
+	/**
+	 * The status line's words for the task while the card asks, in the activity's place (T06 "upload-limits · not
+	 * started, your call", T07 "… · not started · editing requirements"). **Amendment, 31 Oct 2026 (canvas round 2,
+	 * decision 13).** Every drawing says these now; C03's and P1's keys moved to `keyHint`, which the status line draws
+	 * where T05 draws a hint.
+	 */
 	statusWords(): string | undefined {
 		if (this.phase.kind === "editing") return `${this.draft?.name ?? "task"} · not started · editing requirements`;
+		if (this.phase.kind !== "gate") return undefined;
+		return `${this.draft?.name ?? "task"} · not started, your call`;
+	}
+
+	/** The menu's keys while the card asks: C03's "↑↓ or 1–4 choose · …", P1's "enter go · esc cancel"; T06 says its own. */
+	keyHint(): string | undefined {
 		if (this.phase.kind !== "gate") return undefined;
 		const layout = this.layout();
 		if (layout === "card") {
@@ -179,7 +190,7 @@ export class TaskCard implements Component, Focusable {
 			return `↑↓ or 1–${count} choose · enter confirm · esc back to chat, draft kept`;
 		}
 		if (layout === "handoff") return "enter go · esc cancel";
-		return `${this.draft?.name ?? "task"} · not started, your call`;
+		return undefined;
 	}
 
 	handleInput(data: string): void {
@@ -568,11 +579,18 @@ export function taskCardPart(options: TaskCardPartOptions = {}): ChatSurfacePart
 			const stopSegment = surface.addStatusSegment({
 				id: "task-card.state",
 				side: "left",
-				order: 40,
+				order: 5,
+				replacesActivity: true,
 				render: () => {
 					const words = open?.statusWords();
 					return words ? theme.fg("muted", words) : undefined;
 				},
+			});
+			const stopHint = surface.addStatusSegment({
+				id: "task-card.keys",
+				side: "keys",
+				order: 30,
+				render: () => open?.keyHint(),
 			});
 			const stopKeys = surface.addKeyHandler({
 				id: "task-card.detect",
@@ -618,6 +636,7 @@ export function taskCardPart(options: TaskCardPartOptions = {}): ChatSurfacePart
 			return () => {
 				stopKeys();
 				stopSegment();
+				stopHint();
 				open?.dispose();
 			};
 		},
