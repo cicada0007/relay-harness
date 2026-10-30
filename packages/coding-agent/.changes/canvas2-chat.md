@@ -2,3 +2,5 @@
 - The chat's own answers are drawn as the canvas draws them: each reply starts with "●" and its words sit two columns in; a finished kernel cell of one shell command is a tool row ("● Read src/api/upload.ts  142 lines", "● Search "shareToken" in src/  6 matches · …", "● Bash git log …" with its first line of output and "… +2 lines · ctrl+o full transcript").
 - "yes do that, …" after the chat offered to turn something into a task now opens the task card (C03), reading the offer and your reply together.
 - After an update, What's new ends with the ^D tip: "^D detaches from a task; Relay keeps every agent running (leave the laptop plugged in)".
+- The proven card's Tests row now shows how many tests passed and failed, read from the test run's own summary (vitest, jest, pytest, mocha, cargo, TAP); reviewers and models are named short ("opus-5.5").
+- Fixed a stop for a package missing from Relay's sandbox (C10's WebKit) drawing as flat rows: it is the red box at 140 columns, as drawn; only a package your rules don't allow (P5) keeps its own rows.

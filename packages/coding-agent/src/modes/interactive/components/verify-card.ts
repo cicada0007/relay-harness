@@ -29,6 +29,7 @@ import { motionClock, runningGlyph, visibleWidth } from "@relay/tui";
 import { taskRef } from "../../../cli/task-words.js";
 import { APP_NAME } from "../../../config.js";
 import type { ArmView, ProofCheck, TaskView } from "../../../core/tasks/view.js";
+import { shortModelName } from "../onboarding-agents.js";
 import { theme } from "../theme/theme.js";
 import { agentChip, box, boxed, pad, requirementRange, took, usageName } from "./card-frame.js";
 import { type CardContext, ChatCard, cutCells } from "./chat-card.js";
@@ -129,7 +130,7 @@ export class VerifyCard extends ChatCard {
 	/** One candidate's column in C07's box. */
 	private column(arm: ArmView, context: CardContext, offset: number, lead: ArmView | undefined): string[] {
 		const view = this.view;
-		const head = ` ${agentChip(arm.name)}${theme.fg("muted", `  ${arm.model}${arm.commit ? ` · commit ${arm.commit}` : ""}`)}`;
+		const head = ` ${agentChip(arm.name)}${theme.fg("muted", `  ${shortModelName(arm.model)}${arm.commit ? ` · commit ${arm.commit}` : ""}`)}`;
 		const rows = [head, ""];
 		const checks = checksOf(view, arm);
 		let moving = offset;

@@ -16,7 +16,7 @@
  * calls it yet but the tests and the lanes building on it.
  */
 
-import { harnessActor, type QueueFile, type Task, type TaskLogEntry } from "@relay/supervisor";
+import { harnessActor, type QueueFile, runTestCounts, type Task, type TaskLogEntry } from "@relay/supervisor";
 import { bestAttemptBranch } from "../meta/arms/kept.js";
 import type { ArmEnding, ArmOutcome, ArmSpec, HarnessId, PickResult, VerifierCheck } from "../meta/types.js";
 import type { StoredUnderstanding } from "../meta/understand/understanding.js";
@@ -419,6 +419,17 @@ function proofOf(
 		proof.notVerified.push(
 			...(level ? levelGaps(level) : task.pullRequest ? ["your CI hasn't run yet (L2)", "your approval (L3)"] : []),
 		);
+	}
+	// C08 "Tests 419 passed · 0 failed": what the project checks' runs said, added up (round 2); a check recorded
+	// before the counts were kept says them only in its words ("exit 0 · 14 passed · 0 failed").
+	const counted = (verifierChecks ?? [])
+		.filter((check) => check.kind === "project" && check.passed !== null)
+		.map((check) => check.tests ?? runTestCounts(check.detail));
+	if (counted.length > 0 && counted.every((count) => count !== undefined)) {
+		proof.tests = {
+			passed: counted.reduce((sum, count) => sum + (count?.passed ?? 0), 0),
+			failed: counted.reduce((sum, count) => sum + (count?.failed ?? 0), 0),
+		};
 	}
 	const integrity = verifierChecks?.find((check) => check.kind === "integrity");
 	if (integrity && integrity.passed !== null) proof.testsTouched = (integrity.touched ?? []).length;

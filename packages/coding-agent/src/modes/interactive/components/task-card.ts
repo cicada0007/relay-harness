@@ -40,6 +40,7 @@ import {
 import { APP_NAME } from "../../../config.js";
 import {
 	acceptsOffer,
+	afterAcceptance,
 	editDraft,
 	looksLikeTask,
 	offeredTask,
@@ -637,7 +638,10 @@ export function taskCardPart(options: TaskCardPartOptions = {}): ChatSurfacePart
 					}
 					const card = new TaskCard(host, text.trim(), {
 						understand: (request) =>
-							understand(accepted ? `${offer}\n\nThe person's reply: ${request}` : request, host),
+							understand(
+								accepted ? [offer, afterAcceptance(request)].filter(Boolean).join("; ") : request,
+								host,
+							),
 						start: start(host),
 						check: (requirement) => check(requirement, host),
 						afterConversation: conversation || host.isStreaming(),

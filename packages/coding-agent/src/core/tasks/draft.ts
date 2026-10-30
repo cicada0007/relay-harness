@@ -407,10 +407,10 @@ const ACCEPTANCE =
  * IP for anonymous ones, returning 429 with Retry-After."). Undefined when the reply offered no task.
  */
 export function offeredTask(reply: string): string | undefined {
-	const match =
-		/\b(?:turn (?:it|this|that) into|make (?:it|this|that)|start) a task\b[^\n]*?(?:for example|like this|e\.g\.)?:?\s*\n?([\s\S]*)$/iu.exec(
-			reply,
-		);
+	// The offer is what follows the line that makes it: "…turn it into a task, for example:" then its words.
+	const match = /\b(?:turn (?:it|this|that) into|make (?:it|this|that)|start) a task\b[^\n]*(?:\n|$)([\s\S]*)$/iu.exec(
+		reply,
+	);
 	if (!match) return undefined;
 	const lines: string[] = [];
 	for (const raw of (match[1] ?? "").split("\n")) {
@@ -421,7 +421,7 @@ export function offeredTask(reply: string): string | undefined {
 		}
 		lines.push(line);
 	}
-	const text = lines.join(" ").trim();
+	const text = lines.join(" ").replace(/\*\*/gu, "").trim();
 	return text.length > 0 ? text : undefined;
 }
 
@@ -433,4 +433,13 @@ export function acceptsOffer(message: string): boolean {
 	const text = message.trim();
 	if (text.length === 0 || text.length > 2000 || /^[/!]/u.test(text) || /\?\s*$/u.test(text)) return false;
 	return ACCEPTANCE.test(text);
+}
+
+/** The person's own words after taking up an offer: "10/min per user, …" of "yes do that, 10/min per user, …". */
+export function afterAcceptance(message: string): string {
+	return message
+		.trim()
+		.replace(ACCEPTANCE, "")
+		.replace(/^[\s,.!:;-]+/u, "")
+		.trim();
 }

@@ -424,7 +424,10 @@ describe("the card in the chat", () => {
 		expect(asked[0]).toContain(
 			"limit uploads to 10/min per signed-in user and 5/min per IP for anonymous ones, returning 429",
 		);
-		expect(asked[0]).toContain("yes do that, 10/min per user");
+		expect(asked[0]).toContain(
+			"returning 429 with Retry-After.; 10/min per user, 429 with retry-after, anonymous by IP",
+		);
+		expect(asked[0]).not.toContain("for example");
 		// Without an offer, "yes" is just chat.
 		const other = new ChatSurface();
 		const second = fakeHost();
