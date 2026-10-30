@@ -228,16 +228,32 @@ export function fitParts(parts: readonly string[], room: number): string {
 /**
  * The bottom line, quiet: what this is and its keys on the left, plan usage and cloud time on the right, the right
  * flush with the edge. When both don't fit, the right side loses its last parts first, then the left is cut.
+ *
+ * **Amendment, 31 Oct 2026 (decision 13, the T-pages form everywhere).** Given `where` (the repository and branch),
+ * the left side starts as the chat's status line does: the repository bright, the branch after one space
+ * ("scriptonia main · enter upgrade · esc close"), not the RT canvas's "scriptonia · main".
  */
-export function statusLine(left: readonly string[], right: readonly string[], columns: number): Line {
-	const leftText = left.filter(Boolean).join(" · ");
+export function statusLine(
+	left: readonly string[],
+	right: readonly string[],
+	columns: number,
+	where: readonly string[] = [],
+): Line {
+	const [repo, branch] = where;
+	const head = repo ? `${repo}${branch ? ` ${branch}` : ""}` : "";
+	const rest = left.filter(Boolean).join(" · ");
+	const leftText = [head, rest].filter(Boolean).join(" · ");
+	const paint = (text: string): Line => {
+		if (!repo || text.length <= repo.length) return [run("dim", text)];
+		return [run("white", repo), run("dim", text.slice(repo.length))];
+	};
 	const parts = right.filter(Boolean);
 	for (;;) {
 		const rightText = parts.join("  │  ");
 		const gap = columns - leftText.length - rightText.length;
 		if (parts.length === 0 || gap >= 2) {
-			if (parts.length === 0) return [run("dim", leftText.slice(0, columns))];
-			return [run("dim", `${leftText}${" ".repeat(gap)}${rightText}`)];
+			if (parts.length === 0) return paint(leftText.slice(0, columns));
+			return paint(`${leftText}${" ".repeat(gap)}${rightText}`);
 		}
 		parts.pop();
 	}
