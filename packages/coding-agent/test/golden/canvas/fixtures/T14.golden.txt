@@ -1,0 +1,40 @@
+PR #231  relay/upload-limits → main · 4 files +74 −2                       ✓ proven L1 · Relay's tests on a clean copy · R1–R4 · by codex
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────    
+files                                   src/middleware/rateLimit.ts  +24 −1  modified · hunk 1 of 2 · lines 1–20                         
+› src/middleware/rateLimit.ts  +24 −1   unified · side-by-side at 160+ columns (this one is 137) · t toggle · z unfold context           
+  src/lib/ratelimit.ts        +36        1  import { redis } from '../lib/redis'                                                         
+  src/api/upload.ts           +3 −1      2  import { tooMany } from '../lib/ratelimit'                                                   
+  tests/api/upload.limit…     +11           ⋯ 9 unchanged lines                                                                          
+                                        12  export function rateLimit(opts: Opts) {                                                      
+proves                                  13    return async (req, res, next) => {                                                         
+  R1 R2 R3 R4 via                       14 −    const id = req.user.id                                                                   
+  upload.limit.test.ts                  14 +    const id = req.session?.userId ?? `ip:${req.ip}`                                         
+  0 existing tests changed,             15 +    const n  = await redis.incr(`rl:${id}`)                                                  
+  skipped or deleted                    16 +    if (n === 1) await redis.expire(`rl:${id}`, 60)                                          
+                                        17 +    if (n > opts.max) return tooMany(res, `rl:${id}`)                                        
+scope                                   18 +    next()                                                                                   
+  4 files, all in the plan              19    }                                                                                          
+  no new packages                       20  }                                                                                            
+                                            ⋯ 18 unchanged lines · hunk 2 at line 39                                                     
+not verified                                                                                                                             
+  production Redis · your CI            you on 16  move 60 into config/limits.ts                                                         
+                                               enter send as a follow-up to codex on this branch · re-proven before the PR updates · esc cancel
+review note                                                                                                                              
+  "60 could be a constant"                                                                                                               
+  line 16 · opus-5.5                                                                                                                     
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+j k line   ] [ hunk   n p file   c comment   e explain this hunk   m merge when CI passes   o open on GitHub   l log   esc back          
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+scriptonia main · reviewing PR #231 · file 1 of 4 ·  1  needs you              claude 5h 43% · wk 55%  │  codex 5h 29% · wk 33%    ? keys

@@ -3,15 +3,18 @@ import { createReadStream } from "node:fs";
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import type {
-	TaskEvent,
-	TaskLogBase,
-	TaskLogChange,
-	TaskLogEntry,
-	TaskLogLine,
-	TaskLogState,
-	TaskStop,
-	TaskStopWhose,
+import {
+	TASK_LOG_HUNK_LINES,
+	TASK_LOG_TEXT_MAX,
+	type TaskEvent,
+	type TaskLogBase,
+	type TaskLogChange,
+	type TaskLogEntry,
+	type TaskLogHunk,
+	type TaskLogLine,
+	type TaskLogState,
+	type TaskStop,
+	type TaskStopWhose,
 } from "./types.js";
 
 /** Sortable and unique enough for one machine: the start time, then four random hex digits. */
@@ -301,6 +304,7 @@ function taskLogLinesOf(event: TaskEvent, memory: TaskMemory): TaskLogDraft[] {
 			const command = str(event.command);
 			if (!command) return [];
 			const summary = str(event.summary);
+			const output = textCut(event.output);
 			return [
 				agent({
 					kind: "run",
@@ -308,12 +312,15 @@ function taskLogLinesOf(event: TaskEvent, memory: TaskMemory): TaskLogDraft[] {
 					exitCode: exitCodeOf(event.exitCode),
 					...(event.timedOut === true ? { timedOut: true } : {}),
 					...(summary ? { summary, claim: true } : {}),
+					...(output ? { output } : {}),
 				}),
 			];
 		}
 		case "arm.edit": {
 			const path = str(event.path);
 			if (!path) return [];
+			const note = textCut(event.note);
+			const hunk = hunkOf(event.hunk);
 			return [
 				agent({
 					kind: "edit",
@@ -322,8 +329,39 @@ function taskLogLinesOf(event: TaskEvent, memory: TaskMemory): TaskLogDraft[] {
 					...(event.deleted === true ? { deleted: true } : {}),
 					...(num(event.added) === undefined ? {} : { added: num(event.added) }),
 					...(num(event.removed) === undefined ? {} : { removed: num(event.removed) }),
+					...(note ? { note } : {}),
+					...(hunk ? { hunk } : {}),
 				}),
 			];
+		}
+		case "arm.read": {
+			const path = str(event.path);
+			if (!path) return [];
+			return [agent({ kind: "read", path, ...(num(event.lines) === undefined ? {} : { lines: num(event.lines) }) })];
+		}
+		case "arm.search": {
+			const pattern = str(event.pattern);
+			if (!pattern) return [];
+			const paths = Array.isArray(event.paths)
+				? event.paths.filter((path): path is string => typeof path === "string")
+				: [];
+			return [
+				agent({
+					kind: "search",
+					pattern,
+					...(paths.length > 0 ? { paths } : {}),
+					...(num(event.matches) === undefined ? {} : { matches: num(event.matches) }),
+				}),
+			];
+		}
+		case "arm.think": {
+			const text = textCut(event.text);
+			return text ? [agent({ kind: "think", text })] : [];
+		}
+		case "arm.tool": {
+			const verb = str(event.verb);
+			const target = str(event.target);
+			return verb && target !== undefined ? [agent({ kind: "tool", verb, target })] : [];
 		}
 		case "arm.plan": {
 			const index = num(event.index);
@@ -668,6 +706,18 @@ function columnsOf(entry: TaskLogEntry, options: TaskLogTextOptions): [string, s
 		}
 		case "plan":
 			return ["plan", `${entry.index}/${entry.of}`, entry.text];
+		case "read":
+			return ["read", entry.path, entry.lines === undefined ? "" : `${entry.lines} lines`];
+		case "search":
+			return [
+				"search",
+				`"${entry.pattern}"${entry.paths?.length ? ` in ${entry.paths.join(", ")}` : ""}`,
+				entry.matches === undefined ? "" : `${entry.matches} matches`,
+			];
+		case "think":
+			return ["think", `"${entry.text}"`, ""];
+		case "tool":
+			return ["tool", `${entry.verb} ${entry.target}`.trim(), "running"];
 		case "tokens":
 			return ["tokens", tokensText(entry.tokens), ""];
 		case "stall":
@@ -747,6 +797,26 @@ function str(value: unknown): string | undefined {
 
 function num(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+/** A one-line text for the log: whitespace folded, cut at `TASK_LOG_TEXT_MAX` characters. */
+function textCut(value: unknown): string | undefined {
+	if (typeof value !== "string") return undefined;
+	const text = value.replace(/\s+/gu, " ").trim();
+	if (!text) return undefined;
+	const chars = [...text];
+	return chars.length > TASK_LOG_TEXT_MAX ? `${chars.slice(0, TASK_LOG_TEXT_MAX - 1).join("")}…` : text;
+}
+
+/** An edit's hunk, when it is well formed: a start line and at most `TASK_LOG_HUNK_LINES` diff lines. */
+function hunkOf(value: unknown): TaskLogHunk | undefined {
+	if (!isRecord(value) || !Array.isArray(value.lines)) return undefined;
+	const start = num(value.start);
+	const lines = value.lines
+		.filter((line): line is string => typeof line === "string" && /^[+\- ]/u.test(line))
+		.slice(0, TASK_LOG_HUNK_LINES);
+	if (start === undefined || start < 1 || lines.length === 0) return undefined;
+	return { start: Math.floor(start), lines };
 }
 
 function exitCodeOf(value: unknown): number | null {

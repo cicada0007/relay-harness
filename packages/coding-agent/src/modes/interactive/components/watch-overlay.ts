@@ -66,6 +66,17 @@ export function watchLineOf(entry: TaskLogEntry): TaskLogLine {
 		}
 		case "plan":
 			return { ...base, text: `plan ${entry.index}/${entry.of} · ${entry.text}` };
+		case "read":
+			return { ...base, text: `Read  ${entry.path}${entry.lines === undefined ? "" : ` · ${entry.lines} lines`}` };
+		case "search":
+			return {
+				...base,
+				text: `Grep  "${entry.pattern}"${entry.matches === undefined ? "" : ` · ${entry.matches} matches`}`,
+			};
+		case "think":
+			return { ...base, text: `think "${entry.text}"` };
+		case "tool":
+			return { ...base, text: `${entry.verb}  ${entry.target}` };
 		case "tokens":
 			return { ...base, text: `${formatCount(entry.tokens)} tok` };
 		case "stall":
