@@ -57,6 +57,16 @@ export interface RepoOutcome {
 	/** Of the verifier's requirements, how many it met and how many there were. */
 	requirements?: { met: number; of: number };
 	durationMs: number;
+	/**
+	 * Added 30 Oct 2026 (C12, match the canvas). The repository's main language when the task was worked, from the
+	 * router's line, so the learned card's router heading says "features · TypeScript". Unset when it was not known.
+	 */
+	language?: string;
+	/**
+	 * Added 30 Oct 2026 (C12). How much of its plan's 5-hour window the agent used on the task, from the task's view at
+	 * the merge, so the card can say "usage per proven". Unset when the task did not say.
+	 */
+	usage5hPct?: number;
 }
 
 /** How rows name an agent: Claude Code is "claude", Codex "codex", Relay's own "relay". */
@@ -80,7 +90,7 @@ const PULL_WORDS: Readonly<Record<PullRequestOutcome, RepoOutcomeWord>> = {
  */
 export function repoOutcomeOf(
 	line: ArmOutcome,
-	options: { now: number; pr?: number; merged?: PullRequestOutcome } = { now: Date.now() },
+	options: { now: number; pr?: number; merged?: PullRequestOutcome; usage5hPct?: number } = { now: Date.now() },
 ): RepoOutcome {
 	const proven = armProvenIn(line);
 	const pull = options.merged ?? line.pullRequest;
@@ -113,6 +123,8 @@ export function repoOutcomeOf(
 			? { requirements: { met: line.requirementsMet, of: line.requirements } }
 			: {}),
 		durationMs: line.durationMs,
+		...(line.language ? { language: line.language } : {}),
+		...(options.usage5hPct !== undefined ? { usage5hPct: options.usage5hPct } : {}),
 	};
 }
 
