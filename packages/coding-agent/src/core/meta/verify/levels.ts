@@ -18,6 +18,8 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { PublishContext, PullRequestRef, Task, TaskPublisher } from "@relay/supervisor";
+import { proofLevelValue } from "../../counts/codes.js";
+import { countTaskLevel } from "../../counts/sender.js";
 
 /** The proof level: see the file's comment. Matches `ProofLevel` in `core/tasks/view.ts`. */
 export type Level = "L1" | "L2" | "L3";
@@ -251,12 +253,21 @@ export function proofLevelFile(queueDir: string, taskId: string): string {
 	return join(queueDir, "meta", "proof-levels", `${taskId.replace(/[^A-Za-z0-9._-]/gu, "_")}.json`);
 }
 
+/**
+ * Keeps what was read of a task's pull request. When its level rose past what was kept (a proven task starts at L1),
+ * the rise is counted as `relay.task.level` (the proof events, 30 Oct 2026): the new level only, once.
+ */
 export async function saveProofLevel(queueDir: string, record: ProofLevelRecord): Promise<void> {
 	const file = proofLevelFile(queueDir, record.taskId);
+	const before = await readProofLevel(queueDir, record.taskId);
+	const was =
+		before && before.pullRequest.number === record.pullRequest.number ? (proofLevelValue(before.level) ?? 1) : 1;
+	const now = proofLevelValue(record.level);
 	await mkdir(join(file, ".."), { recursive: true });
 	const temp = `${file}.${process.pid}.tmp`;
 	await writeFile(temp, `${JSON.stringify(record, null, "\t")}\n`);
 	await rename(temp, file);
+	if (now !== undefined && now >= 2 && now > was) countTaskLevel(now as 2 | 3);
 }
 
 /** The proof level kept for a task, or undefined when none is or it cannot be read. */

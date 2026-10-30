@@ -162,6 +162,8 @@ function fakeWork(scratch: Scratch, overrides: Partial<GitHubWork> = {}) {
 			calls.cancelled.push({ id: task.id, note });
 			await scope.store.cancelTask(task.id, note);
 		},
+		comment: async () => ({ author: "maintainer", body: "@relay R2 should be a 429, not a 503" }),
+		pause: async () => {},
 		...overrides,
 	};
 	return { work, calls };

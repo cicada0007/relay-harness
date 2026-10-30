@@ -30,6 +30,16 @@
  * panel cancels one, and `cancel` is cleared once it is. A step under way when the stop came finishes without moving
  * the task on.
  *
+ * A CORRECTION OF THE REQUIREMENTS (`github.requirements`, 30 Oct 2026), which `command.ts` recorded on a task still
+ * being worked, is carried out here in two turns. First the reply is read from GitHub with the App's token and added to
+ * the queue task's brief, the attempt's kept plan is forgotten (and a list the person edited, which Understand would
+ * otherwise keep), and an attempt under way is paused, as Pause on the panel pauses one: its arms stop at the end of
+ * their turn and the task goes back to the queue without spending the attempt. The run takes it again, and Understand
+ * writes the requirements from the corrected request. Then, once the list kept is newer than the correction, the
+ * record's revision goes up by one and the correction is done (`replies.ts` reports it meanwhile). An attempt that went
+ * on with the old plan all the same (it was between Understand and its first arm) is paused once more; one that reached
+ * verifying first keeps the list it is verified against, and the correction is let go.
+ *
  * What may pass (relayevals.com or GitHub out of reach) is tried again on later syncs, five times; what will not (the
  * site no longer has the task for this machine, a folder in the way, the plan's refusal, a closed pull request) stops
  * the task at once.
@@ -39,7 +49,7 @@
  */
 
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
 	CloneRefused,
@@ -65,6 +75,7 @@ import {
 	readCloneSource,
 	resolveRepoIdentity,
 	runningSupervisor,
+	sendControl,
 	type Task,
 } from "@relay/supervisor";
 import { HttpError } from "../../../panel/http.js";
@@ -80,9 +91,12 @@ import {
 } from "../../fleet/actions.js";
 import type { startUnattendedRun } from "../../queue/control.js";
 import type { RelayAccount } from "../../relay-account/store.js";
+import { armTaskDir } from "../arms/run-arms.js";
+import { readUnderstanding, understandingFile } from "../understand/understanding.js";
 import { readProof } from "../verify/proof.js";
 import { taskWords } from "./command.js";
 import { type GitHubTaskRecord, readGitHubTasks, updateGitHubTask } from "./records.js";
+import { correctionLanded, readTaskRunEvents, viewOfFacts } from "./replies.js";
 import { GitHubTaskRefused, type RepoTokenSource, siteTokens } from "./site.js";
 
 /** Getting a task ready is tried this many times for a reason that may pass, then it stops. */
@@ -139,6 +153,10 @@ export interface GitHubWork {
 	publish(scope: QueueScope, task: Task, token: string, repo: string): Promise<PullRequestRef>;
 	/** Cancels a queue task relayevals.com told this machine to stop, as the panel's Cancel does. */
 	cancel(scope: QueueScope, task: Task, note: string): Promise<void>;
+	/** A comment on the issue, as GitHub has it: a reply that corrects the requirements (30 Oct 2026). */
+	comment(record: GitHubTaskRecord, comment: number, token: string): Promise<{ author: string; body: string }>;
+	/** Pauses the attempt a run is working on a queue task, as the panel's Pause does: it goes back to the queue. */
+	pause(scope: QueueScope, task: Task, reason: string): Promise<void>;
 	/** The last line the queue's unattended run wrote, to say why runs keep ending without the task. */
 	lastRunLine?(scope: QueueScope): Promise<string | undefined>;
 }
@@ -180,7 +198,9 @@ export async function advanceGitHubTasks(input: AdvanceInput): Promise<void> {
 				? cancel(record, input, now)
 				: record.state === "accepted"
 					? prepare(record, input, now)
-					: watch(record, input, now)
+					: record.correction
+						? correct(record, input, now)
+						: watch(record, input, now)
 		)
 			.catch((error: unknown) => {
 				input.log?.(`GitHub task ${record.ref}: ${message(error)}`);
@@ -443,6 +463,127 @@ async function watch(record: GitHubTaskRecord, input: AdvanceInput, now: () => n
 	}
 }
 
+/** What a paused attempt says, as the reason it went back to the queue. */
+export const PAUSED_FOR_CORRECTION = "the requirements were corrected on the issue, so Relay writes them again";
+
+/** An attempt is paused for one correction at most this many times. */
+export const MAX_CORRECTION_PAUSES = 2;
+
+/** What the queue task's brief gains: the reply, in its author's words, after what was asked before. */
+export function correctionBrief(brief: string, author: string, body: string): string {
+	return `${brief.trimEnd()}\n\nThe requirements were corrected on the issue by @${author}:\n\n${body.trim()}`;
+}
+
+/** Forgets what made the attempt's requirements: its kept plan, and a list the person edited, so Understand writes anew. */
+async function forgetRequirements(queueDir: string, taskId: string): Promise<void> {
+	await rm(join(armTaskDir(join(queueDir, "meta", "arms"), taskId), "plan.json"), { force: true });
+	const kept = await readUnderstanding(queueDir, taskId);
+	// Understand keeps a person's edit whatever the request says; the corrected request must win over it.
+	if (kept?.writtenBy === "person") await rm(understandingFile(queueDir, taskId), { force: true });
+}
+
+/** A run went on with the attempt's old plan after `since`: it was saved after the plan was forgotten. */
+function resumedSince(events: readonly { type: string; ts?: string; resumed?: unknown }[], since: number): boolean {
+	return events.some(
+		(event) => event.type === "meta.route" && event.resumed === true && Date.parse(event.ts ?? "") > since,
+	);
+}
+
+/**
+ * A correction of the requirements (see the file's comment): the reply read into the brief and the attempt paused,
+ * then the revision counted once Understand wrote the list again. Never throws.
+ */
+async function correct(record: GitHubTaskRecord, input: AdvanceInput, now: () => number): Promise<void> {
+	const correction = record.correction;
+	if (!correction) return;
+	const letGo = async (why: string) => {
+		await updateGitHubTask(input.agentDir, record.ref, (current) => {
+			current.correction = undefined;
+		});
+		input.log?.(`GitHub task ${record.ref}: the correction of its requirements was let go: ${why}`);
+		input.nudge?.();
+	};
+	if (!record.repoPath || !record.taskId) return letGo("Relay lost track of the task on this machine");
+	let scope: QueueScope;
+	try {
+		scope = await input.work.queue(record.repoPath);
+	} catch (error) {
+		return letGo(`its queue could not be opened: ${message(error)}`);
+	}
+	const task = (await scope.store.read()).tasks.find((candidate) => candidate.id === record.taskId);
+	if (!task || (task.status !== "queued" && task.status !== "running")) return letGo("the task already finished");
+	const understanding = await readUnderstanding(scope.dir, task.id);
+	if (correction.applied && correctionLanded(record, understanding)) {
+		await updateGitHubTask(
+			input.agentDir,
+			record.ref,
+			(current) => {
+				if (!current.correction) return;
+				current.revision = (current.revision ?? 1) + 1;
+				current.correction = undefined;
+			},
+			now(),
+		);
+		input.log?.(
+			`GitHub task ${record.ref}: its requirements were written again (revision ${(record.revision ?? 1) + 1})`,
+		);
+		input.nudge?.();
+		return;
+	}
+	if (!correction.applied) {
+		let reply: { author: string; body: string };
+		try {
+			const { token } = await input.work.token(record.ref);
+			reply = await input.work.comment(record, correction.comment, token);
+		} catch (error) {
+			// What may pass is tried on the next turn; what will not lets the correction go.
+			if (lasting(error)) return letGo(`the reply could not be read: ${message(error)}`);
+			input.log?.(`GitHub task ${record.ref}: the reply could not be read yet: ${message(error)}`);
+			return;
+		}
+		await scope.store.update(task.id, (current) => {
+			current.brief = correctionBrief(current.brief, reply.author || correction.by, reply.body);
+		});
+		await forgetRequirements(scope.dir, task.id);
+		const running = task.status === "running";
+		if (running) await input.work.pause(scope, task, PAUSED_FOR_CORRECTION);
+		else if (!(await input.work.running(scope))) await input.work.run(scope);
+		await updateGitHubTask(
+			input.agentDir,
+			record.ref,
+			(current) => {
+				if (!current.correction) return;
+				current.correction.applied = true;
+				current.correction.pauses = running ? 1 : 0;
+			},
+			now(),
+		);
+		input.log?.(
+			`GitHub task ${record.ref}: the reply by @${reply.author || correction.by} is in ${task.id}'s brief${running ? ", and its attempt was paused so Understand writes the requirements again" : ""}`,
+		);
+		return;
+	}
+	// Applied, and not written again yet.
+	if (task.status !== "running") return;
+	const events = await readTaskRunEvents(scope.dir, task.id);
+	const view = viewOfFacts({
+		task,
+		queueDir: scope.dir,
+		events,
+		log: [],
+		...(understanding ? { understanding } : {}),
+	});
+	if (view.phase === "verifying") return letGo("the attempt reached verifying with the list it had");
+	if ((correction.pauses ?? 0) < MAX_CORRECTION_PAUSES && resumedSince(events, correction.at)) {
+		await forgetRequirements(scope.dir, task.id);
+		await input.work.pause(scope, task, PAUSED_FOR_CORRECTION);
+		await updateGitHubTask(input.agentDir, record.ref, (current) => {
+			if (current.correction) current.correction.pauses = (current.correction.pauses ?? 0) + 1;
+		});
+		input.log?.(`GitHub task ${record.ref}: ${task.id} went on with its old plan, so it was paused once more`);
+	}
+}
+
 /** The words a queue task cancelled from relayevals.com keeps, as its reason for leaving the queue. */
 export const CANCELLED_FROM_SITE = "relayevals.com gave this GitHub task to another machine";
 
@@ -653,6 +794,13 @@ export function defaultGitHubWork(input: {
 		},
 		async cancel(scope, task, note) {
 			await cancelQueueTask(scope, task.id, { note });
+		},
+		async comment(record, comment, token) {
+			const read = await getIssueComment(token, record.repo, comment, api);
+			return { author: read.author, body: read.body };
+		},
+		async pause(scope, task, reason) {
+			await sendControl(scope.dir, { action: "pause", taskId: task.id, reason });
 		},
 	};
 }
