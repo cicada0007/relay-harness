@@ -152,6 +152,17 @@ With `RELAY_FRESH_SETUP=1`, or with the Relay window on and `RELAY_FRESH_SETUP` 
 - **The tasks after it** build on it, and are checked with the commands setup found on its commit. The planner is told not to plan a set-up task of its own; a queue that has one already builds the new plan on it.
 - **Failed twice**, it is set aside with "Relay couldn't set the project up so it can test every change", and the tasks built on it wait for it. `relay queue retry <id>` sends it back.
 
+## While it runs, in the chat
+
+When a task starts its agents the chat stays open. On a tall terminal (100 columns and 42 rows or more) each agent is a block in the chat: its model, whose plan, its sandbox, its plan step, its latest reads and edits, and what it is doing now; above the prompt one line says "Working on <task> · 2 agents". On a shorter terminal each agent is one row above the prompt.
+
+- `s` or esc on an empty prompt asks which agent to stop. `y` stops only that one: its current tool call finishes, its work is committed to `relay/<task>-<agent>`, and the others keep running (`relay stop <task> <agent>` from a shell).
+- `w` then enter opens the task's log full screen (`/watch`): numbered rows, filters by agent (alt+0–3), the selected edit unfolded, and a composer that writes to the agent watched.
+- ctrl+o opens one agent's whole transcript full screen, with its diffs and thinking. Keys go to the agent; esc asks before interrupting it.
+- In every full-screen view `ctrl+]` is the leader: then `d` back to the chat, `b` the board, `n` the next agent, `s` stop it, `l` its log.
+- The first ^D shows what keeps running without you; the second leaves the chat. The agents keep working.
+- `relay queue "<text>"` or `relay queue "#219"` adds a task from the shell. `relay attach <task>` follows it; `relay attach <task> <agent>` opens a stopped agent's own screen (`claude --continue`, `codex resume --last`) in its sandbox copy, in a real terminal Relay hosts, with one row of Relay's at the bottom.
+
 ## Run the queue
 
 ```bash

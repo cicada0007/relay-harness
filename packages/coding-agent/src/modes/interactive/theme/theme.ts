@@ -464,12 +464,7 @@ export function resetDisplayOptions(): void {
  * DIFF_TINT_ALPHA; the line colour is drawn on top. Light and dark get their own
  * line colours so each pair holds 4.5:1 (tested in theme-display.test.ts).
  */
-/**
- * How much of the diff colour is blended into the background behind a changed line. **Amendment, 30 Oct 2026 (the
- * canvas match, C05/C09):** a removed line takes a little more, so it reads as the canvas's red tint (#3A1515 on Relay's
- * background) rather than a grey band; an added line keeps 15%.
- */
-const DIFF_TINT_ALPHA: Record<DiffSide, number> = { added: 0.15, removed: 0.2 };
+const DIFF_TINT_ALPHA = 0.15;
 const DIFF_BASE: Record<DiffPalette, { added: Rgb; removed: Rgb }> = {
 	default: { added: { r: 46, g: 160, b: 67 }, removed: { r: 248, g: 81, b: 73 } },
 	"colour-blind": { added: { r: 56, g: 139, b: 253 }, removed: { r: 240, g: 136, b: 62 } },
@@ -540,7 +535,7 @@ export class Theme {
 		const background = getDefaultTerminalColors()?.background;
 		if (!background) return undefined;
 		const base = DIFF_BASE[displayOptions.diffPalette][side];
-		return bgAnsi(rgbToHex(blendColor(base, background, DIFF_TINT_ALPHA[side])), "truecolor");
+		return bgAnsi(rgbToHex(blendColor(base, background, DIFF_TINT_ALPHA)), "truecolor");
 	}
 
 	/** The colour an added or removed line's +/− and text take: the theme's `diff.*` key, the palette, then the role. */

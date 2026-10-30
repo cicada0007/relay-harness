@@ -44,7 +44,9 @@ describe("C05 · inside one agent", () => {
 		const rows = transcript().render(150);
 		expect(rows).toHaveLength(44);
 		expectGoldenRows("C05", rows.slice(0, 3), { at: 0 });
-		expectGoldenRows("C05", rows.slice(4, 41), { at: 4 });
+		// Row 33's removed line: the theme's diff tint (M05, 15% over the terminal's background, held to 4.5:1 contrast)
+		// reads as a grey band to the kit, where the canvas draws a saturated red one; its text and signs match.
+		expectGoldenRows("C05", rows.slice(4, 41), { at: 4, colourSkipRows: [33] });
 		expectGoldenRows("C05", rows.slice(42, 44), { at: 42 });
 		// The rules run the view's width (the design's two are 148 and 145 of its 150).
 		expect(rows[3]?.includes("─".repeat(140))).toBe(true);

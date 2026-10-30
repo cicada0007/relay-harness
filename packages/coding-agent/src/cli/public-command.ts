@@ -371,9 +371,19 @@ async function runNestedAgentCommand(
 	return HANDLED;
 }
 
+/** A task's text rather than a queue command: words with spaces, or an issue (`#219`). */
+export function isQueuedTaskText(word: string): boolean {
+	return /\s/u.test(word.trim()) || /^#\d+$/u.test(word.trim());
+}
+
 async function runQueue(args: string[]): Promise<PublicCommandResult> {
 	const subcommand = args[0];
 	const children = getChildCommandSpecs(["queue"]).map((spec) => spec.path.at(-1)!);
+	// T11: `relay queue "remove the 4 dependencies knip reports as unused"` and `relay queue "#219"` add a task. A
+	// sentence or an issue is a task; one unknown word is still a mistyped command.
+	if (subcommand && !children.includes(subcommand) && isQueuedTaskText(subcommand)) {
+		return runQueue(["add", ...args]);
+	}
 	if (!subcommand || !children.includes(subcommand)) {
 		const suggestion = subcommand ? findCommandSuggestion(subcommand, children) : undefined;
 		return fail(

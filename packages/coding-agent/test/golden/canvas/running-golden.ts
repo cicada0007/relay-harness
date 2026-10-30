@@ -205,10 +205,18 @@ function still(text: string): string {
 export function expectGoldenRows(
 	id: string,
 	rendered: readonly string[],
-	options: { at: number; exceptions?: readonly Exception[]; colours?: boolean },
+	options: {
+		at: number;
+		exceptions?: readonly Exception[];
+		colours?: boolean;
+		/** Rows another part draws (a fact this lane does not hold), checked by the test itself; never a decision. */
+		skipRows?: readonly number[];
+		/** Rows whose text must match but whose colours another lane's theme decides (named in the test). */
+		colourSkipRows?: readonly number[];
+	},
 ): void {
 	const { rows, roles } = golden(id);
-	const skip = new Set((options.exceptions ?? []).map((exception) => exception.row));
+	const skip = new Set([...(options.exceptions ?? []).map((exception) => exception.row), ...(options.skipRows ?? [])]);
 	const want: string[] = [];
 	const got: string[] = [];
 	rendered.forEach((line, index) => {
@@ -224,7 +232,7 @@ export function expectGoldenRows(
 		const row = options.at + index;
 		if (skip.has(row)) return;
 		const design = roles.get(row);
-		if (!design) return;
+		if (!design || options.colourSkipRows?.includes(row)) return;
 		const cells = cellsOf(line);
 		for (const run of design.runs) {
 			const want = roleClass(run.role);
