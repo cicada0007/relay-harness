@@ -710,11 +710,11 @@ export function firstTaskRows(
 	return rows;
 }
 
-/** The prompt's placeholder on the first task, as drawn. */
+/** The prompt's placeholder on the first task, as drawn: "type 1–3"; one starter is "type 1", never "1–1". */
 export function firstTaskPlaceholder(count: number): string {
-	return count > 0
-		? `describe a task, or type 1–${count} to pick one · @ to mention a file`
-		: "describe a task · @ to mention a file";
+	if (count <= 0) return "describe a task · @ to mention a file";
+	const range = count === 1 ? "1" : `1–${count}`;
+	return `describe a task, or type ${range} to pick one · @ to mention a file`;
 }
 
 /** The first task's prompt box (O09), with the cursor at the start of the placeholder. */

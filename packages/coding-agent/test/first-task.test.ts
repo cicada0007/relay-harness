@@ -321,6 +321,8 @@ describe("the first task in the chat, worked by the queue's supervisor", () => {
 			`enter send · ctrl+j newline · ctrl+g editor · esc back · ctrl+c quit${" ".repeat(26)}new: your plan usage lives here from now on ↘`,
 		);
 		expect(firstTaskPlaceholder(3)).toBe("describe a task, or type 1–3 to pick one · @ to mention a file");
+		// One starter: "type 1", never "1–1" (canvas round 2).
+		expect(firstTaskPlaceholder(1)).toBe("describe a task, or type 1 to pick one · @ to mention a file");
 	});
 
 	it("offers, plans, runs and proves the first task in place", async () => {

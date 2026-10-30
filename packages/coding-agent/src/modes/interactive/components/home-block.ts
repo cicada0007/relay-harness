@@ -115,6 +115,8 @@ export interface HomeBlockOptions {
 	foldAfter?: number;
 	/** C01: the welcome banner, drawn instead of the sections on the first run and after an update. */
 	welcome?: () => WelcomeData | undefined;
+	/** O09: Home draws nothing while this says so (first run just ended on its first task, which is the screen). */
+	quiet?: () => boolean;
 	/** T03: what Relay found here, read once when the board turns out empty. */
 	suggestions?: () => Promise<readonly HomeSuggestion[]>;
 	/** T04's Since yesterday and This week; by default what the board itself says (`historyOf`). */
@@ -315,6 +317,7 @@ export class HomeBlock implements Component, Focusable {
 		const board = this.board;
 		const now = this.host.now();
 		const motion = { tick: this.tick, live: !this.frozen };
+		if (this.options.quiet?.()) return [];
 		const welcome = this.options.welcome?.();
 		if (welcome) {
 			return ["", ...welcomeLines(welcome, this.views(), { now, width, motion })];

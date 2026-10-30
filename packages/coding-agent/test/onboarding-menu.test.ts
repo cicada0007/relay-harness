@@ -35,6 +35,7 @@ describe("OnboardingMenuComponent", () => {
 			steps?: OnboardingStep[];
 			signInFirst?: boolean;
 			getRows?: () => number;
+			inline?: boolean;
 			connectOptions?: AuthSelectorProvider[];
 		} = {},
 	): Promise<OnboardingMenuComponent> {
@@ -64,6 +65,7 @@ describe("OnboardingMenuComponent", () => {
 			...(options.signInFirst ? { signInFirst: true } : {}),
 			initialStep: options.initialStep ?? "connect",
 			getRows: options.getRows,
+			...(options.inline ? { inline: true } : {}),
 			requestRender: options.requestRender ?? (() => {}),
 			onSelectProvider: options.onSelectProvider ?? (() => {}),
 			onApiKey: options.onApiKey ?? (() => {}),
@@ -424,5 +426,15 @@ describe("OnboardingMenuComponent", () => {
 		menu.setFound(undefined);
 		menu.render(96);
 		expect(menu.render(96).length).toBeLessThanOrEqual(20);
+	});
+
+	it("inline (O03), is as tall as its rows: not padded to the screen, the keys row last", async () => {
+		const tall = await createMenu({ getRows: () => 60, inline: true });
+		tall.setFound(undefined);
+		const rows = tall.render(96);
+		expect(rows.length).toBeLessThan(60);
+		// At most the one blank row first run starts under, never the screen's height in blank rows.
+		expect(stripAnsi(rows[1] ?? "").trim()).not.toBe("");
+		expect(stripAnsi(rows.at(-1) ?? "")).toContain("ctrl+c quit (nothing half-done is kept)");
 	});
 });

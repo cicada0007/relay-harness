@@ -56,6 +56,8 @@ interface FirstRunHost {
 		runLogin(options?: ProviderLoginOptions): Promise<AuthenticationResult>;
 	};
 	showFullPaneOverlay(component: Component, width: number): OverlayHandle;
+	/** First run is drawn inline now (O03, canvas round 2); the stand-in takes the menu the same way. */
+	showInlineFirstRun(component: Component, keep: () => boolean): Pick<OverlayHandle, "hide" | "focus">;
 	showStatus(message: string): void;
 	showError(message: string): void;
 	ensureModelProviderConfigured(): Promise<boolean>;
@@ -252,6 +254,7 @@ describe("first run in the terminal: sign in first, Connect AI, the cap without 
 				isFocused: () => true,
 			};
 		};
+		host.showInlineFirstRun = (component) => host.showFullPaneOverlay(component, 0);
 		host.showStatus = (message) => statuses.push(message);
 		host.showError = (message) => statuses.push(`error: ${message}`);
 		host.ensureModelProviderConfigured = async () => true;

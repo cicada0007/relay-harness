@@ -137,6 +137,11 @@ export interface OnboardingMenuOptions {
 	getStepperNote?: () => string | undefined;
 	/** Where Relay is, on the right of the keys row: "~ · relay 0.6.122", "~/code/scriptonia · main". */
 	getWhere?: () => string;
+	/**
+	 * Drawn inline, under what the terminal already shows (the installer's answered block, the shell's `relay`), as O03
+	 * draws it: as tall as its rows, never padded to the screen's height. Off, the screen's bottom rows (an overlay).
+	 */
+	inline?: boolean;
 }
 
 /** What Connect AI shows: the one question while looking or once something was found, or the short list. */
@@ -358,6 +363,7 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 			return wrapHanging(line, width, Math.min(indent + 2, 12));
 		};
 		const all = [...this.history, ...body, ...(boxed ? [] : [""])].flatMap(fitRow).concat(fitRow(keys));
+		if (this.options.inline) return all;
 		const rows = this.options.getRows?.() ?? all.length;
 		if (!Number.isFinite(rows) || rows <= 0) return all;
 		if (all.length >= rows) return all.slice(all.length - rows);
@@ -369,6 +375,11 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 		const body = this.activeBody as { keys?: () => string };
 		if (typeof body.keys === "function") return body.keys();
 		return firstRunKeys(true);
+	}
+
+	/** What finished steps kept, oldest first: what stays in the terminal above the chat once first run ends. */
+	getHistory(): readonly string[] {
+		return this.history;
 	}
 
 	/** Lines a finished step keeps above the next one. */
