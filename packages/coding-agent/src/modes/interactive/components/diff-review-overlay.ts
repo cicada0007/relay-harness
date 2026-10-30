@@ -342,10 +342,14 @@ export class DiffReviewOverlay extends EscOverlay {
 			.slice(0, height);
 	}
 
-	/** T14's status line: "scriptonia main · reviewing PR #231 · file 1 of 4 ·  1  needs you", the meter, "? keys". */
+	/**
+	 * T14's status line: "scriptonia main · reviewing PR #231 · file 1 of 4 ·  1  needs you", the meter, "? keys". The
+	 * task under review is left out of the count: the person is already looking at it (T14 counts one, the other task's
+	 * question, though the status line's own count holds proven tasks too).
+	 */
 	private statusLine(view: TaskView | undefined, width: number): string {
 		const board = this.host.board();
-		const needYou = board ? taskCounts(board.views).needYou : 0;
+		const needYou = board ? taskCounts(board.views.filter((other) => other.id !== this.taskId)).needYou : 0;
 		const name = view?.pullRequest ? `PR #${view.pullRequest.number}` : (view?.name ?? this.taskId);
 		const where = [
 			this.host.branch?.(),
