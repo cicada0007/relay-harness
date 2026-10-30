@@ -263,6 +263,8 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		takesArgument: true,
 	},
 	{ name: "keys", description: "Show every keyboard shortcut" },
+	// C-f (T24): this repository's .relay/config.toml, in an Esc overlay. The chat's overlays part opens it.
+	{ name: "config", description: "Agents, budgets, notifications and look for this repo" },
 	{ name: "system-prompt", description: "Show the exact system prompt sent to the model" },
 	{ name: "logs", description: "Show where daemon and client logs are saved" },
 	{
@@ -388,6 +390,7 @@ const SLASH_COMMAND_MORE: ReadonlyArray<string> = [
 	"memory",
 	"repeat",
 	"keys",
+	"config",
 	"logs",
 	"traces",
 	"system-prompt",

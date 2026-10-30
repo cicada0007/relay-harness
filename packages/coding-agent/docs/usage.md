@@ -50,7 +50,7 @@ See [Keybindings](keybindings.md) for all shortcuts and customization.
 
 ## Slash Commands
 
-Type `/` in the editor to open command completion. Extensions can register custom commands, skills are available as `/skill:name`, and prompt templates expand via `/templatename`.
+Type `/` on an empty prompt to open the command palette (below); type `/` after other text for command completion. Extensions can register custom commands, skills are available as `/skill:name`, and prompt templates expand via `/templatename`.
 
 Completion shows a short front page first. These are the commands it offers:
 
@@ -78,6 +78,7 @@ The rest are off the front page but complete and run exactly the same:
 | `/btw <question>` | Ask a question on the side; the answer stays out of this chat |
 | `/name [name]` | Set or show the name of this chat |
 | `/keys` | Show every keyboard shortcut |
+| `/config` | This repository's `.relay/config.toml`: budgets, notifications and look |
 | `/memory` | Update what Relay remembers, and its notes, skills, and subagents |
 | `/repeat [status\|list\|pause\|resume\|stop\|[every <duration>] [--steer\|--follow-up] <instruction>]` | Set or view a repeating instruction |
 | `/system-prompt` | Show the exact system prompt sent to the model |
@@ -90,6 +91,24 @@ The rest are off the front page but complete and run exactly the same:
 | `/screen [inline\|fullscreen]` | Inline (the default) or fullscreen; inline keeps everything in your scrollback |
 | `/motion [full\|reduced\|off]` | How much moves; reduced freezes the spinner, never timers |
 | `/rlm-max-depth [<int> [--global]]` | Set or view this chat's RLM max depth |
+
+### Overlays that close with Esc
+
+Some commands open over the chat instead of printing into it. Each one closes with Esc and gives the prompt back; the chat and its scrollback are left as they were, and none of them is a full-screen mode. Nothing wraps: at 80 columns, what does not fit is cut from the right.
+
+| Open with | What it shows | Keys |
+|-----------|---------------|------|
+| `/` on an empty prompt | The command palette: every built-in command, grouped (on this task, tasks, this repo, everything else), with the shell command for each (`/why 231` is `relay why 231`). Type to filter, fuzzily. A command it does not list (an extension's, a skill's) goes on to the prompt's own completion as you type it. | ↑↓ choose · enter run · ⇥ put it in the prompt · esc close, keeping what you typed |
+| `?` on an empty prompt, `/keys` | Every key, grouped by when it applies, built from your own `~/.relay/keys.json` (with `~/.relay/agent/keybindings.json`), then every binding with the keys it has now. | ↑↓ scroll · esc close |
+| `/watch [task]` | The task's log as it happens, one numbered line per thing an agent or Relay did, with exit codes. Only Relay's own checks are green; an agent's own test run says "its own run, not proof". Below it, a composer. | 1…n one agent, then Relay's lines, 0 all · ↑↓ move · end follow · enter send · esc back |
+| `/diff [task]` | The task's change against its base, one file at a time, with what it proves, its scope, what was not verified and the review note beside it from 110 columns. | j k line · ] [ hunk · n p file · c comment · e ask the chat about it · m merge · o open the pull request · l log · esc back |
+| `/why <task>` | `relay why`: the agents, the pick and what it used, from the task's records. | ↑↓ scroll · l log · esc close |
+| `/lessons` | What Relay proposes to learn, and what it uses. | ↑↓ choose · Y accept · n reject · a accept all · x remove an active one · esc later |
+| `/config` | This repository's `.relay/config.toml`. Changes are saved as you go, one line at a time; the file's comments stay. | ↑↓ move · space on/off · enter change · ←→ a number · esc back |
+
+**What you type to a task goes through the verbs that already exist**, and the result is proven again before anything is handed over. In `/watch`, enter sends your words to a task being worked the way `relay queue message` does: Claude Code and Codex cannot be told anything mid-turn, so each reads it as one more round when its current turn ends. A comment in `/diff` on a proven task's pull request becomes a follow-up task on that pull request's branch, and the pull request only updates once Relay proves the follow-up; on a stopped task it is `relay retry`'s note; on a task being worked it is a message, as above.
+
+`/watch`, `/diff` and `/why` with `--json`, or naming a task that is not here, print into the chat as before.
 
 ### Older names still work
 

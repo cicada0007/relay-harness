@@ -58,6 +58,7 @@ import type { ArmView, PlanProvider, TaskView } from "../../../core/tasks/view.j
 import { theme } from "../theme/theme.js";
 import { ArmTranscript } from "./arm-transcript.js";
 import { type ChatSurface, type ChatSurfaceHost, type ChatSurfacePart, LIVE_REGION_MAX_ROWS } from "./chat-surface.js";
+import { withOverlayVerbs } from "./overlays-part.js";
 
 /** At this width and height and above, each agent gets its own block (C04); below, one row each (T08). */
 export const ARM_BLOCKS_WIDE_COLUMNS = 100;
@@ -655,7 +656,8 @@ export function armBlocksPart(options: ArmBlocksOptions = {}): ChatSurfacePart {
 	return {
 		id: "arm-blocks",
 		install(surface: ChatSurface, host: ChatSurfaceHost) {
-			const blocks = new ArmBlocks(host, options);
+			// `w` opens the watch overlay (C-f) rather than printing the log.
+			const blocks = new ArmBlocks(withOverlayVerbs(host), options);
 			const stopBlock = surface.addLiveBlock({ id: "arm-blocks", order: 20, component: blocks });
 			const stopBoard = surface.onBoard((board) => blocks.setBoard(board));
 			const stopKeys = surface.addKeyHandler({
