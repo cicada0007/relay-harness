@@ -4,7 +4,7 @@
  * plain-text rendering of each fixture, kept as a snapshot only to make the fixtures easy to read and diff.
  */
 
-import type { Task } from "@relay/supervisor";
+import type { Task, TaskLogEntry } from "@relay/supervisor";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { bestAttemptBranch } from "../src/core/meta/arms/kept.js";
 import { armRows } from "../src/core/meta/arms/table.js";
@@ -298,6 +298,38 @@ describe("taskViewFromRecords", () => {
 			["codex", 11],
 			["claude", 9],
 		]);
+	});
+
+	it("keeps Relay's checks on each attempt from the task's log, for the verifying card's rows (C07, T12)", () => {
+		const task = fakeTask({ status: "running", startedAt: T0, updatedAt: T0 + 60_000 });
+		const line = (seq: number, draft: Record<string, unknown>) =>
+			({ seq, taskId: task.id, at: T0 + seq * 1000, attempt: 1, ...draft }) as unknown as TaskLogEntry;
+		const log = [
+			line(1, { actor: "relay", kind: "state", state: "running" }),
+			line(2, { actor: "codex", arm: "a1", kind: "start", model: "gpt-6.1-sol", sandbox: "a" }),
+			line(3, { actor: "claude", arm: "a2", kind: "start", model: "opus-5.5", sandbox: "b" }),
+			line(4, {
+				actor: "relay",
+				about: "codex",
+				kind: "check",
+				name: "Reproduce",
+				check: "reproduce",
+				passed: true,
+			}),
+			line(5, { actor: "relay", about: "codex", kind: "check", name: "pnpm test", check: "project", passed: null }),
+		];
+		const view = taskViewFromRecords({
+			task,
+			repo: { name: "scriptonia" },
+			events: [{ type: "attempt.started", taskId: task.id, attempt: 1 }, routeEvent()],
+			log,
+		});
+		const codex = view.arms.find((arm) => arm.name === "codex");
+		expect(codex?.checks?.map((check) => [check.name, check.passed])).toEqual([
+			["Reproduce", true],
+			["pnpm test", null],
+		]);
+		expect(view.arms.find((arm) => arm.name === "claude")?.checks).toBeUndefined();
 	});
 
 	it("ignores another task's lines and lines that are not well formed", () => {

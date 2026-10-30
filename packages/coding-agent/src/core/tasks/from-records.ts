@@ -222,6 +222,10 @@ export function taskViewFromRecords(records: TaskRecords): TaskView {
 				...(from.tokens === undefined ? {} : { tokens: from.tokens }),
 				...(from.phase && !arm.ended ? { phase: from.phase } : {}),
 				...(from.change ? { change: from.change } : {}),
+				// Relay's checks on its attempt, from the log (C07, T12: the ✓ ⠼ ○ progress rows), when the pick has none.
+				...(from.checks && from.checks.length > 0 && !(arm.checks && arm.checks.length > 0)
+					? { checks: from.checks.map((check) => ({ ...check })) }
+					: {}),
 			};
 		});
 	}
