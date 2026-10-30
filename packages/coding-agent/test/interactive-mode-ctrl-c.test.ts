@@ -207,9 +207,7 @@ describe("InteractiveMode interrupt shortcuts", () => {
 		const mode = createInteractiveFake({});
 
 		Reflect.get(InteractiveMode.prototype, "handleCtrlC").call(mode);
-		expect(Reflect.get(InteractiveMode.prototype, "getTrayOverrideLabel").call(mode)).toBe(
-			"Press Ctrl+C again to exit",
-		);
+		expect(Reflect.get(InteractiveMode.prototype, "getTrayOverrideLabel").call(mode)).toBe("ctrl+c again to exit");
 
 		await vi.advanceTimersByTimeAsync(1000);
 
@@ -227,7 +225,8 @@ describe("InteractiveMode interrupt shortcuts", () => {
 
 		expect(mode.editor.getText()).toBe("");
 		expect(mode.editor.history[0]).toBe("draft");
-		expect(mode.showStatus).toHaveBeenCalledWith(expect.stringContaining("input cleared"));
+		// M04: the words under the prompt, as the board draws them.
+		expect(mode.showStatus).toHaveBeenCalledWith("input cleared · ↑ brings it back");
 		expect(mode.agentConnection.abort).not.toHaveBeenCalled();
 		expect(mode.shutdown).not.toHaveBeenCalled();
 	});
@@ -252,9 +251,7 @@ describe("InteractiveMode interrupt shortcuts", () => {
 
 		press(); // 3: empty prompt, arm exit
 		expect(mode.shutdown).not.toHaveBeenCalled();
-		expect(Reflect.get(InteractiveMode.prototype, "getTrayOverrideLabel").call(mode)).toBe(
-			"Press Ctrl+C again to exit",
-		);
+		expect(Reflect.get(InteractiveMode.prototype, "getTrayOverrideLabel").call(mode)).toBe("ctrl+c again to exit");
 
 		press(); // 4: armed, exit
 		expect(mode.shutdown).toHaveBeenCalledTimes(1);

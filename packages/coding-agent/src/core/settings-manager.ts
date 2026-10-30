@@ -58,9 +58,9 @@ export interface ProviderRetrySettings {
 
 export interface RetrySettings {
 	enabled?: boolean; // default: true
-	maxRetries?: number; // default: 3
-	baseDelayMs?: number; // default: 2000 (exponential backoff: 2s, 4s, 8s)
-	maxDelayMs?: number; // default: 300000 (cap on the backoff between retries)
+	maxRetries?: number; // default: 10 (M04)
+	baseDelayMs?: number; // default: 8000 (backoff: 8s, 16s, then the cap)
+	maxDelayMs?: number; // default: 30000 (cap on the backoff between retries)
 	unattendedBudgetMs?: number; // default: 7200000 (how long an autonomous run or active goal keeps retrying; 0 stops at maxRetries)
 	provider?: ProviderRetrySettings;
 }
@@ -985,6 +985,20 @@ export class SettingsManager {
 		this.save();
 	}
 
+	/** `/theme auto` (M05): no theme set, so Relay follows the terminal's background. */
+	clearTheme(): void {
+		delete this.globalSettings.theme;
+		this.markModified("theme");
+		this.save();
+	}
+
+	/** `/theme colour-blind` and `/theme default` (M05): the diff palette. */
+	setDiffColors(value: "default" | "colour-blind"): void {
+		this.globalSettings.diffColors = value;
+		this.markModified("diffColors");
+		this.save();
+	}
+
 	getDefaultThinkingLevel(): "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | undefined {
 		return this.settings.defaultThinkingLevel;
 	}
@@ -1301,9 +1315,10 @@ export class SettingsManager {
 	} {
 		return {
 			enabled: this.getRetryEnabled(),
-			maxRetries: this.settings.retry?.maxRetries ?? 3,
-			baseDelayMs: this.settings.retry?.baseDelayMs ?? 2000,
-			maxDelayMs: this.settings.retry?.maxDelayMs ?? 300000,
+			// M04: 8 s, 16 s, then 30 s between attempts, for up to 10 attempts.
+			maxRetries: this.settings.retry?.maxRetries ?? 10,
+			baseDelayMs: this.settings.retry?.baseDelayMs ?? 8000,
+			maxDelayMs: this.settings.retry?.maxDelayMs ?? 30000,
 			unattendedBudgetMs: this.settings.retry?.unattendedBudgetMs ?? 7200000,
 		};
 	}
