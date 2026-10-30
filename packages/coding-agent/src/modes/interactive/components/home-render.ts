@@ -628,7 +628,10 @@ function newsLine(line: string): string {
 
 /** A Needs you row inside the banner: "#214     Login loops on Safari — stopped ✗ · needs WebKit, …". */
 function bannerNeedsRow(view: TaskView, room: number): string {
-	const label = paint.bright(padTo(rowLabel(view), 9));
+	// A long name is cut so a space always parts it from what follows; a name said once keeps two spaces after it.
+	const label = saysOnce(view)
+		? `${paint.bright(cutTo(view.name, Math.max(8, room - 30)))}  `
+		: paint.bright(padTo(cutTo(rowLabel(view), 8), 9));
 	const title = paint.text(saysOnce(view) ? "" : view.title);
 	const dash = saysOnce(view) ? "" : paint.quiet(" — ");
 	let state: string;

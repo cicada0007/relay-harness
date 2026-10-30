@@ -7874,7 +7874,9 @@ export class InteractiveMode {
 		// says only what is news, the way back to the agents view and the spend cap when one is set.
 		// Decision 4: a cap in dollars only on an API key; on a plan the share is the status line's business.
 		const cap = this.budgetOnPlan() ? undefined : this.spendCapLabel;
-		return [agentsHint, depthLabel, cap].filter((label): label is string => label !== undefined).join(" · ");
+		// The way back to the agents view (←) still works; T00's bottom rows do not spell it.
+		void agentsHint;
+		return [depthLabel, cap].filter((label): label is string => label !== undefined).join(" · ");
 	}
 
 	private getShortcutsTrayHint(): string | undefined {
