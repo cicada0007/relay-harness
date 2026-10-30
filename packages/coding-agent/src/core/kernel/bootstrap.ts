@@ -465,6 +465,14 @@ function reportProgress(options: EnsureKernelPythonOptions, message: string): vo
 	process.stderr.write(`${message}\n`);
 }
 
+/**
+ * One step of building the environment, said only to a caller that listens (Relay's chat shows it while a first task
+ * waits; first-run fixes, 30 Oct 2026). The install script's own output stays as it was.
+ */
+function reportPhase(options: EnsureKernelPythonOptions, message: string): void {
+	options.onProgress?.(`› ${message}`);
+}
+
 function bootstrapLockDir(venv: string): string {
 	return path.join(path.dirname(venv), `${path.basename(venv)}${BOOTSTRAP_LOCK_NAME}`);
 }
@@ -833,11 +841,15 @@ async function bootstrapVenv(
 	const uv = await ensureUv(options);
 	const python = path.join(venv, "bin", "python");
 
+	reportPhase(options, `downloading Python ${PYTHON_VERSION}`);
 	await installPythonRecorded(uv);
+	reportPhase(options, "creating the environment");
 	await run(uv, ["venv", venv, "--python", PYTHON_VERSION, "--seed"]);
 	// Third-party packages come only from the hash-pinned lock. The runtime itself
 	// comes only from the bundled source, with --no-deps so nothing is resolved by name.
+	reportPhase(options, `installing ${DEFAULT_RLM_EXTRA_PACKAGES.length} packages (pandas, numpy, …)`);
 	await run(uv, ["pip", "install", "--python", python, "--require-hashes", "-r", runtime.lockFile]);
+	reportPhase(options, "installing Relay's Python runtime");
 	try {
 		await run(uv, ["pip", "install", "--python", python, "--no-deps", runtime.dir]);
 	} catch (error) {

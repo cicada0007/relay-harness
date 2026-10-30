@@ -31,7 +31,8 @@
  */
 
 import { execFile } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import {
 	defaultBaseBranch,
@@ -39,6 +40,7 @@ import {
 	type FirstTaskSuggestions,
 	gateCommands,
 	loadBlueprint,
+	ownCommand,
 	QueueStore,
 	queueDirFor,
 	type RepoIdentity,
@@ -60,7 +62,7 @@ import {
 	wrapTextWithAnsi,
 } from "@relay/tui";
 import { APP_NAME } from "../../config.js";
-import { PLAN_TASK_SHARE_PCT } from "../../core/plan-usage/budget.js";
+import { PLAN_TASK_SHARE_PCT, PLAN_WEEK_RESERVE_PCT } from "../../core/plan-usage/budget.js";
 import type { UnattendedStart } from "../../core/queue/control.js";
 import { FRESH_SETUP_ENV, isFreshProject, SET_UP_TASK } from "../../core/queue/fresh-setup.js";
 import type { AgentName } from "./onboarding-agents.js";
@@ -177,6 +179,11 @@ export interface FirstTaskOfferContext {
 	setupMs?: number;
 	/** The status line shows plan usage from now on: say so once (O09). */
 	planUsageShown?: boolean;
+	/**
+	 * The proof commands first run found in the repo and, when it ran them, whether main was green with them (first-run
+	 * fixes, 30 Oct 2026): the plan names them instead of saying it will find out how the repo is tested.
+	 */
+	proof?: { commands: readonly string[]; green?: boolean };
 }
 
 /** The lead's "~3% of your Claude 5-hour window", for the first agent connected. */
@@ -264,18 +271,20 @@ export function formatFirstTaskPlan(input: {
 	perTaskUsd: number | undefined;
 	/** Added 30 Oct 2026 (D-107): the chat runs on a Claude or ChatGPT plan, so the budget is a share of it. */
 	onPlan?: boolean;
+	/** True when `checks` are what first run found and ran green on main (first-run fixes, 30 Oct 2026). */
+	checksGreen?: boolean;
 }): string[][] {
 	const proof = input.setUp
 		? "Relay's setup must find a test that passes on what I make, before it counts"
 		: input.checks.length > 0
-			? `your own checks must pass: ${input.checks.join(", ")}`
+			? `your own checks must pass: ${input.checks.join(", ")}${input.checksGreen ? " (green on main just now)" : ""}`
 			: `I find how ${shortName(input.name)} is tested first, then the change must pass those checks`;
 	return [
 		["Here's the plan."],
 		[
 			`Task      ${input.title}`,
 			`Proof     ${proof}`,
-			`At most   ${input.onPlan ? `${PLAN_TASK_SHARE_PCT}% of your 5-hour window` : input.perTaskUsd === undefined ? `up to ${TASK_FIVE_HOUR_PCT}% of a 5-hour window, then it pauses` : `${formatDollars(input.perTaskUsd)} a task`} · it works while this terminal is open`,
+			`At most   ${input.onPlan ? `${PLAN_TASK_SHARE_PCT}% of your 5-hour window, keeping ${PLAN_WEEK_RESERVE_PCT}% of the week` : input.perTaskUsd === undefined ? `up to ${TASK_FIVE_HOUR_PCT}% of a 5-hour window, then it pauses` : `${formatDollars(input.perTaskUsd)} a task`} · it works while this terminal is open`,
 		],
 		["[Enter] start   [Esc] not now"],
 	];
@@ -301,7 +310,7 @@ export function formatFirstTaskReceipt(task: Task): string[] {
 		const setUp = task.setUpChecks;
 		const proof =
 			passed.length > 0
-				? passed.map((gate) => `✓ ${gate.command}`).join("  ")
+				? passed.map((gate) => `✓ ${ownCommand(gate.command)}`).join("  ")
 				: setUp
 					? `✓ Relay's setup found the project's own test passing`
 					: "✓ checked by the queue";
@@ -347,8 +356,23 @@ export interface FirstTaskHost {
 	perTaskUsd: () => Promise<number | undefined>;
 	/** Added 30 Oct 2026 (D-107). The chat runs on a Claude or ChatGPT plan: the budget is a share of it, not dollars. */
 	onPlan?: () => boolean;
-	/** Starts the queue's run for the repository, attached to this process (D-64). */
-	startRun: (input: { repoPath: string; queueDir: string; env?: NodeJS.ProcessEnv }) => Promise<UnattendedStart>;
+	/**
+	 * Starts the queue's run for the repository, attached to this process (D-64), on the chat's model (`model`, the
+	 * chat's `provider/id`) so the first task runs on what the chat is connected to.
+	 */
+	startRun: (input: {
+		repoPath: string;
+		queueDir: string;
+		env?: NodeJS.ProcessEnv;
+		model?: string;
+	}) => Promise<UnattendedStart>;
+	/** The chat's model as `provider/id`, when it has one. Added 30 Oct 2026 (first-run fixes). */
+	chatModel?: () => string | undefined;
+	/**
+	 * Gets Python ready for the task (the worker's tool is ipython), saying each step it takes. Resolves once it is
+	 * ready; rejects with why it could not be. Added 30 Oct 2026 (first-run fixes).
+	 */
+	preparePython?: (onProgress: (step: string) => void) => Promise<void>;
 	suggest?: (options: SuggestFirstTasksOptions) => Promise<FirstTaskSuggestions>;
 	env?: NodeJS.ProcessEnv;
 	now?: () => number;
@@ -472,7 +496,7 @@ export class FirstTaskController {
 	private async prepare(
 		found: Exclude<FirstTaskFound, { kind: "nothing" }>,
 		number: number,
-	): Promise<FirstTaskRun & { checks: string[]; setUp: boolean; name: string }> {
+	): Promise<FirstTaskRun & { checks: string[]; checksGreen?: boolean; setUp: boolean; name: string }> {
 		if (found.kind === "set-up") {
 			await startGit(found.folder, found.git);
 			const identity = await resolveRepoIdentity(found.folder);
@@ -495,22 +519,29 @@ export class FirstTaskController {
 		});
 		const { task } = await store.addTask(suggestion.task);
 		const blueprint = await loadBlueprint(found.identity.path).catch(() => undefined);
+		// No blueprint yet: the commands first run found and ran on main are the proof, not a search still to come.
+		const proof = this.host.context?.proof;
+		const fromFirstRun = !blueprint && proof !== undefined && proof.commands.length > 0;
 		return {
 			identity: found.identity,
 			queueDir,
 			task,
-			checks: blueprint ? gateCommands(blueprint) : [],
+			checks: blueprint ? gateCommands(blueprint).map(ownCommand) : fromFirstRun ? [...proof.commands] : [],
+			...(fromFirstRun && proof.green ? { checksGreen: true } : {}),
 			setUp: false,
 			name: found.name,
 		};
 	}
 
-	private showPlan(prepared: FirstTaskRun & { checks: string[]; setUp: boolean; name: string }): void {
+	private showPlan(
+		prepared: FirstTaskRun & { checks: string[]; checksGreen?: boolean; setUp: boolean; name: string },
+	): void {
 		void this.host.perTaskUsd().then((perTaskUsd) => {
 			if (this.disposed) return;
 			const groups = formatFirstTaskPlan({
 				title: prepared.task.title,
 				checks: prepared.checks,
+				...(prepared.checksGreen ? { checksGreen: true } : {}),
 				setUp: prepared.setUp,
 				name: prepared.name,
 				perTaskUsd,
@@ -549,12 +580,18 @@ export class FirstTaskController {
 
 	private async start(run: FirstTaskRun): Promise<void> {
 		const now = () => this.host.now?.() ?? Date.now();
+		if (!(await this.waitForPython(now))) return;
 		const startedAt = now();
+		const logFile = join(run.queueDir, "runs", "unattended.log");
+		// Where this run's lines start in the log, so the cause of an early stop is this run's, not an earlier one's.
+		const logStart = fileSize(logFile);
 		try {
+			const model = this.host.chatModel?.();
 			const started = await this.host.startRun({
 				repoPath: run.identity.path,
 				queueDir: run.queueDir,
 				...(run.env ? { env: run.env } : {}),
+				...(model ? { model } : {}),
 			});
 			if (started.alreadyRunning) {
 				this.say(theme.fg("muted", "A run is already working this queue; your task is in it."));
@@ -588,12 +625,7 @@ export class FirstTaskController {
 					(await runningSupervisorPid(run.queueDir)) === undefined
 				) {
 					this.stopWatching();
-					working.setText(
-						theme.fg(
-							"warning",
-							`The run stopped before it took your task. ${APP_NAME} queue run starts it again; ${APP_NAME} queue list shows where it is.`,
-						),
-					);
+					working.setText(theme.fg("warning", formatRunStopped(readRunCause(logFile, logStart))));
 				}
 				this.host.requestRender();
 			} catch {
@@ -604,6 +636,53 @@ export class FirstTaskController {
 		};
 		this.timer = setInterval(() => void look(), this.host.pollMs ?? FIRST_TASK_POLL_MS);
 		this.timer.unref?.();
+	}
+
+	/**
+	 * The worker's only tool is ipython, so the task waits for Python, with a line saying what it is doing and how long
+	 * it has taken (first-run fixes, 30 Oct 2026). Ready already, it says nothing. False when it could not be made ready:
+	 * the line says why, and the task stays queued.
+	 */
+	private async waitForPython(now: () => number): Promise<boolean> {
+		const prepare = this.host.preparePython;
+		if (!prepare) return true;
+		const startedAt = now();
+		let step = "checking";
+		let line: Text | undefined;
+		const show = () => {
+			line ??= (() => {
+				const text = new Text("", 1, 0);
+				this.host.container.addChild(new Spacer(1));
+				this.host.container.addChild(text);
+				return text;
+			})();
+			line.setText(theme.fg("muted", formatPythonWait(step, now() - startedAt)));
+			this.host.requestRender();
+		};
+		// Said only when it takes a moment: a Python that is ready answers at once.
+		const timer = setInterval(show, 1000);
+		timer.unref?.();
+		try {
+			await prepare((next) => {
+				step = next;
+				show();
+			});
+			if (line)
+				line.setText(theme.fg("success", `✓ Python ready for your task · ${formatElapsed(now() - startedAt)}`));
+			this.host.requestRender();
+			return true;
+		} catch (error) {
+			const why = error instanceof Error ? error.message.split("\n")[0] : String(error);
+			this.say(
+				theme.fg(
+					"warning",
+					`Your task needs Python, and it couldn't be set up: ${why} It's in your queue, not started; ${APP_NAME} queue run starts it once Python works.`,
+				),
+			);
+			return false;
+		} finally {
+			clearInterval(timer);
+		}
 	}
 
 	private finish(task: Task): void {
@@ -706,6 +785,64 @@ function folderName(folder: string): string {
 /** "acme/api" reads as "api" in the offer's sentence, as the mockup names the repository. */
 function shortName(name: string): string {
 	return name.split("/").at(-1) ?? name;
+}
+
+/**
+ * The line while the task waits for Python (first-run fixes, 30 Oct 2026): the one-time size, the step it is on, and
+ * the time so far. "about 230 MB" is the environment on disk once ready (Python 3.11 and the packages the worker's
+ * cells use), measured on macOS arm64.
+ */
+export function formatPythonWait(step: string, elapsedMs: number): string {
+	return `● Getting Python ready for your task (one-time, about ${PYTHON_SETUP_MB} MB) · ${step.replace(/^›\s*/u, "").replace(/…$/u, "")} · ${formatElapsed(elapsedMs)}`;
+}
+
+/** The one-time Python environment's size on disk, in MB. */
+export const PYTHON_SETUP_MB = 230;
+
+/**
+ * Why the run ended before it took the task, from the lines it wrote to its log since it started: the last line that
+ * says something went wrong, without its timestamp, "Error: " or a stack trace. Undefined when the log says nothing.
+ */
+export function runStopCause(logText: string): string | undefined {
+	const lines = logText
+		.split("\n")
+		.map((line) => line.trim())
+		.filter(
+			(line) =>
+				line !== "" &&
+				!line.startsWith("at ") &&
+				!/^Queue for /u.test(line) &&
+				!/^last run report/u.test(line) &&
+				!/^\^+$/u.test(line),
+		)
+		.map((line) => line.replace(/^\[[^\]]+\]\s*/u, "").replace(/^(?:Error|error):\s*/u, ""));
+	const wrong = lines.filter((line) =>
+		/\b(no model|not|cannot|can't|couldn't|failed|error|refused|unknown|off)\b/iu.test(line),
+	);
+	return (wrong.at(-1) ?? lines.at(-1))?.slice(0, 300);
+}
+
+/** The line when the run ended without the task: the cause, then how to start it again. */
+export function formatRunStopped(cause: string | undefined): string {
+	const again = `${APP_NAME} queue run starts it again; ${APP_NAME} queue list shows where it is.`;
+	if (!cause) return `The run stopped before it took your task. ${again}`;
+	return `The run stopped before it took your task: ${cause.replace(/\.$/u, "")}. Your task is still queued; ${again}`;
+}
+
+function readRunCause(logFile: string, from: number): string | undefined {
+	try {
+		return runStopCause(readFileSync(logFile).subarray(from).toString("utf8"));
+	} catch {
+		return undefined;
+	}
+}
+
+function fileSize(file: string): number {
+	try {
+		return statSync(file).size;
+	} catch {
+		return 0;
+	}
 }
 
 function formatElapsed(ms: number): string {

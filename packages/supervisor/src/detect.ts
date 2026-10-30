@@ -501,6 +501,21 @@ function nodeJunit(manager: string, script: string, command: string): DetectedCo
 	return undefined;
 }
 
+/**
+ * The repository's own command inside one setup wrapped to write JUnit (first-run fixes, 30 Oct 2026): what a person
+ * reads in a receipt, `npm run test` rather than `mkdir -p .relay/junit && NODE_OPTIONS="…" npm run test`. The
+ * inverse of the wrapping above and of pytest's `--junitxml`; any other command is returned as it is.
+ */
+export function ownCommand(command: string): string {
+	const node = /^mkdir -p \S+ && NODE_OPTIONS="[^"]*--test-reporter=junit[^"]*" (.+)$/u.exec(command);
+	if (node?.[1]) return node[1];
+	const vitest = /^(.+?)(?: --)? --reporter=default --reporter=junit --outputFile\.junit=\S+$/u.exec(command);
+	if (vitest?.[1]) return vitest[1];
+	const pytest = /^(.+?) --junitxml=\S+$/u.exec(command);
+	if (pytest?.[1]) return pytest[1];
+	return command;
+}
+
 function nodePackageManager(dir: string): { name: string; install: string; lockfile?: string } {
 	if (existsSync(join(dir, "pnpm-lock.yaml"))) {
 		return { name: "pnpm", install: "pnpm install --frozen-lockfile", lockfile: "pnpm-lock.yaml" };

@@ -657,6 +657,8 @@ export async function startUnattendedRun(input: {
 	execArgv?: readonly string[];
 	/** The run's environment; this process's own unless given (first run's set-up task turns D-84 on for its run). */
 	env?: NodeJS.ProcessEnv;
+	/** `provider/id`: the chat's model, for a run attached to the chat (`--model`). */
+	model?: string;
 }): Promise<UnattendedStart> {
 	const logDir = join(input.queueDir, "runs");
 	const logFile = join(logDir, "unattended.log");
@@ -675,6 +677,7 @@ export async function startUnattendedRun(input: {
 		...(input.verbose ? ["--verbose"] : []),
 		// A run tied to nothing is unattended: it starts the sandbox image early and never waits on a question (REPO-10).
 		...(input.attachedTo === undefined ? ["--started-unattended"] : ["--attached-to", String(input.attachedTo)]),
+		...(input.model && input.attachedTo !== undefined ? ["--model", input.model] : []),
 	];
 	const output = openSync(logFile, "a");
 	try {

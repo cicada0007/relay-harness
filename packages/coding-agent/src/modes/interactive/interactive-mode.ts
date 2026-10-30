@@ -144,6 +144,7 @@ import {
 	chatConnectionClosedMessage,
 } from "../../core/friendly-errors.js";
 import { emptyGoalState, formatGoalUsage, GOAL_CONTEXT_PREVIEW_LABEL, type GoalState } from "../../core/goals.js";
+import { ensureKernelPython } from "../../core/kernel/bootstrap.js";
 import type { KernelSentAgentMessage } from "../../core/kernel/index.js";
 import { type AppKeybinding, KeybindingsManager } from "../../core/keybindings.js";
 import { runMcpManagementCommand } from "../../core/mcp/mcp-command.js";
@@ -414,11 +415,13 @@ import {
 	type OnboardingFlowOutcome,
 	type OnboardingStep,
 	onboardingSteps,
+	planShareStatusLabel,
 	proposedSpendCap,
 	resumeOnboardingStep,
 	spendCapStatusLabel,
 } from "./onboarding-steps.js";
 import type { ClientPromptStashStore, PromptStash, PromptStashState } from "./prompt-stash-state.js";
+import { PythonWarmup } from "./python-ready.js";
 import { QueueSelection, type QueueSelectionItem } from "./queue-selection.js";
 import { RelaySignInDriver } from "./relay-sign-in-flow.js";
 import { formatResumeHint } from "./resume-hint.js";
@@ -1139,6 +1142,8 @@ export class InteractiveMode {
 	private taskBoardReading: Promise<TaskBoard | undefined> | undefined;
 	/** C01: the agents the one-line header names, read once after the chat opens. */
 	private headerAgents: HeaderAgent[] = [];
+	/** First run connected claude or codex with a plan (not a key), so budgets are plan shares (decision 4). */
+	private firstRunOnPlans = false;
 	/** C01: why the welcome banner shows this start, or undefined for the one-line header. */
 	private welcome: ReturnType<typeof welcomeKind>;
 	private fullscreenEnabled = false;
@@ -2307,7 +2312,7 @@ export class InteractiveMode {
 		// D-107 (the founder's decision 4): on a Claude or ChatGPT plan, a task's budget is 25% of the 5-hour window with
 		// 20% of the week kept (written to .relay/config.toml by first run), so no dollar cap is written. Any other plan
 		// sign-in writes none either. A dollar cap is for an API key alone.
-		if (this.chatRunsOnPlan() || isPlanModel(this.getCurrentModel())) {
+		if (this.budgetOnPlan()) {
 			await this.refreshSpendCapLabel();
 			return;
 		}
@@ -2321,6 +2326,26 @@ export class InteractiveMode {
 			// A policies file that cannot be read is left as it is; the queue says why when it reads it.
 		}
 		await this.refreshSpendCapLabel();
+	}
+
+	/**
+	 * Decision 4's unit for a task's budget (first-run fixes, 30 Oct 2026): a share of the plan, unless an API key the
+	 * person gave is in use. The chat on a plan sign-in is on a plan; the chat on a key (stored, in the environment or
+	 * in models.json) is not; any other chat is on a plan when claude or codex is connected with one, as the header's
+	 * "up to 25% of a 5-hour window per task" already says.
+	 */
+	private budgetOnPlan(): boolean {
+		const model = this.getCurrentModel();
+		if (this.chatRunsOnPlan() || isPlanModel(model)) return true;
+		if (model && this.chatUsesApiKey(model.provider)) return false;
+		return this.firstRunOnPlans || this.headerAgents.some((agent) => agent.ready && agent.plan !== undefined);
+	}
+
+	/** Whether the chat's provider is paid with an API key the person gave. */
+	private chatUsesApiKey(provider: string): boolean {
+		if (this.modelRegistry.authStorage.get(provider)?.type === "api_key") return true;
+		const source = this.modelRegistry.getProviderAuthStatus(provider).source;
+		return source === "environment" || source === "models_json_key" || source === "models_json_command";
 	}
 
 	/** Whether the chat's AI is a plan sign-in (Claude Pro/Max, ChatGPT, Copilot), not an API key. */
@@ -2465,6 +2490,8 @@ export class InteractiveMode {
 					ready: status!.signedIn,
 					...(status!.plan ? { plan: status!.plan } : {}),
 				}));
+			// The budget's unit follows the agents' plans (decision 4): said again now they are known.
+			void this.refreshSpendCapLabel();
 			this.ui.requestRender();
 		} catch {
 			// The header shows without the agents.
@@ -2533,8 +2560,8 @@ export class InteractiveMode {
 	private async refreshSpendCapLabel(): Promise<void> {
 		try {
 			// D-107: on a Claude or ChatGPT plan a task's budget is a share of the plan, never shown in dollars.
-			if (isPlanModel(this.getCurrentModel())) {
-				this.spendCapLabel = undefined;
+			if (this.budgetOnPlan()) {
+				this.spendCapLabel = planShareStatusLabel();
 				this.ui.requestRender();
 				return;
 			}
@@ -2721,6 +2748,10 @@ export class InteractiveMode {
 				if (settled || !agentsFlow) return;
 				const state = agentsFlow.state;
 				this.firstRunAgents = connectedAgents(state);
+				this.firstRunOnPlans = connectedAgents(state).some((name) => {
+					const phase = state.rows[name].phase;
+					return phase.kind === "ready" && phase.via === "plan";
+				});
 				this.firstRunPlanUsageKnown = this.firstRunAgents.some((name) => state.rows[name].check?.usage);
 				menu.markStepComplete("agents");
 				if (isOnboardingModelReady(this.getOnboardingState())) {
@@ -3170,6 +3201,8 @@ export class InteractiveMode {
 				new Text(`${theme.fg("success", "✓")} ${theme.fg("text", this.firstRunConnectedLine)}`, 1, 0),
 			);
 		}
+		// The worker's tool is ipython: Python starts getting ready now, while the person reads the offer.
+		const python = new PythonWarmup((options) => ensureKernelPython(options));
 		this.firstTask = new FirstTaskController({
 			container: this.chatContainer,
 			requestRender: () => this.ui.requestRender(),
@@ -3189,6 +3222,15 @@ export class InteractiveMode {
 				agents: this.firstRunAgents,
 				...(this.firstRunStartedAt !== undefined ? { setupMs: Date.now() - this.firstRunStartedAt } : {}),
 				planUsageShown: this.firstRunPlanUsageKnown,
+				// What the repo step found and ran, so the plan names it rather than looking again (first-run fixes).
+				...(this.firstRunRepo && this.firstRunRepo.commands.length > 0
+					? {
+							proof: {
+								commands: this.firstRunRepo.commands.map((command) => command.command),
+								...(this.firstRunRepo.result ? { green: this.firstRunRepo.result.green } : {}),
+							},
+						}
+					: {}),
 			},
 			perTaskUsd: () =>
 				readOrgPolicy().then(
@@ -3196,10 +3238,17 @@ export class InteractiveMode {
 					() => undefined,
 				),
 			// D-107: on a Claude or ChatGPT plan, the plan says the task's share of the plan instead of dollars.
-			onPlan: () => isPlanModel(this.getCurrentModel()),
+			onPlan: () => this.budgetOnPlan(),
 			// The queue's own run, attached to this terminal (D-64): it stops, handing its attempt back, when Relay closes.
 			startRun: (input) => startUnattendedRun({ ...input, attachedTo: process.pid }),
+			// On the model the chat is connected to (first-run fixes, 30 Oct 2026), not only the saved default.
+			chatModel: () => {
+				const model = this.getCurrentModel();
+				return model ? `${model.provider}/${model.id}` : undefined;
+			},
+			preparePython: (onProgress) => python.wait(onProgress),
 		});
+		void python.start();
 		void this.firstTask.offer();
 	}
 

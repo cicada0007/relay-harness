@@ -123,9 +123,48 @@ export async function mergeCommitOf(repo: string, branches: readonly string[], m
 	return head;
 }
 
-/** Commits everything in a supervisor-owned worktree. Returns the commit sha, or undefined when there was nothing to commit. */
-export async function commitAll(worktree: string, message: string): Promise<string | undefined> {
+/**
+ * What a task's own setup (`initialize`, `maintenance`) left in its worktree: each file it added or changed, with
+ * the content it left there. Read right after setup, so `commitAll` can leave those files out of the task's commit
+ * while they are still as setup left them (first-run fixes, 30 Oct 2026): `npm install` writing package-lock.json is
+ * not the task's change. A file the agent then changes is the agent's, and goes in.
+ */
+export async function filesSetupLeft(worktree: string): Promise<Map<string, string>> {
+	const left = new Map<string, string>();
+	// Not through git(): its trim would take the leading space of the first entry's status.
+	const { stdout: listed } = await execFileAsync("git", ["status", "--porcelain", "--untracked-files=all", "-z"], {
+		cwd: worktree,
+		maxBuffer: MAX_BUFFER,
+		timeout: GIT_TIMEOUT_MS,
+		env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+	});
+	for (const entry of listed.split("\0")) {
+		if (entry.length < 4) continue;
+		const path = entry.slice(3);
+		// A rename's second path follows its entry; setup does not rename, and a skipped path only goes in the commit.
+		try {
+			left.set(path, await git(worktree, ["hash-object", "--", path]));
+		} catch {
+			// Gone or not a file: nothing to leave out.
+		}
+	}
+	return left;
+}
+
+/**
+ * Commits everything in a supervisor-owned worktree. Returns the commit sha, or undefined when there was nothing to
+ * commit. Files in `leaveOut` (from `filesSetupLeft`) stay out while their content is still what setup left.
+ */
+export async function commitAll(
+	worktree: string,
+	message: string,
+	leaveOut?: ReadonlyMap<string, string>,
+): Promise<string | undefined> {
 	await git(worktree, ["add", "-A"]);
+	for (const [path, hash] of leaveOut ?? []) {
+		const now = await git(worktree, ["hash-object", "--", path]).catch(() => undefined);
+		if (now === hash) await git(worktree, ["reset", "-q", "--", path]).catch(() => undefined);
+	}
 	if (!(await git(worktree, ["diff", "--cached", "--name-only"]))) {
 		return undefined;
 	}

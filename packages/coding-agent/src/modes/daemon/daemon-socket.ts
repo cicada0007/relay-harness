@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { homedir, tmpdir, userInfo } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import lockfile from "proper-lockfile";
 
+import { CONFIG_DIR_NAME, getAgentDir } from "../../config.js";
 import { normalizeSocketPath } from "../../utils/daemon-socket-path.js";
 
 export { normalizeSocketPath };
@@ -249,8 +250,32 @@ export function daemonSocketDirFor(
 }
 
 export function defaultDaemonSocketDir(): string {
-	const suffix = typeof process.getuid === "function" ? String(process.getuid()) : "user";
-	return daemonSocketDirFor(tmpdir(), suffix);
+	return daemonSocketDirFor(tmpdir(), daemonSocketSuffix());
+}
+
+/**
+ * Whose background service a socket is (first-run fixes, 30 Oct 2026): the user, and the agent dir it serves. The
+ * account's own agent dir (~/.relay/agent of the account's home, whatever HOME says) keeps the plain `relay-<uid>`, so
+ * a running service is found as before; any other agent dir (another HOME, RELAY_CODING_AGENT_DIR) gets
+ * `relay-<uid>-<8 hex of its path>`. Keyed by TMPDIR alone, a chat started with a second HOME reached the first HOME's
+ * service, waited 30 s on it and ended on a stack trace.
+ */
+export function daemonSocketSuffix(
+	agentDir: string = getAgentDir(),
+	accountHome: string = accountHomeDir(),
+	uid: string = typeof process.getuid === "function" ? String(process.getuid()) : "user",
+): string {
+	if (resolve(agentDir) === resolve(join(accountHome, CONFIG_DIR_NAME))) return uid;
+	return `${uid}-${createHash("sha256").update(resolve(agentDir)).digest("hex").slice(0, 8)}`;
+}
+
+/** The account's home from the user database, not $HOME; $HOME when that cannot be read. */
+function accountHomeDir(): string {
+	try {
+		return userInfo().homedir || homedir();
+	} catch {
+		return homedir();
+	}
 }
 
 function ensureDefaultDaemonSocketDir(socketPath: string): void {

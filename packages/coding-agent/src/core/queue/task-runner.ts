@@ -164,6 +164,11 @@ export interface QueueTaskRunnerOptions {
 	sessionDir: string;
 	/** `provider/model-id`. Defaults to the model a new relay session would pick. */
 	model?: string;
+	/**
+	 * The person's never rules, read from the repository's working tree when an attempt starts (first-run fixes, 30 Oct
+	 * 2026): `.relay/config.toml` is not in the commit tasks start from until the person commits it.
+	 */
+	rules?: () => readonly string[];
 	limits?: Partial<QueueAgentLimits>;
 	/** Tools every task session gets beside the default ones. */
 	customTools?: ToolDefinition[];
@@ -440,7 +445,10 @@ export class QueueTaskRunner implements TaskRunner {
 			}
 			// D-89: in a sandbox the agent works on its copy of the worktree, which is at another path there.
 			const promptRequest = state.sandbox ? { ...request, cwd: state.sandbox.workspaceDir } : request;
-			prompt = buildAttemptPrompt(promptRequest, resuming, resume, { canAskDecider: consults !== undefined });
+			prompt = buildAttemptPrompt(promptRequest, resuming, resume, {
+				canAskDecider: consults !== undefined,
+				rules: this.options.rules?.() ?? [],
+			});
 			while (true) {
 				const end = await this.runSession(request, sessionManager, prompt, opening, state, consults);
 				if (!end.stuck) {
@@ -1281,9 +1289,10 @@ export function buildAttemptPrompt(
 	request: RunRequest,
 	resuming: boolean,
 	resume?: ResumeNote,
-	options: { canAskDecider?: boolean } = {},
+	options: { canAskDecider?: boolean; rules?: readonly string[] } = {},
 ): string {
 	const { task, attempt } = request;
+	const rules = personRulesText(options.rules ?? []);
 	if (resuming) {
 		const opening = resume
 			? describeResume(request, resume)
@@ -1302,10 +1311,22 @@ export function buildAttemptPrompt(
 		// D-92: a task the adapter gave a checked plan plans first. Only its first prompt says so: a later session of the
 		// task resumes the one that made the plan.
 		task.adaptation?.plan === "checked" ? checkedPlanText(options.canAskDecider === true) : "",
+		rules,
 		`${RULES} ${BLOCKED_RULE}`,
 	]
 		.filter(Boolean)
 		.join("\n\n");
+}
+
+/**
+ * The person's rules for the repository (first-run fixes, 30 Oct 2026): the `never` list of `.relay/config.toml`, which
+ * first run writes and leaves uncommitted. Tasks start from the last commit, so the file is read from the working tree
+ * at each attempt's start, as the queue reads `.relay/blueprint.yaml`, and the worker is told the rules here. Nothing
+ * when there are none.
+ */
+export function personRulesText(rules: readonly string[]): string {
+	if (rules.length === 0) return "";
+	return `The person's rules for this repository (.relay/config.toml) say never: ${rules.join("; ")}. Do not do what they rule out. If the task cannot be done without it, write BLOCKED.md naming the rule, and stop.`;
 }
 
 /**

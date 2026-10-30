@@ -2,6 +2,7 @@ import type { Api, KnownProvider, Model } from "@relay/ai";
 import { formatNoModelsAvailableMessage } from "../../core/auth-guidance.js";
 import { catalogUnavailableReason } from "../../core/model-registry.js";
 import { defaultModelPerProvider } from "../../core/model-resolver.js";
+import { PLAN_TASK_SHARE_PCT, PLAN_WEEK_RESERVE_PCT } from "../../core/plan-usage/budget.js";
 import type { OrgPolicy } from "../../core/queue/policy.js";
 import type { AuthSelectorProvider } from "./components/oauth-selector.js";
 
@@ -301,6 +302,14 @@ export function formatDollars(value: number): string {
 /** The status line's spend cap (D-81, amended 24 Oct 2026): "cap $25 a task", or nothing when there is none. */
 export function spendCapStatusLabel(perTaskUsd: number | undefined): string | undefined {
 	return perTaskUsd === undefined ? undefined : `cap ${formatDollars(perTaskUsd)} a task`;
+}
+
+/**
+ * The status line's budget on a plan (decision 4; first-run fixes, 30 Oct 2026): a task's share of the 5-hour window
+ * and the week kept for the person, in place of "cap $25 a task", which is for an API key alone.
+ */
+export function planShareStatusLabel(): string {
+	return `${PLAN_TASK_SHARE_PCT}% of 5h a task · ${PLAN_WEEK_RESERVE_PCT}% of week kept`;
 }
 
 /** "$25 per task, $100 per day". */

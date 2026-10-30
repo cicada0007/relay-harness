@@ -206,7 +206,7 @@ describe("the status line (M03)", () => {
 
 	test("full: repo, branch and counts on the left, both plans on the right", () => {
 		const [text] = line(137);
-		expect(text).toMatch(/^scriptonia · main · 1 working · 1 waiting · 1 queued · {2}3 {2}need you/u);
+		expect(text).toMatch(/^scriptonia · main · 1 working · 1 waiting · 1 queued · 1 proven · {2}2 {2}need you/u);
 		expect(text).toContain("claude 5h 34% · wk 52% │ codex 5h 18% · wk 30%");
 		expect(visibleWidth(text ?? "")).toBeLessThanOrEqual(137);
 	});
@@ -214,10 +214,10 @@ describe("the status line (M03)", () => {
 	test("compact at 68 columns, and the left side is never cut", () => {
 		// Under 100 columns waiting and queued are not counted (T23).
 		expect(line(80)[0]).toMatch(
-			/^scriptonia · main · 1 working · {2}3 {2}need you {2,}claude 34%·52 │ codex 18%·30$/u,
+			/^scriptonia · main · 1 working · {2}2 {2}need you {2,}claude 34%·52 │ codex 18%·30$/u,
 		);
 		const [text] = line(68, [issue230, pr231]);
-		expect(text).toMatch(/^scriptonia · main · {2}2 {2}need you/u);
+		expect(text).toMatch(/^scriptonia · main · {2}1 {2}need you/u);
 		expect(text).toContain("claude 34%·52 │ codex 18%·30");
 	});
 
@@ -244,7 +244,8 @@ describe("the status line (M03)", () => {
 	});
 
 	test("counts by state", () => {
-		expect(taskCounts(BUSY)).toEqual({ needYou: 3, working: 1, waiting: 1, queued: 1 });
+		// A proven task is counted on its own, not as needing you (first-run fixes, 30 Oct 2026).
+		expect(taskCounts(BUSY)).toEqual({ needYou: 2, working: 1, waiting: 1, queued: 1, proven: 1 });
 	});
 });
 

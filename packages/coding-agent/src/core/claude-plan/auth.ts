@@ -269,6 +269,28 @@ export function claudePlanInstallLine(request: Pick<RuntimeInstallRequest, "plat
 	return `Getting Claude ready (one-time, about ${RUNTIME_DOWNLOAD_MB[request.platform] ?? 100} MB)…`;
 }
 
+/** The pinned runtime on disk once installed (0.3.286 on macOS arm64, measured 30 Oct 2026). */
+const RUNTIME_DISK_MB = 220;
+
+/**
+ * What a person is asked before Claude Pro/Max downloads Claude's runtime and may open the browser (first-run fixes,
+ * 30 Oct 2026; amends the 2 Oct "no question" decision for the download). Without a runtime the sign-in says the size
+ * and the time first; Enter goes on, Esc stops before anything is downloaded or opened.
+ */
+export function claudePlanConfirmLines(request: Pick<RuntimeInstallRequest, "platform"> | undefined): string[] {
+	if (!request) {
+		return [
+			"Claude isn't signed in on this computer, so Claude's sign-in page opens in your browser.",
+			"Finish signing in there, then come back here.",
+		];
+	}
+	return [
+		"Claude Pro/Max runs through Claude's own runtime, which isn't on this computer yet.",
+		`One-time download: about ${RUNTIME_DOWNLOAD_MB[request.platform] ?? 100} MB (about ${RUNTIME_DISK_MB} MB on disk), usually under a minute.`,
+		"Then, if Claude isn't signed in here, Claude's sign-in page opens in your browser.",
+	];
+}
+
 /** Said once the download is in place. */
 export const CLAUDE_PLAN_INSTALLED_LINE = "✓ Claude is ready.";
 
@@ -458,6 +480,11 @@ export interface ClaudePlanSignInOptions extends ClaudePlanExecutableOptions {
 	runCommand?: ClaudeCommandRunner;
 	/** Test seam for the runtime install. */
 	ensureRuntime?: typeof ensureClaudeAgentSdkRuntime;
+	/**
+	 * Asked before the runtime is downloaded (with its request) and before the browser opens (without one): true goes
+	 * on. Unset, nothing is asked, as before. Added 30 Oct 2026 (first-run fixes).
+	 */
+	confirm?: (request: RuntimeInstallRequest | undefined) => Promise<boolean>;
 }
 
 export interface ClaudePlanSignInResult {
@@ -490,11 +517,15 @@ export async function signInToClaudePlan(options: ClaudePlanSignInOptions): Prom
 	if (!routeSwitch.active) throw new ClaudePlanRuntimeError("disabled", routeSwitch.message);
 
 	let installed = false;
+	// Whether the person already said yes to what follows: the install's question names the browser too.
+	let asked = false;
 	if (options.executableOverride === undefined) {
 		await (options.ensureRuntime ?? ensureClaudeAgentSdkRuntime)({
 			agentDir,
 			env,
-			consent: (request) => {
+			consent: async (request) => {
+				if (options.confirm && !(await options.confirm(request))) return false;
+				asked = true;
 				installed = true;
 				options.progress?.(claudePlanInstallLine(request));
 				return true;
@@ -523,6 +554,9 @@ export async function signInToClaudePlan(options: ClaudePlanSignInOptions): Prom
 		if (problem) throw new ClaudePlanAuthError("wrong_credential", problem);
 	} else {
 		if (!options.runLogin) throw new ClaudePlanAuthError("not_signed_in", CLAUDE_PLAN_SIGN_IN_NEEDS_TERMINAL);
+		if (!asked && options.confirm && !(await options.confirm(undefined))) {
+			throw new ClaudePlanRuntimeError("consent_refused", "Signing in to Claude was put off.");
+		}
 		options.progress?.("Opening the Claude sign-in page in your browser…");
 		const code = await options.runLogin(executable.path, ["auth", "login", "--claudeai"], {
 			env: childEnv(env),
