@@ -156,6 +156,7 @@ import {
 	untrackedPaths,
 } from "./arms/worktrees.js";
 import { hasEntries, withCommandEnv } from "./check-env.js";
+import { lessonsForArms } from "./lessons/arms.js";
 import { type MetaContext, metaParts, type RealMetaParts, writesBlockedNote } from "./parts.js";
 import { redMainStop, stopOfPick, taskWord } from "./stop.js";
 import type {
@@ -424,6 +425,9 @@ export class MetaTaskRunner implements TaskRunner {
 			baseCommit,
 			budgetUsd: queueTask.budgets.usd ?? options.ceilingUsd?.() ?? Number.POSITIVE_INFINITY,
 		};
+		// D-109: the lessons the person accepted here, which every arm is told.
+		const lessons = lessonsForArms(options.repo);
+		if (lessons.length > 0) task.lessons = lessons;
 		const commands: QueueCommands = { ...options.commands, gates: request.gates };
 		// Round 3: where the arms start, once the profile is known: the runnable snapshot when it is current.
 		let start: ArmStart | undefined;
@@ -549,6 +553,10 @@ export class MetaTaskRunner implements TaskRunner {
 		const machine = this.verifierMachine();
 		const context: MetaContext = {
 			checks: [...request.gates],
+			// D-109: a lesson written from the attempt is the attempt's spend.
+			onLearningCost: (usd) => {
+				spend.usd += finite(usd);
+			},
 			...(difficultyOf(queueTask) ? { difficulty: difficultyOf(queueTask) } : {}),
 			...(options.singleArm?.(queueTask)
 				? { attempts: 1, oneAtATime: true }

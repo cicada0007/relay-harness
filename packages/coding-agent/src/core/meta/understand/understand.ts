@@ -38,6 +38,7 @@ import type { ModelRegistry } from "../../model-registry.js";
 import type { PlanState } from "../../relay-account/plan.js";
 import { relaySandboxAccess } from "../../sandbox/relay-sandboxes.js";
 import type { SettingsManager } from "../../settings-manager.js";
+import { lessonsForArms } from "../lessons/arms.js";
 import type { MetaTask, RequirementSpec, TaskDifficulty, TaskKind, TaskProfile, Understand } from "../types.js";
 import { verifyRules } from "../verify/switch.js";
 import { type ContractAnswer, contractFiles, requirementsFromCriteria } from "./contract.js";
@@ -306,7 +307,12 @@ async function writeContract(input: ContractInput): Promise<Contract> {
 	const area =
 		input.area ?? (await touchedArea(task.request, input.facts).catch((): TouchedArea | undefined => undefined));
 	const paths = area?.files ?? [];
-	const lessons = relevantLessons(await repositoryLessons(input.facts), task.request, paths);
+	// D-109: the lessons accepted here since the task's commit, or never committed, count as well.
+	const lessons = relevantLessons(
+		[...new Set([...(await repositoryLessons(input.facts)), ...lessonsForArms(task.repoDir)])],
+		task.request,
+		paths,
+	);
 	const similar = similarTasks(queueDir, task.id, input.kind);
 	let requirements: RequirementSpec[] = [];
 	let assumptions: string[] = [];

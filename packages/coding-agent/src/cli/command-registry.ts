@@ -280,11 +280,16 @@ export const TASK_VERB_SPECS: readonly CommandSpec[] = [
 	},
 	{
 		path: ["lessons"],
-		usage: "lessons [accept <n> | remove <n>] [--json]",
-		summary: "Accept or remove what Relay learned",
+		usage: "lessons [accept <n> [new wording] | drop <n>] [--json]",
+		summary: "Accept or drop what Relay learned",
 		description:
-			"Lists the lessons waiting for you, numbered, then the ones every new session sees. accept lets a waiting one in; remove takes one out.",
-		examples: ["lessons", "lessons accept 1", "lessons remove 3"],
+			"Lists the lessons waiting for you, numbered, then the active ones. accept lets a waiting one in, in your own words when you add them; drop takes one out (remove does too). With the meta-harness on, this repository's active lessons are written to its AGENTS.md, with CLAUDE.md kept in sync, and every agent on every task here is told them.",
+		examples: [
+			"lessons",
+			"lessons accept 1",
+			'lessons accept 2 "Use the Redis client from lib/redis."',
+			"lessons drop 3",
+		],
 	},
 ];
 
