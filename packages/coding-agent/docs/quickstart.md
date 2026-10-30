@@ -113,6 +113,8 @@ With `RELAY_SIGN_IN_FIRST=0`, the Relay account is optional and comes after Conn
 
 ## First Task
 
+`relay` started outside a git repository lists the repositories Relay already works in, each with where its tasks are: ↵ opens the chat in one, `i` makes the folder you are in a repository. The first `relay` in a repository you have not set up shows how Relay will work there (agents, proof, scope, budget, a snapshot run of its install, test and build) and saves those defaults to `.relay/config.toml`; Esc goes on with them. `relay init` shows the same summary and saves only when you say so.
+
 No repository on this machine yet? `relay init --repo owner/name` clones a public GitHub repository into `~/.relay/agent/repos/<owner>/<name>` and offers to set it up ([Connect a repository](queue.md#connect-a-repository-relay-init)); `relay queue run` outside any repository offers the same clone.
 
 In a git repository, `relay queue run` works out how to install, test, lint and build it, trying each command once, then offers three things Relay could do first: tests setup found failing, small open issues, coverage gaps and TODO notes. You can type your own task instead. Before the task runs, you see its contract:

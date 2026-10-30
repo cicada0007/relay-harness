@@ -252,6 +252,8 @@ export function roleMismatches(
 		if (line === undefined) continue;
 		const lineCells = cells(line);
 		for (const run of row.runs) {
+			// A run of spaces has no ink: its colour is its background's, checked with the run beside it.
+			if (run.text.trim() === "") continue;
 			const [fgPart, bgPart] = run.role.split(" on ");
 			const designBold = fgPart.includes("bold");
 			const designFg = fgPart.replace(" bold", "").trim();
@@ -261,7 +263,10 @@ export function roleMismatches(
 				out.push({ row: row.row, text: run.text, design: run.role, actual: "(nothing drawn)" });
 				continue;
 			}
-			const roles = inked.map((cell) => family(fgRole(cell.inverse ? cell.bg : cell.fg)));
+			// An inverse cell draws its glyph in its background colour: the terminal's own, dark, when none is set.
+			const roles = inked.map((cell) =>
+				family(cell.inverse ? (cell.bg ? fgRole(cell.bg) : "faint") : fgRole(cell.fg)),
+			);
 			const tally = new Map<string, number>();
 			for (const role of roles) tally.set(role, (tally.get(role) ?? 0) + 1);
 			const actualFg = [...tally.entries()].sort((a, b) => b[1] - a[1])[0][0];

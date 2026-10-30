@@ -14,7 +14,12 @@ relay init --repo acme/api
 relay init --repo https://github.com/acme/api --blueprint --yes
 ```
 
-At a terminal it asks which repository, one question at a time, with Enter for the default:
+**Inside a repository, at a terminal, with no flags,** `relay init` is one screen, "Set this up once": the agents (claude and codex, installed and signed in as you), the proof commands the repository's own files declare, the rules (Allowed, Never), the budget in plan % (25% of a 5-hour window a task, 20% of each week kept for you), how Relay tells you (the terminal bell and the desktop) and how the screen looks. Under it, one choice:
+- **1. Looks right, save to .relay/config** (Enter) writes `.relay/config.toml`, the file first run writes and a team commits to share (one already there is kept as it is), and opens the repository's queue. Where the repository has an `AGENTS.md` and no `CLAUDE.md`, it also writes a `CLAUDE.md` that imports `AGENTS.md` (`@AGENTS.md`), so both agents read one file; the screen's Rules row says "CLAUDE.md kept in sync" only then. A `CLAUDE.md` of your own is never touched.
+- **2. Change something** saves the same way, then opens the file in `$VISUAL` or `$EDITOR`.
+- **Esc** saves nothing.
+
+Elsewhere (outside a repository, or with `--repo`), it asks which repository, one question at a time, with Enter for the default:
 1. **Use this directory**, when it is a git repository (the default), or **Clone from a URL**. Outside a repository it asks only for the address. Enter alone stops.
 2. **Set it up now?** Enter runs the same setup as a queue's first run: it works out how to install, test, lint and build the repository, tries each command once and writes `.relay/blueprint.yaml` ([The blueprint](#the-blueprint)). When it wrote the file, it offers once to commit it.
 
