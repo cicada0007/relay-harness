@@ -1,6 +1,6 @@
 /**
  * C-h (wave 2): the "While you were away" recap (P3, M03) and the after-merge "Relay learned" card (C12), against the
- * canvas fixtures and real lesson files in a scratch folder (D-108's store; no model, no git, no GitHub).
+ * canvas fixtures and real lesson files in a scratch folder (D-109's store; no model, no git, no GitHub).
  */
 
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";

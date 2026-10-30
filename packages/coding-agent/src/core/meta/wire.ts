@@ -13,7 +13,7 @@
  *   Codex whether they are signed in once every ten minutes, not once a task. The router is told when a task is worked
  *   one attempt at a time, so it never explores on one (D-101, amended 25 Oct 2026), and since round 3 which harnesses
  *   the person declared (`arms/declared.ts`), the same ones the run's arms can work.
- * - **Lessons** (D-108), while on, wrap Record: the repository's `.relay/outcomes.jsonl` and what lessons may be
+ * - **Lessons** (D-109), while on, wrap Record: the repository's `.relay/outcomes.jsonl` and what lessons may be
  *   proposed from, read by the verifier's model.
  * - **Verify** is made for each attempt (`verifyPart`), on the queue's check machine, with the queue's commands for that
  *   attempt, the run's verifier model and the arm runner's one repair try. A verifier model this machine cannot use
@@ -101,7 +101,7 @@ export function createRealParts(options: RealPartsOptions): RealMetaParts {
 				parts.route = (task, profile) => route(task, profile, context.oneAtATime ? { oneAtATime: true } : {});
 				parts.record = router.record;
 			}
-			// D-108: with lessons on, every record also writes the repository's outcomes and keeps what lessons may be
+			// D-109: with lessons on, every record also writes the repository's outcomes and keeps what lessons may be
 			// proposed from, read by the verifier's model; the router's record, or its stand-in, runs first.
 			if (metaLessonsEnabled(env)) {
 				parts.record = recordWithLessons(parts.record ?? standIns.record, {

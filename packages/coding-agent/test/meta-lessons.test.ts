@@ -1,5 +1,5 @@
 /**
- * LESSONS FOR ARMS (D-108): the section in AGENTS.md and CLAUDE.md, the lesson store, `.relay/outcomes.jsonl`, the
+ * LESSONS FOR ARMS (D-109): the section in AGENTS.md and CLAUDE.md, the lesson store, `.relay/outcomes.jsonl`, the
  * evidence a lesson is proposed from at each of its three moments (recorded, merged, filled in), the lessons in every
  * arm's prompt, and `relay lessons` on a real repository. Every model is a fake writer; GitHub is a fake reader.
  */
@@ -535,6 +535,7 @@ describe("every arm is told the lessons", () => {
 		const copy = armTask(
 			{ brief, budgets: {} } as unknown as Parameters<typeof armTask>[0],
 			arm("a2", "relay"),
+			undefined,
 			undefined,
 			lessons,
 		);

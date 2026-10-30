@@ -60,6 +60,11 @@
  *   each one's change is reviewed by the other vendor's model.
  * - **What was not verified** (`PickResult.notVerified`): every check that did not run, every requirement nobody could
  *   judge, a bug no failing test was found for, and what the reviewer said the checks cannot show.
+ *
+ * Amended 30 Oct 2026 (D-99, E6 of the redesign): **allowed failures.** A project check whose every failed test the
+ * blueprint allows to fail (`allowed_failures`, `relay snapshot --allow-failing`) passes, its detail says how many, and
+ * the proof's "not verified" lists them; a failed project check names the tests it failed (`VerifierCheck.failing`), so
+ * a stop can tell main's own failures from the agents'.
  */
 
 import { mkdtemp, rm } from "node:fs/promises";
@@ -69,9 +74,10 @@ import {
 	andList,
 	type CheckRunner,
 	checkScope,
-	commandSucceeded,
 	DEFAULT_SCOPE_ALLOW,
 	DEFAULT_SCOPE_DENY,
+	failingTestNames,
+	gatePassed,
 	LocalCheckRunner,
 	type QueueCommands,
 } from "@relay/supervisor";
@@ -804,7 +810,21 @@ function notVerifiedOf(entry: Verified, profile: TaskProfile, tests: readonly Re
 	if (profile.kind === "bug" && counting.length === 0) out.push("that the bug is gone: no failing test showed it");
 	for (const name of entry.suspect.keys()) out.push(`${name}, taken to be wrong`);
 	out.push(...(entry.unverified ?? []));
+	// E6: tests the blueprint allows to fail, which the change was not held to (T22: "listed in the proof of every PR
+	// that relies on them").
+	for (const check of entry.checks) {
+		if (check.allowed && check.allowed.length > 0) {
+			out.push(
+				`${allowedWords(check.allowed)} the blueprint allows to fail: ${check.allowed.slice(0, 3).join("; ")}${check.allowed.length > 3 ? ` and ${check.allowed.length - 3} more` : ""}`,
+			);
+		}
+	}
 	return [...new Set(out)].slice(0, MAX_NOT_VERIFIED);
+}
+
+/** "1 failed test", "3 failed tests". */
+function allowedWords(tests: readonly string[]): string {
+	return tests.length === 1 ? "1 failed test" : `${tests.length} failed tests`;
 }
 
 /** The profile's checks and the queue's gates, in that order, each once. */
@@ -888,12 +908,21 @@ async function projectChecks(
 				stop ??= "a check before it failed";
 				continue;
 			}
-			const passed = commandSucceeded(result);
+			// E6: a gate whose every failed test the blueprint allows passes, and says which; a failed one says its tests.
+			const passed = gatePassed(result);
+			const allowed = result.allowed && result.allowed.length > 0 ? result.allowed : undefined;
+			const failing = passed ? undefined : failingTestNames(result.output);
 			checks.push({
 				name: named(gate),
 				kind: "project",
 				passed,
-				detail: passed ? `passed in ${place}` : `${ending(result)} in ${place}:\n${outputOf(result)}`,
+				detail: allowed
+					? `passed in ${place}, but for ${allowedWords(allowed)} the blueprint allows to fail`
+					: passed
+						? `passed in ${place}`
+						: `${ending(result)} in ${place}:\n${outputOf(result)}`,
+				...(allowed ? { allowed: [...allowed] } : {}),
+				...(failing ? { failing } : {}),
 			});
 			if (!passed) stop ??= "a check before it failed";
 		}

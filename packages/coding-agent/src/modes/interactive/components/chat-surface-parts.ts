@@ -7,13 +7,25 @@
  * parts below are everything else.
  */
 
+import { armBlocksPart } from "./arm-blocks.js";
 import { recapPart } from "./away-recap.js";
 import type { ChatSurfacePart } from "./chat-surface.js";
 import { learnedPart } from "./learned-card.js";
+import { taskCardPart } from "./task-card.js";
+import { taskCardsPart } from "./task-cards.js";
 
-/** The chat installs these, in this order, after the Home block. */
+/**
+ * The chat installs these, in this order, after the Home block. Key handlers are asked newest first, so the arm blocks
+ * (whose s and w ask a question of their own) come last: while they ask, their keys come before a card's menu.
+ */
 export const CHAT_SURFACE_PARTS: readonly ChatSurfacePart[] = [
+	// C-b: a chat message that reads as a task opens its card and gate (C03, T06, T07, T20).
+	taskCardPart(),
+	// C-d, C-e: the question, plan-limit, main-is-red, verifying, proven and stop cards (`task-cards.ts`).
+	taskCardsPart,
 	// C-h: the "While you were away" recap (P3, M03) and the after-merge "Relay learned" card (C12).
 	recapPart(),
 	learnedPart(),
+	// C-c: the live arm blocks above the prompt while a task is worked (C04, T08), and C05's transcript on ctrl+o.
+	armBlocksPart(),
 ];

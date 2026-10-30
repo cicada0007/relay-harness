@@ -11,11 +11,11 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { APP_NAME, CONFIG_DIR_NAME, getAgentDir, getPackageDir } from "../config.js";
+import { APP_NAME, CONFIG_DIR_NAME, getAgentDir, getBinaryInstall, getPackageDir } from "../config.js";
 import {
 	displayHomePath,
 	installRecordPath,
@@ -26,6 +26,7 @@ import {
 
 /** The comments install.sh writes above each PATH line it adds. */
 export const RELAY_PATH_COMMENTS = [
+	"# Relay native binary",
 	"# Relay npm folder",
 	"# Relay standalone Node.js",
 	"# Relay: npm global bin folder",
@@ -33,6 +34,8 @@ export const RELAY_PATH_COMMENTS = [
 
 export type InstalledApp =
 	| { kind: "npm"; prefix: string; packageName: string }
+	/** The native build install.sh put in ~/.relay (I2): the link in bin/ and every version in versions/. */
+	| { kind: "binary"; link: string; versionsDir: string }
 	| { kind: "elsewhere"; packageDir: string; how: string };
 
 export interface UninstallContext {
@@ -181,7 +184,9 @@ export function describePlan(plan: UninstallPlan, home: string): string[] {
 	lines.push(
 		plan.app.kind === "npm"
 			? `  · the app (${plan.app.packageName} in ${show(plan.app.prefix)})`
-			: `  · not the app: ${plan.app.how}`,
+			: plan.app.kind === "binary"
+				? `  · the app (${show(plan.app.link)} and its versions in ${show(plan.app.versionsDir)})`
+				: `  · not the app: ${plan.app.how}`,
 	);
 	lines.push("  · the background service, stopped cleanly (only Relay's own)");
 	const python: string[] = plan.pythonEnvironments.map((dir) => `its environment in ${show(dir)}`);
@@ -259,6 +264,18 @@ export async function runUninstall(
 		const error = context.removeApp(plan.app);
 		if (error) failed.push(`the app: ${error}`);
 		else removed.push(`the app (${plan.app.packageName})`);
+	}
+	if (plan.app.kind === "binary") {
+		// Removing the running binary's file is fine: this process keeps it open until it exits.
+		try {
+			rmSync(plan.app.link, { force: true });
+			rmSync(plan.app.versionsDir, { recursive: true, force: true });
+			const binDir = path.dirname(plan.app.link);
+			if (existsSync(binDir) && readdirSync(binDir).length === 0) rmdirSync(binDir);
+			removed.push(`the app (${show(plan.app.link)} and ${show(plan.app.versionsDir)})`);
+		} catch (error) {
+			failed.push(`the app: ${error instanceof Error ? error.message : String(error)}`);
+		}
 	}
 	if (plan.standaloneNode) remove(plan.standaloneNode, `the Node.js in ${show(plan.standaloneNode)}`);
 
@@ -338,7 +355,13 @@ export async function runUninstallCommand(args: string[], context: UninstallCont
 }
 
 /** How this copy of Relay was installed, from where it runs. */
-export function detectInstalledApp(packageDir: string = getPackageDir()): InstalledApp {
+export function detectInstalledApp(
+	packageDir: string = getPackageDir(),
+	binaryInstall: { link: string; versionsDir: string } | undefined = getBinaryInstall(),
+): InstalledApp {
+	if (binaryInstall) {
+		return { kind: "binary", link: binaryInstall.link, versionsDir: binaryInstall.versionsDir };
+	}
 	const parent = path.dirname(packageDir);
 	const root = path.basename(parent).startsWith("@") ? path.dirname(parent) : parent;
 	const lowered = packageDir.toLowerCase().replace(/\\/gu, "/");

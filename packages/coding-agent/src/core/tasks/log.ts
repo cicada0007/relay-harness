@@ -12,14 +12,24 @@
  *   the agent's change so far (C04's "+36").
  * - Relay's `check` lines and its clean `run` lines about an agent are `proof.check` on that agent (C07); a verdict
  *   marks the agent's end proven (and picked) or not.
- * - `question` and `answer` are `task.question` and `task.answered` (E7).
+ * - `question` and `answer` are `task.question` and `task.answered`, and `closed` is `task.question.closed` (E7).
  * - The task's own phase follows its agents: `verifying` once Relay checks, else `said-done` once one said done, else
  *   `stalled` while every agent still working is stalled (M02).
  * An agent's own `run` is on the record, and changes no view.
  */
 
-import { streamTaskLog, type TaskLogEntry } from "@relay/supervisor";
-import type { ArmEnd, ArmView, ChangeSize, PlanProvider, ProofCheck, TaskEvent, TaskPhase, TaskState } from "./view.js";
+import { streamTaskLog, type TaskLogEntry, type TaskStop } from "@relay/supervisor";
+import type {
+	ArmEnd,
+	ArmView,
+	ChangeSize,
+	PlanProvider,
+	ProofCheck,
+	StopView,
+	TaskEvent,
+	TaskPhase,
+	TaskState,
+} from "./view.js";
 
 /** What the reader knows of one agent so far. */
 interface ArmMemory {
@@ -76,7 +86,8 @@ export class TaskLogReader {
 				}
 				if (entry.state === "stopped") {
 					this.phase = undefined;
-					return [{ type: "task.stopped", taskId, at, stop: { cause: entry.reason ?? "stopped" } }];
+					// E6: the structured stop when the line has one (whose, kind, next, every agent's branch), else the reason.
+					return [{ type: "task.stopped", taskId, at, stop: stopViewOf(entry.stop, entry.reason) }];
 				}
 				const provider = planProvider(entry.provider);
 				if (entry.state === "waiting" && entry.resumesAt !== undefined && provider) {
@@ -230,11 +241,23 @@ export class TaskLogReader {
 						...(entry.recommended === undefined ? {} : { recommended: entry.recommended }),
 						arm: entry.actor,
 						askedAt: at,
+						...(entry.blockedBy ? { blockedBy: entry.blockedBy } : {}),
+						...(entry.command ? { command: entry.command } : {}),
+						...(entry.why ? { reason: entry.why } : {}),
 					},
 				});
 				return out;
 			case "answer":
-				out.push({ type: "task.answered", taskId, at, answer: entry.text });
+				out.push({
+					type: "task.answered",
+					taskId,
+					at,
+					answer: entry.text,
+					...(entry.choice === undefined ? {} : { choice: entry.choice }),
+				});
+				return out;
+			case "closed":
+				out.push({ type: "task.question.closed", taskId, at, reason: entry.reason });
 				return out;
 		}
 		// The task's own phase follows its agents while it is worked.
@@ -278,6 +301,21 @@ export function* taskEventsOfLog(entries: Iterable<TaskLogEntry>): Generator<Tas
 export async function* readTaskEvents(queueDir: string, taskId: string): AsyncGenerator<TaskEvent> {
 	const reader = new TaskLogReader();
 	for await (const entry of streamTaskLog(queueDir, taskId)) yield* reader.events(entry);
+}
+
+/** A log line's stop as the view's (E6): the structured stop as it is, or the line's reason alone. */
+export function stopViewOf(stop: TaskStop | undefined, reason?: string): StopView {
+	if (!stop) return { cause: reason ?? "stopped" };
+	return {
+		cause: stop.cause,
+		whose: stop.whose,
+		...(stop.kind ? { kind: stop.kind } : {}),
+		...(stop.next ? { next: stop.next } : {}),
+		...(stop.branch ? { branch: stop.branch } : {}),
+		...(stop.branches && stop.branches.length > 0 ? { branches: stop.branches.map((each) => ({ ...each })) } : {}),
+		...(stop.missing ? { missing: stop.missing } : {}),
+		...(stop.mainRed ? { mainRed: { ...stop.mainRed, failing: [...stop.mainRed.failing] } } : {}),
+	};
 }
 
 function planProvider(name: string | undefined): PlanProvider | undefined {

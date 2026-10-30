@@ -558,7 +558,7 @@ function readQueue(
 		const queue = JSON.parse(readFileSync(join(queueDir, "queue.json"), "utf8")) as Partial<QueueFile>;
 		if (!Array.isArray(queue.tasks)) return undefined;
 		const github = typeof queue.repo?.github === "string" ? queue.repo.github : undefined;
-		// D-108: where the repository is, for its `.relay/outcomes.jsonl` and lessons.
+		// D-109: where the repository is, for its `.relay/outcomes.jsonl` and lessons.
 		const path = typeof queue.repo?.path === "string" ? queue.repo.path : undefined;
 		return {
 			tasks: queue.tasks,

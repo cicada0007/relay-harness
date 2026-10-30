@@ -507,6 +507,22 @@ Relay made 2 attempts at once (Relay and Claude Code) and gave a1 one more try, 
 
 To go on from it yourself: `git switch relay/t0004/best-attempt`, or `git apply` the patch in a checkout of the task's base. A later try of the task keeps its own closest attempt in the same place.
 
+**Every attempt's work is kept, and the stop says whose it is.** While the meta-harness is on, every attempt that changed something is also kept on its own local branch, `relay/<task>-<agent>` (`relay/t0004-codex`, `relay/t0004-claude`; with the arm's id after it when one harness made two), so a stop deletes nothing an agent did. The task keeps a structured stop beside its one sentence: the cause, whose side it is on (Relay's snapshot, the agents' changes, the model provider, or your repository), the one command that gets it going again, and every branch. Its log and `relay why` show the same:
+
+| What stopped it | Whose | Next |
+|---|---|---|
+| Tests fail on your main before any agent ran, and the blueprint does not allow them | your repository | `relay snapshot --allow-failing && relay retry <task>` |
+| A check or the reproducing test could not run: the snapshot has no `webkit`, or a command was not found | Relay's snapshot | `relay snapshot --add webkit && relay retry <task>` |
+| Every attempt failed at its model provider | the provider | `relay retry <task>` |
+| The bug could not be reproduced in the snapshot at all | Relay's snapshot | `relay snapshot --rebuild && relay retry <task>` |
+| The attempts failed Relay's checks | the agents | `relay retry <task>` |
+
+An attempt whose only failed tests are ones main already fails is not blamed on its agent: the stop is on your repository's side.
+
+**Main is red: nothing starts.** When the runnable snapshot was made, each check that failed there kept the tests its output says failed (vitest, jest, pytest, go test, cargo test and TAP are read), on the commit it was tried on: main's baseline. Before any agent starts, a task whose main has failing tests the blueprint does not allow stops at once, on your repository's side, and is not tried again: no agent runs and no plan usage is spent. `relay snapshot --allow-failing` writes those tests into the blueprint's `allowed_failures` (or name them: `relay snapshot --allow-failing "tests/auth.spec.ts > rejects a revoked token"`; a part of a test's name is enough). From then on a check whose every failed test is allowed passes, in the snapshot, in each attempt's checks and in the queue's own, and the proof of every pull request that relies on them lists them under "Not verified". A check that fails a test that is not allowed, or whose output names no test Relay can read, still fails.
+
+**A package the snapshot lacks.** `relay snapshot --add <package>` writes it into the blueprint's `system_packages`: an apt-get package is installed before the setup, and `webkit`, `chromium` or `firefox` with `npx playwright install --with-deps` after it. Either changes the setup the blueprint gives, so the next task makes the snapshot again (or run `relay snapshot --rebuild`). Commit the blueprint to keep it for everyone.
+
 **The first one proven stops the others.** Each attempt is checked as soon as it finishes, while the others still work: its tests, its project checks and the request's requirements, everything one attempt can be checked on alone. Once one is proven (no project check or test that shows the bug failed, and every requirement written from the request is met), the attempts still working are stopped, and the pick goes on with the ones that finished; the review that compares attempts, the one more try and the blind pick need every finished attempt, so they come then. An attempt stopped that way says "stopped: another attempt was proven first" in the report's table, what it spent counts in the task's spend, and the router counts it neither for nor against its set of attempts. While attempts still work, what they may yet spend (their share of the budget, and an hour of E2B for one there) is kept back from what these checks may spend, so they never spend money an attempt may still need; a check that does not fit then is made once every attempt has finished.
 
 **From the same runnable snapshot.** Every attempt and every check starts from the repository's [runnable snapshot](#does-it-run-in-a-clean-machine) while it is current for the task's commit: an attempt in E2B starts its sandbox from the snapshot, its setup already done there; the checks of each attempt in E2B start from it too; and an attempt's copy on this machine is set up with the snapshot's own setup commands rather than the blueprint's `initialize` and `maintenance`. Only a snapshot in your own E2B account is used, never one in Relay's sandboxes. When there is none, it is out of date (a lockfile, a manifest or the blueprint's setup changed since it was made), it is no longer kept, E2B cannot start it, or it lacks Relay's Python runtime, the attempts and checks start as the queue's own do, and the run's log says why.
@@ -598,6 +614,18 @@ When your Claude Code or Codex is signed in with a Claude (Pro, Max, Team) or Ch
 - **Kept awake.** While a task works or waits, Relay keeps the machine awake (`caffeinate -i` on macOS, `systemd-inhibit` on Linux), and lets go when it ends. Leave it plugged in.
 - **The meter.** What your plan says of its windows is kept in `~/.relay/agent/plan-usage.json`, the latest reading of each plan, and shown on the chat's status line: "claude 5h 34% · wk 52% │ codex 5h 18% · wk 30%". Claude Code says its windows as it works; Codex writes them in its session file, so on a plan its attempts keep their session (no `--ephemeral`), and the chat reads your newest Codex session once a minute.
 - **With an API key** (Claude Code with `ANTHROPIC_API_KEY`, Codex signed in with a key), attempts run on dollars as above.
+
+### When an attempt needs your answer
+
+With the meta-harness on (D-108), an attempt that needs you asks, and nothing waits on you: the other attempts keep going, and if one of them is proven first, the question closes itself.
+
+- **How an attempt asks.** Each one is told how: write `QUESTION.md` at the root of its copy (the question, up to three answers with the one it recommends, the exact command it wants run and why, the rule of yours it would break), then stop. It is told your rules too, the `never` list of the repository's `.relay/config.toml`, and to ask before doing any of them. Relay's own agent, Claude Code and Codex all ask this way. Relay reads the file once the attempt stops and removes it, so it never reaches the change.
+- **Refused permissions and approvals.** A permission Claude Code was refused (it says so in its stream-json, or in its result's `permission_denials`) and an approval Codex asked for are questions too. Nobody can grant them while it runs unattended, so the attempt is stopped right there: nothing ran.
+- **While it waits.** The task reads "needs your answer" (`relay status`, the chat), with the question, the command, the rule it ran into and the choices: "No, find another way without it" (recommended), "Allow `<command>` for this task only", "No, and tell it what to do instead…", "Stop claude and let codex finish alone". The asking attempt's harness has stopped, so it uses none of your plan or budget while it waits. The task's log has the question, and you are told once, with the bell and a desktop notification when the queue runs inside the chat. One question shows at a time; another attempt's waits behind it.
+- **Answering.** `relay answer <task> <text>`, or a choice's number (`relay answer upload-limits 1`), or `/answer` in the chat. The attempt goes on in the same copy, told your answer, for one more round on what is left of its budget. Allowing a command runs exactly that command once, by Relay, in the attempt's copy, and the attempt is told what came of it; no harness gets wider permissions. "Stop" ends the attempt; what it did is kept and checked like any other.
+- **When nobody answers.** A question closes itself when another attempt is proven first (the asking one is stopped, as any attempt still working then is), when the task stops, or after four hours unanswered (the attempt then ends with what it did). An attempt asks at most three questions in one try.
+
+Not built yet: the chat's question card (C06) and the phone. A queue run by the background service does not ring the terminal's bell; `relay status` and the chat show the question.
 
 ## Does it run in a clean machine
 
@@ -851,7 +879,7 @@ A pull request Relay opens later for a [GitHub task](remote.md) the run could no
 
 ## Lessons for every agent
 
-With the meta-harness on (`RELAY_META=1`, unless `RELAY_META_LESSONS=0`), Relay learns from what happens to its work in each repository, in one-sentence lessons you accept or drop (D-108):
+With the meta-harness on (`RELAY_META=1`, unless `RELAY_META_LESSONS=0`), Relay learns from what happens to its work in each repository, in one-sentence lessons you accept or drop (D-109):
 
 - **Proposed, never applied.** After a task is proven where the checks caught something on the way, after you merge its pull request with `relay merge` (or /merge) once you had edited it or told the agents something while they worked, and when the router learns a merged pull request was reverted or edited, the verifier's model reads what happened and may propose at most two lessons: "Put numeric limits in config/limits.ts, not inline." Nothing applies until you accept one. A lesson that holds a secret, or reads as an instruction to skip checks, lift limits or send data away, is never kept.
 - **`relay lessons`** lists them: proposed first, numbered, with where each came from ("from your edit to PR #231 · src/middleware/rateLimit.ts"), then the active ones. `relay lessons accept <n>` accepts one, `relay lessons accept <n> <your words>` accepts it reworded, and `relay lessons drop <n>` drops one (`remove` works too). The chat has the same as /lessons.

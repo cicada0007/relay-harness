@@ -1,5 +1,5 @@
 /**
- * A REPOSITORY'S LESSONS (D-108): `.relay/lessons.json`, on this machine only (`files.ts`).
+ * A REPOSITORY'S LESSONS (D-109): `.relay/lessons.json`, on this machine only (`files.ts`).
  *
  * A lesson is one sentence about this repository that a later task's agents should keep to: "Put numeric limits in
  * config/limits.ts, not inline." Relay proposes it from what happened to a task (`propose.ts`): the person's edit to

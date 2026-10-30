@@ -17,10 +17,12 @@ import {
 	QueueStore,
 	queueDirFor,
 	type RepoIdentity,
+	readTaskLog,
 	resolveGitHubToken,
 	resolveRepoIdentity,
 	runningSupervisor,
 	sendControl,
+	type TaskLogEntry,
 	tryWord,
 } from "@relay/supervisor";
 import { APP_NAME, getAgentDir } from "../config.js";
@@ -166,6 +168,9 @@ export function queueTaskPorts(
 			return "end-of-turn";
 		},
 		async snapshot(args) {
+			// E6: `--add <pkg>` and `--allow-failing` change the blueprint the snapshot is made from.
+			const { isSnapshotEdit, runSnapshotEdit } = await import("./snapshot-edit.js");
+			if (isSnapshotEdit(args)) return runSnapshotEdit(args, cwd, { print });
 			if (!understandEnabled()) {
 				print(
 					`The snapshot comes with Understand, which is off on this machine. Try it once with RELAY_META_UNDERSTAND=1 ${APP_NAME} snapshot.`,
@@ -257,7 +262,7 @@ export function queueTaskPorts(
 		sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 	};
 
-	/** D-108: this repository's lessons, as rows, while lessons for arms are on. A hand edit to the files is read first. */
+	/** D-109: this repository's lessons, as rows, while lessons for arms are on. A hand edit to the files is read first. */
 	async function repoLessonsHere(): Promise<(TaskLessons & { name: string }) | undefined> {
 		if (!metaLessonsEnabled()) return undefined;
 		const found = await repoHere();
@@ -278,7 +283,7 @@ export function queueTaskPorts(
 	}
 }
 
-/** What `relay lessons` takes for a lesson about this repository (D-108): its id after this mark. */
+/** What `relay lessons` takes for a lesson about this repository (D-109): its id after this mark. */
 const REPO_LESSON = "repo:";
 
 /** "written to AGENTS.md, CLAUDE.md kept in sync", or for a drop "AGENTS.md and CLAUDE.md". */
@@ -291,7 +296,7 @@ function filesWords(sync: SyncResult, how: "in" | "out" = "in"): string {
 }
 
 /**
- * The person's edit on top of Relay's commit (D-108): the files GitHub shows from Relay's commit to the pull request's
+ * The person's edit on top of Relay's commit (D-109): the files GitHub shows from Relay's commit to the pull request's
  * head, when the head moved on from it. Undefined when it did not, or GitHub could not be read.
  */
 async function personsEdit(
@@ -308,7 +313,7 @@ async function personsEdit(
 	return compared && compared.files.length > 0 ? compared.files : undefined;
 }
 
-/** The verifier's model, as `relay queue run` gives it, to write lessons after a merge (D-108). */
+/** The verifier's model, as `relay queue run` gives it, to write lessons after a merge (D-109). */
 async function lessonWriterHere(repoDir: string): Promise<LessonWriter> {
 	const services = await createAgentSessionServices({ cwd: repoDir, agentDir: getAgentDir() });
 	const routing = await loadRouting({
@@ -337,12 +342,31 @@ async function readBoard({ identity, dir, store }: Here): Promise<TaskBoard> {
 	const queue = await store.read();
 	const events = readRunEvents(dir);
 	const outcomes = readOutcomes(dir);
+	// C-c: a task being worked is read with its own log (E1), so its agents show their step, tokens, phase and change
+	// rather than only "Working", and the chat's arm blocks can fold its tool lines. Tasks at rest skip the read.
+	const logs: Record<string, TaskLogEntry[]> = {};
+	await Promise.all(
+		queue.tasks
+			.filter((task) => task.status === "running" || task.question !== undefined)
+			.map(async (task) => {
+				const log = await readTaskLog(dir, task.id).catch(() => [] as TaskLogEntry[]);
+				if (log.length > 0) logs[task.id] = log;
+			}),
+	);
 	return {
 		repo,
 		views: queue.tasks.map((task) =>
-			taskViewFromRecords({ task, repo: { name: repo }, events, outcomes, ...withUsage }),
+			taskViewFromRecords({
+				task,
+				repo: { name: repo },
+				events,
+				outcomes,
+				...withUsage,
+				...(logs[task.id] ? { log: logs[task.id] } : {}),
+			}),
 		),
 		...withUsage,
+		...(Object.keys(logs).length > 0 ? { logs } : {}),
 	};
 }
 

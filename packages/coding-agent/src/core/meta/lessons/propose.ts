@@ -1,5 +1,5 @@
 /**
- * PROPOSING LESSONS (D-108): from what happened to a task, at most two one-sentence lessons for the person to accept.
+ * PROPOSING LESSONS (D-109): from what happened to a task, at most two one-sentence lessons for the person to accept.
  *
  * Proposing has two halves, so nothing waits on a model where none is at hand:
  *

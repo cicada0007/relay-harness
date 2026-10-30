@@ -17,7 +17,7 @@
  *   outcome is not filled in yet, at most 20 a pass; with none, nothing is read and no token is looked for. A read that
  *   fails fills nothing in, so the next pass tries again.
  *
- * Amended 30 Oct 2026 (D-108): with lessons on, what is filled in also goes to the repository's `.relay/outcomes.jsonl`,
+ * Amended 30 Oct 2026 (D-109): with lessons on, what is filled in also goes to the repository's `.relay/outcomes.jsonl`,
  * and an edit or a revert is kept as what lessons may be proposed from (`lessons/record.ts`).
  */
 
@@ -133,7 +133,7 @@ export async function fillPullOutcomes(input: {
 }
 
 /**
- * D-108: with lessons on, the repository's `.relay/outcomes.jsonl` gains the lines of each pull request just filled
+ * D-109: with lessons on, the repository's `.relay/outcomes.jsonl` gains the lines of each pull request just filled
  * in, and an edit or a revert is kept as what lessons may be proposed from. The person's edit is read from GitHub when
  * a reader is at hand (Relay's commit against the pull request's head). Never throws.
  */

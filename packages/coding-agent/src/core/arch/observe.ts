@@ -552,7 +552,7 @@ function observePrompts(source: (file: string) => string, root: string): RelayAr
 		},
 		{
 			id: "meta.lessons",
-			words: "At most two one-sentence lessons about the repository from what happened to a task, proposed for the person to accept (D-108).",
+			words: "At most two one-sentence lessons about the repository from what happened to a task, proposed for the person to accept (D-109).",
 			file: `${CA}/meta/lessons/propose.ts`,
 			symbol: "LESSON_SYSTEM_PROMPT",
 			text: () => LESSON_SYSTEM_PROMPT,

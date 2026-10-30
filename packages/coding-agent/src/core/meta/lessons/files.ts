@@ -1,5 +1,5 @@
 /**
- * Where lessons for arms (D-108) keep their records: in the repository's own `.relay/` folder, beside the
+ * Where lessons for arms (D-109) keep their records: in the repository's own `.relay/` folder, beside the
  * `.relay/config.toml` first run writes, and never anywhere else.
  *
  * - `.relay/outcomes.jsonl`: what each agent's attempt at each task here came to (`outcomes.ts`).

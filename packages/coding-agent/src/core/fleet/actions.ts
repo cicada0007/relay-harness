@@ -52,10 +52,12 @@ import { MAX_SCHEDULE_LABEL_LENGTH } from "../cron-jobs.js";
 import {
 	applyGitHubIssueCommand,
 	applyGitHubPullRequestCommand,
+	applyGitHubRequirementsCommand,
 	applyGitHubStopCommand,
 	type GitHubCommandDeps,
 	readGitHubIssueArgs,
 	readGitHubPullRequestArgs,
+	readGitHubRequirementsArgs,
 	readGitHubStopArgs,
 } from "../meta/github/command.js";
 import { type AttachedRuns, startUnattendedRun, stopQueueRun, type UnattendedStart } from "../queue/control.js";
@@ -492,7 +494,7 @@ export interface FleetCommandDeps {
 	 */
 	connections?: ConnectionCommandDeps;
 	/**
-	 * D-102: what `github.issue`, `github.pull_request` and `github.stop` record a GitHub task through
+	 * D-102: what `github.issue`, `github.pull_request`, `github.stop` and `github.requirements` record a GitHub task through
 	 * (`core/meta/github/command.ts`). Absent on a caller that does not offer them, and then each is refused by name.
 	 */
 	github?: GitHubCommandDeps;
@@ -564,7 +566,7 @@ export async function applyFleetCommand(command: FleetCommand, deps: FleetComman
 	return result;
 }
 
-const GITHUB_ACTIONS = ["github.issue", "github.pull_request", "github.stop"] as const;
+const GITHUB_ACTIONS = ["github.issue", "github.pull_request", "github.stop", "github.requirements"] as const;
 
 function isGitHubAction(action: FleetAction): action is (typeof GITHUB_ACTIONS)[number] {
 	return (GITHUB_ACTIONS as readonly string[]).includes(action);
@@ -572,11 +574,15 @@ function isGitHubAction(action: FleetAction): action is (typeof GITHUB_ACTIONS)[
 
 /**
  * A GitHub task's line in the audit log names its issue or pull request, `owner/name#<n>`, and nothing it carries
- * besides; a stop names the task's ref, the one id it carries.
+ * besides; a stop and a correction name the task's ref, the one id each carries to name it by.
  */
 function githubAuditTarget(action: (typeof GITHUB_ACTIONS)[number], args: Readonly<Record<string, unknown>>): string {
 	if (action === "github.stop") {
 		const read = readGitHubStopArgs(args);
+		return typeof read === "string" ? "" : read.ref;
+	}
+	if (action === "github.requirements") {
+		const read = readGitHubRequirementsArgs(args);
 		return typeof read === "string" ? "" : read.ref;
 	}
 	if (action === "github.pull_request") {
@@ -618,6 +624,7 @@ async function decide(command: FleetCommand, deps: FleetCommandDeps): Promise<Fl
 		}
 		if (command.action === "github.pull_request") return applyGitHubPullRequestCommand(command.args, deps.github);
 		if (command.action === "github.stop") return applyGitHubStopCommand(command.args, deps.github);
+		if (command.action === "github.requirements") return applyGitHubRequirementsCommand(command.args, deps.github);
 		return applyGitHubIssueCommand(command.args, deps.github);
 	}
 	const { args, createdBy } = command;

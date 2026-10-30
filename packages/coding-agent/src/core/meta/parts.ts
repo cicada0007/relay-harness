@@ -95,7 +95,7 @@ export interface MetaContext {
 	 */
 	oneAtATime?: boolean;
 	/**
-	 * Added by D-108. What writing lessons from the attempt cost, told as it is known, so it is the attempt's spend like
+	 * Added by D-109. What writing lessons from the attempt cost, told as it is known, so it is the attempt's spend like
 	 * every other model call of it.
 	 */
 	onLearningCost?: (usd: number) => void;

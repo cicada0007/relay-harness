@@ -71,7 +71,44 @@ export type CountName =
 	| "relay.gate"
 	| "relay.signin.started"
 	| "relay.signin.finished"
-	| "relay.signin.stopped";
+	| "relay.signin.stopped"
+	| "relay.task.started"
+	| "relay.task.proven"
+	| "relay.task.level"
+	| "relay.task.stopped";
+
+/**
+ * Where a task came from, as `relay.task.started` and `relay.task.proven` say it (the proof events, 30 Oct 2026): the
+ * chat (a run the person's open Relay started and holds), an issue relayevals.com's GitHub App handed this machine, or
+ * the queue (everything else: `relay queue run`, the daemon, a schedule, relayevals.com's Run).
+ */
+export type TaskSourceCode = "CHAT" | "QUEUE" | "GITHUB";
+
+/** Whose side an honest stop is on, as `relay.task.stopped` says it: the task view's `StopWhose`, upper-cased. */
+export type StopSideCode = "RELAY" | "AGENTS" | "PROVIDER" | "REPO" | "YOU" | "UNKNOWN";
+
+/** A stop's side (`StopWhose`, E6) as its code; a stop that does not say is UNKNOWN. */
+export function stopSideCode(whose: string | undefined): StopSideCode {
+	switch (whose) {
+		case "relay":
+			return "RELAY";
+		case "agents":
+			return "AGENTS";
+		case "provider":
+			return "PROVIDER";
+		case "repo":
+			return "REPO";
+		case "you":
+			return "YOU";
+		default:
+			return "UNKNOWN";
+	}
+}
+
+/** A proof level ("L1".."L3") as the whole number the proof events carry, or undefined for anything else. */
+export function proofLevelValue(level: string | undefined): 1 | 2 | 3 | undefined {
+	return level === "L1" ? 1 : level === "L2" ? 2 : level === "L3" ? 3 : undefined;
+}
 
 export type FirstRunStepCode = "CONNECT" | "CHOOSE" | "CAP" | "RELAY" | "READY";
 export type FirstRunEndCode = "COMPLETED" | "NOT_NOW" | "LEFT" | "ERROR";

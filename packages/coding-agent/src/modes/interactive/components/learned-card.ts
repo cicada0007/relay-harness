@@ -1,6 +1,6 @@
 /**
  * WHAT RELAY LEARNED (C12; wave 2 C-h, 30 Oct 2026). After a task's pull request is merged (`/merge`, which records
- * the outcome and proposes lessons, D-108), one card goes into the chat:
+ * the outcome and proposes lessons, D-109), one card goes into the chat:
  *
  *     Relay learned · from upload-limits
  *     Outcome     merged after your edits · PR #231 · 0 existing tests changed · used codex 11% · claude 9% of 5h
