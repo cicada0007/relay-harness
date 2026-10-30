@@ -664,7 +664,7 @@ describe("harness watch (D-93 and D-101, amended 25 Oct 2026)", () => {
 		// Neither can be used now: Relay's own arms take both places.
 		expect(held.arms.map((each) => each.harness)).toEqual(["relay", "relay"]);
 		expect(held.reason).toContain(
-			"Claude Code 2.1.301 is new here and has not won on Relay's exam yet, so Relay planning first takes its place.",
+			"Claude Code 2.1.301 is new here and has not won on Relay's exam yet, so Relay reproducing the problem first takes its place.",
 		);
 		// Fewer exam results at that version than it takes: still held.
 		const at = (count: number) =>

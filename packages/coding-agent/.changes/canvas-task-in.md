@@ -1,0 +1,1 @@
+- Changed the meta-harness to on by default: tasks race codex and claude, each signed in as you (one agent on easy and medium tasks, both on hard ones, the first proven stops the other), and Relay's own agent works a task only when neither is connected. `RELAY_META=0` turns it off.

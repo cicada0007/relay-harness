@@ -38,7 +38,16 @@ import { APP_NAME } from "../../../config.js";
 import { relayArch } from "../../arch/arch.js";
 import type { RelayArch, RelayArchRouter, RelayArchRouterRow } from "../../arch/schema.js";
 import type { DeclaredHarness } from "../arms/declared.js";
-import type { ArmSpec, HarnessId, MetaTask, RecordOutcomes, Route, RoutePlan, TaskProfile } from "../types.js";
+import type {
+	ArmSpec,
+	ArmStrategy,
+	HarnessId,
+	MetaTask,
+	RecordOutcomes,
+	Route,
+	RoutePlan,
+	TaskProfile,
+} from "../types.js";
 import { explorationFor } from "./explore.js";
 import { featuresOf, repositoryWords, type TaskFeatures } from "./features.js";
 import { HarnessWatch, harnessWatchEnabled, versionGate } from "./harness-watch.js";
@@ -154,7 +163,10 @@ export function planRoute(input: RouteInput): RoutePlan {
 			}
 			// Amended 30 Oct 2026 (decision 10): with neither of the person's agents here, Relay's own agent takes each
 			// place, a second one going about it another way rather than twice the same.
-			const instead = arm.otherwise && usable(arm.otherwise) ? arm.otherwise : distinctRelay(chosen);
+			const instead =
+				arm.otherwise && usable(arm.otherwise)
+					? arm.otherwise
+					: distinctRelay(chosen, [arm.strategy, arm.otherwise?.strategy]);
 			replaced.push(
 				`${capital(usabilityOf(input.usability, arm.harness).why)}, so ${harnessName(instead.harness)} ${doingWords(instead.strategy)} takes its place.`,
 			);
@@ -200,10 +212,15 @@ export function planRoute(input: RouteInput): RoutePlan {
 	return { arms: specs(arms, each, input), budgetUsd: total, reason: why.join(" ") };
 }
 
-/** Relay's own arm working straight at it, or, when one already does, the first way of going about it none has taken. */
-function distinctRelay(chosen: readonly ArmChoice[]): ArmChoice {
+/**
+ * Relay's own arm in the place of one that cannot be used: the row's way of going about it (the arm's own, then its
+ * `otherwise`'s), or, when a Relay arm already goes about it that way, the first way none has taken. So a hard bug
+ * with neither agent here gets Relay working straight at it and Relay reproducing it first.
+ */
+function distinctRelay(chosen: readonly ArmChoice[], preferred: ReadonlyArray<ArmStrategy | undefined>): ArmChoice {
 	const taken = new Set(chosen.filter((arm) => arm.harness === "relay").map((arm) => arm.strategy));
-	const strategy = (["direct", "plan-first", "reproduce-first"] as const).find((each) => !taken.has(each)) ?? "direct";
+	const order = [...preferred, "direct", "plan-first", "reproduce-first"] as const;
+	const strategy = order.find((each): each is ArmStrategy => each !== undefined && !taken.has(each)) ?? "direct";
 	return { harness: "relay", strategy };
 }
 

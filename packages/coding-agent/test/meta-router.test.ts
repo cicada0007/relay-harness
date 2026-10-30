@@ -632,13 +632,14 @@ describe("the starting table (D-101)", () => {
 			"Codex is not installed here, so Relay working straight at it takes its place.",
 		);
 		expect(refactor.reason).toContain("Claude Code is not installed here, so Relay planning first takes its place.");
-		// A hard bug fix the same: the second Relay arm takes the first way of going about it the first has not
-		// (`distinctRelay` in route.ts), which is planning first.
+		// A hard bug fix: the second Relay arm goes about it the row's other way (`distinctRelay` in route.ts),
+		// reproducing the bug first.
 		const bug = plan("bug", "hard", NO_CLAUDE);
-		expect(bug.arms.map((arm) => `${arm.harness}:${arm.strategy}`)).toEqual(["relay:direct", "relay:plan-first"]);
-		expect(bug.reason).toContain(
-			"A hard bug fix: two Relay attempts at once, one working straight at it and one planning first.",
-		);
+		expect(bug.arms.map((arm) => `${arm.harness}:${arm.strategy}`)).toEqual([
+			"relay:direct",
+			"relay:reproduce-first",
+		]);
+		expect(bug.reason).toContain("Relay reproducing the problem first takes its place.");
 		expect(bug.reason).toContain("Each may spend up to $4.00, with $2.00 kept for checking the results.");
 	});
 
@@ -803,7 +804,10 @@ describe("the learned choice (D-101)", () => {
 			"Relay and Claude Code together did better here, but Claude Code is not installed here.",
 		);
 		const only = learnedPlan(runs([RELAY, CLAUDE], 6, 6), { usability: NO_CLAUDE });
-		expect(only.arms.map((arm) => `${arm.harness}:${arm.strategy}`)).toEqual(["relay:direct", "relay:plan-first"]);
+		expect(only.arms.map((arm) => `${arm.harness}:${arm.strategy}`)).toEqual([
+			"relay:direct",
+			"relay:reproduce-first",
+		]);
 		expect(only.reason).toContain(
 			"This is Relay's starting table: what did best here needs Claude Code, and Claude Code is not installed here.",
 		);
