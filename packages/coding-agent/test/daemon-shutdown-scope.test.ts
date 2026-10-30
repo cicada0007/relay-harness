@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createShutdownScope } from "../src/cli/daemon-ps.js";
 import { ENV_AGENT_DIR, getDaemonLogPath } from "../src/config.js";
 import { DaemonClient } from "../src/modes/daemon/daemon-client.js";
+import { daemonSocketSuffix } from "../src/modes/daemon/daemon-socket.js";
 
 const cliPath = resolve(__dirname, "../src/cli.ts");
 const tsxPath = resolve(__dirname, "../../../node_modules/tsx/dist/cli.mjs");
@@ -72,8 +73,9 @@ interface Setup {
 function makeSetup(name: string, registryDir: string): Setup {
 	const agentDir = tempDir(`rs-${name}-agent-`);
 	const socketTmp = tempDir(`rs-${name}-`);
-	const uid = typeof process.getuid === "function" ? String(process.getuid()) : "user";
-	const socketPath = join(socketTmp, `relay-${uid}`, "daemon.sock");
+	// The setup's own default socket: its folder is keyed by the agent dir it serves (relay-<uid>-<hash> for any agent
+	// dir but the account's own; first-run fixes, #268), so a daemon there is this setup's default background service.
+	const socketPath = join(socketTmp, `relay-${daemonSocketSuffix(agentDir)}`, "daemon.sock");
 	mkdirSync(dirname(socketPath), { recursive: true, mode: 0o700 });
 	return {
 		agentDir,

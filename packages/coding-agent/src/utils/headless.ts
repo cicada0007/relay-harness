@@ -20,7 +20,7 @@ export type NoBrowser = NoBrowserReason | "asked";
  * The variables CI services set. `CI` covers most of them; the rest are the services that do not set it, or not
  * everywhere. `CI=false` and `CI=0` are how people switch it off locally, and read as unset.
  */
-const CI_VARIABLES = [
+export const CI_VARIABLES = [
 	"CI",
 	"CONTINUOUS_INTEGRATION",
 	"GITHUB_ACTIONS",

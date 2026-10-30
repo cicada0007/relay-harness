@@ -37,6 +37,7 @@ import type { BaselineResult, OnboardingRepoPorts } from "../src/modes/interacti
 import { firstRunPutOffLine } from "../src/modes/interactive/onboarding-steps.js";
 import { RelaySignInDriver } from "../src/modes/interactive/relay-sign-in-flow.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
+import { CI_VARIABLES, detectNoBrowser } from "../src/utils/headless.js";
 import { countInto, stopCounting } from "./counts-helper.js";
 import { createHarness, type Harness } from "./suite/harness.js";
 
@@ -382,6 +383,13 @@ describe("first run in the terminal: sign in first, Connect AI, the cap without 
 		});
 
 		it("never skips signing in: Esc does nothing on the ways in, and only stops a wait", async () => {
+			// A desktop with a browser, as a person's own terminal is: under CI or SSH, or on Linux with no display, the
+			// wait says "Open … on any device" instead (headless-sign-in.test.ts), and the release suite runs with CI=true.
+			for (const name of [...CI_VARIABLES, "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "MOSH_CONNECTION"]) {
+				vi.stubEnv(name, "");
+			}
+			vi.stubEnv("DISPLAY", ":0");
+			expect(detectNoBrowser()).toBeUndefined();
 			const first = await start(false, { responses: [CHALLENGE, STARTED], hold: true });
 			const menu = first.menu();
 			menu.handleInput("\x1b");
