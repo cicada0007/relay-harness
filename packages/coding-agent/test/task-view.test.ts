@@ -278,6 +278,28 @@ describe("taskViewFromRecords", () => {
 		expect(verifying.phase).toBe("verifying");
 	});
 
+	it("takes each arm's share of its plan's 5-hour window from the pick's rows (T13, T17)", () => {
+		const task = fakeTask({ status: "running", startedAt: T0, updatedAt: T0 + 60_000 });
+		const pick = {
+			type: "meta.pick",
+			taskId: task.id,
+			picked: "a1",
+			attempts: [
+				{ arm: "a1", ending: "finished", picked: true, durationMs: 544_000, usage5hPct: 11 },
+				{ arm: "a2", ending: "finished", picked: false, durationMs: 590_000, usage5hPct: 9 },
+			],
+		};
+		const view = taskViewFromRecords({
+			task,
+			repo: { name: "scriptonia" },
+			events: [{ type: "attempt.started", taskId: task.id, attempt: 1 }, routeEvent(), pick],
+		});
+		expect(view.arms.map((arm) => [arm.name, arm.usage5hPct])).toEqual([
+			["codex", 11],
+			["claude", 9],
+		]);
+	});
+
 	it("ignores another task's lines and lines that are not well formed", () => {
 		const view = taskViewFromRecords({
 			task: fakeTask({ status: "running" }),

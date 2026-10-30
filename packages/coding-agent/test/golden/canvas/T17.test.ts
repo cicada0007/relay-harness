@@ -137,6 +137,15 @@ describe("T17 · /why", () => {
 		expect(rows).toEqual(golden);
 	});
 
+	test("'What it used' from what was recorded: the card's reading share and each arm's share from the pick", () => {
+		const { understand: _router, ...withoutRouter } = EVIDENCE;
+		const recorded = { ...upload, understandPct: 1, understandProvider: "claude" as const };
+		const rows = plainRows(new WhyBlock(recorded, withoutRouter).render(137));
+		expect(rows.slice(15, 19)).toEqual(goldenRange("T17", 16, 19));
+		const under = plainRows(new WhyBlock({ ...recorded, understandPct: 0.4 }, withoutRouter).render(137));
+		expect(under[17]).toContain("understand     claude <1%");
+	});
+
 	test("each run is drawn in its role's theme token", () => {
 		const lines = new WhyBlock(upload, EVIDENCE).render(137);
 		const plain = plainRows(lines);

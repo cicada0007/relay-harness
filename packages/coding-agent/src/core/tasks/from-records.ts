@@ -156,7 +156,9 @@ export function taskViewFromRecords(records: TaskRecords): TaskView {
 			model: modelId(row?.model ?? spec.model),
 			sandbox: sandboxLetter(index),
 			...(plan ? { plan: { provider: plan } } : {}),
-			// TODO(E2): the plan's name ("Claude Max") and `usage5hPct` come from the plan-usage meter.
+			// The share of its plan's 5-hour window the task had used when the arm ended (the pick's row, 31 Oct 2026).
+			...(row?.usage5hPct !== undefined ? { usage5hPct: row.usage5hPct } : {}),
+			// TODO(E2): the plan's name ("Claude Max") comes from the plan-usage meter.
 			// E1: `step`, `tokens`, `phase` and `change` come from the task's log, below.
 		};
 		if (row) {
@@ -199,6 +201,11 @@ export function taskViewFromRecords(records: TaskRecords): TaskView {
 			lessons: [...understanding.lessons],
 			edited: understanding.writtenBy === "person",
 		};
+		// What reading the request used of a plan, as the card measured it (T06, C08, T17).
+		if (understanding.readShare) {
+			view.understandPct = understanding.readShare.pct;
+			view.understandProvider = understanding.readShare.provider;
+		}
 	}
 
 	// E1: each agent's step, tokens, phase and change, and the task's said-done or stalled phase, from its own log.
@@ -507,6 +514,7 @@ interface PickRow {
 	model?: string;
 	error?: string;
 	durationMs?: number;
+	usage5hPct?: number;
 }
 
 /** The rows of a `meta.pick` event (`ArmRow`, `arms/table.ts`), by arm id, skipping any that are not well formed. */
@@ -522,6 +530,7 @@ function armRowsOf(value: unknown): Map<string, PickRow> {
 			...(typeof item.model === "string" ? { model: item.model } : {}),
 			...(typeof item.error === "string" ? { error: item.error } : {}),
 			...(typeof item.durationMs === "number" ? { durationMs: item.durationMs } : {}),
+			...(typeof item.usage5hPct === "number" ? { usage5hPct: item.usage5hPct } : {}),
 		});
 	}
 	return rows;
