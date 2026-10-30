@@ -88,7 +88,8 @@ export function headerText(data: ChatHeaderData, width: number): string {
 	for (const withPlan of [true, false]) {
 		const fixed = [head, ...agents.map((agent) => agentWords(agent, withPlan))];
 		const room = width - visibleWidth([...fixed, "", ...tail].join(sep));
-		if (room >= visibleWidth(where) || !withPlan) {
+		// A line that would fill the last column drops the plan names (T23 at 80 columns).
+		if (room > visibleWidth(where) || !withPlan) {
 			return truncateToWidth([...fixed, middleCut(where, Math.max(1, room)), ...tail].join(sep), width, "…");
 		}
 	}

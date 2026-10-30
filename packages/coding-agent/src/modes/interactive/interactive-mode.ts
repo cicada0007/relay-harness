@@ -309,6 +309,7 @@ import { FooterComponent } from "./components/footer.js";
 import { formatClockDuration } from "./components/format-duration.js";
 import { HeartbeatManagerComponent } from "./components/heartbeat-manager.js";
 import { homePart } from "./components/home-block.js";
+import { readSeen, writeSeen } from "./components/home-seen.js";
 import { readHomeSuggestions } from "./components/home-suggestions.js";
 import { InjectedPromptMessageComponent, isInjectedPromptMessage } from "./components/injected-prompt-message.js";
 import { formatKeyText, keyHint, keyText, rawKeyHint } from "./components/keybinding-hints.js";
@@ -2425,6 +2426,18 @@ export class InteractiveMode {
 				this.focusEditor();
 				this.editor.handleInput(data);
 			},
+			replacePrompt: (component) => {
+				// P3's choices take the prompt's place (T00: the prompt is the bottom three rows' first two).
+				this.editorContainer.clear();
+				if (component) {
+					this.editorContainer.addChild(component);
+					this.ui.setFocus(component);
+				} else {
+					this.editorContainer.addChild(this.editor as Component);
+					this.focusEditor();
+				}
+				this.ui.requestRender();
+			},
 			openUrl: (url) => openUrl(url),
 			runTaskVerb: (verb, args) => this.handleTaskVerbCommand(verb, args ?? ""),
 			showOverlay: (component, options) => this.ui.showOverlay(component, options),
@@ -2446,7 +2459,13 @@ export class InteractiveMode {
 					})
 				: undefined;
 			this.chatSurface.attach(host, [
-				homePart({ ...(welcome ? { welcome } : {}), suggestions: () => readHomeSuggestions(this.getCurrentCwd()) }),
+				homePart({
+					...(welcome ? { welcome } : {}),
+					suggestions: () => readHomeSuggestions(this.getCurrentCwd()),
+					// P3: no recap on a banner start; the banner already says what is going on.
+					lastSeen: () => (kind ? undefined : readSeen(this.getCurrentCwd())),
+					markSeen: (seen) => writeSeen(this.getCurrentCwd(), seen),
+				}),
 				...CHAT_SURFACE_PARTS,
 			]);
 		} catch {

@@ -31,8 +31,10 @@
 import { type Component, type Focusable, matchesKey, motionClock, truncateToWidth } from "@relay/tui";
 import type { TaskBoard, TaskVerb } from "../../../cli/task-verbs.js";
 import { boardOrder, taskRef } from "../../../cli/task-words.js";
+import { AWAY_THRESHOLD_MS } from "../../../core/notify/away.js";
 import type { TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
+import { RECAP_KEYS, RecapChoices, type RecapData, recapLines, recapOf } from "./away-recap.js";
 import type { ChatSurface, ChatSurfaceHost, ChatSurfacePart } from "./chat-surface.js";
 import {
 	boardLines,
@@ -45,6 +47,7 @@ import {
 	type WelcomeData,
 	welcomeLines,
 } from "./home-render.js";
+import type { Seen } from "./home-seen.js";
 
 export { HOME_WIDE } from "./home-render.js";
 
@@ -116,7 +119,17 @@ export interface HomeBlockOptions {
 	suggestions?: () => Promise<readonly HomeSuggestion[]>;
 	/** T04's Since yesterday and This week; by default what the board itself says (`historyOf`). */
 	history?: (views: readonly TaskView[], now: number) => HomeHistory;
+	/**
+	 * P3: when the person last looked at these tasks (and what the plans read then). On a start three minutes or more
+	 * after it, with news since, Home draws "While you were away" instead of its sections, and its choices take the
+	 * prompt's place. `markSeen` is told the time and readings as the board is shown, at most once a minute.
+	 */
+	lastSeen?: () => Seen | undefined;
+	markSeen?: (seen: Seen) => void;
 }
+
+/** How often Home tells `markSeen` it is still being looked at. */
+const SEEN_EVERY_MS = 60_000;
 
 /** The Home block. One per chat; `homePart` puts it into the chat. */
 export class HomeBlock implements Component, Focusable {
@@ -131,6 +144,11 @@ export class HomeBlock implements Component, Focusable {
 	private stopClock: (() => void) | undefined;
 	private suggestions: readonly HomeSuggestion[] = [];
 	private suggestionsAsked = false;
+	/** P3: decided on the first board, then kept. */
+	private recap: RecapData | undefined;
+	private recapDecided = false;
+	private choices: RecapChoices | undefined;
+	private seenAt = Number.NEGATIVE_INFINITY;
 
 	constructor(
 		private readonly host: ChatSurfaceHost,
@@ -143,7 +161,46 @@ export class HomeBlock implements Component, Focusable {
 		this.board = board;
 		this.resort(false);
 		this.syncClock();
+		if (board && !this.recapDecided) this.decideRecap(board);
 		if (board && this.views().length === 0) this.askSuggestions();
+		if (board) this.markSeen(board);
+	}
+
+	/** True while P3's choices hold the prompt's place. */
+	choicesOpen(): boolean {
+		return this.choices !== undefined;
+	}
+
+	private decideRecap(board: TaskBoard): void {
+		this.recapDecided = true;
+		const seen = this.options.lastSeen?.();
+		const now = this.host.now();
+		if (!seen || now - seen.at < AWAY_THRESHOLD_MS) return;
+		const data = recapOf({
+			board,
+			summary: { awayMs: now - seen.at, since: seen.at },
+			...(seen.usage ? { usageBefore: seen.usage } : {}),
+		});
+		if (!data || data.rows.length === 0) return;
+		this.recap = data;
+		if (data.choices.length > 0 && this.host.replacePrompt) {
+			this.choices = new RecapChoices(this.host, data.choices, () => this.closeChoices());
+			this.host.replacePrompt(this.choices);
+		}
+	}
+
+	private closeChoices(): void {
+		if (!this.choices) return;
+		this.choices = undefined;
+		this.host.replacePrompt?.(undefined);
+		this.host.requestRender();
+	}
+
+	private markSeen(board: TaskBoard): void {
+		const now = this.host.now();
+		if (!this.options.markSeen || now - this.seenAt < SEEN_EVERY_MS) return;
+		this.seenAt = now;
+		this.options.markSeen({ at: now, ...(board.planUsage ? { usage: board.planUsage } : {}) });
 	}
 
 	/** T03's "From this repo", shown while nothing is going on. */
@@ -193,6 +250,7 @@ export class HomeBlock implements Component, Focusable {
 	freeze(): void {
 		if (this.frozen) return;
 		this.frozen = true;
+		this.closeChoices();
 		this.selectedId = undefined;
 		if (this.focused) this.host.focusEditor();
 		this.syncClock();
@@ -262,6 +320,8 @@ export class HomeBlock implements Component, Focusable {
 			return ["", ...welcomeLines(welcome, this.views(), { now, width, motion })];
 		}
 		if (!board) return [];
+		if (this.recap)
+			return ["", ...recapLines(this.recap, width, now)].map((line) => truncateToWidth(line, width, ""));
 		const views = this.views();
 		const lines: string[] = [];
 		if (views.length === 0) {
@@ -371,6 +431,13 @@ export function homePart(options: Omit<HomeBlockOptions, "foldAfter"> = {}): Cha
 			const block = new HomeBlock(host, options);
 			host.appendToChat(block);
 			const stopBoard = surface.onBoard((board) => block.setBoard(board));
+			// P3: while its choices hold the prompt's place, the status line says the keys.
+			const stopSegment = surface.addStatusSegment({
+				id: "home.recap",
+				side: "left",
+				order: 20,
+				render: () => (block.choicesOpen() ? theme.fg("muted", RECAP_KEYS) : undefined),
+			});
 			const stopKeys = surface.addKeyHandler({
 				id: "home.enter",
 				handle(data, context) {
@@ -382,6 +449,7 @@ export function homePart(options: Omit<HomeBlockOptions, "foldAfter"> = {}): Cha
 			});
 			return () => {
 				stopKeys();
+				stopSegment();
 				stopBoard();
 				block.dispose();
 			};

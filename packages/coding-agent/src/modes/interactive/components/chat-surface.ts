@@ -54,6 +54,11 @@ export interface ChatSurfaceHost {
 	setEditorText(text: string): void;
 	/** Gives the prompt the keyboard and hands it this key, as if typed there. */
 	typeIntoEditor(data: string): void;
+	/**
+	 * Puts a component where the prompt is, with the keyboard (P3's choices), or the prompt back with `undefined`.
+	 * Optional: a host without it leaves the prompt where it is.
+	 */
+	replacePrompt?(component: Component | undefined): void;
 	/** Opens a link in the person's browser (a pull request). */
 	openUrl(url: string): void;
 	/** Runs a task verb in the chat exactly as its slash command does: `/why 214` prints into the chat. */
