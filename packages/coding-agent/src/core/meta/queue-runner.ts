@@ -172,6 +172,7 @@ import type {
 	VerifierCheck,
 	VerifySession,
 } from "./types.js";
+import { readUnderstanding } from "./understand/understanding.js";
 import {
 	ACTIONS_NOTE,
 	type CheckMachineInfo,
@@ -635,6 +636,9 @@ export class MetaTaskRunner implements TaskRunner {
 			if ("stopped" in routed) return routed.stopped;
 			// A task that must be worked one attempt at a time (the Claude plan route) gets the router's first arm alone.
 			plan = options.singleArm?.(queueTask) ? oneAtATime(routed.value) : routed.value;
+			// C03's "3. Just codex" (30 Oct 2026): the person chose the agents on the task card before it started.
+			const chosen = (await readUnderstanding(this.options.queueDir, task.id).catch(() => undefined))?.onlyAgents;
+			if (chosen && chosen.length > 0) plan = onlyAgents(plan, chosen);
 			signal.throwIfAborted();
 			await resume.savePlan(task, { profile, plan, budgetUsd: budgeted.budgetUsd }).catch((error: unknown) => {
 				log?.(`${task.id} could not keep its attempts' plan for a later run: ${messageOf(error)}`);
@@ -1201,6 +1205,26 @@ export function withQueueChecks(profile: TaskProfile, gates: readonly string[]):
  * A plan cut to its first arm, which may spend what every arm could, for a task that is worked one attempt at a time
  * (D-103): the Claude plan route's tasks run one at a time, and so do their attempts.
  */
+/**
+ * The plan cut to the agents the person chose on the task card (C03's "Just codex"), each keeping its own share. A
+ * choice the plan has none of leaves the plan as it was, and says so.
+ */
+export function onlyAgents(plan: RoutePlan, harnesses: readonly HarnessId[]): RoutePlan {
+	const kept = plan.arms.filter((arm) => harnesses.includes(arm.harness));
+	if (kept.length === 0) {
+		return {
+			...plan,
+			reason: `${plan.reason} You chose ${harnesses.join(" and ")}, which cannot be used here now, so the plan stands.`,
+		};
+	}
+	if (kept.length === plan.arms.length) return plan;
+	return {
+		...plan,
+		arms: kept,
+		reason: `${plan.reason} You chose ${harnesses.join(" and ")} on the task card, so only ${kept.length === 1 ? "it starts" : "they start"}.`,
+	};
+}
+
 export function oneAtATime(plan: RoutePlan): RoutePlan {
 	const [first, ...rest] = plan.arms;
 	if (!first || rest.length === 0) return plan;
