@@ -17,6 +17,7 @@
  */
 
 import { parseArgs } from "node:util";
+import type { TaskLogEntry } from "@relay/supervisor";
 import { APP_NAME } from "../config.js";
 import type { TaskAnswer } from "../core/tasks/answers.js";
 import type { PlanUsage, TaskView } from "../core/tasks/view.js";
@@ -83,6 +84,12 @@ export interface TaskBoard {
 	views: TaskView[];
 	/** The plan usage line (E2): the plan meter's latest readings. Unset when it has read nothing yet. */
 	planUsage?: PlanUsage[];
+	/**
+	 * C-c (wave 2): the per-task log (E1, `<queue>/tasks/<id>/log.jsonl`) of each task being worked (running or with a
+	 * parked question), by task id, oldest line first. The chat's live arm blocks (C04, T08) fold its tool lines and C05's
+	 * transcript shows it whole. Unset for tasks at rest, and on a board that read none.
+	 */
+	logs?: Record<string, TaskLogEntry[]>;
 }
 
 export interface TaskDiff {

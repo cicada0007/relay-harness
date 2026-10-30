@@ -7,6 +7,7 @@
  * parts below are everything else.
  */
 
+import { armBlocksPart } from "./arm-blocks.js";
 import type { ChatSurfacePart } from "./chat-surface.js";
 import { taskCardPart } from "./task-card.js";
 
@@ -14,4 +15,6 @@ import { taskCardPart } from "./task-card.js";
 export const CHAT_SURFACE_PARTS: readonly ChatSurfacePart[] = [
 	// C-b: a chat message that reads as a task opens its card and gate (C03, T06, T07, T20).
 	taskCardPart(),
+	// C-c: the live arm blocks above the prompt while a task is worked (C04, T08), and C05's transcript on ctrl+o.
+	armBlocksPart(),
 ];
