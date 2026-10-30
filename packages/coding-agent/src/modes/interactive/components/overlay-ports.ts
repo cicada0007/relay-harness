@@ -1,0 +1,79 @@
+/**
+ * WHAT THE ESC OVERLAYS READ AND CHANGE (wave 2 of the redesign, C-f; 30 Oct 2026). Every overlay gets its data
+ * through these ports and nothing else, so each one shows exactly what the shell verb of the same name prints:
+ *
+ * - tasks, a task's log and its change: the task verbs' own port (`queueTaskPorts`, the one `relay status`, `relay
+ *   log` and `relay diff` read), never the queue directly;
+ * - lessons: the `relay lessons` verb's port. When lessons for arms (E9, D-108) lands, its rows arrive here through the
+ *   same port with no change to the overlay; until then rewording a lesson is not offered (`canReword`);
+ * - a person's words to a task: `task-follow-up.ts`, which goes through the existing steer and retry verbs;
+ * - the repository's `.relay/config.toml`: read and written as text, line by line, so its comments stay.
+ *
+ * Tests give their own ports built from the canvas fixtures.
+ */
+
+import { existsSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { type FollowUpSent, type FollowUpWhere, followUpQueue, sendFollowUp } from "../../../cli/task-follow-up.js";
+import type { TaskLogLine } from "../../../cli/task-log.js";
+import { localClock, queueTaskPorts } from "../../../cli/task-ports.js";
+import type { TaskBoard, TaskDiff, TaskLessons } from "../../../cli/task-verbs.js";
+import type { Clock } from "../../../cli/task-words.js";
+import type { TaskView } from "../../../core/tasks/view.js";
+import { RELAY_CONFIG_FILE } from "../onboarding-prefs.js";
+import type { ChatSurfaceHost } from "./chat-surface.js";
+
+export interface OverlayPorts {
+	clock: Clock;
+	/** This repository's tasks as last read, and a fresh read. */
+	board(): TaskBoard | undefined;
+	refreshBoard(): Promise<TaskBoard | undefined>;
+	/** One task's log, oldest first. */
+	logLines(taskId: string): Promise<TaskLogLine[]>;
+	/** The task's change against its base, or undefined when its branch has nothing yet. */
+	diff(view: TaskView): Promise<TaskDiff | undefined>;
+	lessons(): Promise<TaskLessons>;
+	/** Accepts a proposed lesson, in new words when `text` is given and `canReword` is true. Says what it did. */
+	acceptLesson(id: string, text?: string): Promise<string>;
+	removeLesson(id: string): Promise<string>;
+	/** Whether a lesson can be accepted in the person's own words here (E9 adds it). */
+	canReword: boolean;
+	/** Sends a person's words to the task: steer, retry or follow-up (`task-follow-up.ts`). */
+	send(view: TaskView, text: string, where?: FollowUpWhere): Promise<FollowUpSent>;
+	/** `.relay/config.toml` of the repository here: its path, and its text when it is there. */
+	configPath(): string;
+	readConfig(): Promise<string | undefined>;
+	writeConfig(text: string): Promise<void>;
+}
+
+/** The real ports for the chat at `host.cwd()`. */
+export function chatOverlayPorts(host: ChatSurfaceHost): OverlayPorts {
+	const verbs = () => queueTaskPorts(host.cwd(), { chat: true, print: () => {} });
+	const configPath = () => join(host.cwd(), RELAY_CONFIG_FILE);
+	return {
+		clock: localClock,
+		board: () => host.board(),
+		refreshBoard: () => host.refreshBoard(),
+		logLines: (taskId) => verbs().logLines(taskId),
+		diff: (view) => verbs().diff(view),
+		lessons: () => verbs().lessons(),
+		acceptLesson: (id) => verbs().acceptLesson(id),
+		removeLesson: (id) => verbs().removeLesson(id),
+		canReword: false,
+		async send(view, text, where) {
+			const queue = await followUpQueue(host.cwd());
+			if (!queue) throw new Error(`${host.cwd()} is not inside a git repository.`);
+			return sendFollowUp(queue, view, text, where);
+		},
+		configPath,
+		async readConfig() {
+			const path = configPath();
+			if (!existsSync(path)) return undefined;
+			return readFile(path, "utf8");
+		},
+		async writeConfig(text) {
+			await writeFile(configPath(), text, "utf8");
+		},
+	};
+}
