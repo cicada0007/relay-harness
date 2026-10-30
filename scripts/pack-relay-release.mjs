@@ -31,6 +31,16 @@ const publicCommandName = process.env.RELAY_CMD || "relay";
  */
 const legacyCommandNames = ["relay-worker"].filter((name) => name !== publicCommandName);
 const releaseChannels = new Set(["stable", "beta"]);
+/**
+ * The native builds a release carries (I2, decision 8), one archive per platform install.sh installs into
+ * ~/.relay/bin with no Node or npm. Windows runs Relay through WSL, which is Linux, so it has none of its own.
+ */
+const binaryPlatforms = ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"];
+
+/** The archive a release names for one platform's native build: relay-<version>-<platform>.tar.gz. */
+function binaryArchiveName(commandName, version, platform) {
+	return `${commandName}-${version}-${platform}.tar.gz`;
+}
 
 const releasePackages = [
 	{ packageDir: "ai", publicName: undefined, artifactName: "relay-ai" },
@@ -46,6 +56,7 @@ function parseArgs(args) {
 		channel: "stable",
 		outDir: defaultOutputDir,
 		version: undefined,
+		binariesDir: undefined,
 	};
 
 	for (let i = 0; i < args.length; i += 1) {
@@ -81,6 +92,13 @@ function parseArgs(args) {
 				i += 1;
 				break;
 			}
+			case "--binaries-dir": {
+				const value = args[i + 1];
+				if (!value) throw new Error("--binaries-dir requires a value");
+				parsed.binariesDir = resolve(root, value);
+				i += 1;
+				break;
+			}
 			case "--help":
 			case "-h":
 				printHelp();
@@ -100,7 +118,7 @@ function parseArgs(args) {
 }
 
 function printHelp() {
-	console.log(`Usage: node scripts/pack-relay-release.mjs --base-url url [--channel stable|beta] [--version x.y.z] [--out-dir path]
+	console.log(`Usage: node scripts/pack-relay-release.mjs --base-url url [--channel stable|beta] [--version x.y.z] [--out-dir path] [--binaries-dir path]
 
 Creates private npm tarballs for R2 distribution:
 
@@ -109,6 +127,8 @@ Creates private npm tarballs for R2 distribution:
   <out-dir>/artifacts/relay-core-<version>.tgz
   <out-dir>/artifacts/relay-tui-<version>.tgz
   <out-dir>/artifacts/relay-supervisor-<version>.tgz
+  <out-dir>/artifacts/relay-<version>-<platform>.tar.gz (with --binaries-dir: the native builds that
+      scripts/build-binaries.sh left in <path>/<platform>/, one per platform found)
   <out-dir>/artifacts/SHA256SUMS
   <out-dir>/artifacts/<channel>
   <out-dir>/artifacts/latest.json (stable) or beta.json (beta)
@@ -577,6 +597,9 @@ function main() {
 	}
 
 	tarballs.sort((left, right) => left.file.localeCompare(right.file));
+	const binaries = args.binariesDir
+		? packBinaries(args.binariesDir, join(stagingRoot, "coding-agent", "package.json"), releaseVersion, artifactsDir)
+		: [];
 	/* Relay's highest limits (D-80). The CLI compiles in the same file, so the
 	   manifest only says what the signed tarball already enforces. */
 	const ceilings = manifestCeilings(validateCeilings(readJson(join(root, "scripts", "release-ceilings.json"))));
@@ -592,6 +615,16 @@ function main() {
 			sha256: tarball.sha256,
 		})),
 		ceilings,
+		...(binaries.length > 0
+			? {
+					binaries: binaries.map((binary) => ({
+						platform: binary.platform,
+						file: binary.file,
+						sha256: binary.sha256,
+						bytes: binary.bytes,
+					})),
+				}
+			: {}),
 	});
 	/* SHA256SUMS lists the channel manifest too, after the tarballs, so the
 	   release's signatures (SHA256SUMS.sig, D-78) cover it: `relay update`
@@ -600,6 +633,7 @@ function main() {
 		join(artifactsDir, "SHA256SUMS"),
 		[
 			...tarballs.map((tarball) => `${tarball.sha256}  ${tarball.file}`),
+			...binaries.map((binary) => `${binary.sha256}  ${binary.file}`),
 			`${sha256File(join(artifactsDir, manifestName))}  ${manifestName}`,
 		].join("\n") + "\n",
 	);
@@ -607,6 +641,45 @@ function main() {
 	for (const tarball of tarballs) {
 		console.log(`Created ${join(artifactsDir, tarball.file)}`);
 	}
+	for (const binary of binaries) {
+		console.log(`Created ${join(artifactsDir, binary.file)}`);
+	}
+}
+
+/**
+ * The release's native builds (I2): each platform folder scripts/build-binaries.sh extracted into `binariesDir`,
+ * archived as one `relay/` folder with the release's own package.json in place of the workspace's, since the binary
+ * reads its version and release channel from the package.json beside it. A platform with no folder is left out, and
+ * install.sh installs that platform with npm. Returns what it wrote, sorted by file.
+ */
+function packBinaries(binariesDir, releasePackageJsonPath, version, artifactsDir) {
+	const commandName = publicCommandName;
+	const binaries = [];
+	for (const platform of binaryPlatforms) {
+		const source = join(binariesDir, platform);
+		if (!existsSync(join(source, commandName))) continue;
+		const stage = join(artifactsDir, "..", "binaries", platform);
+		rmSync(stage, { force: true, recursive: true });
+		mkdirSync(stage, { recursive: true });
+		cpSync(source, join(stage, commandName), { recursive: true });
+		cpSync(releasePackageJsonPath, join(stage, commandName, "package.json"));
+		const file = binaryArchiveName(commandName, version, platform);
+		/* COPYFILE_DISABLE keeps macOS's tar from adding ._ files for extended attributes. */
+		const packed = spawnSync("tar", ["-czf", join(artifactsDir, file), "-C", stage, commandName], {
+			cwd: root,
+			stdio: "pipe",
+			encoding: "utf8",
+			env: { ...process.env, COPYFILE_DISABLE: "1" },
+		});
+		if (packed.status !== 0) throw new Error(`tar could not archive ${platform}'s native build: ${packed.stderr}`);
+		rmSync(stage, { force: true, recursive: true });
+		const archive = join(artifactsDir, file);
+		binaries.push({ platform, file, sha256: sha256File(archive), bytes: statSync(archive).size });
+	}
+	if (binariesDir && binaries.length === 0) {
+		throw new Error(`--binaries-dir ${binariesDir} has no native build in it (expected <platform>/${commandName})`);
+	}
+	return binaries.sort((left, right) => left.file.localeCompare(right.file));
 }
 
 try {

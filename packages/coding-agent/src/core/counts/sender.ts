@@ -52,6 +52,8 @@ import {
 	howTheyPay as payCode,
 	type SignInReasonCode,
 	SPEND_MILESTONES,
+	type StopSideCode,
+	type TaskSourceCode,
 } from "./codes.js";
 import { NODE_TOO_OLD_MARKER } from "./node-too-old.js";
 
@@ -287,6 +289,10 @@ const NAMES = new Set<string>([
 	"relay.signin.started",
 	"relay.signin.finished",
 	"relay.signin.stopped",
+	"relay.task.started",
+	"relay.task.proven",
+	"relay.task.level",
+	"relay.task.stopped",
 ]);
 
 function isEntry(value: unknown): value is OutboxEntry {
@@ -426,6 +432,31 @@ function record(name: CountName, fields: { value?: number; code?: string }, opti
 	} catch {
 		// A count is worth less than anything it could disturb.
 	}
+}
+
+/**
+ * THE PROOF EVENTS (30 Oct 2026), for "proven tasks a week": moments of a task's life, never its words. Each is one
+ * count, sent after the notice like every other.
+ */
+
+/** A task's first agent started; `code` is where it came from. */
+export function countTaskStarted(source: TaskSourceCode, options?: CountsOptions): void {
+	record("relay.task.started", { code: source }, options);
+}
+
+/** Relay's own checks proved a task; `level` is 1 to 3 and `source` where it came from. */
+export function countTaskProven(level: 1 | 2 | 3, source: TaskSourceCode, options?: CountsOptions): void {
+	record("relay.task.proven", { value: level, code: source }, options);
+}
+
+/** A proven task's level rose later: 2 when the person's CI passed, 3 when they approved or merged it. */
+export function countTaskLevel(level: 2 | 3, options?: CountsOptions): void {
+	record("relay.task.level", { value: level }, options);
+}
+
+/** An honest stop: whose side it is on, and whether an agent had said it was done first ("said done, not proven"). */
+export function countTaskStopped(side: StopSideCode, saidDone: boolean, options?: CountsOptions): void {
+	record("relay.task.stopped", { value: saidDone ? 1 : 0, code: side }, options);
 }
 
 /** A first-run step was reached. */

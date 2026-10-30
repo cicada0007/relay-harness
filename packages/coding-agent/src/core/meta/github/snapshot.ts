@@ -12,13 +12,20 @@
  *
  * An extension (`fleet/extensions.ts`): a site that does not take the block yet refuses it, and the sync goes on
  * without it for an hour.
+ *
+ * AMENDED 30 Oct 2026 (the replies, `replies.ts`): each task may also carry `requirements`, `approach`, `proof` and
+ * `stop`, read from its queue task's records, so the issue hears what Relay will prove and how it ended. With no
+ * supervisor home to read the queues from, the block is as it was.
  */
 
 import type { SnapshotExtension } from "../../fleet/extensions.js";
 import type { FleetSnapshot } from "../../fleet/snapshot.js";
 import { type GitHubTaskRecord, readGitHubTasks } from "./records.js";
+import { type CleanLine, type GitHubTaskReply, githubTaskReply, readGitHubTaskFacts } from "./replies.js";
 
-export interface FleetGitHubTask {
+export type { CleanLine } from "./replies.js";
+
+export interface FleetGitHubTask extends GitHubTaskReply {
 	ref: string;
 	state: "working" | "opened" | "stopped";
 	pullRequest?: string;
@@ -28,9 +35,6 @@ export interface FleetGitHubTask {
 export interface FleetGitHub {
 	tasks: FleetGitHubTask[];
 }
-
-/** One line, at most `max` characters, with path-like words, keys and emails replaced: `sanitizeLine`, handed in. */
-export type CleanLine = (text: string, max: number) => string;
 
 const PULL_REQUEST = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pull\/[0-9]{1,10}$/u;
 
@@ -48,10 +52,32 @@ export function fleetGitHubTask(record: GitHubTaskRecord, clean: CleanLine): Fle
 	return { ref: record.ref, state: "working" };
 }
 
-/** The block, newest first. A file that cannot be read sends an empty list, never a failed sync. */
-export async function readFleetGitHub(agentDir: string, clean: CleanLine): Promise<FleetGitHub> {
+/** A task with its replies (`replies.ts`), read from its queue task under `home`. Never throws. */
+export async function fleetGitHubTaskWithReply(
+	record: GitHubTaskRecord,
+	clean: CleanLine,
+	home: string,
+): Promise<FleetGitHubTask> {
+	const task = fleetGitHubTask(record, clean);
 	try {
-		return { tasks: (await readGitHubTasks(agentDir)).slice(0, 50).map((record) => fleetGitHubTask(record, clean)) };
+		const facts = await readGitHubTaskFacts(home, record);
+		return { ...task, ...githubTaskReply(record, task.state, facts, clean) };
+	} catch {
+		return task;
+	}
+}
+
+/**
+ * The block, newest first. A file that cannot be read sends an empty list, never a failed sync. With `home`, the
+ * supervisor home the queues live under, each task carries its replies too.
+ */
+export async function readFleetGitHub(agentDir: string, clean: CleanLine, home?: string): Promise<FleetGitHub> {
+	try {
+		const records = (await readGitHubTasks(agentDir)).slice(0, 50);
+		if (home === undefined) return { tasks: records.map((record) => fleetGitHubTask(record, clean)) };
+		const tasks: FleetGitHubTask[] = [];
+		for (const record of records) tasks.push(await fleetGitHubTaskWithReply(record, clean, home));
+		return { tasks };
 	} catch {
 		return { tasks: [] };
 	}

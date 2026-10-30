@@ -35,16 +35,16 @@ import { durationWords, taskRef } from "../../../cli/task-words.js";
 import { APP_NAME } from "../../../config.js";
 import type { ArmView, ProofCheck, ProofLevel, TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
-import { tookWords, usedWords } from "./stop-card.js";
 import {
 	type CardChoice,
 	type CardContext,
 	type CardMenu,
+	ChatCard,
 	cutCells,
 	fieldRow,
 	padCells,
-	TaskCard,
-} from "./task-card.js";
+} from "./chat-card.js";
+import { tookWords, usedWords } from "./stop-card.js";
 
 /** "L2 when your CI passes": what the next level is, after this one. */
 const NEXT_LEVEL: Readonly<Record<ProofLevel, string>> = {
@@ -77,7 +77,7 @@ function raceWords(arm: ArmView): { verdict: string; rest: string } {
 	return { verdict, rest };
 }
 
-export class ProvenCard extends TaskCard {
+export class ProvenCard extends ChatCard {
 	protected override fits(view: TaskView): boolean {
 		return view.state === "proven";
 	}

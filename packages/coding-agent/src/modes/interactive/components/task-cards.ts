@@ -18,12 +18,12 @@
 import type { TaskBoard } from "../../../cli/task-verbs.js";
 import type { TaskView } from "../../../core/tasks/view.js";
 import { CapCard } from "./cap-card.js";
+import type { ChatCard } from "./chat-card.js";
 import type { ChatSurface, ChatSurfaceHost, ChatSurfacePart } from "./chat-surface.js";
 import { ProvenCard } from "./proven-card.js";
 import { QuestionCard, questionKey } from "./question-card.js";
 import { isRedMain, RedMainCard } from "./red-main-card.js";
 import { StopCard } from "./stop-card.js";
-import type { TaskCard } from "./task-card.js";
 import { VerifyCard, verifying } from "./verify-card.js";
 
 export type TaskCardKind = "question" | "cap" | "red-main" | "stop" | "verify" | "proven";
@@ -62,7 +62,7 @@ export function cardOf(
 	host: ChatSurfaceHost,
 	view: TaskView,
 	board: TaskBoard | undefined,
-): TaskCard {
+): ChatCard {
 	switch (kind) {
 		case "question":
 			return new QuestionCard(host, view, board);
@@ -82,7 +82,7 @@ export function cardOf(
 /** Watches the board and puts the cards into the chat. One per chat; `taskCardsPart` installs it. */
 export class TaskCards {
 	private readonly seen = new Set<string>();
-	private readonly cards: TaskCard[] = [];
+	private readonly cards: ChatCard[] = [];
 	private started = false;
 
 	constructor(private readonly host: ChatSurfaceHost) {}
@@ -115,7 +115,7 @@ export class TaskCards {
 	}
 
 	/** The newest card still asking, which takes the menu keys. */
-	activeCard(): TaskCard | undefined {
+	activeCard(): ChatCard | undefined {
 		for (let index = this.cards.length - 1; index >= 0; index--) {
 			const card = this.cards[index];
 			if (card?.isActive()) return card;
@@ -124,7 +124,7 @@ export class TaskCards {
 	}
 
 	/** Every card put into the chat, oldest first. */
-	all(): readonly TaskCard[] {
+	all(): readonly ChatCard[] {
 		return this.cards;
 	}
 

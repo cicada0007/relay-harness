@@ -10,6 +10,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 import type { TaskBoard } from "../src/cli/task-verbs.js";
 import type { TaskView } from "../src/core/tasks/view.js";
 import { CapCard } from "../src/modes/interactive/components/cap-card.js";
+import { type ChatCard, clockWords, stepsOfCommand } from "../src/modes/interactive/components/chat-card.js";
 import {
 	ChatSurface,
 	type ChatSurfaceHost,
@@ -20,7 +21,6 @@ import { ProvenCard } from "../src/modes/interactive/components/proven-card.js";
 import { QuestionCard } from "../src/modes/interactive/components/question-card.js";
 import { RedMainCard } from "../src/modes/interactive/components/red-main-card.js";
 import { StopCard } from "../src/modes/interactive/components/stop-card.js";
-import { clockWords, stepsOfCommand, type TaskCard } from "../src/modes/interactive/components/task-card.js";
 import { cardKeyOf, cardKindOf, TaskCards, taskCardsPart } from "../src/modes/interactive/components/task-cards.js";
 import { VerifyCard } from "../src/modes/interactive/components/verify-card.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
@@ -138,7 +138,7 @@ function plain(component: Component, width = 137): string[] {
 }
 
 /** A card put into the chat, as the part would. */
-function shown<T extends TaskCard>(make: (host: ChatSurfaceHost) => T) {
+function shown<T extends ChatCard>(make: (host: ChatSurfaceHost) => T) {
 	const fake = fakeHost();
 	const card = make(fake.host);
 	fake.host.appendToChat(card);
@@ -494,7 +494,7 @@ describe("C08, T13 the proven card", () => {
 });
 
 describe("80×24 and 137×40: nothing wraps", () => {
-	const all: Array<[string, (host: ChatSurfaceHost) => TaskCard]> = [
+	const all: Array<[string, (host: ChatSurfaceHost) => ChatCard]> = [
 		["question", (host) => new QuestionCard(host, question, boardOf([question]))],
 		["cap", (host) => new CapCard(host, issue224, boardOf([issue224]))],
 		["red-main", (host) => new RedMainCard(host, redMain, undefined)],

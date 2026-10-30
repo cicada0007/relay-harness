@@ -25,15 +25,15 @@ import type { TaskBoard } from "../../../cli/task-verbs.js";
 import { taskRef } from "../../../cli/task-words.js";
 import type { TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
+import { type CardChoice, type CardContext, type CardMenu, ChatCard, clockWords, padCells } from "./chat-card.js";
 import type { ChatSurfaceHost } from "./chat-surface.js";
-import { type CardChoice, type CardContext, type CardMenu, clockWords, padCells, TaskCard } from "./task-card.js";
 
 /** A choice that wants the person's own words ends in an ellipsis: "No, and tell it what to do instead…". */
 function wantsWords(label: string): boolean {
 	return /(…|\.\.\.)\s*$/u.test(label);
 }
 
-export class QuestionCard extends TaskCard {
+export class QuestionCard extends ChatCard {
 	/** The question this card asks: a new question on the same task gets a card of its own. */
 	readonly asked: string;
 

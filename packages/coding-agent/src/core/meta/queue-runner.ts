@@ -84,6 +84,11 @@
  *   the wait, as it stops any arm.
  * - **Kept awake.** While a task works or waits, the machine is kept awake (`keepAwake`), and let go when it ends.
  *
+ * AMENDED 30 Oct 2026 (E7, D-108): **parked questions.** Each attempt has a question desk (`arms/question-desk.ts`):
+ * an arm that asks the person (its `QUESTION.md`, a permission Claude Code was refused, an approval Codex asked for)
+ * parks its question on the task (`Task.question`, `task.question` in the logs, the person told once) while the other
+ * arms keep going; `relay answer` gives it back and the arm goes on; another attempt proven first closes it. Arms are
+ * told the person's rules from the repository's `.relay/config.toml`.
  * AMENDED 30 Oct 2026 (D-98, the redesign's E6, honest stop v2):
  * - **Main is red: stop before any arm.** When the snapshot's baseline (`Runnable.baseline`) has tests failing on main
  *   that the blueprint does not allow (`allowed_failures`), the attempt ends before any arm starts, with a structured
@@ -94,12 +99,6 @@
  *   attempt's `RunResult.stop` says the cause, whose side it is on (Relay's snapshot, the agents, the provider, the
  *   repository), the one command that gets it going (`relay snapshot --add webkit && relay retry 214`) and every
  *   branch (`stopOfPick`). The supervisor keeps it on the task when it parks it, and writes it on the task's log.
- *
- * AMENDED 30 Oct 2026 (E7, D-108): **parked questions.** Each attempt has a question desk (`arms/question-desk.ts`):
- * an arm that asks the person (its `QUESTION.md`, a permission Claude Code was refused, an approval Codex asked for)
- * parks its question on the task (`Task.question`, `task.question` in the logs, the person told once) while the other
- * arms keep going; `relay answer` gives it back and the arm goes on; another attempt proven first closes it. Arms are
- * told the person's rules from the repository's `.relay/config.toml`.
  */
 
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -157,6 +156,7 @@ import {
 	untrackedPaths,
 } from "./arms/worktrees.js";
 import { hasEntries, withCommandEnv } from "./check-env.js";
+import { lessonsForArms } from "./lessons/arms.js";
 import { type MetaContext, metaParts, type RealMetaParts, writesBlockedNote } from "./parts.js";
 import { redMainStop, stopOfPick, taskWord } from "./stop.js";
 import type {
@@ -425,6 +425,9 @@ export class MetaTaskRunner implements TaskRunner {
 			baseCommit,
 			budgetUsd: queueTask.budgets.usd ?? options.ceilingUsd?.() ?? Number.POSITIVE_INFINITY,
 		};
+		// D-109: the lessons the person accepted here, which every arm is told.
+		const lessons = lessonsForArms(options.repo);
+		if (lessons.length > 0) task.lessons = lessons;
 		const commands: QueueCommands = { ...options.commands, gates: request.gates };
 		// Round 3: where the arms start, once the profile is known: the runnable snapshot when it is current.
 		let start: ArmStart | undefined;
@@ -550,6 +553,10 @@ export class MetaTaskRunner implements TaskRunner {
 		const machine = this.verifierMachine();
 		const context: MetaContext = {
 			checks: [...request.gates],
+			// D-109: a lesson written from the attempt is the attempt's spend.
+			onLearningCost: (usd) => {
+				spend.usd += finite(usd);
+			},
 			...(difficultyOf(queueTask) ? { difficulty: difficultyOf(queueTask) } : {}),
 			...(options.singleArm?.(queueTask)
 				? { attempts: 1, oneAtATime: true }

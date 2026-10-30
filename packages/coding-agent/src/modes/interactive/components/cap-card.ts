@@ -26,7 +26,7 @@
 import { taskRef } from "../../../cli/task-words.js";
 import type { ArmView, PlanProvider, PlanUsage, TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
-import { type CardContext, type CardMenu, clockWords, cutCells, PLAN_WORDS, padCells, TaskCard } from "./task-card.js";
+import { type CardContext, type CardMenu, ChatCard, clockWords, cutCells, PLAN_WORDS, padCells } from "./chat-card.js";
 
 /** The agents that wait: those on a plan that have not ended. */
 export function waitingArms(view: TaskView): ArmView[] {
@@ -47,11 +47,11 @@ function whoWaits(view: TaskView): string {
 	return `${names.join(" and ")} ${names.length === 1 ? "waits" : "wait"}`;
 }
 
-export class CapCard extends TaskCard {
+export class CapCard extends ChatCard {
 	/** The reset this card is about: a later wait on the same task gets a card of its own. */
 	readonly resumesAt: number | undefined;
 
-	constructor(...args: ConstructorParameters<typeof TaskCard>) {
+	constructor(...args: ConstructorParameters<typeof ChatCard>) {
 		super(...args);
 		this.resumesAt = this.view.resumesAt;
 	}

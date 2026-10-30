@@ -584,6 +584,12 @@ relay_fetch_code=
 relay_script_url="${RELAY_INSTALL_SCRIPT_URL:-relayevals.com/install.sh}"
 relay_retry_delay="${RELAY_INSTALL_RETRY_DELAY:-2}"
 relay_timer_tool=
+# How relay is installed (I2, decision 8): binary (the native build, no Node or npm), npm (the fallback, for one
+# release), or auto: the native build when the release has one for this machine, else npm.
+relay_install_method="${RELAY_INSTALL_METHOD:-auto}"
+relay_binary_platform_name=
+relay_method=npm
+relay_binary_fallback_note=
 
 # Whether this is a CI job: nobody is there to ask, and the PATH is the job's own business.
 relay_is_ci() {
@@ -740,6 +746,16 @@ relay_header_title() {
 	fi
 }
 
+# The header's third row: "one native binary · no sudo · nothing sent" when the native build is going in and the
+# terminal has room for it (O01), "no sudo · nothing sent" otherwise.
+relay_header_promise() {
+	if [ "$relay_method" = binary ] && [ "$relay_screen_cols" -ge 72 ]; then
+		printf 'one native binary · no sudo · nothing sent'
+	else
+		printf 'no sudo · nothing sent'
+	fi
+}
+
 # The block's lines, one per row, into relay_frame_text.
 relay_compose_frame() {
 	relay_frame_text=
@@ -748,7 +764,7 @@ relay_compose_frame() {
 			case "$relay_cf_row" in
 				1) relay_cf_side="${relay_c_bold}$(relay_header_title)${relay_c_reset}" ;;
 				2) relay_cf_side="${relay_c_dim}${relay_live_phase}${relay_c_reset}" ;;
-				3) relay_cf_side="${relay_c_dim}no sudo · nothing sent${relay_c_reset}" ;;
+				3) relay_cf_side="${relay_c_dim}$(relay_header_promise)${relay_c_reset}" ;;
 				*) relay_cf_side= ;;
 			esac
 			relay_frame_text="${relay_frame_text}  ${relay_c_accent}$(relay_capsule_row "$relay_cf_row")${relay_c_reset}  ${relay_cf_side}
@@ -1374,6 +1390,234 @@ relay_start_setup() {
 	exec "$relay_installed_bin" <"${RELAY_INSTALLER_TTY:-/dev/tty}"
 }
 
+# ── The native binary (I2, decision 8) ──
+# One compiled relay per platform, with no Node or npm: relay-<version>-<platform>.tar.gz, beside the npm tarball and
+# listed in the same SHA256SUMS, so its checksum and signature are checked exactly as the tarball's are. It unpacks
+# into ~/.relay/versions/<version>/ (the binary and the few files it reads beside itself) and ~/.relay/bin/relay is a
+# link to it, so an update swaps one link and never writes over the copy that is running. A release with no native
+# build for this machine, a musl Linux, or RELAY_INSTALL_METHOD=npm installs with npm, as before.
+
+# Whether this is a musl Linux (Alpine and the like), which the native builds do not cover.
+relay_is_musl() {
+	for relay_im_loader in /lib/ld-musl-*; do
+		[ -e "$relay_im_loader" ] && return 0
+	done
+	command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi musl
+}
+
+# The native build this machine runs: darwin-arm64, darwin-x64, linux-x64 or linux-arm64. Fails when there is none.
+relay_binary_platform() {
+	case "$(relay_os_name)" in
+		Darwin) relay_bp_os=darwin ;;
+		Linux)
+			relay_is_musl && return 1
+			relay_bp_os=linux
+			;;
+		*) return 1 ;;
+	esac
+	case "$(relay_os_arch)" in
+		arm64|aarch64) relay_bp_arch=arm64 ;;
+		x86_64|amd64) relay_bp_arch=x64 ;;
+		*) return 1 ;;
+	esac
+	printf '%s-%s' "$relay_bp_os" "$relay_bp_arch"
+}
+
+# The archive's name for a version on this platform.
+relay_binary_file() {
+	printf 'relay-%s-%s.tar.gz' "$1" "$relay_binary_platform_name"
+}
+
+# Whether the release's SHA256SUMS lists a file.   $1 SHA256SUMS  $2 file
+relay_sums_list() {
+	awk -v file="$2" '$2 == file || $2 == "*" file { found = 1 } END { exit found ? 0 : 1 }' "$1"
+}
+
+# Where the native build lives: ~/.relay, with bin/ (what PATH finds) and versions/ (each version's files).
+relay_binary_root() {
+	printf '%s/.relay' "${HOME:?}"
+}
+
+# Unpacks a verified archive into ~/.relay/versions/<version>, checks the binary there starts, then points
+# ~/.relay/bin/relay at it. Keeps the version it replaced (to go back to) and removes older ones. On any failure it
+# says why on stdout and leaves the link as it was.
+#   $1 the verified archive  $2 version
+relay_install_binary() {
+	relay_ib_version="${2:?}"
+	relay_ib_root=$(relay_binary_root)
+	relay_ib_versions="${relay_ib_root:?}/versions"
+	relay_ib_bin="$relay_ib_root/bin"
+	relay_ib_stage="$relay_ib_versions/.partial-$relay_ib_version-$$"
+	mkdir -p "$relay_ib_versions" "$relay_ib_bin" || { printf 'could not create %s\n' "$relay_ib_root"; return 1; }
+	rm -rf "${relay_ib_stage:?}"
+	mkdir "$relay_ib_stage" || { printf 'could not create %s\n' "$relay_ib_stage"; return 1; }
+	if ! tar -xzf "$1" -C "$relay_ib_stage" 2>&1; then
+		rm -rf "${relay_ib_stage:?}"
+		printf 'the archive did not unpack\n'
+		return 1
+	fi
+	# The archive holds one folder, relay/, with the binary of the same name inside it.
+	if [ ! -f "$relay_ib_stage/relay/$relay_cmd" ] || [ -L "$relay_ib_stage/relay/$relay_cmd" ]; then
+		rm -rf "${relay_ib_stage:?}"
+		printf 'the archive has no %s binary in it\n' "$relay_cmd"
+		return 1
+	fi
+	chmod 755 "$relay_ib_stage/relay/$relay_cmd"
+	if ! relay_ib_smoke=$("$relay_ib_stage/relay/$relay_cmd" --version 2>&1 </dev/null); then
+		rm -rf "${relay_ib_stage:?}"
+		printf '%s\n' "$relay_ib_smoke" | tail -n 6
+		return 1
+	fi
+	relay_ib_previous=
+	if [ -L "$relay_ib_bin/$relay_cmd" ]; then
+		relay_ib_previous=$(readlink "$relay_ib_bin/$relay_cmd" 2>/dev/null || :)
+		relay_ib_previous=$(basename "$(dirname "$relay_ib_previous")")
+	fi
+	rm -rf "${relay_ib_versions:?}/${relay_ib_version:?}"
+	if ! mv "$relay_ib_stage/relay" "$relay_ib_versions/$relay_ib_version"; then
+		printf 'could not move relay into %s\n' "$relay_ib_versions/$relay_ib_version"
+		return 1
+	fi
+	rm -rf "${relay_ib_stage:?}"
+	# A new link beside the old one, then one rename: a shell that starts relay mid-install finds one or the other.
+	rm -f "$relay_ib_bin/.$relay_cmd.$$"
+	if ! { ln -s "../versions/$relay_ib_version/$relay_cmd" "$relay_ib_bin/.$relay_cmd.$$" &&
+		mv -f "$relay_ib_bin/.$relay_cmd.$$" "$relay_ib_bin/$relay_cmd"; }; then
+		rm -f "$relay_ib_bin/.$relay_cmd.$$"
+		printf 'could not point %s at %s\n' "$relay_ib_bin/$relay_cmd" "$relay_ib_versions/$relay_ib_version"
+		return 1
+	fi
+	for relay_ib_old in "$relay_ib_versions"/*; do
+		[ -d "$relay_ib_old" ] || continue
+		relay_ib_name=$(basename "$relay_ib_old")
+		if [ "$relay_ib_name" = "$relay_ib_version" ] || [ "$relay_ib_name" = "$relay_ib_previous" ]; then
+			continue
+		fi
+		rm -rf "${relay_ib_old:?}"
+	done
+	return 0
+}
+
+# Release signatures without Node (D-78, I2): the native build goes onto machines with no Node, so its SHA256SUMS.sig
+# is checked with OpenSSH's own ssh-keygen, under the rules of scripts/lib/release-signature.mjs and with its reasons:
+# every signature in the file is tried, each person counts once, a key that is not pinned or a signature for another
+# namespace does not count, and at least <required> different people must have signed. Prints "verified
+# <principal>,<principal>" or "failed <reason>", as that program does.
+#   $1 file  $2 signature file  $3 allowed signers file  $4 namespace  $5 required
+relay_verify_signature_ssh() {
+	relay_vs_dir="$(dirname "$3")/sig-blocks"
+	relay_vs_unreadable="the signature file is not a list of SSH signatures"
+	if ! command -v ssh-keygen >/dev/null 2>&1; then
+		printf 'failed the signature could not be checked (this machine has no ssh-keygen)\n'
+		return 1
+	fi
+	rm -rf "${relay_vs_dir:?}"
+	mkdir -p "$relay_vs_dir"
+	if [ "$(wc -c <"$2")" -gt 65536 ]; then
+		printf 'failed %s\n' "$relay_vs_unreadable"
+		return 1
+	fi
+	# One file per armored signature; anything outside a BEGIN/END pair except blank lines is unreadable.
+	if ! awk -v dir="$relay_vs_dir" '
+		/^[ \t\r]*$/ && !inside { next }
+		/^-----BEGIN SSH SIGNATURE-----[ \t\r]*$/ && !inside { n++; inside = 1; file = dir "/" n; print "-----BEGIN SSH SIGNATURE-----" > file; next }
+		/^-----END SSH SIGNATURE-----[ \t\r]*$/ && inside { print "-----END SSH SIGNATURE-----" > file; close(file); inside = 0; next }
+		inside { sub(/[ \t\r]+$/, ""); if ($0 !~ /^[A-Za-z0-9+\/=]+$/) bad = 1; print > file; next }
+		{ bad = 1 }
+		END { if (bad || inside || n == 0 || n > 16) exit 1; print n }
+	' "$2" >"$relay_vs_dir/count"; then
+		printf 'failed %s\n' "$relay_vs_unreadable"
+		return 1
+	fi
+	relay_vs_principals=
+	relay_vs_count=0
+	relay_vs_reasons=
+	relay_vs_i=1
+	relay_vs_n=$(cat "$relay_vs_dir/count")
+	while [ "$relay_vs_i" -le "$relay_vs_n" ]; do
+		relay_vs_block="$relay_vs_dir/$relay_vs_i"
+		relay_vs_i=$((relay_vs_i + 1))
+		if ! relay_vs_who=$(ssh-keygen -Y find-principals -s "$relay_vs_block" -f "$3" </dev/null 2>"$relay_vs_dir/err"); then
+			if grep -qi "parse" "$relay_vs_dir/err"; then
+				relay_vs_reasons="$relay_vs_reasons unreadable"
+			else
+				relay_vs_reasons="$relay_vs_reasons unknownKey"
+			fi
+			continue
+		fi
+		relay_vs_who=$(printf '%s\n' "$relay_vs_who" | sed -n '1p')
+		if ssh-keygen -Y verify -f "$3" -I "$relay_vs_who" -n "$4" -s "$relay_vs_block" <"$1" >/dev/null 2>"$relay_vs_dir/err"; then
+			case ",$relay_vs_principals," in
+				*",$relay_vs_who,"*) ;;
+				*)
+					relay_vs_principals="${relay_vs_principals:+$relay_vs_principals,}$relay_vs_who"
+					relay_vs_count=$((relay_vs_count + 1))
+					;;
+			esac
+		elif grep -qi "namespace" "$relay_vs_dir/err"; then
+			relay_vs_reasons="$relay_vs_reasons namespace"
+		elif grep -qi "presence" "$relay_vs_dir/err"; then
+			relay_vs_reasons="$relay_vs_reasons touch"
+		else
+			relay_vs_reasons="$relay_vs_reasons mismatch"
+		fi
+	done
+	rm -rf "${relay_vs_dir:?}"
+	if [ "$relay_vs_count" -ge "$5" ]; then
+		printf 'verified %s\n' "$relay_vs_principals"
+		return 0
+	fi
+	# The worst reason, in the order release-signature.mjs uses; else how many signed.
+	for relay_vs_worst in mismatch touch namespace unknownKey unreadable; do
+		case " $relay_vs_reasons " in
+			*" $relay_vs_worst "*)
+				case "$relay_vs_worst" in
+					mismatch) printf 'failed the signature does not match the file\n' ;;
+					touch) printf 'failed the hardware key that signed it was not touched\n' ;;
+					namespace) printf 'failed it is signed for something other than a Relay release\n' ;;
+					unknownKey) printf "failed it is signed by a key that is not one of Relay's release keys\\n" ;;
+					unreadable) printf 'failed %s\n' "$relay_vs_unreadable" ;;
+				esac
+				return 1
+				;;
+		esac
+	done
+	printf 'failed it is signed by %s of the %s people who must sign (%s)\n' "$relay_vs_count" "$5" \
+		"$(printf '%s' "${relay_vs_principals:-nobody}" | sed 's/,/, /g')"
+	return 1
+}
+
+# Whether Node can run the signature checker install.sh carries (the npm path always can).
+relay_node_can_verify() {
+	command -v node >/dev/null 2>&1 && node -e 'process.exit(0)' >/dev/null 2>&1
+}
+
+# Step 4 for the native build: unpack, check it starts, point ~/.relay/bin/relay at it.
+relay_binary_step() {
+	relay_count_step=INSTALL_BROKEN
+	relay_bs_root=$(relay_binary_root)
+	relay_step_set 4 running "Installing to $(relay_display_path "$relay_bs_root/bin") (no sudo)"
+	relay_bs_log="$relay_dl_dir/binary.log"
+	relay_install_binary "$tarball_path" "$version" >"$relay_bs_log" 2>&1 </dev/null &
+	if relay_live_wait $!; then
+		:
+	else
+		relay_bs_tail=$(tail -n 6 "$relay_bs_log" 2>/dev/null | sed 's/^/    /')
+		relay_stop 4 "" "✗ stopped · relay $version was downloaded and verified, but didn't install" \
+			"  cause: Relay's build for $relay_binary_platform_name, not your machine (it passed its checksum)" \
+			"$relay_bs_tail" \
+			"  nothing else changed: a relay you had before still starts · $(relay_untouched)" \
+			"  next: report it with the lines above: relayevals.com/docs" \
+			"        or install with npm instead: RELAY_INSTALL_METHOD=npm"
+	fi
+	relay_installed_bin="$relay_bs_root/bin/$relay_cmd"
+	relay_install_bin_dir="$relay_bs_root/bin"
+	relay_path_comment="Relay native binary"
+	relay_step_set 4 done "Installed $(relay_display_path "$relay_installed_bin") (no sudo)"
+	[ "$relay_plain" = 1 ] && relay_say "installed $relay_installed_bin (no sudo)"
+	return 0
+}
+
 # The whole inline install: five steps, the summary, then "Set up now?".
 relay_main_inline() {
 	relay_install_started_ds=$(relay_now_ds)
@@ -1394,18 +1638,15 @@ relay_main_inline() {
 	relay_sl_4="Install relay (no sudo)"
 	relay_sl_5="Add relay to PATH in $relay_profile_display"
 	relay_check_machine
+	relay_choose_method
 	relay_live_start
 	relay_step_set 1 running "Checking this machine"
-	if ! relay_node_ready; then
-		relay_install_node_inline
-	else
-		relay_os_line="$relay_os_line · Node.js $(relay_node_version)"
+	# The native build needs no Node; npm does, so Node is checked (and installed) only for npm.
+	if [ "$relay_method" = npm ]; then
+		relay_node_step
 	fi
 	relay_step_set 1 done "$relay_os_line"
 	[ "$relay_plain" = 1 ] && relay_say "$(printf '%s' "$relay_os_line" | sed 's/^Found/found/')"
-
-	relay_count_step=INSTALL_NPM_FAILED
-	choose_npm_prefix
 
 	# Step 2: which version, then the package, with the bar.
 	relay_count_step=INSTALL_DOWNLOAD
@@ -1428,13 +1669,21 @@ relay_main_inline() {
 		version=$(normalize_version "$(tr -d '[:space:]' <"$relay_dl_dir/channel")")
 	fi
 	relay_count_version="$version"
-	tarball_name="$relay_package-$version.tgz"
-	tarball_url="$relay_base_url/releases/v$version/$tarball_name"
-	tarball_path="$relay_dl_dir/$tarball_name"
 	checksums_url="$relay_base_url/releases/v$version/SHA256SUMS"
 	relay_step_set 2 running "Downloading relay $version"
 	relay_fetch "$checksums_url" "$relay_dl_dir/SHA256SUMS" ||
 		relay_fail_fetch 2 "relay $version's checksums" "$checksums_url"
+	# The native build when this release lists one for this machine; npm otherwise (the fallback, for one release).
+	tarball_name="$relay_package-$version.tgz"
+	if [ "$relay_method" = binary ]; then
+		if relay_sums_list "$relay_dl_dir/SHA256SUMS" "$(relay_binary_file "$version")"; then
+			tarball_name=$(relay_binary_file "$version")
+		else
+			relay_binary_fallback "$version"
+		fi
+	fi
+	tarball_url="$relay_base_url/releases/v$version/$tarball_name"
+	tarball_path="$relay_dl_dir/$tarball_name"
 	signature_path="$relay_dl_dir/SHA256SUMS.sig"
 	if [ -n "$relay_release_signers" ] || relay_signature_required; then
 		curl -fsSL --connect-timeout 10 "$checksums_url.sig" -o "$signature_path" 2>/dev/null || rm -f "$signature_path"
@@ -1465,7 +1714,45 @@ relay_main_inline() {
 	relay_step_set 3 done "Verified sha256 $(relay_short_digest "$relay_digest") ✓$([ "$relay_signature_ok" = 1 ] && printf ' · signed by Relay ✓')"
 	[ "$relay_plain" = 1 ] && relay_say "sha256 $(relay_short_digest "$relay_digest") ok$([ "$relay_signature_ok" = 1 ] && printf ' · signature ok')"
 
-	# Step 4: npm installs the verified package (into a folder this account owns), then relay must start.
+	# Step 4: the native build goes into ~/.relay/bin; or npm installs the verified package (into a folder this account
+	# owns), then relay must start.
+	if [ "$relay_method" = binary ]; then
+		relay_binary_step
+	else
+		relay_npm_step
+	fi
+	rm -rf "$relay_dl_dir"
+	relay_download_dir=
+
+	# Step 5: PATH. Another relay first on PATH stays, and is named.
+	relay_count_step=INSTALL_NOT_ON_PATH
+	relay_path_step "$relay_install_bin_dir" "$relay_path_comment"
+	if relay_other=$(relay_shadowing_command_inline); then
+		relay_count_outcome=INSTALL_NOT_ON_PATH
+		relay_notes="${relay_notes}$(relay_shadow_note "$relay_other")
+"
+	fi
+	if [ -n "$relay_binary_fallback_note" ]; then
+		relay_notes="${relay_notes}${relay_binary_fallback_note}
+"
+	fi
+	if [ -n "$relay_retired_alias_removed" ]; then
+		relay_notes="${relay_notes}Removed $(relay_display_path "$relay_retired_alias_removed"). It started the retired relayevals CLI instead of this install; open a new terminal before you type $relay_cmd.
+"
+		relay_retired_alias_removed=
+	fi
+	if [ -n "$relay_uv_profile_note" ]; then
+		relay_notes="${relay_notes}${relay_uv_profile_note}
+"
+	fi
+	relay_count_finished=1
+	relay_summary
+	relay_ask_setup
+	relay_start_setup
+}
+
+# Step 4 with npm (the fallback): npm installs the verified package, then relay must start.
+relay_npm_step() {
 	relay_count_step=INSTALL_NPM_FAILED
 	if [ -n "$relay_user_npm_prefix" ]; then
 		relay_npm_where="$relay_user_npm_prefix"
@@ -1523,32 +1810,87 @@ relay_main_inline() {
 	fi
 	relay_step_set 4 done "Installed $(relay_display_path "$relay_installed_bin") (no sudo)"
 	[ "$relay_plain" = 1 ] && relay_say "installed $relay_installed_bin (no sudo)"
-	rm -rf "$relay_dl_dir"
-	relay_download_dir=
+	return 0
+}
 
-	# Step 5: PATH. Another relay first on PATH stays, and is named.
-	relay_count_step=INSTALL_NOT_ON_PATH
-	relay_path_step "$relay_install_bin_dir" "$relay_path_comment"
-	if relay_other=$(relay_shadowing_command_inline); then
-		relay_count_outcome=INSTALL_NOT_ON_PATH
-		relay_notes="${relay_notes}Typing $relay_cmd starts a different program first on your PATH:
-  $relay_other
-Remove that one, or put $(relay_display_path "$relay_install_bin_dir") earlier in your PATH. Until then, run $relay_installed_bin.
-"
+# Which way relay goes in (I2): the native build on a machine it covers, unless RELAY_INSTALL_METHOD=npm; npm
+# otherwise. RELAY_INSTALL_METHOD=binary refuses a machine with no native build rather than fall back.
+relay_choose_method() {
+	case "$(printf '%s' "$relay_install_method" | tr '[:upper:]' '[:lower:]')" in
+		auto|'') relay_install_method=auto ;;
+		binary|native) relay_install_method=binary ;;
+		npm) relay_install_method=npm ;;
+		*)
+			relay_stop 1 "" "✗ stopped · RELAY_INSTALL_METHOD is $relay_install_method, which is not a way to install relay" \
+				"  cause: RELAY_INSTALL_METHOD on this machine, not Relay" \
+				"  nothing was downloaded or installed · $(relay_untouched)" \
+				"  next: set it to binary or npm, or unset it"
+			;;
+	esac
+	relay_method=npm
+	if [ "$relay_install_method" != npm ] && [ -n "${HOME:-}" ] &&
+		relay_binary_platform_name=$(relay_binary_platform); then
+		relay_method=binary
+		relay_sl_4="Install to ~/.relay/bin (no sudo)"
+		relay_sl_5="Add ~/.relay/bin to PATH in $relay_profile_display"
+	elif [ "$relay_install_method" = binary ]; then
+		relay_stop 1 "" "✗ stopped · there is no native build of relay for this machine ($(relay_os_name) $(relay_os_arch)$(relay_is_musl && printf ', musl'))" \
+			"  cause: the native builds cover macOS and glibc Linux on x86_64 and arm64" \
+			"  nothing was downloaded or installed · $(relay_untouched)" \
+			"  next: install with npm instead: RELAY_INSTALL_METHOD=npm"
 	fi
-	if [ -n "$relay_retired_alias_removed" ]; then
-		relay_notes="${relay_notes}Removed $(relay_display_path "$relay_retired_alias_removed"). It started the retired relayevals CLI instead of this install; open a new terminal before you type $relay_cmd.
-"
-		relay_retired_alias_removed=
+}
+
+# Node for the npm path: Node.js is checked and, when missing or too old, installed (O01 step 1).
+relay_node_step() {
+	if ! relay_node_ready; then
+		relay_install_node_inline
+	else
+		relay_os_line="$relay_os_line · Node.js $(relay_node_version)"
 	fi
-	if [ -n "$relay_uv_profile_note" ]; then
-		relay_notes="${relay_notes}${relay_uv_profile_note}
-"
+	relay_count_step=INSTALL_NPM_FAILED
+	choose_npm_prefix
+}
+
+# The release has no native build for this machine: npm installs it instead, and the summary says why. Node is
+# checked (and installed) now, back on step 1, since the native build would not have needed it.
+#   $1 version
+relay_binary_fallback() {
+	if [ "$relay_install_method" = binary ]; then
+		relay_stop 2 "" "✗ stopped · relay $1 has no native build for $relay_binary_platform_name" \
+			"  cause: Relay's release, not your machine" \
+			"  nothing was installed · $(relay_untouched)" \
+			"  next: install with npm instead: RELAY_INSTALL_METHOD=npm"
 	fi
-	relay_count_finished=1
-	relay_summary
-	relay_ask_setup
-	relay_start_setup
+	relay_method=npm
+	relay_binary_fallback_note="relay $1 has no native build for $relay_binary_platform_name, so npm installed it."
+	relay_sl_4="Install relay (no sudo)"
+	relay_sl_5="Add relay to PATH in $relay_profile_display"
+	# The Node checks keep their own `version`; the release's is put back after them.
+	relay_bf_version="$1"
+	relay_node_step
+	version="$relay_bf_version"
+	relay_step_set 1 done "$relay_os_line"
+	[ "$relay_plain" = 1 ] && relay_say "$(printf '%s' "$relay_os_line" | sed 's/^Found/found/') (no native build of $1 for $relay_binary_platform_name: npm installs it)"
+	relay_count_step=INSTALL_DOWNLOAD
+	relay_step_set 2 running "Downloading relay $1"
+}
+
+# What to say about another relay first on this shell's PATH. An earlier npm install is expected when the native
+# build replaces it: the PATH line puts ~/.relay/bin first, so new terminals start the native build.
+#   $1 the other relay
+relay_shadow_note() {
+	if [ "$relay_method" = binary ] && case "$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)/$(readlink "$1" 2>/dev/null)" in
+		*node_modules/relay-worker*) true ;;
+		*) false ;;
+	esac; then
+		printf '%s\n' "An earlier npm install of $relay_cmd is first on this shell's PATH: $1" \
+			"New terminals start $(relay_display_path "$relay_installed_bin"); remove the npm copy any time: npm uninstall -g relay-worker"
+		return 0
+	fi
+	printf '%s\n' "Typing $relay_cmd starts a different program first on your PATH:" \
+		"  $1" \
+		"Remove that one, or put $(relay_display_path "$relay_install_bin_dir") earlier in your PATH. Until then, run $relay_installed_bin."
 }
 
 # The `relay` a new shell would start, when it is not the copy just installed.
@@ -3152,9 +3494,16 @@ verify_relay_release_signature() {
 	fi
 
 	signature_dir=$(dirname "$signature_message")
-	relay_write_signature_verifier "$signature_dir/relay-release-signature.mjs"
 	printf '%s\n' "$relay_release_signers" >"$signature_dir/allowed_signers"
-	if signature_result=$(node "$signature_dir/relay-release-signature.mjs" "$signature_message" "$signature_file" \
+	# With Node (always, on the npm path) the checker this script carries; without it (the native build) ssh-keygen,
+	# under the same rules and with the same reasons.
+	if relay_node_can_verify; then
+		relay_write_signature_verifier "$signature_dir/relay-release-signature.mjs"
+		if signature_result=$(node "$signature_dir/relay-release-signature.mjs" "$signature_message" "$signature_file" \
+			"$signature_dir/allowed_signers" "$relay_signature_namespace" "$relay_signatures_required" 2>/dev/null); then
+			:
+		fi
+	elif signature_result=$(relay_verify_signature_ssh "$signature_message" "$signature_file" \
 		"$signature_dir/allowed_signers" "$relay_signature_namespace" "$relay_signatures_required" 2>/dev/null); then
 		:
 	fi

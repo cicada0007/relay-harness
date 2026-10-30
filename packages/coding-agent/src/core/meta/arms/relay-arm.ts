@@ -22,6 +22,8 @@
  * Amended 29 Oct 2026: its output says the model its session actually ran on (`provider/id`, from the session's
  * replies), not the arm's "default", and the turns the run took, for the router's record and the task's report.
  *
+ * Amended 30 Oct 2026 (D-109): its brief lists the lessons the repository's person accepted (`MetaTask.lessons`).
+ *
  * Amended 30 Oct 2026 (E8): its brief says the port that is its own, when it has a block (`ports.ts`). Its tools run in
  * Relay's own worker, so its environment is Relay's and its writes are not held to its copy: the clean environment and
  * the sandbox are Claude Code's and Codex's (`sandbox.ts`).
@@ -29,6 +31,7 @@
 
 import { readFile } from "node:fs/promises";
 import type { RetryBrief, RunRequest, RunResult, Task, TaskRunner } from "@relay/supervisor";
+import { lessonsWords } from "../lessons/arms.js";
 import type { ArmSpec, Runnable } from "../types.js";
 import type { ArmPorts } from "./ports.js";
 import type { SavedArm } from "./resume.js";
@@ -95,7 +98,7 @@ export class RelayArmDriver implements ArmDriver {
 		}
 		const request = this.options.request;
 		let costUsd = 0;
-		const task = armTask(request.task, arm, input.ports, input.questionContract);
+		const task = armTask(request.task, arm, input.ports, input.questionContract, input.task.lessons);
 		// A follow-up is the next try of the arm's own copy of the task: a try of its own, so nothing the first round
 		// used counts against the repair's budget, and its session is told what was not accepted.
 		const attempt = followUp ? request.attempt + 1 : request.attempt;
@@ -157,8 +160,15 @@ export class RelayArmDriver implements ArmDriver {
 /**
  * The arm's own copy of the queue task: a fresh session, the arm's budget and model, its strategy and its port; and,
  * amended 30 Oct 2026 (E7, D-108), how it asks the person (`QUESTION.md`), when the run has a question desk.
+ * Amended 30 Oct 2026 (D-109): and the lessons the repository's person accepted.
  */
-export function armTask(task: Task, arm: ArmSpec, ports?: ArmPorts, questions?: string): Task {
+export function armTask(
+	task: Task,
+	arm: ArmSpec,
+	ports?: ArmPorts,
+	questions?: string,
+	lessons?: readonly string[],
+): Task {
 	const copy = structuredClone(task);
 	delete copy.sessionFile;
 	if (Number.isFinite(arm.budgetUsd)) {
@@ -169,6 +179,9 @@ export function armTask(task: Task, arm: ArmSpec, ports?: ArmPorts, questions?: 
 	const port = portWords(ports);
 	if (port) copy.brief = `${copy.brief}\n\n${port}`;
 	if (questions) copy.brief = `${copy.brief}\n\n${questions}`;
+	// D-109: the lessons the repository's person accepted, as every other arm is told them.
+	const taught = lessonsWords(lessons);
+	if (taught) copy.brief = `${copy.brief}\n\n${taught}`;
 	if (arm.model !== "default" && copy.route) copy.route = { ...copy.route, model: arm.model };
 	return copy;
 }

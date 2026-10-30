@@ -28,8 +28,8 @@ import { motionClock, runningGlyph } from "@relay/tui";
 import { durationWords } from "../../../cli/task-words.js";
 import type { ArmView, ProofCheck, TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
+import { type CardContext, ChatCard, cutCells, padCells } from "./chat-card.js";
 import type { ChatSurfaceHost } from "./chat-surface.js";
-import { type CardContext, cutCells, padCells, TaskCard } from "./task-card.js";
 
 /** A check's glyph: ✓ passed (green: Relay's own check), ✗ failed, a moving cell while it runs, ○ not started. */
 export function checkGlyph(check: ProofCheck, context: Pick<CardContext, "tick" | "live">, offset = 0): string {
@@ -63,10 +63,10 @@ export function checkRow(check: ProofCheck, context: CardContext, offset: number
 	);
 }
 
-export class VerifyCard extends TaskCard {
+export class VerifyCard extends ChatCard {
 	private stopClock: (() => void) | undefined;
 
-	constructor(host: ChatSurfaceHost, view: TaskView, board: Parameters<TaskCard["update"]>[1]) {
+	constructor(host: ChatSurfaceHost, view: TaskView, board: Parameters<ChatCard["update"]>[1]) {
 		super(host, view, board);
 		this.syncClock();
 	}
@@ -75,7 +75,7 @@ export class VerifyCard extends TaskCard {
 		return verifying(view);
 	}
 
-	override update(view: TaskView, board: Parameters<TaskCard["update"]>[1]): boolean {
+	override update(view: TaskView, board: Parameters<ChatCard["update"]>[1]): boolean {
 		const fits = super.update(view, board);
 		this.syncClock();
 		return fits;

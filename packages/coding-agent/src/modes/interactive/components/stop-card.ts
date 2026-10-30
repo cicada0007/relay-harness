@@ -39,12 +39,12 @@ import {
 	type CardChoice,
 	type CardContext,
 	type CardMenu,
+	ChatCard,
 	cutCells,
 	fieldRow,
 	padCells,
 	stepsOfCommand,
-	TaskCard,
-} from "./task-card.js";
+} from "./chat-card.js";
 
 /** T15 "Whose": the side the stop is on, in the canvas's words. */
 export const WHOSE_WORDS: Readonly<Record<StopWhose, string>> = {
@@ -84,7 +84,7 @@ function triedWords(arm: ArmView): string {
 	return ended.why ? `${verdict} · ${ended.why}` : verdict;
 }
 
-export class StopCard extends TaskCard {
+export class StopCard extends ChatCard {
 	protected override fits(view: TaskView): boolean {
 		return view.state === "stopped";
 	}

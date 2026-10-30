@@ -30,11 +30,11 @@ import {
 	type CardChoice,
 	type CardContext,
 	type CardMenu,
+	ChatCard,
 	cutCells,
 	fieldRow,
 	stepsOfCommand,
-	TaskCard,
-} from "./task-card.js";
+} from "./chat-card.js";
 
 /** The failing tests shown before the rest fold into "… N more" (T00 rule 7: nothing wraps). */
 export const RED_MAIN_SHOWN = 5;
@@ -44,7 +44,7 @@ export function isRedMain(view: TaskView): boolean {
 	return view.state === "stopped" && view.stop?.kind === "red-main";
 }
 
-export class RedMainCard extends TaskCard {
+export class RedMainCard extends ChatCard {
 	protected override fits(view: TaskView): boolean {
 		return isRedMain(view);
 	}
