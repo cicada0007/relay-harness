@@ -8,7 +8,9 @@
 import { setMotionMode } from "@relay/tui";
 import { beforeAll, describe, expect, test } from "vitest";
 import type { TaskBoard } from "../../../src/cli/task-verbs.js";
+import type { TaskView } from "../../../src/core/tasks/view.js";
 import { WalkAwayCard } from "../../../src/modes/interactive/components/walk-away.js";
+import { doneByWords, walkAwayProjection } from "../../../src/modes/interactive/components/walk-away-projection.js";
 import { CLAUDE, CODEX, ID, log, RACE_START_LINES, START, view } from "./running-fixtures.js";
 import { expectGoldenRows, useRelayTheme } from "./running-golden.js";
 
@@ -89,5 +91,68 @@ describe("P2 · walk away", () => {
 		});
 		expect(rows[5]).toContain("for your Claude limit to reset at 21:00");
 		expect(rows[13]).toContain("One ping, here, only when a task is proven");
+	});
+
+	test("the projections come from the board: plans at their reset, and when the board is done", () => {
+		const at = (hours: number, minutes: number) => new Date(2026, 9, 25, hours, minutes).getTime();
+		const now = at(18, 0);
+		const finished = (id: string, minutes: number): TaskView =>
+			({
+				id,
+				name: id,
+				title: id,
+				state: "proven",
+				arms: [],
+				requirements: [],
+				times: {
+					createdAt: at(9, 0),
+					startedAt: at(10, 0),
+					finishedAt: at(10, minutes),
+					updatedAt: at(10, minutes),
+				},
+			}) as unknown as TaskView;
+		const running = {
+			...finished("upload-limits", 0),
+			state: "running",
+			times: { createdAt: at(17, 50), startedAt: at(17, 50), updatedAt: now },
+			arms: [
+				{ name: "claude", model: "opus-5.5", sandbox: "b", plan: { provider: "claude" }, usage5hPct: 2 },
+				{ name: "codex", model: "gpt-6.1-sol", sandbox: "a", plan: { provider: "codex" }, usage5hPct: 1 },
+			],
+		} as unknown as TaskView;
+		const waiting = {
+			...finished("t224", 0),
+			state: "waiting",
+			waitingFor: "claude",
+			resumesAt: at(21, 0),
+			times: { createdAt: at(17, 0), updatedAt: now },
+		} as unknown as TaskView;
+		const queued = {
+			...finished("t219", 0),
+			state: "queued",
+			times: { createdAt: at(17, 55), updatedAt: now },
+		} as unknown as TaskView;
+		const views = [finished("a", 20), finished("b", 30), finished("c", 40), running, waiting, queued];
+		const projection = walkAwayProjection(
+			{
+				repo: "scriptonia",
+				views,
+				planUsage: [
+					{ provider: "claude", fiveHourPct: 34, weekPct: 40, resetsAt: at(21, 0) },
+					{ provider: "codex", fiveHourPct: 18, weekPct: 30, resetsAt: at(20, 0) },
+				],
+			},
+			now,
+		);
+		// Typical task 30m: upload-limits has 20m left, #219 after it, #224 from claude's reset at 21:00.
+		expect(projection?.doneBy).toBe("done by ~21:30, with one wait for a limit");
+		// claude: 2% in 10 minutes, 180 minutes to its reset; codex: 1% in 10, 120 to its reset.
+		expect(projection?.plans).toEqual([
+			{ provider: "claude", words: "5h 34% → ~70% by 21:00 · weekly stays above the 20% you kept" },
+			{ provider: "codex", words: "5h 18% → ~30%" },
+		]);
+		// The week could rise as far as the window (40% + 36%): still under the 80% Relay lets it reach. At 52% it would not.
+		// Too few finished tasks here: no guess at when it is done.
+		expect(doneByWords([running, queued], now)).toBeUndefined();
 	});
 });

@@ -67,6 +67,7 @@ import { withOverlayVerbs } from "./overlays-part.js";
 import { baseBranchOf, machineKind, RaceBlock, raceBlocksAt } from "./race-block.js";
 import { type AgentItem, agentRows, editSize, isTestFile, liveWord, pathList, providerWord } from "./race-rows.js";
 import { WalkAwayCard } from "./walk-away.js";
+import { walkAwayProjection } from "./walk-away-projection.js";
 
 export const TASK_WINDOW_PCT = 25;
 
@@ -983,7 +984,7 @@ export function armBlocksPart(options: ArmBlocksOptions = {}): ChatSurfacePart {
 					return base;
 				},
 				machine: machineKind,
-				walkAway: () => new WalkAwayCard({ host }),
+				walkAway: () => new WalkAwayCard({ host, projection: () => walkAwayProjection(host.board(), host.now()) }),
 				hidden: () => surface.homeShowing(),
 				...options,
 			});
