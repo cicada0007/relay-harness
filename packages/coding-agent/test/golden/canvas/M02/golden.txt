@@ -1,0 +1,29 @@
+## snippet 1 · window "scriptonia — relay"
+  ○ #230  export-tz       claude  queued · starts when a claude slot frees
+                                  position 1 of 1 in the claude queue
+
+  ◌ #229  pdf-render      codex   no output for 2m24s · last: Bash pnpm build
+                                  spinner stopped · timer keeps counting · w watch · s stop
+
+## snippet 2 · window "1 needs you · 1 working — scriptonia — relay"
+relay 0.7 · scriptonia · main               1 needs you · 1 stopped · 1 proven · 1 working
+  ? #230  export-tz       claude  needs your answer  "UTC or the viewer's timezone?"
+  ✗ #224  csv-unicode     claude  stopped · needs iconv-lite, which you haven't allowed
+› ✓ #231  upload-limits   codex   proven L2 · 14 passed · PR #231 ready for review
+  ⠏ #227  search-index    claude  Working  7m 02s ·  24.4k tok · esc to interrupt
+  ◷ #228  docs-links      codex   waiting · Codex resets 21:00 · work saved
+  ○ #235  avatar-resize   claude  queued · starts when a claude slot frees
+──────────────────────────────────────────────────────────────────────────────────────────
+↑↓ select · enter open · a answer · w watch · s stop
+
+## snippet 3 · States: glyph · class · word. Six task states, plus three phases a row passes through.
+○  .d   queued
+⠹  .w   Working · Running tests
+◷  .d   waiting · Claude resets 21:00
+?  .y   needs your answer "…"
+✗  .r   stopped · proof failed + count
+✓  .ac  proven L2 · 14 passed
+◇  .d   said done · not verified yet
+⠼  .w   Verifying 9/14 tests
+◌  .y   no output for 1m30s
+

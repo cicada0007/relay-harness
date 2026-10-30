@@ -261,3 +261,7 @@ Use `--mode json` for JSON event output or `--mode rpc` for process integration.
 - [Relay Packages](packages.md) - install shared extensions, skills, prompts, and themes.
 
 Platform notes: [Windows](windows.md), [Termux](termux.md), [tmux](tmux.md), [Terminal setup](terminal-setup.md), [Shell aliases](shell-aliases.md).
+
+## The chat's front door
+
+`relay` opens the chat with one quiet line on top (`relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · ~/code/scriptonia · main`) and Home under it: Needs you, Running, Waiting, Queued, Since yesterday and This week. ↓ on an empty prompt moves into Home; each row's keys act on it. With nothing going on, Home lists up to three things Relay found in the repository; 1–3 put one in the prompt. On the first run and after an update, a banner shows Home inside a box with what's new. The status line under the prompt counts what is running and what needs you, and shows each plan's use of its 5-hour window and week; `? keys` lists the keys. Coming back after three minutes away, one line says what happened; opening relay again after a while shows "While you were away" with choices where the prompt is.

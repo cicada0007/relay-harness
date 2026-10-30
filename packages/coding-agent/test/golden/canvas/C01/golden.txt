@@ -1,0 +1,44 @@
+~/code/scriptonia $ relay                                                                                                                   
+                                                                                                                                            
+╭─Relay v0.7.0──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│                                          │   Needs you                                                                                        │
+│                                          │   #214     Login loops on Safari — stopped ✗ · needs WebKit, not in the sandbox you allowed        │
+│               Updated to 0.7             │   PR #231  upload-limits — proven ✓ L2 by codex · Relay's tests + your CI · ready to merge         │
+│                                          │   ──────────────────────────────────────────────────────────────────────────────────────────────── │
+│                                          │   Running                                                                                          │
+│             claude ✓ Claude Max          │   ⠼ stream-exports  2 agents · Verifying codex's final commit · 6m 10s · Claude 6% · codex 4%      │
+│             codex ✓ ChatGPT Pro          │   ──────────────────────────────────────────────────────────────────────────────────────────────── │
+│    up to 25% of a 5-hour window per task │   What's new in 0.7                                                                                │
+│              ~/code/scriptonia           │   Refactors in TypeScript repos now try claude first                                               │
+│                                          │   /why explains any route or pick, with the numbers behind it                                      │
+│                                          │   ^D detaches from a task; Relay keeps every agent running (leave the laptop plugged in)           │
+│                                                                                                                                               │
+╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  This banner shows on first run and after an update only. Next time the top is one line:                                                   
+  relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · ~/code/scriptonia · main                                                          
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ›  Ask anything, or describe a task                                                          enter send · ctrl+j newline · ctrl+g editor      │
+╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ scriptonia ⎇ main · 1 working · 2 need you · ? shortcuts                                             claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%
+                                                                                                                                            

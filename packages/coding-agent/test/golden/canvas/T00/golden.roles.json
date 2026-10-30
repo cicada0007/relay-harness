@@ -1,0 +1,999 @@
+{
+ "id": "T00",
+ "title": "T00 · TUI kit — grid, colour, glyphs, parts",
+ "page": "tui",
+ "explanation": true,
+ "font": "JetBrains Mono",
+ "snippets": [
+  {
+   "n": 1,
+   "label": "COLOUR · SEVEN VALUES, FIVE MEANINGS",
+   "rows": [
+    {
+     "row": 0,
+     "text": "text",
+     "runs": [
+      {
+       "col": 0,
+       "text": "text",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 2,
+   "label": "COLOUR · SEVEN VALUES, FIVE MEANINGS",
+   "rows": [
+    {
+     "row": 0,
+     "text": "#D6D6D6",
+     "runs": [
+      {
+       "col": 0,
+       "text": "#D6D6D6",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 3,
+   "label": "COLOUR · SEVEN VALUES, FIVE MEANINGS",
+   "rows": [
+    {
+     "row": 0,
+     "text": "quiet",
+     "runs": [
+      {
+       "col": 0,
+       "text": "quiet",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 4,
+   "label": "COLOUR · SEVEN VALUES, FIVE MEANINGS",
+   "rows": [
+    {
+     "row": 0,
+     "text": "labels,",
+     "runs": [
+      {
+       "col": 0,
+       "text": "labels,",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 1,
+     "text": "hints",
+     "runs": [
+      {
+       "col": 0,
+       "text": "hints",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 5,
+   "label": "COLOUR · SEVEN VALUES, FIVE MEANINGS",
+   "rows": [
+    {
+     "row": 0,
+     "text": "rule",
+     "runs": [
+      {
+       "col": 0,
+       "text": "rule",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 6,
+   "label": "COLOUR · SEVEN VALUES, FIVE MEANINGS",
+   "rows": [
+    {
+     "row": 0,
+     "text": "lines only",
+     "runs": [
+      {
+       "col": 0,
+       "text": "lines only",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 7,
+   "label": "COLOUR · SEVEN VALUES, FIVE MEANINGS",
+   "rows": [
+    {
+     "row": 0,
+     "text": "proven",
+     "runs": [
+      {
+       "col": 0,
+       "text": "proven",
+       "role": "green",
+       "fg": "#5BD08B",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 8,
+   "label": "COLOUR · SEVEN VALUES, FIVE MEANINGS",
+   "rows": [
+    {
+     "row": 0,
+     "text": "Relay's",
+     "runs": [
+      {
+       "col": 0,
+       "text": "Relay's",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 1,
+     "text": "check",
+     "runs": [
+      {
+       "col": 0,
+       "text": "check",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 2,
+     "text": "passed",
+     "runs": [
+      {
+       "col": 0,
+       "text": "passed",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 9,
+   "label": "COLOUR · SEVEN VALUES, FIVE MEANINGS",
+   "rows": [
+    {
+     "row": 0,
+     "text": "stopped",
+     "runs": [
+      {
+       "col": 0,
+       "text": "stopped",
+       "role": "red",
+       "fg": "#F07167",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 10,
+   "label": "COLOUR · SEVEN VALUES, FIVE MEANINGS",
+   "rows": [
+    {
+     "row": 0,
+     "text": "fail,",
+     "runs": [
+      {
+       "col": 0,
+       "text": "fail,",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 1,
+     "text": "removed",
+     "runs": [
+      {
+       "col": 0,
+       "text": "removed",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 11,
+   "label": "COLOUR · SEVEN VALUES, FIVE MEANINGS",
+   "rows": [
+    {
+     "row": 0,
+     "text": "attention",
+     "runs": [
+      {
+       "col": 0,
+       "text": "attention",
+       "role": "amber",
+       "fg": "#FBBF24",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 12,
+   "label": "COLOUR · SEVEN VALUES, FIVE MEANINGS",
+   "rows": [
+    {
+     "row": 0,
+     "text": "stalled,",
+     "runs": [
+      {
+       "col": 0,
+       "text": "stalled,",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 1,
+     "text": "usage ≥80%",
+     "runs": [
+      {
+       "col": 0,
+       "text": "usage ≥80%",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 13,
+   "label": "COLOUR · SEVEN VALUES, FIVE MEANINGS",
+   "rows": [
+    {
+     "row": 0,
+     "text": " you",
+     "runs": [
+      {
+       "col": 0,
+       "text": " ",
+       "role": "text on inverse",
+       "fg": "#101010",
+       "bg": "#E4E4E4"
+      },
+      {
+       "col": 1,
+       "text": "you",
+       "role": "faint on inverse",
+       "fg": "#101010",
+       "bg": "#E4E4E4"
+      },
+      {
+       "col": 4,
+       "text": " ",
+       "role": "text on inverse",
+       "fg": "#101010",
+       "bg": "#E4E4E4"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 14,
+   "label": "COLOUR · SEVEN VALUES, FIVE MEANINGS",
+   "rows": [
+    {
+     "row": 0,
+     "text": "needs you",
+     "runs": [
+      {
+       "col": 0,
+       "text": "needs you",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 15,
+   "label": "GLYPHS · SIX TASK STATES",
+   "rows": [
+    {
+     "row": 0,
+     "text": "○  queued              ⠹  running (moves)",
+     "runs": [
+      {
+       "col": 0,
+       "text": "○",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      },
+      {
+       "col": 3,
+       "text": "queued",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      },
+      {
+       "col": 23,
+       "text": "⠹",
+       "role": "white",
+       "fg": "#F4F4F4",
+       "bg": null
+      },
+      {
+       "col": 26,
+       "text": "running (moves)",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 1,
+     "text": "◷  waiting for reset   ?  needs your answer",
+     "runs": [
+      {
+       "col": 0,
+       "text": "◷",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      },
+      {
+       "col": 3,
+       "text": "waiting for reset",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      },
+      {
+       "col": 23,
+       "text": "?  ",
+       "role": "faint on inverse",
+       "fg": "#101010",
+       "bg": "#E4E4E4"
+      },
+      {
+       "col": 26,
+       "text": "needs your answer",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 2,
+     "text": "✗  stopped             ✓  proven",
+     "runs": [
+      {
+       "col": 0,
+       "text": "✗",
+       "role": "red",
+       "fg": "#F07167",
+       "bg": null
+      },
+      {
+       "col": 3,
+       "text": "stopped",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      },
+      {
+       "col": 23,
+       "text": "✓",
+       "role": "green",
+       "fg": "#5BD08B",
+       "bg": null
+      },
+      {
+       "col": 26,
+       "text": "proven",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 3,
+     "text": "!  needs you to look   ◌  stalled (silent)",
+     "runs": [
+      {
+       "col": 0,
+       "text": "!  ",
+       "role": "faint on inverse",
+       "fg": "#101010",
+       "bg": "#E4E4E4"
+      },
+      {
+       "col": 3,
+       "text": "needs you to look",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      },
+      {
+       "col": 23,
+       "text": "◌",
+       "role": "amber",
+       "fg": "#FBBF24",
+       "bg": null
+      },
+      {
+       "col": 26,
+       "text": "stalled (silent)",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 4,
+     "text": "·  not started         ●  running (static)",
+     "runs": [
+      {
+       "col": 0,
+       "text": "·",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      },
+      {
+       "col": 3,
+       "text": "not started",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      },
+      {
+       "col": 23,
+       "text": "●",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      },
+      {
+       "col": 26,
+       "text": "running (static)",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 5,
+     "text": "›  selected, prompt    →  leads to",
+     "runs": [
+      {
+       "col": 0,
+       "text": "›  selected, prompt    →  leads to",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 16,
+   "label": "LINE TYPES",
+   "rows": [
+    {
+     "row": 0,
+     "text": "relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · scriptonia · main  header",
+     "runs": [
+      {
+       "col": 0,
+       "text": "relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · scriptonia · main  header",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 1,
+     "text": "Needs you                                                       section · bright, no caps",
+     "runs": [
+      {
+       "col": 0,
+       "text": "Needs you",
+       "role": "white",
+       "fg": "#F4F4F4",
+       "bg": null
+      },
+      {
+       "col": 64,
+       "text": "section · bright, no caps",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 2,
+     "text": "  ? #230   needs your answer \"UTC or the viewer's timezone?\"   question in the row",
+     "runs": [
+      {
+       "col": 2,
+       "text": "? ",
+       "role": "faint on inverse",
+       "fg": "#101010",
+       "bg": "#E4E4E4"
+      },
+      {
+       "col": 4,
+       "text": "#230",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      },
+      {
+       "col": 11,
+       "text": "needs your answer",
+       "role": "white",
+       "fg": "#F4F4F4",
+       "bg": null
+      },
+      {
+       "col": 29,
+       "text": "\"UTC or the viewer's timezone?\"",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      },
+      {
+       "col": 63,
+       "text": "question in the row",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 3,
+     "text": "  ! PR #231   upload-limits   proven ✓ L2 · codex · Codex 8%    row · state word first",
+     "runs": [
+      {
+       "col": 2,
+       "text": "! ",
+       "role": "faint on inverse",
+       "fg": "#101010",
+       "bg": "#E4E4E4"
+      },
+      {
+       "col": 4,
+       "text": "PR #231   upload-limits",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      },
+      {
+       "col": 30,
+       "text": "proven ✓",
+       "role": "green",
+       "fg": "#5BD08B",
+       "bg": null
+      },
+      {
+       "col": 39,
+       "text": "L2 · codex · Codex 8%",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      },
+      {
+       "col": 64,
+       "text": "row · state word first",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 4,
+     "text": "  ◷ #224      csv-unicode     waiting · Claude resets 21:00     waiting · never buys more",
+     "runs": [
+      {
+       "col": 2,
+       "text": "◷",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      },
+      {
+       "col": 4,
+       "text": "#224      csv-unicode     waiting · Claude resets 21:00",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      },
+      {
+       "col": 64,
+       "text": "waiting · never buys more",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 5,
+     "text": "› codex          on    gpt-6.1-sol    ChatGPT Pro · sandbox b     selected row",
+     "runs": [
+      {
+       "col": 0,
+       "text": "› codex          on    gpt-6.1-sol    ChatGPT Pro · sandbox b     ",
+       "role": "text on selected",
+       "fg": "#D6D6D6",
+       "bg": "#232323"
+      },
+      {
+       "col": 66,
+       "text": "selected row",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 6,
+     "text": "? Start 2 agents with these requirements?  Y yes  n no  e edit one line, keys spelled",
+     "runs": [
+      {
+       "col": 0,
+       "text": "? Start 2 agents with these requirements?",
+       "role": "white",
+       "fg": "#F4F4F4",
+       "bg": null
+      },
+      {
+       "col": 43,
+       "text": "Y yes  n no  e edit one line, keys spelled",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 7,
+     "text": "  codex  ⠹ Working 4m 12s · 31.2k tok · esc to interrupt       live row · one cell moves",
+     "runs": [
+      {
+       "col": 2,
+       "text": "codex",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      },
+      {
+       "col": 9,
+       "text": "⠹",
+       "role": "white",
+       "fg": "#F4F4F4",
+       "bg": null
+      },
+      {
+       "col": 11,
+       "text": "Working 4m 12s · 31.2k tok · esc to interrupt",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      },
+      {
+       "col": 63,
+       "text": "live row · one cell moves",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 8,
+     "text": "claude 5h 84% ↻21:00 · wk 52%  │  codex 5h 18% · wk 30%    usage · amber 80%, red 95%",
+     "runs": [
+      {
+       "col": 0,
+       "text": "claude 5h",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      },
+      {
+       "col": 10,
+       "text": "84% ↻21:00",
+       "role": "amber",
+       "fg": "#FBBF24",
+       "bg": null
+      },
+      {
+       "col": 21,
+       "text": "· wk 52%  │  codex 5h 18% · wk 30%    usage · amber 80%, red 95%",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 9,
+     "text": "w watch  s stop  esc interrupt  ^D detach  ^C^C exit            key hints · key then verb",
+     "runs": [
+      {
+       "col": 0,
+       "text": "w watch  s stop  esc interrupt  ^D detach  ^C^C exit            key hints · key then verb",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 17,
+   "label": "THE BOTTOM THREE ROWS",
+   "rows": [
+    {
+     "row": 0,
+     "text": "› add rate limiting to the upl",
+     "runs": [
+      {
+       "col": 0,
+       "text": "› add rate limiting to the upl",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      },
+      {
+       "col": 30,
+       "text": " ",
+       "role": "text on inverse",
+       "fg": "#101010",
+       "bg": "#E4E4E4"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 18,
+   "label": "THE BOTTOM THREE ROWS",
+   "rows": [
+    {
+     "row": 0,
+     "text": "scriptonia · main · 1 working ·  2  need you",
+     "runs": [
+      {
+       "col": 0,
+       "text": "scriptonia",
+       "role": "white",
+       "fg": "#F4F4F4",
+       "bg": null
+      },
+      {
+       "col": 11,
+       "text": "· main · 1 working ·",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      },
+      {
+       "col": 32,
+       "text": " ",
+       "role": "text on inverse",
+       "fg": "#101010",
+       "bg": "#E4E4E4"
+      },
+      {
+       "col": 33,
+       "text": "2",
+       "role": "faint on inverse",
+       "fg": "#101010",
+       "bg": "#E4E4E4"
+      },
+      {
+       "col": 34,
+       "text": "  ",
+       "role": "text on inverse",
+       "fg": "#101010",
+       "bg": "#E4E4E4"
+      },
+      {
+       "col": 36,
+       "text": "need you",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 1,
+     "text": "claude 5h 34% · wk 52% │ codex 5h 18% · wk 30%",
+     "runs": [
+      {
+       "col": 0,
+       "text": "claude 5h 34% · wk 52% │ codex 5h 18% · wk 30%",
+       "role": "dim",
+       "fg": "#8A8A8A",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 19,
+   "label": "RULES THAT HOLD ON EVERY SCREEN",
+   "rows": [
+    {
+     "row": 0,
+     "text": "1  Inline. Output goes into scrollback and stays there. Full-screen is only for watch and diff.",
+     "runs": [
+      {
+       "col": 0,
+       "text": "1  Inline. Output goes into scrollback and stays there. Full-screen is only for watch and diff.",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 1,
+     "text": "2  Plan limits, never dollars. A task may use up to 25% of a 5-hour window, then it pauses.",
+     "runs": [
+      {
+       "col": 0,
+       "text": "2  Plan limits, never dollars. A task may use up to 25% of a 5-hour window, then it pauses.",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 2,
+     "text": "3  Nothing blocks. Scope is set up front; anything outside it is parked as a question.",
+     "runs": [
+      {
+       "col": 0,
+       "text": "3  Nothing blocks. Scope is set up front; anything outside it is parked as a question.",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 3,
+     "text": "4  \"said done\" stays \"not verified yet\" until Relay's check: then proven ✓ or proof failed ✗.",
+     "runs": [
+      {
+       "col": 0,
+       "text": "4  \"said done\" stays \"not verified yet\" until Relay's check: then proven ✓ or proof failed ✗.",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 4,
+     "text": "5  Every number has a source you can reach with /why. Every command is in relay log.",
+     "runs": [
+      {
+       "col": 0,
+       "text": "5  Every number has a source you can reach with /why. Every command is in relay log.",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 5,
+     "text": "6  A screen at rest shows nothing that isn't news. The title shows counts, never a spinner.",
+     "runs": [
+      {
+       "col": 0,
+       "text": "6  A screen at rest shows nothing that isn't news. The title shows counts, never a spinner.",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 6,
+     "text": "7  Works at 80 × 24: columns drop from the right, finished rows fold, nothing wraps.",
+     "runs": [
+      {
+       "col": 0,
+       "text": "7  Works at 80 × 24: columns drop from the right, finished rows fold, nothing wraps.",
+       "role": "text",
+       "fg": "#D6D6D6",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "size": {
+  "cols": 137,
+  "rows": 40
+ }
+}

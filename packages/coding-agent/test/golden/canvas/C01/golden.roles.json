@@ -1,0 +1,832 @@
+{
+ "id": "C01",
+ "title": "C01 · Welcome",
+ "page": "chat",
+ "explanation": false,
+ "font": "JetBrains Mono",
+ "size": {
+  "cols": 140,
+  "rows": 44
+ },
+ "statedSize": "140x44",
+ "windowTitle": "2 need you · 1 working — scriptonia — relay — 140×44",
+ "overflowRows": 0,
+ "overflowCols": 10,
+ "rows": [
+  {
+   "row": 0,
+   "text": "~/code/scriptonia $ relay",
+   "runs": [
+    {
+     "col": 0,
+     "text": "~/code/scriptonia",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    },
+    {
+     "col": 18,
+     "text": "$",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 20,
+     "text": "relay",
+     "role": "text",
+     "fg": "#DADADA",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 1,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 2,
+   "text": "╭─Relay v0.7.0──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮",
+   "runs": [
+    {
+     "col": 0,
+     "text": "╭─",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 2,
+     "text": "Relay",
+     "role": "green bold",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 8,
+     "text": "v0.7.0",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    },
+    {
+     "col": 14,
+     "text": "──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 3,
+   "text": "│                                          │   Needs you                                                                                        │",
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 43,
+     "text": "│",
+     "role": "faint",
+     "fg": "#2E2E2E",
+     "bg": null
+    },
+    {
+     "col": 47,
+     "text": "Needs you",
+     "role": "green bold",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 144,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 4,
+   "text": "│                                          │   #214     Login loops on Safari — stopped ✗ · needs WebKit, not in the sandbox you allowed        │",
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 43,
+     "text": "│",
+     "role": "faint",
+     "fg": "#2E2E2E",
+     "bg": null
+    },
+    {
+     "col": 47,
+     "text": "#214",
+     "role": "white",
+     "fg": "#F5F5F5",
+     "bg": null
+    },
+    {
+     "col": 56,
+     "text": "Login loops on Safari",
+     "role": "text",
+     "fg": "#DADADA",
+     "bg": null
+    },
+    {
+     "col": 78,
+     "text": "—",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    },
+    {
+     "col": 80,
+     "text": "stopped ✗",
+     "role": "red",
+     "fg": "#F87171",
+     "bg": null
+    },
+    {
+     "col": 90,
+     "text": "· needs WebKit, not in the sandbox you allowed",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    },
+    {
+     "col": 144,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 5,
+   "text": "│               Updated to 0.7             │   PR #231  upload-limits — proven ✓ L2 by codex · Relay's tests + your CI · ready to merge         │",
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 16,
+     "text": "Updated to 0.7",
+     "role": "white bold",
+     "fg": "#F5F5F5",
+     "bg": null
+    },
+    {
+     "col": 43,
+     "text": "│",
+     "role": "faint",
+     "fg": "#2E2E2E",
+     "bg": null
+    },
+    {
+     "col": 47,
+     "text": "PR #231",
+     "role": "white",
+     "fg": "#F5F5F5",
+     "bg": null
+    },
+    {
+     "col": 56,
+     "text": "upload-limits",
+     "role": "text",
+     "fg": "#DADADA",
+     "bg": null
+    },
+    {
+     "col": 70,
+     "text": "—",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    },
+    {
+     "col": 72,
+     "text": "proven ✓ L2",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 84,
+     "text": "by codex · Relay's tests + your CI · ready to merge",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    },
+    {
+     "col": 144,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 6,
+   "text": "│                                          │   ──────────────────────────────────────────────────────────────────────────────────────────────── │",
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 43,
+     "text": "│   ────────────────────────────────────────────────────────────────────────────────────────────────",
+     "role": "faint",
+     "fg": "#2E2E2E",
+     "bg": null
+    },
+    {
+     "col": 144,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 7,
+   "text": "│                                          │   Running                                                                                          │",
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 43,
+     "text": "│",
+     "role": "faint",
+     "fg": "#2E2E2E",
+     "bg": null
+    },
+    {
+     "col": 47,
+     "text": "Running",
+     "role": "green bold",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 144,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 8,
+   "text": "│             claude ✓ Claude Max          │   ⠼ stream-exports  2 agents · Verifying codex's final commit · 6m 10s · Claude 6% · codex 4%      │",
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 14,
+     "text": "claude ✓ Claude Max",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    },
+    {
+     "col": 43,
+     "text": "│",
+     "role": "faint",
+     "fg": "#2E2E2E",
+     "bg": null
+    },
+    {
+     "col": 47,
+     "text": "⠼",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 49,
+     "text": "stream-exports",
+     "role": "white",
+     "fg": "#F5F5F5",
+     "bg": null
+    },
+    {
+     "col": 65,
+     "text": "2 agents · Verifying codex's final commit · 6m 10s · Claude 6% · codex 4%",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    },
+    {
+     "col": 144,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 9,
+   "text": "│             codex ✓ ChatGPT Pro          │   ──────────────────────────────────────────────────────────────────────────────────────────────── │",
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 14,
+     "text": "codex ✓ ChatGPT Pro",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    },
+    {
+     "col": 43,
+     "text": "│   ────────────────────────────────────────────────────────────────────────────────────────────────",
+     "role": "faint",
+     "fg": "#2E2E2E",
+     "bg": null
+    },
+    {
+     "col": 144,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 10,
+   "text": "│    up to 25% of a 5-hour window per task │   What's new in 0.7                                                                                │",
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 5,
+     "text": "up to 25% of a 5-hour window per task",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    },
+    {
+     "col": 43,
+     "text": "│",
+     "role": "faint",
+     "fg": "#2E2E2E",
+     "bg": null
+    },
+    {
+     "col": 47,
+     "text": "What's new in 0.7",
+     "role": "green bold",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 144,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 11,
+   "text": "│              ~/code/scriptonia           │   Refactors in TypeScript repos now try claude first                                               │",
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 15,
+     "text": "~/code/scriptonia",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    },
+    {
+     "col": 43,
+     "text": "│",
+     "role": "faint",
+     "fg": "#2E2E2E",
+     "bg": null
+    },
+    {
+     "col": 47,
+     "text": "Refactors in TypeScript repos now try claude first",
+     "role": "text",
+     "fg": "#DADADA",
+     "bg": null
+    },
+    {
+     "col": 144,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 12,
+   "text": "│                                          │   /why explains any route or pick, with the numbers behind it                                      │",
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 43,
+     "text": "│",
+     "role": "faint",
+     "fg": "#2E2E2E",
+     "bg": null
+    },
+    {
+     "col": 47,
+     "text": "/why",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    },
+    {
+     "col": 52,
+     "text": "explains any route or pick, with the numbers behind it",
+     "role": "text",
+     "fg": "#DADADA",
+     "bg": null
+    },
+    {
+     "col": 144,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 13,
+   "text": "│                                          │   ^D detaches from a task; Relay keeps every agent running (leave the laptop plugged in)           │",
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 43,
+     "text": "│",
+     "role": "faint",
+     "fg": "#2E2E2E",
+     "bg": null
+    },
+    {
+     "col": 47,
+     "text": "^D",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    },
+    {
+     "col": 50,
+     "text": "detaches from a task; Relay keeps every agent running",
+     "role": "text",
+     "fg": "#DADADA",
+     "bg": null
+    },
+    {
+     "col": 104,
+     "text": "(leave the laptop plugged in)",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    },
+    {
+     "col": 144,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 14,
+   "text": "│                                                                                                                                               │",
+   "runs": [
+    {
+     "col": 0,
+     "text": "│                                                                                                                                               │",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 15,
+   "text": "╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯",
+   "runs": [
+    {
+     "col": 0,
+     "text": "╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 16,
+   "text": "  This banner shows on first run and after an update only. Next time the top is one line:",
+   "runs": [
+    {
+     "col": 2,
+     "text": "This banner shows on first run and after an update only. Next time the top is one line:",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 17,
+   "text": "  relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · ~/code/scriptonia · main",
+   "runs": [
+    {
+     "col": 2,
+     "text": "relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · ~/code/scriptonia · main",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 18,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 19,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 20,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 21,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 22,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 23,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 24,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 25,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 26,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 27,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 28,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 29,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 30,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 31,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 32,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 33,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 34,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 35,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 36,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 37,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 38,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 39,
+   "text": "╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮",
+   "runs": [
+    {
+     "col": 0,
+     "text": "╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮",
+     "role": "faint",
+     "fg": "#4A4A4A",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 40,
+   "text": "│ ›  Ask anything, or describe a task                                                          enter send · ctrl+j newline · ctrl+g editor      │",
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "faint",
+     "fg": "#4A4A4A",
+     "bg": null
+    },
+    {
+     "col": 2,
+     "text": "›",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    },
+    {
+     "col": 4,
+     "text": " ",
+     "role": "text on inverse",
+     "fg": "#141414",
+     "bg": "#E8E8E8"
+    },
+    {
+     "col": 5,
+     "text": "Ask anything, or describe a task                                                          enter send · ctrl+j newline · ctrl+g editor",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    },
+    {
+     "col": 144,
+     "text": "│",
+     "role": "faint",
+     "fg": "#4A4A4A",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 41,
+   "text": "╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯",
+   "runs": [
+    {
+     "col": 0,
+     "text": "╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯",
+     "role": "faint",
+     "fg": "#4A4A4A",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 42,
+   "text": " scriptonia ⎇ main · 1 working · 2 need you · ? shortcuts                                             claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%",
+   "runs": [
+    {
+     "col": 1,
+     "text": "scriptonia",
+     "role": "white",
+     "fg": "#F5F5F5",
+     "bg": null
+    },
+    {
+     "col": 12,
+     "text": "⎇ main · 1 working ·",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    },
+    {
+     "col": 33,
+     "text": "2 need you",
+     "role": "amber",
+     "fg": "#FBBF24",
+     "bg": null
+    },
+    {
+     "col": 44,
+     "text": "· ? shortcuts                                             claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 43,
+   "text": "",
+   "runs": []
+  }
+ ]
+}

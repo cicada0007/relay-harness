@@ -11,8 +11,28 @@ import type { AppKeybinding, KeybindingsManager } from "../../../core/keybinding
 import { theme } from "../theme/theme.js";
 import { USER_CHEVRON } from "./user-row.js";
 
+/**
+ * What the empty prompt says. A function is given the columns it has, so the words can fit the width (T03 says
+ * "describe a task, or / for commands · enter send · ctrl+j newline · ctrl+g editor"; T23, at 80 columns, "a task,
+ * or /" with "enter send · ctrl+j newline" at the right edge).
+ */
+export type EditorPlaceholder = string | ((columns: number) => string);
+
+/**
+ * The empty prompt (T03, T04): what to type and the keys, quiet. At 80 columns (T23) the words shorten and the keys sit
+ * at the right edge.
+ */
+export function promptPlaceholder(columns: number): string {
+	const wide = "describe a task, or / for commands · enter send · ctrl+j newline · ctrl+g editor";
+	if (columns >= wide.length + 20) return wide;
+	const words = "a task, or /";
+	const keys = "enter send · ctrl+j newline";
+	const gap = columns - words.length - keys.length;
+	return gap >= 3 ? `${words}${" ".repeat(gap)}${keys}` : words;
+}
+
 export interface CustomEditorOptions extends EditorOptions {
-	placeholder?: string;
+	placeholder?: EditorPlaceholder;
 	placeholderColor?: (text: string) => string;
 	isArgumentCommand?: (name: string) => boolean;
 }
@@ -24,7 +44,7 @@ export class CustomEditor extends Editor {
 	private keybindings: KeybindingsManager;
 	private defaultPromptPrefix: string;
 	private readonly configuredPaddingX: number;
-	private placeholder: string | undefined;
+	private placeholder: EditorPlaceholder | undefined;
 	private readonly placeholderColor: (text: string) => string;
 	private readonly isArgumentCommand: (name: string) => boolean;
 	public actionHandlers: Map<AppKeybinding, () => void> = new Map();
@@ -57,9 +77,8 @@ export class CustomEditor extends Editor {
 
 	protected override formatPromptPrefix(prefix: string): string {
 		if (prefix.startsWith("!")) return this.borderColor(prefix);
-		// The same mark the transcript puts on what you said, in the same colour,
-		// so the prompt and its echo above it read as one thing.
-		if (prefix.startsWith(USER_CHEVRON)) return theme.fg("prompt", prefix);
+		// T00: "›" is plain text at the prompt, as on a selected row; colour is kept for meaning.
+		if (prefix.startsWith(USER_CHEVRON)) return theme.fg("text", prefix);
 		return prefix;
 	}
 
@@ -151,7 +170,7 @@ export class CustomEditor extends Editor {
 		return lines;
 	}
 
-	setPlaceholder(placeholder: string | undefined): void {
+	setPlaceholder(placeholder: EditorPlaceholder | undefined): void {
 		this.placeholder = placeholder;
 		this.invalidate();
 	}
@@ -309,7 +328,9 @@ export class CustomEditor extends Editor {
 		const promptTrailingPadding = " ".repeat(Math.max(0, paddingX - promptPrefixInset));
 		const rightPadding = " ".repeat(paddingX);
 		const placeholderWidth = Math.max(0, inputWidth - 1);
-		const placeholderText = truncateToWidth(this.placeholder ?? "", placeholderWidth, "");
+		const said =
+			typeof this.placeholder === "function" ? this.placeholder(placeholderWidth) : (this.placeholder ?? "");
+		const placeholderText = truncateToWidth(said, placeholderWidth, "");
 		const cursorMarker = this.focused && !this.isShowingAutocomplete() ? CURSOR_MARKER : "";
 		/* The cursor block stays a raw SGR, deliberately.
 		   The rewrap moves hand-written ANSI behind theme helpers, and this was on
