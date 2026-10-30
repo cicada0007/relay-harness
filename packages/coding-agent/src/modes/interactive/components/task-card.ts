@@ -237,7 +237,11 @@ export class TaskCard implements Component, Focusable {
 				width,
 			),
 		);
-		for (const requirement of draft.requirements) lines.push(...requirementLines(requirement, width, wide));
+		// Inferred marks line up three cells after the longest requirement (T06), not at the far edge.
+		const markAt = 8 + Math.max(0, ...draft.requirements.map((each) => visibleWidth(each.text))) + 3;
+		for (const requirement of draft.requirements) {
+			lines.push(...requirementLines(requirement, width, wide, markAt));
+		}
 		if (draft.understanding.assumptions.length > 0) {
 			lines.push("");
 			for (const [index, assumption] of draft.understanding.assumptions.entries()) {
@@ -540,7 +544,7 @@ function routeNote(draft: TaskDraft): string {
 }
 
 /** A requirement's row: its number, its words (wrapped under the number when narrow), and where an inferred one came from. */
-function requirementLines(requirement: TaskRequirement, width: number, wide: boolean): string[] {
+function requirementLines(requirement: TaskRequirement, width: number, wide: boolean, markAt: number): string[] {
 	const lead = `    ${theme.fg("muted", pad(requirement.id, 4))}`;
 	const leadWidth = 8;
 	const mark = requirement.inferred ? `inferred · ${requirement.inferred.source}` : "";
@@ -549,7 +553,8 @@ function requirementLines(requirement: TaskRequirement, width: number, wide: boo
 		if (visibleWidth(requirement.text) <= room) {
 			const text = theme.fg("text", requirement.text);
 			if (!mark) return [cut(`${lead}${text}`, width)];
-			const gap = Math.max(3, width - 1 - leadWidth - visibleWidth(requirement.text) - visibleWidth(mark));
+			const at = markAt + visibleWidth(mark) < width ? markAt : width - 1 - visibleWidth(mark);
+			const gap = Math.max(3, at - leadWidth - visibleWidth(requirement.text));
 			return [cut(`${lead}${text}${" ".repeat(gap)}${theme.fg("dim", mark)}`, width)];
 		}
 	}
