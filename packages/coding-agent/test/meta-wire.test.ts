@@ -130,8 +130,11 @@ describe("one switch for the whole meta-harness (D-103)", () => {
 			["understand", "D-100", UNDERSTAND_ENV],
 			["route", "D-101", META_ROUTER_ENV],
 			["run-arms", "D-98", undefined],
+			["plan-budget", "D-107", undefined],
+			["questions", "D-108", undefined],
 			["verify", "D-99", META_VERIFY_ENV],
 			["record", "D-101", META_ROUTER_ENV],
+			["lessons", "D-109", "RELAY_META_LESSONS"],
 		]);
 		for (const part of META_PARTS) {
 			expect(existsSync(join(harnessRoot(), part.file)), part.file).toBe(true);
@@ -140,17 +143,24 @@ describe("one switch for the whole meta-harness (D-103)", () => {
 			understand: true,
 			route: false,
 			"run-arms": true,
+			"plan-budget": true,
+			questions: true,
 			verify: true,
 			record: false,
+			lessons: true,
 		});
+		expect(metaPartsOn({ RELAY_META: "1", RELAY_META_LESSONS: "0" }).lessons).toBe(false);
 	});
 
 	it("says in the run's line what the meta-harness does, and which of its parts are off", () => {
 		expect(metaRunNote({ RELAY_META: "1" })).toBe(
-			"the meta-harness is on (RELAY_META): each task is sized up first, then worked by the attempts that suit it at once, each in its own copy of the repository, and only the attempt its checks prove is kept, with the proof on its pull request",
+			"the meta-harness is on (RELAY_META): each task is sized up first, then worked by the attempts that suit it at once, each in its own copy of the repository, and only the attempt its checks prove is kept, with the proof on its pull request; the lessons the person accepts from each task go to every agent",
 		);
 		expect(metaRunNote({ RELAY_META: "1", RELAY_META_VERIFY: "0", RELAY_META_UNDERSTAND: "0" })).toBe(
-			"the meta-harness is on (RELAY_META): each task is worked by the attempts that suit it at once, each in its own copy of the repository, and the first whose change passes the checks is kept; off here: sizing up each task first (RELAY_META_UNDERSTAND); checking every attempt and keeping only a proven one (RELAY_META_VERIFY)",
+			"the meta-harness is on (RELAY_META): each task is worked by the attempts that suit it at once, each in its own copy of the repository, and the first whose change passes the checks is kept; the lessons the person accepts from each task go to every agent; off here: sizing up each task first (RELAY_META_UNDERSTAND); checking every attempt and keeping only a proven one (RELAY_META_VERIFY)",
+		);
+		expect(metaRunNote({ RELAY_META: "1", RELAY_META_LESSONS: "0" })).toContain(
+			"; off here: proposing lessons from each task for every agent (RELAY_META_LESSONS)",
 		);
 	});
 

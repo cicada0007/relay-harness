@@ -1340,11 +1340,23 @@
 									},
 									{
 										"type": "string",
+										"const": "plan-budget"
+									},
+									{
+										"type": "string",
+										"const": "questions"
+									},
+									{
+										"type": "string",
 										"const": "verify"
 									},
 									{
 										"type": "string",
 										"const": "record"
+									},
+									{
+										"type": "string",
+										"const": "lessons"
 									}
 								]
 							},

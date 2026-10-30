@@ -187,8 +187,11 @@ const MetaPart = Type.Object(
 			Type.Literal("understand"),
 			Type.Literal("route"),
 			Type.Literal("run-arms"),
+			Type.Literal("plan-budget"),
+			Type.Literal("questions"),
 			Type.Literal("verify"),
 			Type.Literal("record"),
+			Type.Literal("lessons"),
 		]),
 		decision: Type.String({ pattern: "^D-\\d+$" }),
 		switch: Type.Optional(
