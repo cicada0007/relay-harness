@@ -1,0 +1,42 @@
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+  Give it a task.                                                                                                                          
+  It runs claude and codex in parallel, proves the result with your tests, and opens a PR.                                                 
+  You can walk away.                                                                                                                       
+                                                                                                                                           
+  ● Sign in   ○ Connect agents   ○ Pick a repo   ○ First task        step 1 of 4 · about 2 min                                             
+                                                                                                                                           
+  Sign in to Relay                                                                                                                         
+  Your Relay account holds your plan, the web inbox, phone pings and the GitHub app.                                                       
+  It's separate from your Claude and ChatGPT logins. Those stay with claude and codex (next step),                                         
+  and Relay never sees them.                                                                                                               
+                                                                                                                                           
+  Opening relayevals.com/activate in your browser…                                                                                         
+  ╭───────────────────────────────────────────────────────────────────╮                                                                    
+  │ code          KQ7M-4D2P   check it matches the page, then approve │                                                                    
+  │ on the page   GitHub · Google · email · SSO for teams             │                                                                    
+  ╰───────────────────────────────────────────────────────────────────╯                                                                    
+  c copy link · enter open again · s skip                                                                                                  
+  browser on another machine? open relayevals.com/activate there and type the code                                                         
+                                                                                                                                           
+  s skip   Use without an account: everything local works; no phone pings, web inbox, GitHub app or cloud                                  
+           sign in later any time: relay login                                                                                             
+                                                                                                                                           
+  ⠼ Waiting for approval in the browser 41s · code good for 14 more min · esc cancel                                                       
+                                                                                                                                           
+  ✓ Signed in as sathwik@… · Free plan · 14-day Pro trial started (no card)                                                                
+    trial ends Nov 10, then back to Free unless you choose a plan · see it any time: relay plan                                            
+    this machine is linked to your account · unlink: relay logout                                                                          
+                                                                                                                                           
+  ✓ Sign in   ● Connect agents   ○ Pick a repo   ○ First task        step 2 of 4 · about 1 min                                             
+                                                                                                                                           
+enter continue · esc back · s skip · ctrl+c quit (nothing half-done is kept)                                               ~ · relay 0.6.122
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           

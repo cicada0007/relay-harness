@@ -1,0 +1,38 @@
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+  Look      theme auto · motion full · inline                                                                                              
+                                                                                                                                           
+✓ Saved to .relay/config — commit it to share with your team                                                                               
+                                                                                                                                           
+  ✓ Sign in   ✓ Connect agents   ✓ Pick a repo   ● First task          Setup done in 2m 10s                                                
+                                                                                                                                           
+● Try a small task first   ~5 min · ~3% of your Claude 5-hour window · proven by your tests, like every task                               
+  Relay read scriptonia and found three good starters:                                                                                     
+                                                                                                                                           
+  ❯ 1. Add tests for src/lib/dates.ts                                 ~5 min · claude ~3% · codex ~2% of 5h                                
+       untested file · 6 exported functions, 0 tests · imported by 14 files                                                                
+                                                                                                                                           
+    2. Fix #241 "Date picker ignores the week start"                  ~8 min · claude ~4% · codex ~3% of 5h                                
+       GitHub issue · labelled good first issue · opened 4d ago · likely 2 files                                                           
+                                                                                                                                           
+    3. Finish the TODO in src/api/export.ts:88                        ~6 min · claude ~3% · codex ~2% of 5h                                
+       "TODO: stream rows instead of buffering the whole file" · covered by 9 tests                                                        
+                                                                                                                                           
+  Or type your own. Picking one shows what "done" means and what it will use, before anything runs.                                        
+╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ›  describe a task, or type 1–3 to pick one · @ to mention a file                                                                       │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+enter send · ctrl+j newline · ctrl+g editor · esc back · ctrl+c quit                          new: your plan usage lives here from now on ↘
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+scriptonia · main                                                                                  claude 5h 12% · wk 30%  │  codex 5h 4% · wk 18%

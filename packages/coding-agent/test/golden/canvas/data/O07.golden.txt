@@ -1,0 +1,38 @@
+                                                                                                                                           
+✓ claude · opus-5.5 · Claude Max · 5h 12% · wk 30% · answered in 1.2s                                                                      
+✓ codex  · gpt-6.1-sol · ChatGPT Pro · 5h 4% · wk 18% · answered in 0.9s                                                                   
+Each task can race both. The better proven result wins.                                                                                    
+                                                                                                                                           
+  ✓ Sign in   ✓ Connect agents   ● Pick a repo   ○ First task          step 3 of 4 · about 1 min left                                      
+                                                                                                                                           
+● Which repo should Relay work in?   4 git repos under ~/code, most recent first                                                           
+                                                                                                                                           
+  ❯ scriptonia     ~/code/scriptonia     main · clean · last commit 2h ago · TypeScript · pnpm                                             
+    relay-site     ~/code/relay-site     main · 2 uncommitted files · 3d ago · Astro · npm                                                 
+    dotfiles       ~/code/dotfiles       main · clean · 1w ago · shell                                                                     
+    ml-notes       ~/code/ml-notes       main · clean · 3w ago · Python · uv                                                               
+    ↑↓ move · enter pick · or cd into any repo and run relay there                                                                         
+                                                                                                                                           
+● Proof commands   found in package.json · Relay runs these itself, never an agent                                                         
+                                                                                                                                           
+    pnpm test        vitest · 64 test files                                                                                                
+    pnpm lint        eslint                                                                                                                
+    pnpm typecheck   tsc --noEmit                                                                                                          
+                                                                                                                                           
+  Run them once on main to check they pass?   ~40s · uses no AI                                                                            
+  › 1. Run them now     2. Skip, check on the first task                                                                                   
+                                                                                                                                           
+✓ main is green · 412 tests passed in 38s · used no AI                                                                                     
+                                                                                                                                           
+    ✓ pnpm lint        exit 0 · 0 problems · 4.1s                                                                                          
+    ✓ pnpm typecheck   exit 0 · 0 errors · 6.3s                                                                                            
+    ✓ pnpm test        exit 0 · 412 passed · 0 failed · 0 skipped · 38s                                                                    
+                                                                                                                                           
+  main @ a41e1c · ran in a clean copy, not your working tree · full output: relay log baseline                                             
+  If main is red, Relay says which tests fail and why, and stops here. It can't prove changes on a red main:                               
+  fix it first, or mark the known failures (they're listed in the proof of every PR that relies on them).                                  
+╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ❯ 1. Continue — your rules and preferences   about 30s                                                                                  │
+│   2. Pick another repo                                                                                                                  │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+enter continue · esc back · s skip · ctrl+c quit (nothing half-done is kept)                                         ~/code/scriptonia · main
