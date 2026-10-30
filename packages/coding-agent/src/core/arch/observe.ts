@@ -35,6 +35,7 @@ import { standInAboutThePerson } from "../client/block.js";
 import { SUMMARIZATION_SYSTEM_PROMPT } from "../compaction/utils.js";
 import { armPrompt } from "../meta/arms/run-arms.js";
 import { PLAN_FIRST_INSTRUCTIONS, REPRODUCE_FIRST_INSTRUCTIONS } from "../meta/arms/strategy.js";
+import { LESSON_SYSTEM_PROMPT } from "../meta/lessons/propose.js";
 import { META_ENV, META_PARTS, META_SWITCH_WORDS } from "../meta/switch.js";
 import { CONTRACT_SYSTEM_PROMPT } from "../meta/understand/contract.js";
 import { CLASSIFY_SYSTEM_PROMPT, REPAIR_SYSTEM_PROMPT } from "../meta/understand/model.js";
@@ -548,6 +549,13 @@ function observePrompts(source: (file: string) => string, root: string): RelayAr
 			file: `${CA}/meta/verify/requirements.ts`,
 			symbol: "REQUIREMENT_CHECK_SYSTEM_PROMPT",
 			text: () => REQUIREMENT_CHECK_SYSTEM_PROMPT,
+		},
+		{
+			id: "meta.lessons",
+			words: "At most two one-sentence lessons about the repository from what happened to a task, proposed for the person to accept (D-109).",
+			file: `${CA}/meta/lessons/propose.ts`,
+			symbol: "LESSON_SYSTEM_PROMPT",
+			text: () => LESSON_SYSTEM_PROMPT,
 		},
 		{
 			id: "meta.crossReview",

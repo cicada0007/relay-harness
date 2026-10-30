@@ -189,8 +189,8 @@ const TASK_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	{ name: "stop", description: "Stop a task; its branch is kept", argumentHint: "<task>", takesArgument: true },
 	{
 		name: "lessons",
-		description: "Accept or remove what Relay learned",
-		argumentHint: "[accept <n>|remove <n>]",
+		description: "Accept or drop what Relay learned",
+		argumentHint: "[accept <n> [words]|drop <n>]",
 		takesArgument: true,
 	},
 ];

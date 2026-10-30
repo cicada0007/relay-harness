@@ -8,6 +8,7 @@
 
 import { readdir, readFile, rm, stat } from "node:fs/promises";
 import { extname, join, relative } from "node:path";
+import { onlyAllowedFailures } from "./failing-tests.js";
 import { type CommandOptions, commandSucceeded, type GateReport, type GateRun, runCommand } from "./gates.js";
 import { addDetachedWorktree, removeWorktree } from "./git.js";
 import { type DockerRunner, ServiceSession } from "./services.js";
@@ -186,11 +187,15 @@ export class LocalCheckRunner implements CheckRunner {
 			}
 			const files: CheckFile[] = [];
 			const seen = new Set<string>();
-			const report = await runInOrder(commands.gates, async (command) => {
-				const run = await runCommand(command, workDir, gateOptions);
-				files.push(...(await collectCheckFiles(workDir, run.command, commands.junit ?? {}, seen)));
-				return run;
-			});
+			const report = await runInOrder(
+				commands.gates,
+				async (command) => {
+					const run = await runCommand(command, workDir, gateOptions);
+					files.push(...(await collectCheckFiles(workDir, run.command, commands.junit ?? {}, seen)));
+					return run;
+				},
+				commands.allowedFailures,
+			);
 			return { where: LOCAL_CHECKS, place, report, files: capFiles(files) };
 		} finally {
 			// Down before the checkout goes, since compose reads its files from there, whether the gates passed, failed or
@@ -201,18 +206,29 @@ export class LocalCheckRunner implements CheckRunner {
 	}
 }
 
-/** Runs commands in order, and stops at the first that fails. */
+/**
+ * Runs commands in order, and stops at the first that fails. With `allowed` (the blueprint's `allowed_failures`, E6), a
+ * command whose every failed test is allowed does not stop them: its run says which (`GateRun.allowed`) and the next
+ * one runs.
+ */
 export async function runInOrder(
 	commands: readonly string[],
 	run: (command: string) => Promise<GateRun>,
+	allowed?: readonly string[],
 ): Promise<GateReport> {
 	const runs: GateRun[] = [];
 	for (const command of commands) {
 		const result = await run(command);
-		runs.push(result);
 		if (!commandSucceeded(result)) {
+			const only = onlyAllowedFailures(result, allowed);
+			if (only) {
+				runs.push({ ...result, allowed: only });
+				continue;
+			}
+			runs.push(result);
 			return { passed: false, runs };
 		}
+		runs.push(result);
 	}
 	return { passed: true, runs };
 }

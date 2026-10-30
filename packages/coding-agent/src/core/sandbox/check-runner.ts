@@ -463,11 +463,15 @@ export class SandboxCheckRunner implements CheckRunner {
 		}
 		const files: CheckFile[] = [];
 		const seen = new Set<string>();
-		const report = await runInOrder(request.commands.gates, async (command) => {
-			const run = await runHere(command);
-			files.push(...(await this.collect(envd, workDir, command, request, seen)));
-			return run;
-		});
+		const report = await runInOrder(
+			request.commands.gates,
+			async (command) => {
+				const run = await runHere(command);
+				files.push(...(await this.collect(envd, workDir, command, request, seen)));
+				return run;
+			},
+			request.commands.allowedFailures,
+		);
 		return { where, place, report, files: capFiles(files) };
 	}
 

@@ -63,13 +63,24 @@ export function applyTaskEvent(view: TaskView, event: TaskEvent): TaskView {
 			const { question: _question, ...rest } = next;
 			return rest;
 		}
+		case "task.question.closed": {
+			// E7: nothing waits on it any more; a task that only waited on it is worked again.
+			const { question: _question, ...rest } = next;
+			return rest.state === "needs-answer" ? withState(rest, "running", view.phase, event.at) : rest;
+		}
 		case "task.proven": {
 			const proven = withState(next, "proven", undefined, event.at);
 			return { ...proven, proof: structuredClone(event.proof) };
 		}
 		case "task.stopped": {
 			const stopped = withState(next, "stopped", undefined, event.at);
-			return { ...stopped, stop: { ...event.stop } };
+			// E6: every agent's kept branch goes on its row too (C10 "What each agent tried").
+			const branches = event.stop.branches ?? [];
+			const arms = stopped.arms.map((arm) => {
+				const kept = branches.find((each) => each.arm === arm.name)?.branch;
+				return kept ? { ...arm, branch: kept } : arm;
+			});
+			return { ...stopped, arms, stop: structuredClone(event.stop) };
 		}
 		case "task.waiting": {
 			const waiting = withState(next, "waiting", undefined, event.at);

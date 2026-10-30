@@ -3,7 +3,16 @@ import { createReadStream } from "node:fs";
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import type { TaskEvent, TaskLogBase, TaskLogChange, TaskLogEntry, TaskLogLine, TaskLogState } from "./types.js";
+import type {
+	TaskEvent,
+	TaskLogBase,
+	TaskLogChange,
+	TaskLogEntry,
+	TaskLogLine,
+	TaskLogState,
+	TaskStop,
+	TaskStopWhose,
+} from "./types.js";
 
 /** Sortable and unique enough for one machine: the start time, then four random hex digits. */
 export function newRunId(now = Date.now()): string {
@@ -236,7 +245,7 @@ export class TaskLogWriter {
  *   `arm.edit`, `arm.plan`, `arm.usage`, `arm.stalled`, `arm.active`, `arm.said`, `arm.ended`; the worker's
  *   `attempt.progress` gives its tokens;
  * - the meta-harness's runner: `meta.route` (the arms), `meta.proven`, `meta.checks` and `meta.pick` (verdicts);
- * - E7, when it lands: `task.question` and `task.answered`.
+ * - the meta-harness's question desk (E7, D-108): `task.question`, `task.answered` and `task.question.closed`.
  * Anything else makes no line.
  */
 function taskLogLinesOf(event: TaskEvent, memory: TaskMemory): TaskLogDraft[] {
@@ -515,8 +524,16 @@ function taskLogLinesOf(event: TaskEvent, memory: TaskMemory): TaskLogDraft[] {
 			);
 			return lines;
 		}
-		case "task.parked":
-			return [state("stopped", str(event.reason) ? { reason: firstLine(str(event.reason) as string) } : {})];
+		case "task.parked": {
+			// E6: the structured stop, when the attempt's runner gave one, goes on the line as it is.
+			const stop = taskStopOf(event.stop);
+			return [
+				state("stopped", {
+					...(str(event.reason) ? { reason: firstLine(str(event.reason) as string) } : {}),
+					...(stop ? { stop } : {}),
+				}),
+			];
+		}
 		case "task.retry":
 			return [state("queued", { reason: `another attempt after ${str(event.outcome) ?? "a failed one"}` })];
 		case "task.requeued": {
@@ -551,20 +568,33 @@ function taskLogLinesOf(event: TaskEvent, memory: TaskMemory): TaskLogDraft[] {
 				? event.choices.filter((choice): choice is string => typeof choice === "string")
 				: undefined;
 			const recommended = num(event.recommended);
+			const command = str(event.command);
+			const why = str(event.why);
+			const blockedBy = str(event.blockedBy);
 			return [
 				agent({
 					kind: "question",
 					text,
 					...(choices && choices.length > 0 ? { choices } : {}),
 					...(recommended === undefined ? {} : { recommended }),
+					...(command ? { command } : {}),
+					...(why ? { why } : {}),
+					...(blockedBy ? { blockedBy } : {}),
 				}),
 				state("needs-answer"),
 			];
 		}
 		case "task.answered": {
 			const text = str(event.answer);
-			return [{ ...base("you"), kind: "answer", text: text ?? "" }, state("running")];
+			const choice = num(event.choice);
+			return [
+				{ ...base("you"), kind: "answer", text: text ?? "", ...(choice === undefined ? {} : { choice }) },
+				state("running"),
+			];
 		}
+		case "task.question.closed":
+			// E7: it closed itself; the task's next line says where it went (running, proven, stopped).
+			return [relay({ kind: "closed", reason: str(event.reason) ?? "it closed" })];
 		default:
 			return [];
 	}
@@ -673,9 +703,11 @@ function columnsOf(entry: TaskLogEntry, options: TaskLogTextOptions): [string, s
 				joined([entry.why, entry.durationMs === undefined ? undefined : durationText(entry.durationMs)]),
 			];
 		case "question":
-			return ["asked", `"${entry.text}"`, ""];
+			return ["asked", `"${entry.text}"`, joined([entry.command, entry.blockedBy])];
 		case "answer":
 			return ["answer", `"${entry.text}"`, ""];
+		case "closed":
+			return ["closed", "question", entry.reason];
 	}
 }
 
@@ -719,6 +751,15 @@ function num(value: unknown): number | undefined {
 
 function exitCodeOf(value: unknown): number | null {
 	return typeof value === "number" && Number.isInteger(value) ? value : null;
+}
+
+const STOP_WHOSE: ReadonlySet<string> = new Set<TaskStopWhose>(["relay", "agents", "provider", "repo", "you"]);
+
+/** A `task.parked` event's structured stop (E6), when it is well formed. */
+function taskStopOf(value: unknown): TaskStop | undefined {
+	if (!isRecord(value) || typeof value.cause !== "string" || typeof value.whose !== "string") return undefined;
+	if (!STOP_WHOSE.has(value.whose)) return undefined;
+	return structuredClone(value) as unknown as TaskStop;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
