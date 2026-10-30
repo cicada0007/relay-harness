@@ -2961,7 +2961,7 @@ Decided 30 Oct 2026, slice E9 of the harness redesign (the canvas's C12 and T16;
 
 **Decision: the outcomes** (`outcomes.ts`). `.relay/outcomes.jsonl`, one line per agent per task, made from the router's own lines so the two never disagree: `{v: 1, at, task, agent: claude|codex|relay|<declared>, harness, armId, model, strategy, kind, difficulty, outcome: proven|not proven|stopped|failed|merged|merged after edits|closed|reverted, proven, picked, pr, requirements: {met, of}, durationMs}`. Append-only; a reader keeps each agent's last line. No dollars. Both files stay on the machine: `.relay/.gitignore` gains their two names, and only those (`.relay/config.toml` is a team's to commit).
 
-**relay.arch version 20**: the writer's prompt, `meta.lessons` (`LESSON_SYSTEM_PROMPT`).
+**relay.arch version 21** (20 on this branch before the renumbering to D-109 changed the part's words): the writer's prompt, `meta.lessons` (`LESSON_SYSTEM_PROMPT`).
 
 **For the learned card (C-h).** `taskLearned(repoDir, taskId)` gives a task's outcome lines and the lessons proposed from it; `lessonSourceWords` says a lesson's source as T16 rows do.
 
