@@ -15,7 +15,8 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { visibleWidth } from "@relay/tui";
+import { setDefaultTerminalColors, visibleWidth } from "@relay/tui";
+import chalk from "chalk";
 import { expect } from "vitest";
 import { loadThemeFromPath, setThemeInstance } from "../../../src/modes/interactive/theme/theme.js";
 
@@ -55,6 +56,10 @@ export function goldenSnippet(id: string, n: number): GoldenRow[] {
 
 /** Relay's own theme, in truecolor, so every colour on screen is a theme token's. */
 export function useRelayTheme(): void {
+	// The terminal answers OSC 11 with Relay's own background, so diff lines get their tint as they do on screen.
+	// Bold and inverse are chalk's; a test's stdout is no terminal, so turn them on as the terminal has them.
+	chalk.level = 3;
+	setDefaultTerminalColors({ foreground: { r: 0xe8, g: 0xe8, b: 0xe8 }, background: { r: 0x14, g: 0x14, b: 0x14 } });
 	const path = join(here, "../../../src/modes/interactive/theme/relay.json");
 	setThemeInstance(loadThemeFromPath(path, "truecolor"));
 }

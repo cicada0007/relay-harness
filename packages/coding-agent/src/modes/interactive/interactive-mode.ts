@@ -2439,6 +2439,7 @@ export class InteractiveMode {
 			isStreaming: () => this.isAgentStreaming(),
 			planMeter: (columns, room) => this.renderPlanMeter(columns, room),
 			branch: () => this.footerDataProvider.getGitBranch() ?? undefined,
+			handOver: (run) => this.runWithTerminalHandedOver(run),
 		};
 		try {
 			const news = this.welcome === "updated" ? this.whatsNew() : [];

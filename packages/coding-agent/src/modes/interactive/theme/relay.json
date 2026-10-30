@@ -26,8 +26,8 @@
 		"toolPendingBg": "#171717",
 		"toolSuccessBg": "#141f17",
 		"toolErrorBg": "#241618",
-		"diffAddedBg": "#0f2a1b",
-		"diffRemovedBg": "#3a1515"
+		"diffAddedBg": "#16261a",
+		"diffRemovedBg": "#2b1519"
 	},
 	"colors": {
 		"accent": "primary",

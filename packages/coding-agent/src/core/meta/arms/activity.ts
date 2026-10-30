@@ -267,6 +267,8 @@ export class ArmActivity implements ArmReport {
 			return;
 		}
 		if (entry.type !== "user") return;
+		// One turn's reads are one line (T09 "Read a, b +3"), said once its results are in.
+		const reads: Array<{ path: string; lines?: number }> = [];
 		for (const part of Array.isArray(message.content) ? message.content : []) {
 			if (!isRecord(part) || part.type !== "tool_result" || typeof part.tool_use_id !== "string") continue;
 			const call = this.pending.get(part.tool_use_id);
@@ -279,9 +281,7 @@ export class ArmActivity implements ArmReport {
 			} else if (failed) {
 			} else if (call.name === "Read") {
 				const path = call.input.file_path ?? call.input.path;
-				if (typeof path === "string") {
-					this.emit({ type: "arm.read", path: this.relative(path), lines: numberedLines(output) });
-				}
+				if (typeof path === "string") reads.push({ path: this.relative(path), lines: numberedLines(output) });
 			} else if (call.name === "Grep" || call.name === "Glob") {
 				const pattern = call.input.pattern;
 				if (typeof pattern === "string") {
@@ -297,6 +297,8 @@ export class ArmActivity implements ArmReport {
 				for (const edit of claudeEdits(call, output)) this.edited(edit);
 			}
 		}
+		if (reads.length === 1) this.emit({ type: "arm.read", path: reads[0]!.path, lines: reads[0]!.lines });
+		else if (reads.length > 1) this.emit({ type: "arm.read", paths: reads.map((read) => read.path) });
 	}
 
 	private codexLine(entry: Record<string, unknown>): void {

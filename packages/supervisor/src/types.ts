@@ -437,8 +437,11 @@ export type TaskLogLine =
 			note?: string;
 			hunk?: TaskLogHunk;
 	  }
-	/** Added 30 Oct 2026 (C04, T09): an agent read a file, and how many lines. Rows fold reads in a row into one. */
-	| { kind: "read"; path: string; lines?: number }
+	/**
+	 * Added 30 Oct 2026 (C04, T09): an agent read a file, and how many lines; `paths` when it read several at once (one
+	 * turn's reads), `path` being the first. Rows fold reads in a row into one.
+	 */
+	| { kind: "read"; path: string; paths?: string[]; lines?: number }
 	/** Added 30 Oct 2026 (T09): an agent searched: its pattern, where, and how many matches. */
 	| { kind: "search"; pattern: string; paths?: string[]; matches?: number }
 	/**

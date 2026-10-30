@@ -72,15 +72,16 @@ export function agentRows(entries: readonly TaskLogEntry[], name: string): Agent
 				continue;
 			case "read": {
 				const last = items.at(-1);
+				const paths = entry.paths ?? [entry.path];
 				if (last?.kind === "read") {
-					if (!last.paths.includes(entry.path)) last.paths.push(entry.path);
+					for (const path of paths) if (!last.paths.includes(path)) last.paths.push(path);
 					delete last.lines;
 				} else {
 					items.push({
 						kind: "read",
 						at: entry.at,
-						paths: [entry.path],
-						...(entry.lines === undefined ? {} : { lines: entry.lines }),
+						paths: [...paths],
+						...(entry.lines === undefined || paths.length > 1 ? {} : { lines: entry.lines }),
 					});
 				}
 				live = undefined;

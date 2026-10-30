@@ -335,9 +335,19 @@ function taskLogLinesOf(event: TaskEvent, memory: TaskMemory): TaskLogDraft[] {
 			];
 		}
 		case "arm.read": {
-			const path = str(event.path);
+			const paths = Array.isArray(event.paths)
+				? event.paths.filter((each): each is string => typeof each === "string" && each.length > 0)
+				: [];
+			const path = str(event.path) ?? paths[0];
 			if (!path) return [];
-			return [agent({ kind: "read", path, ...(num(event.lines) === undefined ? {} : { lines: num(event.lines) }) })];
+			return [
+				agent({
+					kind: "read",
+					path,
+					...(paths.length > 1 ? { paths } : {}),
+					...(num(event.lines) === undefined ? {} : { lines: num(event.lines) }),
+				}),
+			];
 		}
 		case "arm.search": {
 			const pattern = str(event.pattern);

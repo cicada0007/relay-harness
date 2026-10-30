@@ -93,8 +93,8 @@ export abstract class FullView implements Component, Focusable {
 
 	constructor(protected readonly host: ChatSurfaceHost) {}
 
-	/** Shows it over the whole terminal and gives it the keyboard. */
-	open(): this {
+	/** Shows it over the whole terminal and gives it the keyboard. (`_tall` is the Esc overlays' own; a view is always.) */
+	open(_tall?: boolean): this {
 		this.handle = this.host.showOverlay(this, { width: "100%", maxHeight: "100%", row: 0, col: 0 });
 		this.host.focus(this);
 		this.opened();

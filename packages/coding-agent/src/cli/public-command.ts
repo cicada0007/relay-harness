@@ -114,6 +114,14 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return runInternalAgentCommand("list", args.slice(1));
 		case "attach": {
 			const rest = args.slice(1);
+			// T11, M06: `attach <task>` follows the task; `attach <task> <agent>` opens the agent's own screen.
+			if (rest[0] && !rest[0].startsWith("-") && (await namesTaskHere(rest[0]))) {
+				if (rest.length === 1) return runTaskCommand("watch", rest);
+				const { attachTaskAgent } = await import("./attach-agent.js");
+				const attached = await attachTaskAgent(rest[0], rest[1]!, process.cwd());
+				if ("refused" in attached) return fail(attached.refused);
+				return HANDLED;
+			}
 			const agent = rest[0];
 			const options = rest.slice(1);
 			if (!agent || agent.startsWith("-") || hasPositionalArguments(options)) {

@@ -324,8 +324,8 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	},
 	{
 		path: ["attach"],
-		usage: "attach <agent>",
-		summary: "Attach the interactive UI to an agent",
+		usage: "attach <agent> | attach <task> [agent]",
+		summary: "Attach the interactive UI to an agent, or follow a task and open one of its agents' own screen",
 	},
 	{
 		path: ["stop"],

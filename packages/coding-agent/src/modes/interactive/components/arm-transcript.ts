@@ -35,6 +35,7 @@ import { printableOf } from "./overlay-frame.js";
 import { chatOverlayPorts } from "./overlay-ports.js";
 import { type AgentItem, agentChip, agentColour, agentRows, liveWord, planPhrase } from "./race-rows.js";
 import { taskCounts } from "./status-line.js";
+import { hunkTotal } from "./watch-overlay.js";
 
 /** An edit's hunk shows this many lines until ctrl+o unfolds it. */
 export const FOLDED_HUNK_LINES = 8;
@@ -238,7 +239,7 @@ export class ArmTranscript extends FullView {
 					const limit = this.unfolded ? item.hunk.lines.length : FOLDED_HUNK_LINES;
 					const hunk = hunkRows(item.hunk, width, limit);
 					rows.push(...hunk.rows);
-					const total = Math.max(item.hunk.lines.length, added + removed);
+					const total = hunkTotal(item.hunk, added + removed);
 					const more = total - Math.min(limit, item.hunk.lines.length);
 					if (more > 0 && !this.unfolded) {
 						const words = `    ${theme.fg("dim", `… ${more} more lines (ctrl+o to expand)`)}`;
@@ -323,7 +324,9 @@ export class ArmTranscript extends FullView {
 		]
 			.filter(Boolean)
 			.join(theme.fg("muted", " · "));
-		const steers = task.arms
+		// The agent the keys go to first, then the others.
+		const steers = [...task.arms]
+			.sort((left, right) => Number(right.arm.name === name) - Number(left.arm.name === name))
 			.map((each) => {
 				const words = steerWords(each.arm.name);
 				return words

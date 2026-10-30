@@ -72,6 +72,11 @@ export interface ChatSurfaceHost {
 	planMeter?(columns: number, room: number): string | undefined;
 	/** Added 30 Oct 2026 (same): the branch the chat's folder is on, for a view's status line ("⎇ main"). */
 	branch?(): string | undefined;
+	/**
+	 * Added 30 Oct 2026 (same, M06): stops drawing the chat and hands the terminal to `run` (an agent's own screen in a
+	 * PTY), then draws the chat again exactly as it was.
+	 */
+	handOver?<T>(run: () => Promise<T>): Promise<T>;
 }
 
 /** A block in the live region just above the prompt. Blocks draw in `order`, lowest first. */
