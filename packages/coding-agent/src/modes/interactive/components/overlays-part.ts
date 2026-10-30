@@ -166,7 +166,12 @@ export function overlaysPart(options: OverlaysPartOptions = {}): ChatSurfacePart
 				handle(data, context) {
 					if (!context.editorFocused) return false;
 					if (context.editorEmpty && data === "/") {
-						new CommandPalette({ host, run }).open(false);
+						new CommandPalette({
+							host,
+							surface,
+							run,
+							proposedLessons: async () => (await ports.lessons()).proposed.length,
+						}).open();
 						return true;
 					}
 					if (context.editorEmpty && keyChar(data) === "?") {

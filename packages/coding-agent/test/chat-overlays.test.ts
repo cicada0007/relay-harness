@@ -17,7 +17,6 @@ import type { TaskBoard, TaskLessons } from "../src/cli/task-verbs.js";
 import type { TaskView } from "../src/core/tasks/view.js";
 import { ChatSurface, type ChatSurfaceHost } from "../src/modes/interactive/components/chat-surface.js";
 import { CHAT_SURFACE_PARTS } from "../src/modes/interactive/components/chat-surface-parts.js";
-import { CommandPalette, chooseRow, paletteRows } from "../src/modes/interactive/components/command-palette.js";
 import {
 	ConfigBlock,
 	nextValue,
@@ -27,7 +26,6 @@ import {
 	steppedValue,
 } from "../src/modes/interactive/components/config-overlay.js";
 import { DiffReviewOverlay, parsePatch } from "../src/modes/interactive/components/diff-review-overlay.js";
-import { KeysOverlay, keySections, layoutSections } from "../src/modes/interactive/components/keys-overlay.js";
 import { LessonsBlock } from "../src/modes/interactive/components/lessons-overlay.js";
 import { chatOverlayPorts, type OverlayPorts } from "../src/modes/interactive/components/overlay-ports.js";
 import { overlayRequest, overlaysPart, withOverlayVerbs } from "../src/modes/interactive/components/overlays-part.js";
@@ -254,10 +252,17 @@ describe("the overlays part", () => {
 		surface.attach(host, [overlaysPart({ ports: () => fakePorts().ports })]);
 		const empty = { editorFocused: true, editorEmpty: true, streaming: false };
 		const typed = { editorFocused: true, editorEmpty: false, streaming: false };
+		// "/" opens the palette (T18 here: no task in focus), above the prompt; Esc closes it.
 		expect(surface.dispatchKey("/", empty)).toBe(true);
-		expect(open().at(-1)?.component).toBeInstanceOf(CommandPalette);
+		expect(calls.editor).toBe("/");
+		expect(open()).toHaveLength(1);
+		expect(surface.dispatchKey(ESC, typed)).toBe(true);
+		expect(calls.editor).toBe("");
+		expect(open()).toHaveLength(0);
 		expect(surface.dispatchKey("?", empty)).toBe(true);
-		expect(open().at(-1)?.component).toBeInstanceOf(KeysOverlay);
+		expect(open()).toHaveLength(1);
+		expect(surface.dispatchKey(ESC, empty)).toBe(true);
+		expect(open()).toHaveLength(0);
 		// Typed text: "/" and "?" stay the prompt's.
 		expect(surface.dispatchKey("/", typed)).toBe(false);
 		expect(surface.dispatchKey("?", typed)).toBe(false);
@@ -323,8 +328,6 @@ describe("every overlay closes with Esc and gives the prompt back", () => {
 	const makers: Array<[string, (host: ChatSurfaceHost, ports: OverlayPorts) => { open(tall: boolean): unknown }]> = [
 		["watch", (host, ports) => new WatchOverlay({ host, ports, taskId: "upload-limits", refreshMs: 0 })],
 		["diff", (host, ports) => new DiffReviewOverlay({ host, ports, taskId: proven.id })],
-		["palette", (host) => new CommandPalette({ host, run: () => {} })],
-		["keys", (host) => new KeysOverlay(host)],
 	];
 	for (const [name, make] of makers) {
 		test(name, async () => {
@@ -350,8 +353,6 @@ describe("nothing wraps: every line fits 80×24 and 137×40", () => {
 			const overlays: Array<{ render(width: number): string[]; open(tall: boolean): unknown }> = [
 				new WatchOverlay({ host, ports, taskId: "upload-limits", refreshMs: 0 }),
 				new DiffReviewOverlay({ host, ports, taskId: proven.id }),
-				new CommandPalette({ host, run: () => {} }),
-				new KeysOverlay(host),
 			];
 			for (const overlay of overlays) overlay.open(true);
 			await flush();
@@ -588,57 +589,7 @@ describe("T17 why", () => {
 	});
 });
 
-describe("T18 / C11 palette", () => {
-	test("groups every built-in, with shell equivalents on the task", () => {
-		const rows = paletteRows(BOARD);
-		const names = rows.map((row) => row.name);
-		for (const name of ["new", "resume", "rewind", "compact", "help", "quit", "config", "keys", "watch"]) {
-			expect(names).toContain(name);
-		}
-		const why = rows.find((row) => row.name === "why")!;
-		expect(why.group.startsWith("ON THIS TASK · ")).toBe(true);
-		expect(why.shell).toMatch(/^relay why \S+$/u);
-		expect(chooseRow(why)).toMatchObject({ kind: "run" });
-		expect(chooseRow(rows.find((row) => row.name === "answer")!).kind).toBe("edit");
-		expect(chooseRow(rows.find((row) => row.name === "new")!)).toMatchObject({ kind: "run", text: "/new" });
-	});
-
-	test("filters as you type, runs on enter, and hands unknown words to the prompt", () => {
-		const { host, press, calls, open } = fakeHost();
-		const ran: string[] = [];
-		new CommandPalette({ host, run: (text) => ran.push(text) }).open(false);
-		press(..."lesso");
-		press(ENTER);
-		expect(ran).toEqual(["/lessons"]);
-		new CommandPalette({ host, run: (text) => ran.push(text) }).open(false);
-		press(..."zzqx");
-		expect(open()).toHaveLength(0);
-		expect(calls.editor).toMatch(/^\/z/u);
-		new CommandPalette({ host, run: () => {} }).open(false);
-		press(..."wat", ESC);
-		expect(calls.editor).toBe("/wat");
-	});
-});
-
-describe("T19 keys", () => {
-	test("is built from the bindings and lays out in columns that fit", () => {
-		const sections = keySections();
-		expect(sections.map((section) => section.title)).toEqual([
-			"WRITING",
-			"WHILE A TASK RUNS",
-			"ON A RESULT",
-			"IN ANY LIST",
-			"QUESTIONS",
-			"CTRL+C, ONE STEP PER PRESS",
-			"ATTACHED TO AN AGENT",
-		]);
-		for (const width of [60, 80, 137]) {
-			for (const line of layoutSections(sections, width >= 120 ? 4 : width >= 64 ? 2 : 1, width)) {
-				expect(visibleWidth(line)).toBeLessThanOrEqual(width);
-			}
-		}
-	});
-});
+// T18 / C11 palette and T19 keys: test/golden/canvas/{C11,T18,T19}.test.ts.
 
 describe("T24 config", () => {
 	test("reads, cycles and steps values, and writes only that line", () => {
