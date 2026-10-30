@@ -306,8 +306,8 @@ describe("the card in the chat", () => {
 				.statusSegments("left")
 				.map((segment) => stripAnsi(segment.render({ columns: 137, board: undefined }) ?? ""))
 				.join("");
-		// A task said first, at 137 columns: P1's hand-off and its keys.
-		expect(left()).toBe("enter go · esc cancel");
+		// A task said first, at 137 columns: T06's fields and its status words.
+		expect(left()).toBe("add-rate-limiting-to-src-api-upload-ts · not started, your call");
 		opened.card!.handleInput("e");
 		expect(left()).toBe("add-rate-limiting-to-src-api-upload-ts · not started · editing requirements");
 		opened.card!.handleInput("\x1b");
@@ -328,7 +328,7 @@ describe("the card in the chat", () => {
 		expect(surface.dispatchKey(ENTER, { editorFocused: true, editorEmpty: false, streaming: false })).toBe(false);
 	});
 
-	test("below 120 columns: T06's fields, inferred mark with file:line, plan % route, the one question", async () => {
+	test("below 139 columns: T06's fields, inferred mark with file:line, plan % route, the one question", async () => {
 		const { card } = await openCard();
 		const lines = plain(card!.render(110));
 		const text = lines.join("\n");

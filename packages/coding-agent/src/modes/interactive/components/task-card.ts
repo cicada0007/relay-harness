@@ -8,8 +8,9 @@
  *   terminal of at least 140 columns: the green card and the numbered question "❯ 1. Yes, start both · 2. Edit the
  *   requirements first · 3. Just codex · 4. Queue it and keep chatting". ↑↓ or 1–4 choose, ↵ confirms, and typing
  *   goes to the prompt as a change to the requirements ("or type a change to the requirements").
- * - **P1, the hand-off**, when the task is the first thing said (at least 120 columns): what "done" means, each plan's
- *   bars, and "❯ 1. Go — I'll be away · 2. Change what "done" means".
+ * - **P1, the hand-off**, when the task is the first thing said (at least 139 columns): what "done" means, each plan's
+ *   bars, and "❯ 1. Go — I'll be away · 2. Change what "done" means" (P1 is drawn at 139 columns; T06, the same moment
+ *   at 137, is the fields).
  * - **T06, the fields**, on a narrower terminal: the labelled rows and "? Start 2 agents with these requirements?
  *   Y yes   n no   e edit requirements   r change route   q queue it"; ctrl+o shows every file read.
  *

@@ -30,8 +30,8 @@ import { theme } from "../theme/theme.js";
 
 /** The card's box is drawn on terminals at least this wide (C03 is 140 columns); narrower ones get T06's fields. */
 export const CARD_BOX_MIN_WIDTH = 140;
-/** The hand-off (P1, 139 columns) needs this much; narrower ones get T06's fields. */
-export const HANDOFF_MIN_WIDTH = 120;
+/** The hand-off is drawn at P1's own 139 columns and up; narrower ones (T06 is drawn at 137) get T06's fields. */
+export const HANDOFF_MIN_WIDTH = 139;
 
 /** What a numbered choice does. */
 export type CardChoice = "start" | "edit" | "start-first" | "queue";
