@@ -14,6 +14,7 @@ import {
 	AGENT_PACKAGES,
 	type AgentName,
 	type AgentRow,
+	type AgentStatus,
 	type AgentsState,
 	connectedAgents,
 	formatDetectedRow,
@@ -53,6 +54,9 @@ export interface OnboardingAgentsPanelOptions {
 
 /** The screen's lines for a width, styled, as the canvas draws them (onboarding-canvas.ts). */
 class AgentsBody implements Component {
+	/** Each agent as looking first found it. */
+	private readonly found = new Map<AgentName, AgentStatus>();
+
 	constructor(
 		private readonly flow: OnboardingAgentsFlow,
 		private readonly getRows: () => number,
@@ -68,7 +72,10 @@ class AgentsBody implements Component {
 			return lines;
 		}
 		for (const name of AGENT_NAMES) {
-			const status = state.rows[name].status;
+			// What looking found stays as found (O05): "✗ not signed in" above claude's own sign-in, never rewritten.
+			const seen = state.rows[name].status;
+			if (seen && !this.found.has(name)) this.found.set(name, { ...seen });
+			const status = this.found.get(name);
 			if (!status) continue;
 			lines.push(
 				agentDetectedRow({
@@ -132,7 +139,13 @@ class AgentsBody implements Component {
 				if (row.picked) {
 					lines.push("");
 					if (row.phase.via === "api-key") lines.push(doneRow(`${name} uses ${row.phase.note ?? "an API key"}`));
-					else lines.push(agentSignedInRow(name, row.status?.plan));
+					else {
+						// Its own login ran on this terminal: the head stays above what it ended on (O06).
+						lines.push(
+							vendorLoginHead(name, loginWord(name), `opened ${vendorOf(name)}'s sign-in page in your browser`),
+						);
+						lines.push(agentSignedInRow(name, row.status?.plan));
+					}
 				}
 				break;
 			case "skipped":
@@ -172,6 +185,11 @@ class AgentsBody implements Component {
 
 function questionLead(name: AgentName, missing: boolean): string {
 	return `${name}${missing ? " · not installed" : ""} · how should ${name} sign in?`;
+}
+
+/** Whose sign-in page an agent's own login opens. */
+function vendorOf(name: AgentName): string {
+	return name === "claude" ? "Anthropic" : "OpenAI";
 }
 
 function loginWord(name: AgentName): string {

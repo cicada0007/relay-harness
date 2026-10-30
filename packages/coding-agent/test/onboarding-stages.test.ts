@@ -151,15 +151,18 @@ describe("connect your agents (O05, O06)", () => {
 			"→ install it: npm i -g @openai/codex (asks first)",
 		);
 		expect(flow.state.current).toBe("claude");
-		expect(flow.choices().map((choice) => choice.label)).toEqual([
-			"Your Claude plan (Pro/Max)",
-			"API key",
-			"Skip claude for now",
-		]);
+		// As drawn (O05): no "Skip claude" row while no other agent is connected; s still skips.
+		expect(flow.choices().map((choice) => choice.label)).toEqual(["Your Claude plan (Pro/Max)", "API key"]);
 		await flow.choose(0);
 		expect(calls).toEqual(["login claude"]);
 		expect(flow.state.rows.claude.phase).toEqual({ kind: "ready", via: "plan" });
 		expect(flow.state.current).toBe("codex");
+		// claude is connected now, so codex's question offers to go on with one agent.
+		expect(flow.choices().map((choice) => choice.label)).toEqual([
+			"Your ChatGPT plan (Plus/Pro)",
+			"API key",
+			"Skip codex for now",
+		]);
 		// The API key row is there, but not to be picked with no OPENAI_API_KEY set.
 		expect(flow.choices()[1]).toMatchObject({ disabled: true });
 		await flow.choose(1);

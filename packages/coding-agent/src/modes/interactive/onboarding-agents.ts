@@ -123,8 +123,17 @@ export interface AgentChoice {
 	disabled?: boolean;
 }
 
-/** The choices for an agent that is not ready (O05). */
-export function agentChoices(name: AgentName, row: AgentRow, envKey: string | undefined): AgentChoice[] {
+/**
+ * The choices for an agent that is not ready (O05). "Skip <agent> for now" only once another agent is connected, as
+ * drawn (claude's question has two rows, codex's three after claude signed in): it says Relay still works with one.
+ * The keys row's `s skip` skips either way.
+ */
+export function agentChoices(
+	name: AgentName,
+	row: AgentRow,
+	envKey: string | undefined,
+	otherReady = true,
+): AgentChoice[] {
 	const words = PLAN_WORDS[name];
 	const installed = row.status?.installed === true;
 	const choices: AgentChoice[] = [
@@ -143,12 +152,14 @@ export function agentChoices(name: AgentName, row: AgentRow, envKey: string | un
 				: `${words.key} not found in your environment · set it, then pick this`,
 			...(envKey && installed ? {} : { disabled: true }),
 		},
-		{
+	];
+	if (otherReady) {
+		choices.push({
 			id: "skip",
 			label: `Skip ${name} for now`,
 			detail: `Relay still works with one agent · add it later: ${APP_NAME} agents`,
-		},
-	];
+		});
+	}
 	return choices;
 }
 
@@ -254,7 +265,8 @@ export class OnboardingAgentsFlow {
 		const current = this.state.current;
 		if (!current) return [];
 		const row = this.state.rows[current];
-		const choices = agentChoices(current, row, this.ports.envKey(current));
+		const otherReady = AGENT_NAMES.some((name) => name !== current && this.state.rows[name].phase.kind === "ready");
+		const choices = agentChoices(current, row, this.ports.envKey(current), otherReady);
 		if (row.phase.kind === "failed")
 			return [{ id: "retry", label: "Try again", detail: row.phase.message }, ...choices.slice(1)];
 		return choices;
