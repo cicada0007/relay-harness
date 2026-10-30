@@ -12353,8 +12353,9 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 			// rows here would push the page past one screen.
 			addLabel("more");
 			const names = help.more.map((row) => `/${row.name}`);
-			const half = Math.ceil(names.length / 2);
-			for (const line of [names.slice(0, half), names.slice(half)]) {
+			// Three lines since the canvas's palette brought /queue, /undo, /theme, /open and /snapshot (30 Oct 2026).
+			const third = Math.ceil(names.length / 3);
+			for (const line of [names.slice(0, third), names.slice(third, 2 * third), names.slice(2 * third)]) {
 				if (line.length > 0) list.addChild(new TruncatedText(theme.fg("muted", line.join("  "))));
 			}
 			list.addChild(new Spacer(1));

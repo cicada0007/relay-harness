@@ -252,16 +252,18 @@ describe("the overlays part", () => {
 		surface.attach(host, [overlaysPart({ ports: () => fakePorts().ports })]);
 		const empty = { editorFocused: true, editorEmpty: true, streaming: false };
 		const typed = { editorFocused: true, editorEmpty: false, streaming: false };
-		// "/" opens the palette (T18 here: no task in focus), above the prompt; Esc closes it.
+		// "/" opens the palette (T18 here: no task in focus) just above the prompt; Esc closes it. "?" opens the keys.
+		const menus = () => surface.liveBlocks("above").filter((block) => block.menu).length;
 		expect(surface.dispatchKey("/", empty)).toBe(true);
 		expect(calls.editor).toBe("/");
-		expect(open()).toHaveLength(1);
+		expect(menus()).toBe(1);
 		expect(surface.dispatchKey(ESC, typed)).toBe(true);
 		expect(calls.editor).toBe("");
-		expect(open()).toHaveLength(0);
+		expect(menus()).toBe(0);
 		expect(surface.dispatchKey("?", empty)).toBe(true);
-		expect(open()).toHaveLength(1);
+		expect(menus()).toBe(1);
 		expect(surface.dispatchKey(ESC, empty)).toBe(true);
+		expect(menus()).toBe(0);
 		expect(open()).toHaveLength(0);
 		// Typed text: "/" and "?" stay the prompt's.
 		expect(surface.dispatchKey("/", typed)).toBe(false);

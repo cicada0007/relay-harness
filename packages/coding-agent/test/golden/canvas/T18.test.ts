@@ -14,7 +14,7 @@
 
 import { beforeAll, describe, expect, test } from "vitest";
 import type { TaskBoard } from "../../../src/cli/task-verbs.js";
-import { ChatSurface, PROMPT_ANCHOR } from "../../../src/modes/interactive/components/chat-surface.js";
+import { ChatSurface } from "../../../src/modes/interactive/components/chat-surface.js";
 import {
 	CommandPalette,
 	chooseItem,
@@ -57,8 +57,7 @@ describe("T18 · no task in focus", () => {
 		const palette = new CommandPalette({ host, surface, run: (text) => ran.push(text) }).open();
 		expect(palette.view.layout).toBe("t18");
 		expect(calls.editor).toBe("/");
-		expect(open()[0]?.options).toMatchObject({ aboveMarker: PROMPT_ANCHOR, offsetY: 1 });
-		expect(surface.promptAnchorHeld).toBe(true);
+		expect(surface.liveBlocks("above").map((block) => [block.id, block.menu])).toEqual([["palette", true]]);
 		const key = (data: string) =>
 			surface.dispatchKey(data, { editorFocused: true, editorEmpty: false, streaming: false });
 		key(DOWN);
@@ -66,7 +65,7 @@ describe("T18 · no task in focus", () => {
 		key(ENTER);
 		expect(ran).toEqual(["/why"]);
 		expect(open()).toHaveLength(0);
-		expect(surface.promptAnchorHeld).toBe(false);
+		expect(surface.liveBlocks("above")).toHaveLength(0);
 		expect(calls.editor).toBe("");
 	});
 

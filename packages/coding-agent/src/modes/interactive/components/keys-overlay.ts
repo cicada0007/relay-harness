@@ -1,6 +1,6 @@
 /**
  * T19 · KEYS (`?` on an empty prompt, `/keys`; match the canvas, 30 Oct 2026). The keys, grouped by when they apply,
- * drawn just above the prompt over the chat, so Home's Running block, the prompt and the status line stay in view:
+ * drawn just above the prompt (a menu block in the live region), so Home's Running block, the prompt and the status line stay in view:
  *
  *     Keys  the same letter means the same thing on every screen
  *
@@ -22,7 +22,6 @@
 import { type Component, getKeybindings, type Keybinding, matchesKey, truncateToWidth, visibleWidth } from "@relay/tui";
 import { getKeysAliasPath } from "../../../core/keybindings.js";
 import { theme } from "../theme/theme.js";
-import { PROMPT_ANCHOR } from "./chat-surface.js";
 import { keyChar } from "./overlay-frame.js";
 import type { ChatViewContext } from "./overlay-ports.js";
 
@@ -255,14 +254,7 @@ export function openKeys(context: ChatViewContext): { close(): void } {
 	};
 	const component = new KeysRows(() => host.rows());
 	if (surface) {
-		disposers.push(surface.holdPromptAnchor());
-		const handle = host.showOverlay(component, {
-			width: "100%",
-			aboveMarker: PROMPT_ANCHOR,
-			offsetY: 1,
-			nonCapturing: true,
-		});
-		disposers.push(() => handle.hide());
+		disposers.push(surface.addLiveBlock({ id: "keys", order: 1000, menu: true, component }));
 		disposers.push(
 			surface.addKeyHandler({
 				id: "keys",

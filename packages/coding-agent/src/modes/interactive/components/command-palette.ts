@@ -32,7 +32,7 @@ import { boardOrder, taskRef } from "../../../cli/task-words.js";
 import { APP_NAME } from "../../../config.js";
 import type { TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
-import { type ChatSurface, type ChatSurfaceHost, PROMPT_ANCHOR } from "./chat-surface.js";
+import type { ChatSurface, ChatSurfaceHost } from "./chat-surface.js";
 import { LineDraft } from "./overlay-frame.js";
 
 /** One command the palette lists. */
@@ -414,7 +414,7 @@ export class PaletteView {
 	}
 }
 
-/** Draws T18's rows over the chat, just above the prompt (an overlay on `PROMPT_ANCHOR`). */
+/** Draws T18's rows just above the prompt (a menu block in the live region). */
 class AbovePrompt implements Component {
 	constructor(
 		private readonly view: PaletteView,
@@ -493,14 +493,14 @@ export class CommandPalette {
 				}),
 			);
 		} else {
-			this.disposers.push(surface.holdPromptAnchor());
-			const handle = host.showOverlay(new AbovePrompt(this.view, host), {
-				width: "100%",
-				aboveMarker: PROMPT_ANCHOR,
-				offsetY: 1,
-				nonCapturing: true,
-			});
-			this.disposers.push(() => handle.hide());
+			this.disposers.push(
+				surface.addLiveBlock({
+					id: "palette",
+					order: 1000,
+					menu: true,
+					component: new AbovePrompt(this.view, host),
+				}),
+			);
 		}
 		this.disposers.push(surface.addKeyHandler({ id: "palette", handle: (data) => this.handleKey(data) }));
 		void this.options.proposedLessons?.().then(
@@ -562,6 +562,10 @@ export class CommandPalette {
 			// completion (extensions, skills, prompts, every other command) takes over.
 			if (text.includes(" ") || this.view.matches().length === 0) this.close(`/${text}`);
 			else host.setEditorText(`/${text}`);
+		} else {
+			// Any other key (ctrl+c, ctrl+d, …) closes the palette, keeps what was typed, and goes on to the prompt.
+			this.close(`/${typed}`);
+			return false;
 		}
 		host.requestRender();
 		return true;

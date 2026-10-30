@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { setKeybindings } from "@relay/tui";
 import { beforeAll, describe, expect, test } from "vitest";
 import { KeybindingsManager } from "../../../src/core/keybindings.js";
-import { ChatSurface, PROMPT_ANCHOR } from "../../../src/modes/interactive/components/chat-surface.js";
+import { ChatSurface } from "../../../src/modes/interactive/components/chat-surface.js";
 import { keyGlyph, keysLines, openKeys } from "../../../src/modes/interactive/components/keys-overlay.js";
 import { initTheme, theme } from "../../../src/modes/interactive/theme/theme.js";
 import { canvasHost, expectRole, goldenRange, plainRows } from "./canvas-kit.js";
@@ -82,13 +82,13 @@ describe("T19 · keys", () => {
 		const key = (data: string) =>
 			surface.dispatchKey(data, { editorFocused: true, editorEmpty: true, streaming: false });
 		openKeys({ host, surface, ports: undefined as never });
-		expect(open()[0]?.options).toMatchObject({ aboveMarker: PROMPT_ANCHOR, offsetY: 1 });
+		expect(surface.liveBlocks("above").map((block) => [block.id, block.menu])).toEqual([["keys", true]]);
 		expect(key("?")).toBe(true);
 		expect(open()).toHaveLength(0);
 		openKeys({ host, surface, ports: undefined as never });
 		expect(key("a")).toBe(false);
 		expect(open()).toHaveLength(0);
-		expect(surface.promptAnchorHeld).toBe(false);
+		expect(surface.liveBlocks("above")).toHaveLength(0);
 	});
 
 	test("nothing wraps at 80 or 60 columns", () => {

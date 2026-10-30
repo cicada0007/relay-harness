@@ -77,14 +77,12 @@ export interface LiveBlock {
 	 * row cap of its own, so only a block that goes away when its question is answered belongs there.
 	 */
 	place?: "above" | "below";
+	/**
+	 * A menu the person opened (T18's palette, T19's keys): drawn after the live blocks, just above the prompt, and
+	 * not counted against `LIVE_REGION_MAX_ROWS`. It goes when the person closes it.
+	 */
+	menu?: boolean;
 }
-
-/**
- * The zero-width mark the live region puts on the row just above the prompt while a part holds it
- * (`holdPromptAnchor`). An overlay shown with `aboveMarker: PROMPT_ANCHOR, offsetY: 1` sits on the rows just above the
- * prompt, over the chat, and leaves the prompt and the status line in view: T18's palette and T19's keys.
- */
-export const PROMPT_ANCHOR = "\x1b_relay:prompt-anchor\x07";
 
 export interface StatusSegmentContext {
 	/** The whole status line's width. M03's tiers: full at 76 and up, compact 52–75, minimal under 52. */
@@ -136,7 +134,6 @@ export class ChatSurface {
 	private readonly boardListeners = new Set<(board: TaskBoard | undefined) => void>();
 	private readonly disposers: Dispose[] = [];
 	private host: ChatSurfaceHost | undefined;
-	private anchorHolds = 0;
 	private taskInFocus: string | undefined;
 
 	/** Installs each part once, in order. A part that throws is skipped; the chat never fails for one. */
@@ -196,23 +193,6 @@ export class ChatSurface {
 		return this.blocks.filter((block) => (block.place ?? "above") === place);
 	}
 
-	/** Puts `PROMPT_ANCHOR` on the row above the prompt until the returned function is called. */
-	holdPromptAnchor(): Dispose {
-		this.anchorHolds++;
-		this.host?.requestRender();
-		let held = true;
-		return () => {
-			if (!held) return;
-			held = false;
-			this.anchorHolds--;
-			this.host?.requestRender();
-		};
-	}
-
-	get promptAnchorHeld(): boolean {
-		return this.anchorHolds > 0;
-	}
-
 	/**
 	 * The task this chat is about now (C11's "ON THIS TASK · upload-limits"): the last one a part said the chat turned
 	 * to, by a card put in the chat or a task verb run here. Undefined until then, and the / palette shows T18's.
@@ -253,7 +233,6 @@ export class ChatSurface {
 		this.segments.length = 0;
 		this.keys.length = 0;
 		this.boardListeners.clear();
-		this.anchorHolds = 0;
 		this.taskInFocus = undefined;
 		this.host = undefined;
 	}
@@ -267,8 +246,8 @@ export class ChatSurface {
 
 /**
  * The live region: every live block on its side of the prompt, in order, nothing wider than the line. Above the
- * prompt it is at most `LIVE_REGION_MAX_ROWS` rows, and ends with `PROMPT_ANCHOR`'s row while a part holds it; below
- * the prompt it is as tall as its blocks.
+ * prompt it is at most `LIVE_REGION_MAX_ROWS` rows, then any menu the person opened; below the prompt it is as tall as
+ * its blocks.
  */
 export class LiveRegionComponent implements Component {
 	constructor(
@@ -278,19 +257,29 @@ export class LiveRegionComponent implements Component {
 
 	render(width: number): string[] {
 		const cap = this.place === "above" ? LIVE_REGION_MAX_ROWS : Number.POSITIVE_INFINITY;
-		const lines: string[] = [];
-		for (const block of this.surface.liveBlocks(this.place)) {
-			let rendered: string[];
-			try {
-				rendered = block.component.render(width);
-			} catch {
-				continue;
+		const draw = (blocks: readonly LiveBlock[], limit: number): string[] => {
+			const lines: string[] = [];
+			for (const block of blocks) {
+				try {
+					lines.push(...block.component.render(width));
+				} catch {
+					continue;
+				}
+				if (lines.length >= limit) break;
 			}
-			lines.push(...rendered);
-			if (lines.length >= cap) break;
-		}
-		const out = lines.slice(0, cap).map((line) => truncateToWidth(line, width, ""));
-		if (this.place === "above" && this.surface.promptAnchorHeld) out.push(PROMPT_ANCHOR);
+			return lines.slice(0, limit);
+		};
+		const blocks = this.surface.liveBlocks(this.place);
+		const out = [
+			...draw(
+				blocks.filter((block) => !block.menu),
+				cap,
+			),
+			...draw(
+				blocks.filter((block) => block.menu),
+				Number.POSITIVE_INFINITY,
+			),
+		].map((line) => truncateToWidth(line, width, ""));
 		return out;
 	}
 
