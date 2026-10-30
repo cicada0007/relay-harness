@@ -30,20 +30,27 @@ const SEP = " · ";
 /** The states that need the person (M02's Needs you section): an answer, a stop to look at, a proof to merge. */
 export const NEEDS_YOU_STATES: readonly TaskState[] = ["needs-answer", "stopped", "proven"];
 
+/**
+ * What the status line counts. **Amendment, 30 Oct 2026 (first-run fixes).** A proven task is counted on its own,
+ * "1 proven" (from 100 columns), not in "need you": right after a first task succeeds, "1 need you" read as if something had gone
+ * wrong. "need you" is a question to answer or a stop to look at; the Needs you section still lists proven tasks.
+ */
 export interface TaskCounts {
 	needYou: number;
 	working: number;
 	waiting: number;
 	queued: number;
+	proven: number;
 }
 
 export function taskCounts(views: readonly TaskView[]): TaskCounts {
 	const count = (states: readonly TaskState[]) => views.filter((view) => states.includes(view.state)).length;
 	return {
-		needYou: count(NEEDS_YOU_STATES),
+		needYou: count(NEEDS_YOU_STATES.filter((state) => state !== "proven")),
 		working: count(["running"]),
 		waiting: count(["waiting"]),
 		queued: count(["queued"]),
+		proven: count(["proven"]),
 	};
 }
 
@@ -120,6 +127,7 @@ export function countWords(board: TaskBoard | undefined, columns = COUNTS_FULL_W
 	if (counts.working > 0) words.push(theme.fg("muted", `${counts.working} working`));
 	if (full && counts.waiting > 0) words.push(theme.fg("muted", `${counts.waiting} waiting`));
 	if (full && counts.queued > 0) words.push(theme.fg("muted", `${counts.queued} queued`));
+	if (full && counts.proven > 0) words.push(theme.fg("success", `${counts.proven} proven`));
 	if (counts.needYou > 0) words.push(`${theme.inverse(` ${counts.needYou} `)} ${theme.fg("text", "need you")}`);
 	if (words.length === 0) return theme.fg("dim", "idle");
 	return words.join(theme.fg("dim", SEP));

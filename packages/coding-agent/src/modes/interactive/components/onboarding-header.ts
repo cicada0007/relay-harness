@@ -8,6 +8,7 @@
  */
 
 import { type Component, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@relay/tui";
+import { metaEnabled } from "../../../core/meta/switch.js";
 import {
 	BANNER_FRAME_MS,
 	BANNER_FRAMES,
@@ -15,7 +16,8 @@ import {
 	type FirstRunStage,
 	formatStepper,
 	type MotionMode,
-	WELCOME_LINES,
+	shortWelcomeLine,
+	welcomeLines,
 	welcomeSubline,
 } from "../onboarding-stepper.js";
 import { theme } from "../theme/theme.js";
@@ -97,7 +99,8 @@ export class OnboardingHeaderComponent implements Component {
 				lines.push(theme.bold(theme.fg("text", "Welcome to Relay")));
 				lines.push(theme.fg("dim", welcomeSubline(this.options.version, this.options.motion, this.frame)));
 				lines.push("");
-				for (const line of WELCOME_LINES) lines.push(...wrapTextWithAnsi(theme.fg("text", line), safe));
+				for (const line of welcomeLines(metaEnabled()))
+					lines.push(...wrapTextWithAnsi(theme.fg("text", line), safe));
 			} else {
 				lines.push(
 					...wrapTextWithAnsi(
@@ -105,15 +108,7 @@ export class OnboardingHeaderComponent implements Component {
 						safe,
 					),
 				);
-				lines.push(
-					...wrapTextWithAnsi(
-						theme.fg(
-							"muted",
-							"Give it a task: it runs claude and codex, proves the result with your tests, and opens a PR.",
-						),
-						safe,
-					),
-				);
+				lines.push(...wrapTextWithAnsi(theme.fg("muted", shortWelcomeLine(metaEnabled())), safe));
 			}
 			lines.push("");
 		}

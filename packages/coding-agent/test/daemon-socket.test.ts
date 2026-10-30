@@ -11,6 +11,7 @@ import {
 	clearDaemonSupervisorStoppedRecord,
 	DAEMON_SUPERVISOR_INTENT_TTL_MS,
 	daemonSocketDirFor,
+	daemonSocketSuffix,
 	defaultDaemonSocketPath,
 	getDaemonSocketIdentity,
 	hasDeliberateDaemonStopSince,
@@ -41,10 +42,9 @@ describe("defaultDaemonSocketPath", () => {
 			return;
 		}
 
-		const suffix = typeof process.getuid === "function" ? String(process.getuid()) : "user";
 		const socketPath = defaultDaemonSocketPath();
 
-		expect(dirname(socketPath)).toBe(daemonSocketDirFor(tmpdir(), suffix));
+		expect(dirname(socketPath)).toBe(daemonSocketDirFor(tmpdir(), daemonSocketSuffix()));
 		expect(basename(socketPath)).toBe("daemon.sock");
 	});
 });
@@ -348,5 +348,20 @@ describe("hasDeliberateDaemonStopSince", () => {
 		writeDaemonSupervisorStopIntent(socketPath);
 		vi.setSystemTime(1_000_000 + DAEMON_SUPERVISOR_INTENT_TTL_MS);
 		expect(hasDeliberateDaemonStopSince(socketPath, 0)).toBe(false);
+	});
+});
+
+describe("daemonSocketSuffix (a second HOME reached the first HOME's service; first-run fixes, 30 Oct 2026)", () => {
+	it("keeps relay-<uid> for the account's own agent dir, so a running service is still found", () => {
+		expect(daemonSocketSuffix("/Users/sam/.relay/agent", "/Users/sam", "501")).toBe("501");
+	});
+
+	it("keys any other agent dir by its path", () => {
+		const scratch = daemonSocketSuffix("/tmp/scratch-home/.relay/agent", "/Users/sam", "501");
+		const other = daemonSocketSuffix("/tmp/other-home/.relay/agent", "/Users/sam", "501");
+		expect(scratch).toMatch(/^501-[0-9a-f]{8}$/u);
+		expect(other).toMatch(/^501-[0-9a-f]{8}$/u);
+		expect(scratch).not.toBe(other);
+		expect(daemonSocketSuffix("/tmp/scratch-home/.relay/agent", "/Users/sam", "501")).toBe(scratch);
 	});
 });

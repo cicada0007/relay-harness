@@ -39,6 +39,7 @@ import {
 	ensureWorktree,
 	excludeFromCommits,
 	fileChangesBetween,
+	filesSetupLeft,
 	headCommit,
 	MergeConflictError,
 	mergeBase,
@@ -552,7 +553,9 @@ async function runAttempt(
 		}
 		const created = await ensureWorktree(options.repo, worktree, task.branch, base);
 		const workDir = commandDir(worktree, commands.workingDirectory);
-		if (!options.runnerPrepares && commands.initialize.length > 0 && (created || !task.initialized)) {
+		// Whether this attempt set the worktree up: only then is everything uncommitted in it setup's, not an agent's.
+		const settingUp = !options.runnerPrepares && commands.initialize.length > 0 && (created || !task.initialized);
+		if (settingUp) {
 			// REPO-10: only a worktree just made is offered the cache; one an earlier attempt left may hold anything.
 			const cacheKey = created ? await dependencyCacheKey(options, worktree, commands, log) : undefined;
 			const restored = cacheKey ? await restoreDependencies(options, cacheKey, worktree, task, log) : false;
@@ -579,6 +582,8 @@ async function runAttempt(
 				throw new PreparationFailed("maintenance", report);
 			}
 		}
+		// What setup left in the worktree (a lockfile npm install wrote) stays out of the task's commit and its count.
+		const setupLeft = settingUp ? await filesSetupLeft(worktree).catch(() => undefined) : undefined;
 		const retry = attempt > 1 ? await retryBrief(worktree, base, task) : undefined;
 		const run = () =>
 			runAgent(
@@ -659,7 +664,7 @@ async function runAttempt(
 				log(`${task.id} used its ${task.budgets.turns} turns; verifying what it did`);
 			}
 			await checkoutBranchAtHead(worktree, task.branch);
-			await commitAll(worktree, commitMessage(task, attempt));
+			await commitAll(worktree, commitMessage(task, attempt), setupLeft);
 			const head = await headCommit(worktree);
 			changedFiles = await changedFilesBetween(options.repo, base, head);
 			// TEAM-14: the task horizon sizes a task from what its branch changes and the turns it took. A count git

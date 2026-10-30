@@ -14,6 +14,7 @@ import {
 	CLAUDE_PLAN_NOTICE,
 	type ClaudeInteractiveRunner,
 	ClaudePlanAuthError,
+	claudePlanConfirmLines,
 	claudePlanSignedInLine,
 	defaultClaudeInteractiveRunner,
 	describeClaudePlanFailure,
@@ -29,6 +30,7 @@ import {
 	CLAUDE_PLAN_PROVIDER,
 	CLAUDE_PLAN_PROVIDER_NAME,
 } from "../../core/claude-plan/provider.js";
+import { ClaudePlanRuntimeError } from "../../core/claude-plan/runtime.js";
 import { claudeSignInBlocker } from "../../core/counts/codes.js";
 import { countBlocked } from "../../core/counts/sender.js";
 import { getModelCatalogCachePath } from "../../core/model-catalog-cache.js";
@@ -1028,6 +1030,15 @@ export class ProviderAuthFlows {
 				signal: dialog.signal,
 				runLogin,
 				progress,
+				// Nothing is downloaded and no browser opens before the person says so (first-run fixes, 30 Oct 2026).
+				confirm: (request) =>
+					dialog.showContinueInfo(claudePlanConfirmLines(request)).then(
+						() => {
+							progress(CLAUDE_PLAN_NOTICE);
+							return true;
+						},
+						() => false,
+					),
 			});
 			const check = await this.checkClaudePlan(dialog, progress, () =>
 				(claudePlan.openSignInPage ?? openClaudeSignInPage)({ ...where, runLogin }),
@@ -1063,6 +1074,11 @@ export class ProviderAuthFlows {
 			};
 		} catch (error: unknown) {
 			if (dialog.signal.aborted) {
+				closeDialog();
+				return { status: "cancelled" };
+			}
+			// Esc at the question before the download or the browser: put off, not failed.
+			if (error instanceof ClaudePlanRuntimeError && error.code === "consent_refused") {
 				closeDialog();
 				return { status: "cancelled" };
 			}

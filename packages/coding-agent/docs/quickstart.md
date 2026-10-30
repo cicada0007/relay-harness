@@ -47,7 +47,7 @@ The first time you run `relay`, setup walks four stages in the same terminal, on
 1. **Sign in** to your Relay account with GitHub, Google, Agent ID or email. It is required, and separate from your Claude and ChatGPT logins.
 2. **Connect agents**: Relay finds the claude and codex CLIs, installs one that is missing after asking (`npm i -g @openai/codex`), and runs each vendor's own login in your terminal when it is not signed in; Relay never sees those logins. A quick check reads each agent's model and plan usage.
 3. **Pick a repo**: the folder you started in, or a repo under ~/code, most recent first. Relay names its proof commands and can run them once on main in a clean copy (no AI). If main is red it says which tests fail and stops, unless you mark them as known failures. Your rules, budget (a % of each plan's 5-hour window, 20% of each week kept for you) and notifications go into the repo's `.relay/config.toml`, then Relay shows its one notice about anonymous counts.
-4. **First task**, in the chat: up to three starters with what each is likely to take.
+4. **First task**, in the chat: up to three starters with what each is likely to take. The plan names the proof commands step 3 found; the task runs on the model the chat is connected to, and waits for Relay's Python (one-time, about 230 MB) with a line saying the step if it is not ready yet. If the task's run ends before it starts the task, the chat says why.
 
 Ctrl+C leaves setup part-way; the next `relay` opens on the same step.
 

@@ -141,6 +141,7 @@ export {
 	detectionFiles,
 	detectProject,
 	MODEL_ORIGIN,
+	ownCommand,
 	PLAYWRIGHT_CONFIGS,
 	type ProjectDetection,
 	proposeBlueprint,

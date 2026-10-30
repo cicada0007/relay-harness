@@ -121,12 +121,29 @@ export function bannerFrame(frame: number, motion: MotionMode = "full"): string[
 	return [CAPSULE_TOP, CAPSULE_UPPER, `█${inside}█ `, CAPSULE_LOWER, CAPSULE_BOTTOM];
 }
 
-/** The lines under the banner, on the first screen only (O03). */
-export const WELCOME_LINES = [
-	"Give it a task.",
-	"It runs claude and codex in parallel, proves the result with your tests, and opens a PR.",
-	"You can walk away.",
-] as const;
+/**
+ * The lines under the banner, on the first screen only (O03).
+ *
+ * **Amendment, 30 Oct 2026 (first-run fixes).** Racing claude and codex is the meta-harness's, so the welcome says so
+ * only while it is on (`RELAY_META`). Off, the default, a task is worked by Relay's own agent on the AI the chat is
+ * connected to, and the welcome says that instead of a promise the run does not keep.
+ */
+export function welcomeLines(meta: boolean): readonly string[] {
+	return [
+		"Give it a task.",
+		meta
+			? "It runs claude and codex in parallel, proves the result with your tests, and opens a PR."
+			: "It works in its own copy of your repo, proves the result with your tests, and opens a PR.",
+		"You can walk away.",
+	];
+}
+
+/** The one-line welcome a short terminal gets instead (fewer than 26 rows). */
+export function shortWelcomeLine(meta: boolean): string {
+	return meta
+		? "Give it a task: it runs claude and codex, proves the result with your tests, and opens a PR."
+		: "Give it a task: it works in its own copy, proves the result with your tests, and opens a PR.";
+}
 
 /** The line under "Welcome to Relay": the version, and that this banner will not be back. */
 export function welcomeSubline(version: string, motion: MotionMode, frame: number): string {

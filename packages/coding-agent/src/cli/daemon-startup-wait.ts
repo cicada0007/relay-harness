@@ -67,3 +67,16 @@ export function logDaemonUnavailable(socketPath: string, why: "slow" | "failed",
 		// The notice on screen is what matters; a log that cannot be written changes nothing.
 	}
 }
+
+/**
+ * A request to a service that is up but did not answer in time: "Timed out after 30000ms waiting for the Relay daemon
+ * response to …" (first-run fixes, 30 Oct 2026). Any other error is not this.
+ */
+export function isDaemonNoAnswer(error: unknown): boolean {
+	return error instanceof Error && /^Timed out after \d+ms waiting for the Relay daemon/u.test(error.message);
+}
+
+/** The one line when the service was up but did not answer the chat: it runs in this terminal instead. */
+export function daemonNoAnswerNotice(): string {
+	return "Relay's background service did not answer, so this chat runs in this terminal only and stops when you close it.";
+}

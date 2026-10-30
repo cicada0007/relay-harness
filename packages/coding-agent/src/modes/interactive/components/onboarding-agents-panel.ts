@@ -7,14 +7,8 @@
  * back a step, enter on the summary continues.
  */
 
-import {
-	type Component,
-	Container,
-	type Focusable,
-	getKeybindings,
-	truncateToWidth,
-	wrapTextWithAnsi,
-} from "@relay/tui";
+import { type Component, Container, type Focusable, getKeybindings, visibleWidth, wrapTextWithAnsi } from "@relay/tui";
+import { metaEnabled } from "../../../core/meta/switch.js";
 import {
 	AGENT_NAMES,
 	AGENT_PACKAGES,
@@ -28,6 +22,7 @@ import {
 import { firstRunKeysHint } from "../onboarding-stepper.js";
 import { theme } from "../theme/theme.js";
 import { MenuPanel } from "./menu-panel.js";
+import { wrapHanging, wrapKeys, wrapRow } from "./onboarding-wrap.js";
 
 export interface OnboardingAgentsPanelOptions {
 	header: Component;
@@ -72,8 +67,14 @@ class AgentsBody implements Component {
 			const signed = row.cells[2] as string;
 			const tone = (cell: string) =>
 				theme.fg(cell.startsWith("✓") ? "success" : cell.startsWith("✗") ? "warning" : "muted", cell);
-			const line = `  ${theme.bold(theme.fg("text", row.cells[0] as string))} ${tone(installed.padEnd(20))} ${tone(signed.padEnd(26))} ${theme.fg("muted", row.next)}`;
-			lines.push(truncateToWidth(line, width));
+			const head = `  ${theme.bold(theme.fg("text", row.cells[0] as string))} ${tone(installed.padEnd(20))} `;
+			// Wider than the screen, the row wraps under its cells; it is never cut (first-run fixes, 30 Oct 2026).
+			if (visibleWidth(head) + 27 + visibleWidth(row.next) <= width) {
+				lines.push(`${head}${tone(signed.padEnd(26))} ${theme.fg("muted", row.next)}`);
+			} else {
+				lines.push(...wrapRow(head, signed, width, 9, tone));
+				lines.push(...wrapRow(" ".repeat(9), row.next, width, 9, (text) => theme.fg("muted", text)));
+			}
 		}
 		lines.push("");
 		wrap(
@@ -119,26 +120,21 @@ class AgentsBody implements Component {
 					wrap(theme.fg("dim", "  check used under 1% of each 5-hour window"));
 				}
 				if (this.getRows() >= 34) {
+					const how = howATaskRuns(metaEnabled());
 					lines.push("");
 					wrap(theme.bold(theme.fg("text", "How a task runs")));
-					wrap(theme.fg("muted", "Each task can race both. The better proven result wins."));
+					wrap(theme.fg("muted", how.lead));
 					lines.push("");
-					for (const row of [
-						"  task ─┬─ claude  works in its own copy ─┐",
-						"        │                                 ├─ Relay runs your tests on both ─→ proven ✓ or proof failed ✗",
-						"        └─ codex   works in its own copy ─┘",
-					]) {
-						lines.push(truncateToWidth(theme.fg("muted", row), width));
+					// The drawing only where it fits whole; on a narrower screen the same words, wrapped.
+					const fits = how.diagram.every((row) => visibleWidth(row) <= width);
+					for (const row of fits ? how.diagram : how.narrow) {
+						if (fits) lines.push(theme.fg("muted", row));
+						else lines.push(...wrapHanging(theme.fg("muted", row), width, 4));
 					}
 					lines.push("");
-					wrap(
-						theme.fg(
-							"muted",
-							'An agent saying "done" counts for nothing until your tests pass. If both are proven, you see both and why one won; the winner becomes the PR.',
-						),
-					);
+					wrap(theme.fg("muted", how.after));
 				}
-				if (ready.length === 1) {
+				if (ready.length === 1 && metaEnabled()) {
 					wrap(
 						theme.fg(
 							"dim",
@@ -220,9 +216,8 @@ class AgentsBody implements Component {
 					? theme.bold(theme.fg("accent", label))
 					: theme.fg("text", label);
 			lines.push(
-				truncateToWidth(
-					`${pointer}${styledLabel}${theme.fg(choice.disabled ? "dim" : "muted", choice.detail)}`,
-					width,
+				...wrapRow(`${pointer}${styledLabel}`, choice.detail, width, labelWidth + 2, (text) =>
+					theme.fg(choice.disabled ? "dim" : "muted", text),
 				),
 			);
 		}
@@ -285,6 +280,35 @@ class HintLine implements Component {
 	constructor(private readonly text: () => string) {}
 	invalidate(): void {}
 	render(width: number): string[] {
-		return ["", ...wrapTextWithAnsi(theme.fg("dim", this.text()), width)];
+		return ["", ...wrapKeys(this.text(), width, (line) => theme.fg("dim", line))];
 	}
+}
+
+/**
+ * "How a task runs", as the setting in force makes it true (first-run fixes, 30 Oct 2026): claude and codex race each
+ * task only while the meta-harness is on (RELAY_META); off, Relay's own agent works it on the AI the chat is
+ * connected to. `narrow` is the same in words, for a screen the drawing does not fit.
+ */
+export function howATaskRuns(meta: boolean): { lead: string; diagram: string[]; narrow: string[]; after: string } {
+	if (meta) {
+		return {
+			lead: "Each task can race both. The better proven result wins.",
+			diagram: [
+				"  task ─┬─ claude  works in its own copy ─┐",
+				"        │                                 ├─ your tests run on both ─→ proven ✓ or failed ✗",
+				"        └─ codex   works in its own copy ─┘",
+			],
+			narrow: [
+				"  · claude and codex each work in their own copy",
+				"  · Relay runs your tests on both: proven ✓ or proof failed ✗",
+			],
+			after: 'An agent saying "done" counts for nothing until your tests pass. If both are proven, you see both and why one won; the winner becomes the PR.',
+		};
+	}
+	return {
+		lead: "Relay's own agent works each task on the AI the chat is connected to.",
+		diagram: ["  task ── Relay's agent works in its own copy ── your tests run ─→ proven ✓ or failed ✗"],
+		narrow: ["  · Relay's agent works in its own copy", "  · Relay runs your tests: proven ✓ or proof failed ✗"],
+		after: 'An agent saying "done" counts for nothing until your tests pass. The proven change becomes the PR.',
+	};
 }

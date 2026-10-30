@@ -144,7 +144,7 @@ export function formatGreenLine(result: BaselineResult): string {
 	const passed = result.rows.reduce((sum, row) => sum + (row.passed ?? 0), 0);
 	const what =
 		passed > 0
-			? `${passed} tests passed`
+			? `${passed} test${passed === 1 ? "" : "s"} passed`
 			: `${result.rows.length} check${result.rows.length === 1 ? "" : "s"} passed`;
 	return `${result.base} is green · ${what} in ${formatSeconds(result.ms)} · used no AI`;
 }

@@ -103,6 +103,7 @@ import { countTaskMoment } from "../core/counts/task-moments.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
 import { readDeclaredHarnesses } from "../core/meta/arms/declared.js";
 import { ARM_PORTS_DIR, ArmPortBlocks } from "../core/meta/arms/ports.js";
+import { readNeverRules } from "../core/meta/arms/questions.js";
 import { machinePool, providerPools } from "../core/meta/limits.js";
 import { metaEnabled } from "../core/meta/parts.js";
 import { queueRunnerFor } from "../core/meta/queue-runner.js";
@@ -1475,9 +1476,17 @@ async function queueRun(args: string[], cwd: string): Promise<number> {
 			"attached-to": { type: "string" },
 			"started-unattended": { type: "boolean" },
 			verbose: { type: "boolean" },
+			model: { type: "string" },
 		},
 	});
 	const verbose = values.verbose === true;
+	/* --model <provider/id> IS THE CHAT'S, AND NOT IN THE HELP (first-run fixes, 30 Oct 2026). The chat's first task
+	   runs on the model the chat is connected to, which need not be the saved default (a model chosen for this start
+	   only, or none saved yet), so the chat names it. Only with --attached-to: a run of its own uses the default. */
+	const chatModel = values.model?.trim() || undefined;
+	if (chatModel !== undefined && values["attached-to"] === undefined) {
+		throw new Error("--model is set only on the run the chat starts (with --attached-to).");
+	}
 	const deadline = values.until === undefined ? undefined : parseUntil(values.until, new Date());
 	const spendCapUsd =
 		values["spend-cap"] === undefined ? undefined : positiveNumber(values["spend-cap"], "--spend-cap");
@@ -1526,7 +1535,7 @@ async function queueRun(args: string[], cwd: string): Promise<number> {
 	if (values.unattended) {
 		return startUnattended(queue, deadline, spendCapUsd, plan, verbose);
 	}
-	return runForeground(queue, deadline, spendCapUsd, plan, attachedTo, startedUnattended, verbose);
+	return runForeground(queue, deadline, spendCapUsd, plan, attachedTo, startedUnattended, verbose, chatModel);
 }
 
 /** Starts a detached `relay queue run` that outlives this terminal (D-22), logging next to the queue. */
@@ -1570,6 +1579,8 @@ async function runForeground(
 	startedUnattended = false,
 	/** --verbose: routing rows, tiers, the policy version and where each task's files are, which a run does not say otherwise. */
 	verbose = false,
+	/** The chat's model (`--model`, with `--attached-to`): every task runs on it, as the chat does. */
+	chatModel?: string,
 ): Promise<number> {
 	let policy = await policyOf(await store.read());
 	// Nothing checks an autonomy level the engine does not enforce, so a run under one does not start.
@@ -1739,14 +1750,20 @@ async function runForeground(
 			// D-63: without the router every tier is the default model, which is
 			// also what turns the Decider's routing, consults and reviews off.
 			router: plan.plan.limits.router,
+			...(chatModel ? { model: chatModel } : {}),
 		});
 		model = routing.defaultModel;
 		// The Claude plan route (on unless RELAY_CLAUDE_PLAN=0) counts against the person's plan: a queue on it needs their opt-in,
 		// runs its calls with their claude.executable, and works its plan tasks one at a time.
-		const planRefusal = claudePlanUnattendedRefusal(
-			[routing.defaultModel, ...Object.values(routing.policy.tiers)],
-			services.settingsManager,
-		);
+		// A run the chat started on its own model is attended: the person is at the chat, which already runs on the plan,
+		// and chose to start the task there (first-run fixes, 30 Oct 2026).
+		const planRefusal =
+			chatModel !== undefined && attachedTo !== undefined
+				? undefined
+				: claudePlanUnattendedRefusal(
+						[routing.defaultModel, ...Object.values(routing.policy.tiers)],
+						services.settingsManager,
+					);
 		if (planRefusal) {
 			failure = planRefusal;
 			console.error(planRefusal);
@@ -1856,6 +1873,9 @@ async function runForeground(
 				...(policy.maxMinutesPerTask ? { minutes: policy.maxMinutesPerTask.value } : {}),
 			}),
 			release: pinning,
+			...(chatModel ? { model: chatModel } : {}),
+			// The person's rules, from the working tree's .relay/config.toml, as the blueprint is read (first-run fixes).
+			rules: () => readNeverRules(identity.path),
 		};
 		const runner = new QueueTaskRunner({
 			...runnerOptions,

@@ -21,7 +21,13 @@ import {
 	StaleDaemonError,
 	shutdownDaemonAndWait,
 } from "./cli/daemon-launch.js";
-import { daemonUnavailableNotice, logDaemonUnavailable, waitForInteractiveDaemon } from "./cli/daemon-startup-wait.js";
+import {
+	daemonNoAnswerNotice,
+	daemonUnavailableNotice,
+	isDaemonNoAnswer,
+	logDaemonUnavailable,
+	waitForInteractiveDaemon,
+} from "./cli/daemon-startup-wait.js";
 import { promptYesNoWithDefault } from "./cli/daemon-stop-confirm.js";
 import { launchDaemonUpdateRestartCoordinator } from "./cli/daemon-update-restart.js";
 import { processFileArguments } from "./cli/file-processor.js";
@@ -1762,10 +1768,9 @@ export async function main(args: string[], options?: MainOptions) {
 			// A fresh default chat opens a real but message-less session; the lifecycle
 			// axis treats it as a draft (hidden, discarded on detach if never used), so
 			// no DeferredAgentConnection is needed to avoid creating it up front.
-			let connection: DaemonAgentConnection;
-			let summary: SessionSummary;
+			let attached: { connection: DaemonAgentConnection; summary: SessionSummary } | undefined;
 			try {
-				({ connection, summary } = await createDaemonClientConnection({
+				attached = await createDaemonClientConnection({
 					socketPath: daemonSocketPath,
 					config: defaultSessionConfig,
 					activeSessionId: activeDaemonSessionSummary
@@ -1775,73 +1780,81 @@ export async function main(args: string[], options?: MainOptions) {
 					clientOwned: parsed.noSession,
 					noSession: parsed.noSession,
 					supportsExtensionUi: true,
-				}));
+				});
 			} catch (error) {
 				if (error instanceof DaemonSessionCreateError) {
 					console.error(chalk.red(`Error: ${error.message}`));
 					process.exit(1);
 				}
-				throw error;
+				// A service that is up but never answers (first-run fixes, 30 Oct 2026): one line in the chat, the detail
+				// in the client log, and the chat runs in this terminal, never a stack trace.
+				if (!isDaemonNoAnswer(error)) throw error;
+				countBlocked("DAEMON_START_FAILED");
+				logDaemonUnavailable(daemonSocketPath, "slow", error instanceof Error ? error.message : String(error));
+				chatInTerminal = daemonNoAnswerNotice();
 			}
-			const agentConnection: AgentConnection = connection;
-			// The daemon chose the session's model, so its line about that choice is the one to show.
-			const attachModelFallbackMessage = resolveAttachModelFallbackMessage(
-				summary,
-				startupModel.modelFallbackMessage,
-			);
+			if (attached) {
+				const { connection, summary } = attached;
+				const agentConnection: AgentConnection = connection;
+				// The daemon chose the session's model, so its line about that choice is the one to show.
+				const attachModelFallbackMessage = resolveAttachModelFallbackMessage(
+					summary,
+					startupModel.modelFallbackMessage,
+				);
 
-			const interactiveMode = new InteractiveMode({
-				agentConnection,
-				daemonSocketPath,
-				uiServices: daemonUiServices,
-				promptStashStore,
-				promptStashSessionId: summary.sessionId,
-				bindLocalSessionExtensions: false,
-				migratedProviders,
-				modelFallbackMessage: attachModelFallbackMessage,
-				initialMessage,
-				initialImages,
-				initialMessages: parsed.messages,
-				verbose: parsed.verbose,
-				screenFlags: {
-					fullscreen: parsed.fullscreen,
-					screenReader: parsed.screenReader,
-					motion: parsed.motion,
-					reducedMotion: parsed.reducedMotion,
-				},
-				// Resumed/attached daemon sessions are part of the same fleet; left
-				// arrow takes them to the agents view like any other session. The agents
-				// view was not rendered here, so we intentionally leave
-				// agentsViewOwnsStartupNotices unset and let the in-session fallback run.
-				returnToAgentsView: !parsed.noSession,
-				sessionDepth: summary.rlmDepth,
-				// Direct launch has only the attached summary; the live+passive+saved
-				// unified catalog index is not built until the agents view opens. Retained
-				// child snapshots augment this running-child fallback inside chat.
-				sessionHasChildren: summary.hasRunningRlmChildren === true,
-				modelCatalog,
-			});
+				const interactiveMode = new InteractiveMode({
+					agentConnection,
+					daemonSocketPath,
+					uiServices: daemonUiServices,
+					promptStashStore,
+					promptStashSessionId: summary.sessionId,
+					bindLocalSessionExtensions: false,
+					migratedProviders,
+					modelFallbackMessage: attachModelFallbackMessage,
+					initialMessage,
+					initialImages,
+					initialMessages: parsed.messages,
+					verbose: parsed.verbose,
+					screenFlags: {
+						fullscreen: parsed.fullscreen,
+						screenReader: parsed.screenReader,
+						motion: parsed.motion,
+						reducedMotion: parsed.reducedMotion,
+					},
+					// Resumed/attached daemon sessions are part of the same fleet; left
+					// arrow takes them to the agents view like any other session. The agents
+					// view was not rendered here, so we intentionally leave
+					// agentsViewOwnsStartupNotices unset and let the in-session fallback run.
+					returnToAgentsView: !parsed.noSession,
+					sessionDepth: summary.rlmDepth,
+					// Direct launch has only the attached summary; the live+passive+saved
+					// unified catalog index is not built until the agents view opens. Retained
+					// child snapshots augment this running-child fallback inside chat.
+					sessionHasChildren: summary.hasRunningRlmChildren === true,
+					modelCatalog,
+				});
 
-			await preloadCodeHighlighter();
-			printTimings();
-			const interactiveResult = await interactiveMode.run();
-			if (parsed.noSession) {
+				await preloadCodeHighlighter();
+				printTimings();
+				const interactiveResult = await interactiveMode.run();
+				if (parsed.noSession) {
+					return;
+				}
+				const returnedSummary = {
+					...summary,
+					...interactiveResult.source,
+					id: interactiveResult.source.activeSessionId ?? summary.id,
+				};
+				const initialScopeKey =
+					interactiveResult.type === "scoped_agents_view"
+						? {
+								sessionId: interactiveResult.source.sessionId,
+								activeSessionId: interactiveResult.source.activeSessionId,
+							}
+						: undefined;
+				await launchAgentsView(returnedSummary, initialScopeKey, interactiveResult.select);
 				return;
 			}
-			const returnedSummary = {
-				...summary,
-				...interactiveResult.source,
-				id: interactiveResult.source.activeSessionId ?? summary.id,
-			};
-			const initialScopeKey =
-				interactiveResult.type === "scoped_agents_view"
-					? {
-							sessionId: interactiveResult.source.sessionId,
-							activeSessionId: interactiveResult.source.activeSessionId,
-						}
-					: undefined;
-			await launchAgentsView(returnedSummary, initialScopeKey, interactiveResult.select);
-			return;
 		}
 	}
 	if (chatInTerminal && !sessionManager.isPersisted() && !parsed.noSession) {

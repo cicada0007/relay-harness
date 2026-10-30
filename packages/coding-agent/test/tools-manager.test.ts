@@ -171,6 +171,8 @@ describe("tools manager", () => {
 		expect(linux).toContain("sudo dnf install ripgrep");
 		expect(windows).toContain("winget install BurntSushi.ripgrep.MSVC");
 		expect(termux).toContain("pkg install ripgrep");
-		expect(mac).toContain("Relay and subagents remain available");
+		// One quiet line, with no reason for the failed download (first-run fixes, 30 Oct 2026).
+		for (const line of [mac, linux, windows, termux]) expect(line).not.toContain("\n");
+		expect(mac).not.toContain("could not install");
 	});
 });

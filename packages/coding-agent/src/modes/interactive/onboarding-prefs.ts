@@ -148,10 +148,29 @@ export const TELEMETRY_SENT_ONLY = [
 	"see exactly what's sent: relay telemetry show · kept for you on this machine, not in the repo",
 ] as const;
 export const TELEMETRY_CHOICES = [
-	{ id: "share", label: "Share anonymous usage", detail: "helps us fix things" },
+	{
+		id: "share",
+		label: "Share anonymous usage",
+		detail: "helps us fix things · signed in, your account also gets each session's cost",
+	},
 	{
 		id: "dont",
 		label: "Don't share",
-		detail: "Relay works the same either way · change it any time: relay telemetry",
+		detail: "nothing is sent, not even your account's session costs · Relay works the same",
 	},
 ] as const;
+
+/**
+ * "Don't share" (first-run fixes, 30 Oct 2026). Two things leave this machine about how it is used: the anonymous
+ * counts (telemetry), and, once signed in, what each session cost, posted to the person's own Relay account
+ * (`/api/usage`: token counts, cost and duration, never code or prompts). "Don't share" turns off both, so the
+ * person's no means nothing is sent. Sharing changes neither: the counts go, and the session costs go as before
+ * (on unless turned off with /account reporting off).
+ */
+export function dontShare(settings: {
+	setTelemetryEnabled(enabled: boolean): void;
+	setRelayUsageReporting(enabled: boolean): void;
+}): void {
+	settings.setTelemetryEnabled(false);
+	settings.setRelayUsageReporting(false);
+}

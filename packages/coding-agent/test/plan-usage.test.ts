@@ -471,7 +471,9 @@ describe("first run on a plan (D-107, decision 4)", () => {
 	it("says the first task's budget as a share of the plan, and dollars only off a plan", () => {
 		const rows = (onPlan: boolean) =>
 			formatFirstTaskPlan({ title: "T", checks: [], setUp: false, name: "acme/api", perTaskUsd: 25, onPlan })[1];
-		expect(rows(true)?.[2]).toBe("At most   25% of your 5-hour window · it works while this terminal is open");
+		expect(rows(true)?.[2]).toBe(
+			"At most   25% of your 5-hour window, keeping 20% of the week · it works while this terminal is open",
+		);
 		expect(rows(false)?.[2]).toBe("At most   $25 a task · it works while this terminal is open");
 	});
 });

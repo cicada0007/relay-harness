@@ -279,44 +279,25 @@ const TERMUX_PACKAGES: Record<string, string> = {
 function getRipgrepInstallHint(platformName: string): string {
 	switch (platformName) {
 		case "darwin":
-			return "Install it with: brew install ripgrep";
+			return "brew install ripgrep";
 		case "linux":
-			return `Install it with your package manager (for example, sudo apt install ripgrep or sudo dnf install ripgrep). See ${RIPGREP_INSTALL_URL}`;
+			return "sudo apt install ripgrep or sudo dnf install ripgrep";
 		case "win32":
-			return "Install it with: winget install BurntSushi.ripgrep.MSVC";
+			return "winget install BurntSushi.ripgrep.MSVC";
 		case "android":
-			return "Install it with: pkg install ripgrep";
+			return "pkg install ripgrep";
 		default:
-			return `Install ripgrep manually: ${RIPGREP_INSTALL_URL}`;
+			return RIPGREP_INSTALL_URL;
 	}
 }
 
+/**
+ * The one quiet line said when ripgrep is missing (first-run fixes, 30 Oct 2026): it is optional, so a failed download
+ * (GitHub unreachable, offline) is not a warning of four lines. Why the download failed stays out of it; the install
+ * command is all a person needs.
+ */
 export function formatMissingRipgrepMessage(result: ToolUnavailableResult): string {
-	let reason: string;
-	switch (result.reason) {
-		case "offline":
-			reason = "Automatic installation was skipped because offline mode is on (`--offline` or RELAY_OFFLINE).";
-			break;
-		case "manual_install_required":
-			reason = "Relay cannot install this helper automatically in Termux.";
-			break;
-		case "unsupported_platform":
-			reason = `Automatic installation is unavailable for ${result.platform}/${result.architecture}.`;
-			break;
-		case "download_failed": {
-			const detail = result.detail?.replace(/\s+/g, " ").trim();
-			reason = detail
-				? `Relay could not install it automatically: ${detail}`
-				: "Relay could not install it automatically.";
-			break;
-		}
-	}
-
-	return [
-		"ripgrep (rg) is an optional search helper. Without it, model-run file searches may be slower or fail; Relay and subagents remain available.",
-		reason,
-		getRipgrepInstallHint(result.platform),
-	].join("\n");
+	return `ripgrep (rg) isn't installed, so file searches may be slower · install it any time: ${getRipgrepInstallHint(result.platform)}`;
 }
 
 // Ensure a tool is available, downloading if necessary, and retain why provisioning failed.

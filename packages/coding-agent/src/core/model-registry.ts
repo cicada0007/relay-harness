@@ -1368,6 +1368,11 @@ export class ModelRegistry {
 		this.upsertRegisteredProvider(providerName, config);
 	}
 
+	/** Whether an extension registered this provider (its key is the extension's, not one the person gave). */
+	isExtensionProvider(providerName: string): boolean {
+		return this.registeredProviders.has(providerName);
+	}
+
 	/**
 	 * Unregister a previously registered provider.
 	 *
