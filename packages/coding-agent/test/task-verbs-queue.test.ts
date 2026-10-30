@@ -5,12 +5,12 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { QueueStore, queueDirFor, RunEventLog, resolveRepoIdentity, runDirFor } from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { queueTaskPorts } from "../src/cli/task-ports.js";
+import { branchDiff, queueTaskPorts } from "../src/cli/task-ports.js";
 import { runTaskVerb } from "../src/cli/task-verbs.js";
 import { ENV_AGENT_DIR } from "../src/config.js";
 import { readAnswers } from "../src/core/tasks/answers.js";
@@ -136,6 +136,42 @@ describe("the task verbs on a real queue", () => {
 		expect(await runTaskVerb("retry", [stopped.id], here)).toBe(0);
 		expect(printed).toEqual([`${stopped.slug} is back in the queue for its second try  Fix the flaky login test`]);
 		expect((await store.read()).tasks.find((task) => task.id === stopped.id)?.status).toBe("queued");
+	});
+
+	it("/retry in the chat puts the stopped task back and starts the queue's run, as the task card's Y does", async () => {
+		const { repo, store, stopped } = await repositoryWithQueue();
+		const printed: string[] = [];
+		const seen: string[] = [];
+		const here = queueTaskPorts(repo, {
+			chat: true,
+			print: (line) => printed.push(line),
+			startRun: async () => {
+				// The run starts on a queue that already has the task back in it.
+				const task = (await store.read()).tasks.find((each) => each.id === stopped.id);
+				seen.push(task?.status ?? "missing");
+				return "started";
+			},
+		});
+		expect(await runTaskVerb("retry", [stopped.id], here)).toBe(0);
+		expect(seen).toEqual(["queued"]);
+		expect(printed[0]).toContain(`Started ${stopped.slug} again for its second try · attached to this chat`);
+	});
+
+	it("the diff review leaves out the task's run report, which is its own commit on the branch (D-35)", async () => {
+		const { repo } = await repositoryWithQueue();
+		git(repo, "checkout", "-q", "-b", "relay/7-health");
+		writeFileSync(join(repo, "health.ts"), "export const ok = true;\n");
+		git(repo, "add", ".");
+		git(repo, "commit", "-q", "-m", "add health");
+		mkdirSync(join(repo, ".relay", "reports"), { recursive: true });
+		writeFileSync(join(repo, ".relay", "reports", "2026-10-30-health.md"), "# Report\n\nIt went well.\n");
+		git(repo, "add", ".");
+		git(repo, "commit", "-q", "-m", "relay: task report");
+		git(repo, "checkout", "-q", "main");
+		const diff = await branchDiff(repo, "main", "relay/7-health");
+		expect(diff?.files.map((file) => file.path)).toEqual(["health.ts"]);
+		expect(diff?.patch).toContain("health.ts");
+		expect(diff?.patch).not.toContain(".relay/reports");
 	});
 
 	it("relay answer keeps the answer beside the queue", async () => {

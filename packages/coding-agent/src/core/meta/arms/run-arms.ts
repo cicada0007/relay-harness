@@ -161,6 +161,11 @@ export interface ArmDriver {
 	 * silence of 90 s means the agent stalled. Relay's worker says what it did itself, through the run's events.
 	 */
 	readonly reportsLines?: boolean;
+	/**
+	 * Added 30 Oct 2026 (the audit's fixes). The model an arm will run on, when the driver knows it before the harness
+	 * starts (Relay's worker: the queue's default model for a "default" arm), so its start names it.
+	 */
+	modelFor?(arm: ArmSpec): string | undefined;
 }
 
 /** An event for the run's log, as the queue's runners send them. */
@@ -294,10 +299,12 @@ function armActivity(
 ): ArmActivityHandle | undefined {
 	const emit = options.onEvent;
 	if (!emit) return undefined;
+	const model = arm.model === "default" ? options.drivers[arm.harness]?.modelFor?.(arm) : undefined;
 	const value = new ArmActivity({
 		arm,
 		sandbox,
 		worktree,
+		...(model ? { model } : {}),
 		emit: (event) => emit({ ...event, taskId: task.id }),
 		watchSilence: options.drivers[arm.harness]?.reportsLines === true,
 		...(options.now ? { now: options.now } : {}),

@@ -107,8 +107,11 @@ function metaWords({ meta }: RelayArch): string[] {
 		understand: "understand",
 		route: "route",
 		"run-arms": "run arms",
+		"plan-budget": "plan budget",
+		questions: "questions",
 		verify: "verify",
 		record: "record",
+		lessons: "lessons",
 	};
 	return [
 		"",

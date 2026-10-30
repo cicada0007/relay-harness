@@ -143,9 +143,14 @@ export class StopCard extends ChatCard {
 		if (stop?.whose) field("Whose", WHOSE_WORDS[stop.whose]);
 		const proof = view.proof;
 		if (!proof?.level) {
-			const attempts =
-				view.arms.length === 1 ? "the attempt" : view.arms.length === 2 ? "neither attempt" : "no attempt";
-			field("Level", `none · nothing reached L1, so ${attempts} became a pull request`);
+			// Nothing reached L1, so no attempt became a pull request, however many there were (fits 80 columns).
+			const became =
+				view.arms.length === 1
+					? "no pull request was opened"
+					: view.arms.length === 2
+						? "neither attempt became a pull request"
+						: "no attempt became a pull request";
+			field("Level", `none · nothing reached L1, so ${became}`);
 		}
 		const how = proof?.checks.find((check) => check.kind === "project");
 		if (how) field("How", `Relay ran ${how.name} on a clean copy${how.detail ? ` · ${how.detail}` : ""}`);

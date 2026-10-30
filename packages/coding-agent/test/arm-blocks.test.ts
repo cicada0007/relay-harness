@@ -172,6 +172,28 @@ describe("the agents of a worked task, from its view and its log", () => {
 		expect(task.arms[1]!.tools).toHaveLength(1);
 	});
 
+	test('names the model its start resolved, never the route\'s "default"', () => {
+		const routed: TaskView = {
+			...uploadLimitsRacing,
+			arms: uploadLimitsRacing.arms.map((arm) => (arm.name === "claude" ? { ...arm, model: "default" } : arm)),
+		};
+		const task = workedTaskOf(routed, raceLog());
+		expect(task.arms.map((activity) => activity.arm.model)).toEqual(["gpt-6.1-sol", "opus-5.5"]);
+		// A model nothing resolved is left out of the block's head rather than shown as "default".
+		const { host } = fakeHost();
+		const blocks = new ArmBlocks(host);
+		blocks.setBoard(
+			board(
+				[routed],
+				raceLog().filter((entry) => entry.kind !== "start"),
+			),
+		);
+		const text = plain(blocks.render(137)).join("\n");
+		blocks.dispose();
+		expect(text).toContain("claude · your Claude Max · sandbox b");
+		expect(text).not.toContain("default");
+	});
+
 	test("takes the agents from the log when the view has none yet, and Relay's own worker as the relay agent", () => {
 		const bare: TaskView = { ...uploadLimitsRacing, arms: [] };
 		const fromLog = workedTaskOf(bare, raceLog());
