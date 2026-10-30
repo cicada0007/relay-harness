@@ -145,7 +145,7 @@ export function agentChoices(name: AgentName, row: AgentRow, envKey: string | un
 		{
 			id: "skip",
 			label: `Skip ${name} for now`,
-			detail: "Relay still works with one agent · add it any time: sign it in, and Relay finds it",
+			detail: "Relay still works with one agent · add it later: relay agents",
 		},
 	];
 	return choices;

@@ -177,11 +177,11 @@ describe("OnboardingMenuComponent", () => {
 			});
 			const playing = flat(menu);
 			expect(playing).toContain("Welcome to Relay");
-			expect(playing).toContain("relay 0.6.122 · first run · any key skips");
+			expect(playing).toContain("any key skips");
 			expect(playing).toContain("→");
 			menu.handleInput("g");
 			expect(picked).toEqual([]);
-			expect(flat(menu)).toContain("this banner won't come back");
+			expect(flat(menu)).toContain("relay 0.6.122 · first run · this banner won't show again");
 			menu.handleInput("g");
 			expect(picked).toEqual(["sign-in"]);
 			menu.dispose();
@@ -200,21 +200,11 @@ describe("OnboardingMenuComponent", () => {
 			onRelayAction: (action, provider) => picked.push([action, provider]),
 		});
 		const output = stripAnsi(menu.render(120).join("\n"));
-		expect(output).toContain("Sign in to Relay");
-		expect(output).toContain("It's separate from your Claude and ChatGPT logins.");
-		const machine = machineWord();
+		// O03: Enter signs in on relayevals.com, whose page offers the ways in; their keys still pick one here.
 		expect(output).toContain(
-			`We see this ${machine}'s name and what each session cost. Never your code or your prompts.`,
+			"Press enter to sign in to Relay. Your Claude and ChatGPT logins come next and stay with claude and codex.",
 		);
-		for (const [label, key] of [
-			["GitHub", "g"],
-			["Google", "G"],
-			["Agent ID", "a"],
-			["email", "e"],
-		] as const) {
-			const line = output.split("\n").find((each) => each.trim().startsWith(label)) ?? "";
-			expect(line.trim().endsWith(key), `${label} shows ${key}`).toBe(true);
-		}
+		expect(output).toContain("● Sign in   ○ Connect agents   ○ Pick a repo   ○ First task");
 		expect(output).not.toContain("$20");
 		menu.handleInput("\r");
 		menu.handleInput("G");
@@ -222,7 +212,7 @@ describe("OnboardingMenuComponent", () => {
 		menu.handleInput("e");
 		menu.handleInput("g");
 		expect(picked).toEqual([
-			["sign-in", "github"],
+			["sign-in", undefined],
 			["sign-in", "google"],
 			["sign-in", "agentid"],
 			["sign-in", "email"],
@@ -245,7 +235,11 @@ describe("OnboardingMenuComponent", () => {
 			secondsRemaining: 600,
 		});
 		const output = flat(menu);
-		expect(output).toContain("Opened your browser · or use code RLAY-A1B2-C3D4 at relayevals.com/device");
+		// O04: the code in its box, the page as a person types it, and the keys for it.
+		expect(output).toContain("│ code RLAY-A1B2-C3D4 check it matches the page, then approve │");
+		expect(output).toContain("Opening relayevals.com/device in your browser…");
+		expect(output).toContain("c copy link · enter open again");
+		expect(output).toContain("Waiting for approval in the browser 0s · code good for 10 more min · esc cancel");
 		expect(output).not.toContain("?code=");
 	});
 
@@ -417,7 +411,9 @@ describe("OnboardingMenuComponent", () => {
 		const short = await createMenu({ getRows: () => 12 });
 		short.setFound(undefined);
 		expect(short.render(80).length).toBeGreaterThan(0);
-		expect(stripAnsi(short.render(80).join("\n"))).toContain(`Welcome to Relay v${VERSION}`);
+		// The newest lines stay at the bottom with the keys row last (O03–O08); the top gives way.
+		expect(short.render(80)).toHaveLength(12);
+		expect(stripAnsi(short.render(80).at(-1) ?? "")).toContain("ctrl+c quit (nothing half-done is kept)");
 		const menu = await createMenu({
 			getRows: () => 20,
 			connectOptions: [

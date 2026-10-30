@@ -329,7 +329,7 @@ describe("the first task in the chat, worked by the queue's supervisor", () => {
 		const controller = new FirstTaskController(chat.value);
 		await controller.offer();
 		expect(chat.screen()).toContain("Relay read acme-api and found three good starters:");
-		expect(chat.screen()).toContain("› describe a task, or type 1–3 to pick one");
+		expect(chat.screen()).toContain("❯ 1.");
 
 		expect(controller.isPick("1")).toBe(true);
 		await controller.pick("1");

@@ -261,10 +261,12 @@ export interface DeviceCodeView {
 /** The device code, in its box, and the keys for it (O04). There is no "s skip" (decision 9). */
 export function deviceCodeRows(view: DeviceCodeView): string[] {
 	const ways = view.ways ?? "GitHub · Google · email";
+	// 69 wide as drawn; a longer code widens the box rather than breaking it.
+	const boxWidth = Math.max(69, 14 + visibleWidth(view.code) + 3 + 39 + 4);
 	return [
 		`${G2}${ink.text(view.opened ? "Opening " : "Open ")}${ink.text(view.page)} ${ink.text(view.opened ? "in your browser…" : "in a browser")}`,
 		...boxRows(
-			69,
+			boxWidth,
 			[
 				`${ink.dim(pad("code", 14))}${ink.white(view.code)}   ${ink.dim("check it matches the page, then approve")}`,
 				`${ink.dim(pad("on the page", 14))}${ink.text(ways)} ${ink.dim("· SSO for teams")}`,
@@ -285,15 +287,15 @@ export function waitingRow(spinner: string, seconds: number, minutesLeft: number
 export interface SignedInView {
 	/** "sathwik@…". */
 	who: string;
-	/** "Free plan". */
-	plan: string;
+	/** "Free plan", when the account said. */
+	plan?: string;
 	/** A trial the account started: its length in days and when it ends ("Nov 10"). */
 	trial?: { days: number; ends: string };
 }
 
 /** The signed-in lines (O04), and the one line a later screen keeps (O05). */
 export function signedInRows(view: SignedInView, full = true): string[] {
-	const head = `${G2}${ink.green("✓")} ${ink.white(`Signed in as ${view.who}`)} ${ink.dim("·")} ${ink.text(view.plan)}${
+	const head = `${G2}${ink.green("✓")} ${ink.white(`Signed in as ${view.who}`)}${view.plan ? ` ${ink.dim("·")} ${ink.text(view.plan)}` : ""}${
 		view.trial
 			? ` ${ink.dim("·")} ${ink.text(`${view.trial.days}-day Pro trial started`)} ${ink.dim("(no card)")}`
 			: ""

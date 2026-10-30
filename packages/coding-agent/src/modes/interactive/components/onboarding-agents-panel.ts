@@ -7,22 +7,38 @@
  * back a step, enter on the summary continues.
  */
 
-import { type Component, Container, type Focusable, getKeybindings, visibleWidth, wrapTextWithAnsi } from "@relay/tui";
-import { metaEnabled } from "../../../core/meta/switch.js";
+import { type Component, Container, type Focusable, getKeybindings } from "@relay/tui";
 import {
 	AGENT_NAMES,
 	AGENT_PACKAGES,
 	type AgentName,
 	type AgentRow,
+	type AgentsState,
 	connectedAgents,
-	formatCheckLine,
 	formatDetectedRow,
 	type OnboardingAgentsFlow,
 } from "../onboarding-agents.js";
-import { firstRunKeysHint } from "../onboarding-stepper.js";
-import { theme } from "../theme/theme.js";
-import { MenuPanel } from "./menu-panel.js";
-import { wrapHanging, wrapKeys, wrapRow } from "./onboarding-wrap.js";
+import {
+	agentDetectedRow,
+	agentQuestionTitle,
+	agentSignedInRow,
+	agentsFoldedRows,
+	agentsIntroRows,
+	agentsPromiseRow,
+	answeredRow,
+	type CheckView,
+	checkFootRow,
+	checkRow,
+	choiceBox,
+	doneRow,
+	firstRunKeys,
+	howTaskRunsRows,
+	ink,
+	installAnsweredRow,
+	quickCheckHead,
+	stepperRow,
+	vendorLoginHead,
+} from "../onboarding-canvas.js";
 
 export interface OnboardingAgentsPanelOptions {
 	header: Component;
@@ -34,7 +50,7 @@ export interface OnboardingAgentsPanelOptions {
 	onSkip: () => void;
 }
 
-/** The screen's lines for a width, styled. Exported for tests through the panel's render. */
+/** The screen's lines for a width, styled, as the canvas draws them (onboarding-canvas.ts). */
 class AgentsBody implements Component {
 	constructor(
 		private readonly flow: OnboardingAgentsFlow,
@@ -45,141 +61,81 @@ class AgentsBody implements Component {
 
 	render(width: number): string[] {
 		const state = this.flow.state;
-		const lines: string[] = [];
-		const wrap = (text: string) => lines.push(...wrapTextWithAnsi(text, width));
-		wrap(theme.bold(theme.fg("text", "Connect your agents")));
-		wrap(
-			theme.fg(
-				"muted",
-				"Relay drives the claude and codex CLIs you already use, signed in as you. Looked on PATH and in Relay's own runtime:",
-			),
-		);
-		lines.push("");
+		const lines: string[] = [...agentsIntroRows(), ""];
 		if (state.stage === "looking") {
-			lines.push(theme.fg("muted", "  Looking for claude and codex…"));
+			lines.push(`  ${ink.dim("Looking for claude and codex…")}`);
 			return lines;
 		}
 		for (const name of AGENT_NAMES) {
 			const status = state.rows[name].status;
 			if (!status) continue;
-			const row = formatDetectedRow(name, status);
-			const installed = row.cells[1] as string;
-			const signed = row.cells[2] as string;
-			const tone = (cell: string) =>
-				theme.fg(cell.startsWith("✓") ? "success" : cell.startsWith("✗") ? "warning" : "muted", cell);
-			const head = `  ${theme.bold(theme.fg("text", row.cells[0] as string))} ${tone(installed.padEnd(20))} `;
-			// Wider than the screen, the row wraps under its cells; it is never cut (first-run fixes, 30 Oct 2026).
-			if (visibleWidth(head) + 27 + visibleWidth(row.next) <= width) {
-				lines.push(`${head}${tone(signed.padEnd(26))} ${theme.fg("muted", row.next)}`);
-			} else {
-				lines.push(...wrapRow(head, signed, width, 9, tone));
-				lines.push(...wrapRow(" ".repeat(9), row.next, width, 9, (text) => theme.fg("muted", text)));
-			}
+			lines.push(
+				agentDetectedRow({
+					name,
+					installed: status.installed,
+					...(status.version ? { version: status.version } : {}),
+					signedIn: status.signedIn && status.notAccount !== true,
+					...(status.plan ? { plan: status.plan } : {}),
+					next: formatDetectedRow(name, status).next.replace(/^→ /u, ""),
+				}),
+			);
 		}
-		lines.push("");
-		wrap(
-			theme.fg(
-				"dim",
-				"Relay never reads, stores or proxies these logins. Each agent keeps its own; your plan limits stay the same as using it alone.",
-			),
-		);
+		lines.push("", agentsPromiseRow());
 		for (const name of AGENT_NAMES) {
-			const row = state.rows[name];
-			const said = this.outcome(name, row);
-			if (said.length > 0 && !(state.current === name && state.stage === "asking")) {
-				lines.push("");
-				for (const each of said) wrap(each);
-			}
-		}
-		if (state.stage === "asking" && state.current) {
-			lines.push("");
-			lines.push(...this.question(state.current, width));
+			if (state.stage === "asking" && state.current === name) lines.push(...this.question(name, width));
+			else lines.push(...this.outcome(name, state.rows[name]));
 		}
 		if (state.stage === "checking" || state.stage === "done") {
-			lines.push("");
-			wrap(
-				`${theme.bold(theme.fg("text", "Quick check"))}${theme.fg("muted", " · one tiny prompt to each agent, to read its model, plan and limits")}`,
-			);
 			const ready = connectedAgents(state);
+			lines.push("", quickCheckHead(), "");
 			if (ready.length === 0) {
-				wrap(theme.fg("muted", "  No agent connected. Relay's own chat still works on the AI you connect next."));
+				lines.push(`  ${ink.dim("No agent connected. Relay's own chat still works on the AI you connect next.")}`);
 			}
 			for (const name of ready) {
 				const row = state.rows[name];
 				if (!row.check) {
-					lines.push(theme.fg("muted", `  ${name} · checking…`));
+					lines.push(`  ${ink.dim(`${name} · checking…`)}`);
 					continue;
 				}
-				const text = formatCheckLine(name, row);
-				wrap(
-					`  ${theme.fg(row.check.ok ? "success" : "warning", text.slice(0, 1))}${theme.fg("text", text.slice(1))}`,
-				);
+				lines.push(checkRow(checkView(name, row)));
 			}
 			if (state.stage === "done" && ready.length > 0) {
-				if (ready.some((name) => state.rows[name].check?.usage)) {
-					wrap(theme.fg("dim", "  check used under 1% of each 5-hour window"));
-				}
-				if (this.getRows() >= 34) {
-					const how = howATaskRuns(metaEnabled());
-					lines.push("");
-					wrap(theme.bold(theme.fg("text", "How a task runs")));
-					wrap(theme.fg("muted", how.lead));
-					lines.push("");
-					// The drawing only where it fits whole; on a narrower screen the same words, wrapped.
-					const fits = how.diagram.every((row) => visibleWidth(row) <= width);
-					for (const row of fits ? how.diagram : how.narrow) {
-						if (fits) lines.push(theme.fg("muted", row));
-						else lines.push(...wrapHanging(theme.fg("muted", row), width, 4));
-					}
-					lines.push("");
-					wrap(theme.fg("muted", how.after));
-				}
-				if (ready.length === 1 && metaEnabled()) {
-					wrap(
-						theme.fg(
-							"dim",
-							"Only one agent connected? Relay still works: it races two attempts of the same agent.",
-						),
-					);
-				}
+				if (ready.some((name) => state.rows[name].check?.usage)) lines.push(checkFootRow());
+				if (this.getRows() >= 34) lines.push("", ...howTaskRunsRows(ready));
+				lines.push("", stepperRow(2, "step 2 of 4 done · next: pick a repo · about 1 min", { gap: 8 }));
 			}
 		}
 		return lines;
 	}
 
-	/** What happened to an agent, once its question is answered. */
+	/** What happened to an agent, once its question is answered (O06). */
 	private outcome(name: AgentName, row: AgentRow): string[] {
 		const lines: string[] = [];
-		if (row.picked && row.status && !row.status.installed && row.phase.kind !== "ask") {
-			lines.push(
-				`${theme.fg("muted", `${name} · not installed · how should ${name} sign in?`)}  ${theme.fg("success", `✓ ${row.picked}`)}`,
-			);
+		const missing = row.status !== undefined && !row.status.installed;
+		if (row.picked && row.phase.kind !== "ask") {
+			lines.push("", answeredRow(questionLead(name, missing), pickedLabel(row)));
 		}
-		if (row.installed)
-			lines.push(theme.fg("success", `✓ ${name} installed · ${Math.round(row.installed.ms / 1000)}s`));
+		if (row.installed) {
+			lines.push(installAnsweredRow(name, `npm i -g ${AGENT_PACKAGES[name]}`));
+			lines.push(doneRow(`${name} installed`, `${Math.round(row.installed.ms / 1000)}s`));
+		}
 		switch (row.phase.kind) {
 			case "installing":
-				lines.push(theme.fg("muted", `Installing ${name}: npm i -g ${AGENT_PACKAGES[name]}…`));
+				lines.push(installAnsweredRow(name, `npm i -g ${AGENT_PACKAGES[name]}`));
+				lines.push(`  ${ink.dim(`Installing ${name}…`)}`);
 				break;
 			case "signing-in":
-				lines.push(
-					theme.fg(
-						"muted",
-						`${name}'s own sign-in · ${name}'s screen, as ${name} draws it · Relay only waits for it to finish`,
-					),
-				);
+				lines.push("", vendorLoginHead(name, loginWord(name), "Relay only waits for it to finish"));
 				break;
 			case "ready":
 				if (row.picked) {
-					lines.push(
-						row.phase.via === "api-key"
-							? theme.fg("success", `✓ ${name} uses ${row.phase.note ?? "an API key"}`)
-							: `${theme.fg("success", `✓ ${name} signed in`)}${theme.fg("text", `${row.status?.plan ? ` · ${row.status.plan}` : ""} · Relay saw "signed in", never the login`)}`,
-					);
+					lines.push("");
+					if (row.phase.via === "api-key") lines.push(doneRow(`${name} uses ${row.phase.note ?? "an API key"}`));
+					else lines.push(agentSignedInRow(name, row.status?.plan));
 				}
 				break;
 			case "skipped":
-				lines.push(theme.fg("dim", `· ${name} skipped · sign it in any time, and Relay finds it`));
+				lines.push(`  ${ink.dim(`· ${name} skipped · add it later: relay agents`)}`);
 				break;
 			default:
 				break;
@@ -189,40 +145,67 @@ class AgentsBody implements Component {
 
 	private question(name: AgentName, width: number): string[] {
 		const row = this.flow.state.rows[name];
-		const lines: string[] = [];
-		const missing = row.status && !row.status.installed;
-		const lead = `${name}${missing ? " · not installed" : ""} · how should ${name} sign in?`;
+		const missing = row.status !== undefined && !row.status.installed;
 		if (row.phase.kind === "confirm-install") {
-			lines.push(`${theme.fg("muted", lead)}  ${theme.fg("success", `✓ ${row.picked ?? ""}`)}`);
-			lines.push(
-				`${theme.bold(theme.fg("text", `Install ${name} with npm i -g ${AGENT_PACKAGES[name]}?`))}  ${theme.fg("muted", "y yes · n no")}`,
-			);
-			return lines.flatMap((line) => wrapTextWithAnsi(line, width));
+			return [
+				"",
+				answeredRow(questionLead(name, missing), pickedLabel(row)),
+				`  ${ink.dim(`Install ${name} with `)}${ink.text(`npm i -g ${AGENT_PACKAGES[name]}`)}${ink.dim("?")}  ${ink.dim("y yes · n no")}`,
+			];
 		}
-		if (row.phase.kind === "installing" || row.phase.kind === "signing-in") {
-			return this.outcome(name, row).flatMap((line) => wrapTextWithAnsi(line, width));
-		}
-		if (row.phase.kind === "failed") lines.push(theme.fg("warning", `✗ ${row.phase.message}`));
-		lines.push(theme.bold(theme.fg("text", lead)));
+		if (row.phase.kind === "installing" || row.phase.kind === "signing-in") return this.outcome(name, row);
+		const lines: string[] = [];
+		if (row.phase.kind === "failed") lines.push("", `  ${ink.amber(`✗ ${row.phase.message}`)}`);
 		const choices = this.flow.choices();
-		const labelWidth = Math.max(...choices.map((choice, index) => `${index + 1}. ${choice.label}`.length)) + 3;
-		for (const [index, choice] of choices.entries()) {
-			const selected = index === this.flow.state.selected;
-			const label = `${index + 1}. ${choice.label}`.padEnd(labelWidth);
-			const pointer = selected ? theme.fg("accent", "❯ ") : "  ";
-			const styledLabel = choice.disabled
-				? theme.fg("dim", label)
-				: selected
-					? theme.bold(theme.fg("accent", label))
-					: theme.fg("text", label);
-			lines.push(
-				...wrapRow(`${pointer}${styledLabel}`, choice.detail, width, labelWidth + 2, (text) =>
-					theme.fg(choice.disabled ? "dim" : "muted", text),
-				),
-			);
-		}
+		lines.push(
+			...choiceBox(width, {
+				title: agentQuestionTitle(name, !missing),
+				choices: choices.map((choice) => ({ label: choice.label, detail: choice.detail })),
+				selected: this.flow.state.selected,
+				focused: true,
+			}),
+		);
 		return lines;
 	}
+}
+
+function questionLead(name: AgentName, missing: boolean): string {
+	return `${name}${missing ? " · not installed" : ""} · how should ${name} sign in?`;
+}
+
+function loginWord(name: AgentName): string {
+	return name === "claude" ? "own sign-in" : "own login";
+}
+
+/** The answer as it was asked: "1. Your ChatGPT plan (Plus/Pro)". */
+function pickedLabel(row: AgentRow): string {
+	const picked = row.picked ?? "";
+	if (picked === "API key") return `2. ${picked}`;
+	if (picked.startsWith("Skip")) return `3. ${picked}`;
+	return `1. ${picked}`;
+}
+
+function checkView(name: AgentName, row: AgentRow): CheckView {
+	const check = row.check;
+	return {
+		name,
+		ok: check?.ok === true,
+		...(check?.model ? { model: check.model } : {}),
+		...(row.status?.plan ? { plan: row.status.plan } : {}),
+		...(check?.usage?.fiveHourPct !== undefined ? { fiveHourPct: Math.round(check.usage.fiveHourPct) } : {}),
+		...(check?.usage?.weekPct !== undefined ? { weekPct: Math.round(check.usage.weekPct) } : {}),
+		seconds: (check?.ms ?? 0) / 1000,
+		...(check && !check.ok ? { error: `the check didn't answer${check.error ? `: ${check.error}` : ""}` } : {}),
+	};
+}
+
+/** The step's folded lines, kept above the next step (O07's top). */
+export function agentsFolded(state: AgentsState): string[] {
+	const ready = connectedAgents(state);
+	return agentsFoldedRows(
+		ready.map((name) => checkView(name, state.rows[name])),
+		ready,
+	);
 }
 
 export class OnboardingAgentsPanel extends Container implements Focusable {
@@ -230,20 +213,17 @@ export class OnboardingAgentsPanel extends Container implements Focusable {
 
 	constructor(private readonly options: OnboardingAgentsPanelOptions) {
 		super();
-		const panel = new MenuPanel({ title: "" });
-		this.addChild(panel);
-		panel.addChild(options.header);
-		panel.addChild(new AgentsBody(options.flow, options.getRows ?? (() => 40)));
-		panel.addChild(new HintLine(() => this.hint()));
+		this.addChild(options.header);
+		this.addChild(new AgentsBody(options.flow, options.getRows ?? (() => 40)));
 	}
 
-	private hint(): string {
+	/** The keys row's words, for the screen's last row. */
+	keys(): string {
 		const state = this.options.flow.state;
-		if (state.stage === "done") return "enter continue · esc back · ctrl+c quit (nothing half-done is kept)";
 		if (state.current && state.rows[state.current].phase.kind === "confirm-install") {
 			return "y install · n back · ctrl+c quit (nothing half-done is kept)";
 		}
-		return firstRunKeysHint(true);
+		return firstRunKeys(true);
 	}
 
 	handleInput(data: string): void {
@@ -272,15 +252,6 @@ export class OnboardingAgentsPanel extends Container implements Focusable {
 		else if (kb.matches(data, "tui.select.confirm")) void flow.choose();
 		else if (/^[1-3]$/u.test(data)) void flow.choose(Number(data) - 1);
 		else if (data === "s" || data === "S") flow.skipCurrent();
-	}
-}
-
-/** The keys line under the screen. */
-class HintLine implements Component {
-	constructor(private readonly text: () => string) {}
-	invalidate(): void {}
-	render(width: number): string[] {
-		return ["", ...wrapKeys(this.text(), width, (line) => theme.fg("dim", line))];
 	}
 }
 

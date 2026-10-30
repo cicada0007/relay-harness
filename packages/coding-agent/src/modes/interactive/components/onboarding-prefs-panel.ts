@@ -8,19 +8,24 @@
  * esc goes back a step; ctrl+c leaves. The panel only renders and reports; the flow (interactive-mode) saves.
  */
 
-import { type Component, Container, type Focusable, getKeybindings, wrapTextWithAnsi } from "@relay/tui";
+import { type Component, Container, type Focusable, getKeybindings } from "@relay/tui";
+import {
+	choiceBox,
+	firstRunKeys,
+	ink,
+	rulesRows,
+	savedRow,
+	TELEMETRY_CHOICES,
+	telemetryRows,
+} from "../onboarding-canvas.js";
 import {
 	type FirstRunPrefs,
-	formatRules,
 	nextMotion,
-	TELEMETRY_CHOICES,
-	TELEMETRY_NOTHING_YET,
-	TELEMETRY_QUESTION,
-	TELEMETRY_SENT_ONLY,
+	RULES_ALLOWED,
+	RULES_NEVER,
+	TASK_FIVE_HOUR_PCT,
+	WEEKLY_RESERVE_PCT,
 } from "../onboarding-prefs.js";
-import { theme } from "../theme/theme.js";
-import { MenuPanel } from "./menu-panel.js";
-import { wrapHanging, wrapKeys, wrapRow } from "./onboarding-wrap.js";
 
 export type PrefsStage = "rules" | "saving" | "telemetry";
 
@@ -48,10 +53,8 @@ export class OnboardingPrefsPanel extends Container implements Focusable {
 	constructor(private readonly options: OnboardingPrefsPanelOptions) {
 		super();
 		this.prefs = { ...options.prefs };
-		const panel = new MenuPanel({ title: "" });
-		this.addChild(panel);
-		panel.addChild(options.header);
-		panel.addChild({ invalidate() {}, render: (width: number) => this.body(width) });
+		this.addChild(options.header);
+		this.addChild({ invalidate() {}, render: (width: number) => this.body(width) });
 	}
 
 	getStage(): PrefsStage {
@@ -62,77 +65,43 @@ export class OnboardingPrefsPanel extends Container implements Focusable {
 		return { ...this.prefs };
 	}
 
-	private body(width: number): string[] {
-		const lines: string[] = [];
-		const wrap = (text: string) => lines.push(...wrapTextWithAnsi(text, width));
-		wrap(
-			`${theme.fg("accent", "●")} ${theme.bold(theme.fg("text", `Your rules for ${this.options.repoName}.`))} ${theme.fg("muted", "Safe defaults; change any line now, or later in .relay/config.toml.")}`,
-		);
-		lines.push("");
-		const compact = (this.options.getRows?.() ?? 40) < 34;
-		// Short terminal, at the notice: the rules were just read and saved, so the notice has the screen.
-		if (!(compact && this.stage === "telemetry")) {
-			for (const row of formatRules(this.prefs)) {
-				const shown = compact ? row.lines.filter((_, index) => index === 0 || row.label === "Tell me") : row.lines;
-				for (const [index, text] of shown.entries()) {
-					const label = index === 0 ? theme.fg("text", row.label.padEnd(10)) : " ".repeat(10);
-					lines.push(...wrapHanging(`  ${label}${theme.fg(index === 0 ? "text" : "muted", text)}`, width, 12));
-				}
-				if (!compact) lines.push("");
-			}
-			if (compact) lines.push("");
-		}
+	/** The keys row's words, for the screen's last row. */
+	keys(): string {
 		if (this.stage === "rules") {
-			lines.push(
-				...wrapKeys(
-					"enter save · b bell · d desktop · m motion · esc back · ctrl+c quit (nothing half-done is kept)",
-					width,
-					(line) => theme.fg("dim", line),
-				),
-			);
-			return lines;
+			return "enter save · b bell · d desktop · m motion · esc back · ctrl+c quit (nothing half-done is kept)";
 		}
-		if (this.stage === "saving") {
-			lines.push(theme.fg("muted", "Saving…"));
-			return lines;
-		}
+		return firstRunKeys(true, "choose");
+	}
+
+	/** Whether the file was kept as it was, not written. */
+	isKept(): boolean {
+		return this.saved?.startsWith("Kept") === true;
+	}
+
+	private body(width: number): string[] {
+		const compact = (this.options.getRows?.() ?? 40) < 34;
+		let rules = rulesRows({
+			repoName: this.options.repoName,
+			allowed: RULES_ALLOWED,
+			never: RULES_NEVER,
+			taskPct: TASK_FIVE_HOUR_PCT,
+			weekPct: WEEKLY_RESERVE_PCT,
+			bell: this.prefs.bell,
+			desktop: this.prefs.desktop,
+			motion: this.prefs.motion,
+		});
+		// A short terminal keeps one blank row between groups, not the canvas's room beside the pairing code.
+		if (compact) rules = rules.filter((row, index) => row !== "" || (index > 0 && rules[index - 1] !== ""));
+		const lines = [...rules];
+		if (this.stage === "rules") return lines;
+		if (this.stage === "saving") return [...lines, `  ${ink.dim("Saving…")}`];
 		if (this.saved) {
-			wrap(`${theme.fg("success", "✓")} ${theme.fg("text", this.saved)}`);
-			lines.push("");
-		}
-		wrap(
-			`${theme.fg("accent", "●")} ${theme.bold(theme.fg("text", TELEMETRY_QUESTION))}   ${theme.fg("muted", TELEMETRY_NOTHING_YET)}`,
-		);
-		lines.push("");
-		for (const [index, text] of TELEMETRY_SENT_ONLY.entries()) {
 			lines.push(
-				...wrapHanging(
-					`  ${index === 0 ? theme.fg("text", "Sent only".padEnd(12)) : " ".repeat(12)}${theme.fg("muted", text)}`,
-					width,
-					14,
-				),
+				this.saved.startsWith("Not saved") ? `${ink.red("✗")} ${ink.text(this.saved)}` : savedRow(this.isKept()),
 			);
 		}
-		lines.push("");
-		for (const [index, choice] of TELEMETRY_CHOICES.entries()) {
-			const selected = index === this.selected;
-			const label = `${index + 1}. ${choice.label}`.padEnd(34);
-			lines.push(
-				...wrapRow(
-					`${selected ? theme.fg("accent", "❯ ") : "  "}${selected ? theme.bold(theme.fg("accent", label)) : theme.fg("text", label)}`,
-					choice.detail,
-					width,
-					36,
-					(text) => theme.fg("muted", text),
-				),
-			);
-		}
-		lines.push("");
-		lines.push(
-			...wrapKeys("enter choose · esc back · ctrl+c quit (nothing half-done is kept)", width, (line) =>
-				theme.fg("dim", line),
-			),
-		);
+		lines.push(...telemetryRows());
+		lines.push(...choiceBox(width, { choices: TELEMETRY_CHOICES, selected: this.selected, focused: true, gap: 6 }));
 		return lines;
 	}
 
@@ -158,6 +127,8 @@ export class OnboardingPrefsPanel extends Container implements Focusable {
 		else if (kb.matches(data, "tui.select.down")) this.selected = 1;
 		else if (data === "1") this.options.onTelemetry(true);
 		else if (data === "2") this.options.onTelemetry(false);
+		// s: no answer, so the default stands (decision 6: telemetry stays opt-out).
+		else if (data === "s" || data === "S") this.options.onTelemetry(true);
 		else if (kb.matches(data, "tui.select.confirm")) this.options.onTelemetry(this.selected === 0);
 	}
 

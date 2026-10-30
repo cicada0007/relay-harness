@@ -7,18 +7,14 @@
  * capsule goes, under 26 the welcome folds into one line, so 80×24 still shows the sign-in in full.
  */
 
-import { type Component, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@relay/tui";
-import { metaEnabled } from "../../../core/meta/switch.js";
+import { type Component, visibleWidth, wrapTextWithAnsi } from "@relay/tui";
+import { stepperNote, stepperRow, welcomeBanner, welcomeRows } from "../onboarding-canvas.js";
 import {
 	BANNER_FRAME_MS,
 	BANNER_FRAMES,
-	bannerFrame,
 	type FirstRunStage,
-	formatStepper,
 	type MotionMode,
 	shortWelcomeLine,
-	welcomeLines,
-	welcomeSubline,
 } from "../onboarding-stepper.js";
 import { theme } from "../theme/theme.js";
 
@@ -88,50 +84,34 @@ export class OnboardingHeaderComponent implements Component {
 		const rows = this.options.getRows?.() ?? 40;
 		const stage = this.options.getStage();
 		const lines: string[] = [];
+		const playing = this.options.motion === "full" && this.frame < BANNER_FRAMES - 1;
 		if (this.options.showBanner && stage === 0) {
-			if (rows >= 34) {
-				for (const row of bannerFrame(this.frame, this.options.motion)) {
-					lines.push(theme.fg("accent", truncateToWidth(row, safe)));
-				}
-				lines.push("");
-			}
+			// As drawn (O03): the capsule on its grid of dots, "Welcome to Relay", what Relay does. A short terminal keeps
+			// the words: under 34 rows the banner goes, under 26 the welcome folds into one line.
+			if (rows >= 34) lines.push(...welcomeBanner(playing ? this.frame : BANNER_FRAMES, this.options.motion), "");
 			if (rows >= 26) {
-				lines.push(theme.bold(theme.fg("text", "Welcome to Relay")));
-				lines.push(theme.fg("dim", welcomeSubline(this.options.version, this.options.motion, this.frame)));
-				lines.push("");
-				for (const line of welcomeLines(metaEnabled()))
-					lines.push(...wrapTextWithAnsi(theme.fg("text", line), safe));
+				lines.push(...welcomeRows(this.options.version, playing));
 			} else {
 				lines.push(
 					...wrapTextWithAnsi(
-						`${theme.bold(theme.fg("text", "Welcome to Relay"))}${theme.fg("dim", ` · relay ${this.options.version} · first run`)}`,
+						`  ${theme.bold(theme.fg("text", "Welcome to Relay"))}${theme.fg("muted", ` · relay ${this.options.version} · first run`)}`,
 						safe,
 					),
 				);
-				lines.push(...wrapTextWithAnsi(theme.fg("muted", shortWelcomeLine(metaEnabled())), safe));
+				lines.push(...wrapTextWithAnsi(`  ${theme.fg("muted", shortWelcomeLine(true))}`, safe));
 			}
 			lines.push("");
 		}
 		lines.push(...this.stepperLines(stage, safe));
 		const hint = this.options.getHint?.();
-		if (hint) lines.push(...wrapTextWithAnsi(theme.fg("dim", hint), safe));
+		if (hint) lines.push(...wrapTextWithAnsi(`  ${theme.fg("muted", hint)}`, safe));
 		lines.push("");
 		return lines;
 	}
 
 	private stepperLines(stage: FirstRunStage, width: number): string[] {
-		const stepper = formatStepper(stage, this.options.getNote?.());
-		const stages = stepper.parts
-			.map((part) => {
-				const text = `${part.mark} ${part.label}`;
-				if (part.mark === "✓") return theme.fg("success", text);
-				if (part.mark === "●") return theme.bold(theme.fg("accent", text));
-				return theme.fg("dim", text);
-			})
-			.join("   ");
-		const note = theme.fg("muted", stepper.note);
-		const gap = width - visibleWidth(stages) - visibleWidth(note);
-		if (gap >= 4) return [`${stages}${" ".repeat(gap)}${note}`];
-		return [...wrapTextWithAnsi(stages, width), note];
+		const row = stepperRow(stage, this.options.getNote?.() ?? stepperNote(stage));
+		if (visibleWidth(row) <= width) return [row];
+		return wrapTextWithAnsi(row, width);
 	}
 }

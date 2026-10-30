@@ -66,6 +66,7 @@ import { PLAN_TASK_SHARE_PCT, PLAN_WEEK_RESERVE_PCT } from "../../core/plan-usag
 import type { UnattendedStart } from "../../core/queue/control.js";
 import { FRESH_SETUP_ENV, isFreshProject, SET_UP_TASK } from "../../core/queue/fresh-setup.js";
 import type { AgentName } from "./onboarding-agents.js";
+import { firstTaskRows, stepperRow } from "./onboarding-canvas.js";
 import { TASK_FIVE_HOUR_PCT } from "./onboarding-prefs.js";
 import { formatSetupTime, formatStepper } from "./onboarding-stepper.js";
 import { formatDollars } from "./onboarding-steps.js";
@@ -184,6 +185,8 @@ export interface FirstTaskOfferContext {
 	 * fixes, 30 Oct 2026): the plan names them instead of saying it will find out how the repo is tested.
 	 */
 	proof?: { commands: readonly string[]; green?: boolean };
+	/** What first run's last step kept on screen ("Look …", "✓ Saved to .relay/config …"), above the offer (O09). */
+	foldedAbove?: readonly string[];
 }
 
 /** The lead's "~3% of your Claude 5-hour window", for the first agent connected. */
@@ -457,6 +460,13 @@ export class FirstTaskController {
 		for (const component of looking) this.host.container.removeChild(component);
 		this.found = found;
 		this.offerOpen = found.kind !== "nothing";
+		if (found.kind === "suggestions") {
+			// As drawn (O09): the stepper's last stage, then the starters with their estimates, flush left.
+			this.host.container.addChild(new Spacer(1));
+			this.host.container.addChild(new FirstTaskOfferBlock(found, this.host.context ?? {}));
+			this.host.requestRender();
+			return;
+		}
 		const lines = formatFirstTaskOffer(found, this.host.context);
 		for (const [index, line] of lines.entries()) this.say(styleOfferLine(line), index === 0 ? 1 : 0);
 		this.host.requestRender();
@@ -707,6 +717,43 @@ export class FirstTaskController {
 		for (const component of added) this.host.container.addChild(component);
 		this.host.requestRender();
 		return added;
+	}
+}
+
+/** The offer of starters as the canvas draws it (O09), from onboarding-canvas.ts. */
+export class FirstTaskOfferBlock implements Component {
+	constructor(
+		private readonly found: Extract<FirstTaskFound, { kind: "suggestions" }>,
+		private readonly context: FirstTaskOfferContext,
+	) {}
+
+	invalidate(): void {}
+
+	render(width: number): string[] {
+		const agents = this.context.agents ?? [];
+		const first = this.found.suggestions[0]?.kind ?? "todo";
+		const rows: string[] = [];
+		if (this.context.foldedAbove?.length) rows.push(...this.context.foldedAbove, "");
+		if (this.context.setupMs !== undefined) {
+			rows.push(stepperRow(3, `Setup done in ${formatSetupTime(this.context.setupMs)}`, { noteGreen: true }), "");
+		}
+		rows.push(
+			...firstTaskRows(width, {
+				repoName: shortName(this.found.name),
+				estimate: `${formatStarterEstimate(first)}${leadShare(first, agents)}`.replace(/^ · /u, ""),
+				selected: 0,
+				starters: this.found.suggestions.map((suggestion) => {
+					const [minutes, ...usage] = formatStarterEstimate(suggestion.kind, agents).split(" · ");
+					return {
+						title: suggestion.title,
+						minutes,
+						...(usage.length > 0 ? { usage: usage.join(" · ") } : {}),
+						why: suggestion.why,
+					};
+				}),
+			}),
+		);
+		return rows;
 	}
 }
 
