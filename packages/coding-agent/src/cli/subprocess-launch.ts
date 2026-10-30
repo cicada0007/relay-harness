@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { isBunBinary } from "../config.js";
+import { getBinaryInstall, isBunBinary } from "../config.js";
 
 export interface CliSubprocessLaunchSpec {
 	command: string;
@@ -51,7 +51,10 @@ export function createCliSubprocessLaunchSpec(
 	entrypoint = process.argv[1],
 ): CliSubprocessLaunchSpec {
 	if (isBunBinary) {
-		return { command: executable, args: [...args] };
+		// The native build install.sh put in ~/.relay starts through ~/.relay/bin/relay, the link `relay update` moves to
+		// the version it installs, so what an update restarts is the new version, not the one still running (I2).
+		const command = executable === process.execPath ? (getBinaryInstall()?.link ?? executable) : executable;
+		return { command, args: [...args] };
 	}
 	if (!entrypoint) {
 		throw new Error("Cannot determine current CLI entrypoint for subprocess launch");

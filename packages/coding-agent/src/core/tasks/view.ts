@@ -226,6 +226,10 @@ export interface QuestionView {
 	askedAt?: number;
 	/** The person's rule it ran into: C06 "never: add packages". */
 	blockedBy?: string;
+	/** Added 30 Oct 2026 (E7, D-108). What it wants to run: C06 "pnpm add -D ioredis-mock". */
+	command?: string;
+	/** Added 30 Oct 2026 (E7, D-108). The reason it gave: C06 "Reason given: "mock Redis in the limit tests"". */
+	reason?: string;
 }
 
 /**
@@ -327,7 +331,9 @@ export type TaskEvent =
 	| { type: "arm.ended"; taskId: string; at: number; arm: string; ended: ArmEnd; branch?: string }
 	| { type: "proof.check"; taskId: string; at: number; arm: string; check: ProofCheck }
 	| { type: "task.question"; taskId: string; at: number; question: QuestionView }
-	| { type: "task.answered"; taskId: string; at: number; answer: string }
+	| { type: "task.answered"; taskId: string; at: number; answer: string; choice?: number }
+	/** E7 (D-108): the question closed itself, unanswered: another attempt was proven first, or nobody answered in time. */
+	| { type: "task.question.closed"; taskId: string; at: number; reason: string }
 	| { type: "task.proven"; taskId: string; at: number; proof: ProofView }
 	| { type: "task.stopped"; taskId: string; at: number; stop: StopView }
 	| { type: "task.waiting"; taskId: string; at: number; provider: PlanProvider; resumesAt: number }

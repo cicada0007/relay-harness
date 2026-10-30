@@ -93,6 +93,8 @@ function fake(options: {
 	diff?: TaskDiff;
 	lessons?: TaskLessons;
 	running?: boolean;
+	/** D-109: what `afterMerge` says Relay learned. */
+	learned?: string[];
 }): Fake {
 	let step = 0;
 	const state: Fake = {
@@ -135,6 +137,7 @@ function fake(options: {
 			state.merged.push(view.id);
 			return { base: "main", sha: "9d2f4b7e1c0a" };
 		},
+		...(options.learned ? { afterMerge: async () => options.learned ?? [] } : {}),
 		async diff() {
 			return options.diff;
 		},
@@ -153,8 +156,8 @@ function fake(options: {
 		async lessons() {
 			return options.lessons ?? { proposed: [], active: [] };
 		},
-		async acceptLesson(id) {
-			state.lessonCalls.push(`accept ${id}`);
+		async acceptLesson(id, text) {
+			state.lessonCalls.push(`accept ${id}${text ? ` ${text}` : ""}`);
 			return `Accepted ${id}.`;
 		},
 		async removeLesson(id) {
@@ -473,6 +476,27 @@ describe("relay open, merge, diff, retry and stop", () => {
 		await expect(run("merge", ["230"], { boards: [BOARD] })).rejects.toThrow(
 			"#230 is needs-answer, not proven, so Relay won't merge it. relay why 230 says where it is.",
 		);
+	});
+
+	it("says what Relay learned from the merge, after it (D-109)", async () => {
+		const learned = [
+			"Recorded in .relay/outcomes.jsonl · one line per agent · stays on this machine",
+			'Lesson proposed · from your edit to PR #231: "Put numeric limits in config/limits.ts, not inline."',
+		];
+		const { printed } = await run("merge", ["231"], { boards: [BOARD], learned });
+		expect(printed).toEqual(["Merged PR #231 into main (squash) · 9d2f4b7", ...learned]);
+	});
+
+	it("drops a lesson, and accepts one in new words", async () => {
+		const lessons: TaskLessons = {
+			proposed: [{ id: "repo:l-1", text: '"Put numeric limits in config/limits.ts."' }],
+			active: [{ id: "repo:l-2", text: '"Use lib/redis."' }],
+		};
+		expect((await run("lessons", ["drop", "2"], { boards: [[]], lessons })).lessonCalls).toEqual(["remove repo:l-2"]);
+		expect(
+			(await run("lessons", ["accept", "1", "Limits", "go", "in", "config."], { boards: [[]], lessons }))
+				.lessonCalls,
+		).toEqual(["accept repo:l-1 Limits go in config."]);
 	});
 
 	it("shows the change against the base", async () => {

@@ -615,6 +615,18 @@ When your Claude Code or Codex is signed in with a Claude (Pro, Max, Team) or Ch
 - **The meter.** What your plan says of its windows is kept in `~/.relay/agent/plan-usage.json`, the latest reading of each plan, and shown on the chat's status line: "claude 5h 34% · wk 52% │ codex 5h 18% · wk 30%". Claude Code says its windows as it works; Codex writes them in its session file, so on a plan its attempts keep their session (no `--ephemeral`), and the chat reads your newest Codex session once a minute.
 - **With an API key** (Claude Code with `ANTHROPIC_API_KEY`, Codex signed in with a key), attempts run on dollars as above.
 
+### When an attempt needs your answer
+
+With the meta-harness on (D-108), an attempt that needs you asks, and nothing waits on you: the other attempts keep going, and if one of them is proven first, the question closes itself.
+
+- **How an attempt asks.** Each one is told how: write `QUESTION.md` at the root of its copy (the question, up to three answers with the one it recommends, the exact command it wants run and why, the rule of yours it would break), then stop. It is told your rules too, the `never` list of the repository's `.relay/config.toml`, and to ask before doing any of them. Relay's own agent, Claude Code and Codex all ask this way. Relay reads the file once the attempt stops and removes it, so it never reaches the change.
+- **Refused permissions and approvals.** A permission Claude Code was refused (it says so in its stream-json, or in its result's `permission_denials`) and an approval Codex asked for are questions too. Nobody can grant them while it runs unattended, so the attempt is stopped right there: nothing ran.
+- **While it waits.** The task reads "needs your answer" (`relay status`, the chat), with the question, the command, the rule it ran into and the choices: "No, find another way without it" (recommended), "Allow `<command>` for this task only", "No, and tell it what to do instead…", "Stop claude and let codex finish alone". The asking attempt's harness has stopped, so it uses none of your plan or budget while it waits. The task's log has the question, and you are told once, with the bell and a desktop notification when the queue runs inside the chat. One question shows at a time; another attempt's waits behind it.
+- **Answering.** `relay answer <task> <text>`, or a choice's number (`relay answer upload-limits 1`), or `/answer` in the chat. The attempt goes on in the same copy, told your answer, for one more round on what is left of its budget. Allowing a command runs exactly that command once, by Relay, in the attempt's copy, and the attempt is told what came of it; no harness gets wider permissions. "Stop" ends the attempt; what it did is kept and checked like any other.
+- **When nobody answers.** A question closes itself when another attempt is proven first (the asking one is stopped, as any attempt still working then is), when the task stops, or after four hours unanswered (the attempt then ends with what it did). An attempt asks at most three questions in one try.
+
+Not built yet: the chat's question card (C06) and the phone. A queue run by the background service does not ring the terminal's bell; `relay status` and the chat show the question.
+
 ## Does it run in a clean machine
 
 On with the meta-harness (`RELAY_META=1`) unless `RELAY_META_UNDERSTAND=0` (D-100, D-103); `RELAY_META_UNDERSTAND=1` on its own turns on only `relay queue runnable`. It is the meta-harness's first part, which works out each task before any attempt starts:
@@ -865,6 +877,16 @@ The verifier runs on the strong tier (relay.arch's `verify` section), and its ca
 
 A pull request Relay opens later for a [GitHub task](remote.md) the run could not publish carries the same proof.
 
+## Lessons for every agent
+
+With the meta-harness on (`RELAY_META=1`, unless `RELAY_META_LESSONS=0`), Relay learns from what happens to its work in each repository, in one-sentence lessons you accept or drop (D-109):
+
+- **Proposed, never applied.** After a task is proven where the checks caught something on the way, after you merge its pull request with `relay merge` (or /merge) once you had edited it or told the agents something while they worked, and when the router learns a merged pull request was reverted or edited, the verifier's model reads what happened and may propose at most two lessons: "Put numeric limits in config/limits.ts, not inline." Nothing applies until you accept one. A lesson that holds a secret, or reads as an instruction to skip checks, lift limits or send data away, is never kept.
+- **`relay lessons`** lists them: proposed first, numbered, with where each came from ("from your edit to PR #231 · src/middleware/rateLimit.ts"), then the active ones. `relay lessons accept <n>` accepts one, `relay lessons accept <n> <your words>` accepts it reworded, and `relay lessons drop <n>` drops one (`remove` works too). The chat has the same as /lessons.
+- **Written to AGENTS.md, CLAUDE.md kept in sync.** Active lessons go into one section of each file, between `<!-- relay:lessons:begin … -->` and `<!-- relay:lessons:end -->`, under "Lessons from Relay". Relay never changes a line outside it. When CLAUDE.md is a link to AGENTS.md or has `@AGENTS.md`, it is left alone. Edit or remove a line inside the section and Relay keeps your change, in both files. A file Relay made only for the section is removed when the last lesson goes.
+- **Every agent is told them**, on every task here: Claude Code, Codex and Relay's own attempts get them in their prompt, since a lesson you accepted after the task's commit is not in the copy they work in.
+- **What each task came to** is kept in `.relay/outcomes.jsonl`, one line per agent: which agent, proven or not, picked or not, then merged, merged after edits, closed or reverted. It and `.relay/lessons.json` stay on this machine: Relay lists both in `.relay/.gitignore`.
+
 ## Reports
 
 Every report has the same sections, from docs/plan.md's "The run report":
@@ -1027,6 +1049,8 @@ Everything a queue keeps is under `~/.relay/agent/supervisor/<owner>/<repo>/`. A
 | `meta/arm-outcomes.jsonl` | With the router on: one line per attempt per task, appended, never changed in place (a pull request's outcome is a later line for the same attempt) |
 | `meta/router.json` | With the router on: the router table, rebuilt every week |
 | `meta/learned-notes.json` | With the router on: the weekly notes, when each was shown, and what the last one saw |
+
+With lessons for every agent on, the repository itself holds two more files in `.relay/`, both listed in `.relay/.gitignore`: `outcomes.jsonl` (one line per agent per task) and `lessons.json` (the lessons proposed, accepted and dropped, and what they were proposed from) ([Lessons for every agent](#lessons-for-every-agent)).
 
 A task's session also records each change to the task as a `relay.queue` entry.
 

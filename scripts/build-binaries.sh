@@ -4,11 +4,18 @@
 # Mirrors .github/workflows/build-binaries.yml
 #
 # Usage:
-#   ./scripts/build-binaries.sh [--skip-deps] [--platform <platform>]
+#   ./scripts/build-binaries.sh [--skip-install] [--skip-build] [--skip-deps] [--platform <platform>]
 #
 # Options:
+#   --skip-install      Skip npm ci (the tree is already installed, e.g. by the release script's own npm ci)
+#   --skip-build        Skip npm run build (dist/ is already built from this checkout)
 #   --skip-deps         Skip installing cross-platform dependencies
 #   --platform <name>   Build only for specified platform (darwin-arm64, darwin-x64, linux-x64, linux-arm64, windows-x64)
+#
+# The release ships the four unix archives as relay-<version>-<platform>.tar.gz (I2): scripts/pack-relay-release.mjs
+# --binaries-dir packages/coding-agent/binaries takes the extracted folders below, stamps each one's package.json with
+# the release's version and channel, and lists the archives in SHA256SUMS and latest.json. install.sh puts one in
+# ~/.relay/versions/<version>/ and links ~/.relay/bin/relay to it.
 #
 # Output (APP_NAME below is the shipped command, e.g. relay-worker):
 #   packages/coding-agent/binaries/
@@ -28,12 +35,22 @@ cd "$(dirname "$0")/.."
 APP_NAME="$(node scripts/build-agent-binary.mjs --print-name)"
 
 SKIP_DEPS=false
+SKIP_INSTALL=false
+SKIP_BUILD=false
 PLATFORM=""
 
 while [[ $# -gt 0 ]]; do
     case $1 in
         --skip-deps)
             SKIP_DEPS=true
+            shift
+            ;;
+        --skip-install)
+            SKIP_INSTALL=true
+            shift
+            ;;
+        --skip-build)
+            SKIP_BUILD=true
             shift
             ;;
         --platform)
@@ -60,8 +77,12 @@ if [[ -n "$PLATFORM" ]]; then
     esac
 fi
 
-echo "==> Installing dependencies..."
-npm ci
+if [[ "$SKIP_INSTALL" == "false" ]]; then
+    echo "==> Installing dependencies..."
+    npm ci
+else
+    echo "==> Skipping npm ci (--skip-install)"
+fi
 
 if [[ "$SKIP_DEPS" == "false" ]]; then
     echo "==> Installing cross-platform native bindings..."
@@ -88,8 +109,12 @@ else
     echo "==> Skipping cross-platform native bindings (--skip-deps)"
 fi
 
-echo "==> Building all packages..."
-npm run build
+if [[ "$SKIP_BUILD" == "false" ]]; then
+    echo "==> Building all packages..."
+    npm run build
+else
+    echo "==> Skipping npm run build (--skip-build)"
+fi
 
 echo "==> Building binaries..."
 cd packages/coding-agent
@@ -135,6 +160,10 @@ for platform in "${PLATFORMS[@]}"; do
         cp dist/modes/interactive/assets/* binaries/$platform/assets/
     fi
     cp -r dist/core/export-html binaries/$platform/
+    # The Python runtime's source, which the kernel installs from (core/kernel/bootstrap.ts looks in
+    # <package dir>/dist/relay-runtime, and a binary's package dir is the folder it sits in).
+    mkdir -p binaries/$platform/dist
+    cp -r dist/relay-runtime binaries/$platform/dist/
     cp -r docs binaries/$platform/
     cp -r examples binaries/$platform/
     cp -r skills binaries/$platform/

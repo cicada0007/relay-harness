@@ -1,0 +1,4 @@
+❯ 1. Upgrade        same as relay upgrade · checkout opens in your browser
+  2. Stay on Free
+
+  enter choose · esc close

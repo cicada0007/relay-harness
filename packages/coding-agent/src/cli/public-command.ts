@@ -4,6 +4,7 @@ import { AuthStorage } from "../core/auth-storage.js";
 import { runMcpManagementCommand } from "../core/mcp/mcp-command.js";
 import { SettingsManager } from "../core/settings-manager.js";
 import { handlePackageCommand, isSelfUpdateSource } from "../package-manager-cli.js";
+import { runAgentsCommand } from "./agents-command.js";
 import { runArchCommand } from "./arch-command.js";
 import { INTERNAL_RUNTIME_COMMAND_MARKER, parseArgs } from "./args.js";
 import { runBlueprintCommand } from "./blueprint-command.js";
@@ -31,6 +32,7 @@ import { runMcpCli } from "./mcp-add-sign-in.js";
 import { runMeCommand } from "./me-command.js";
 import { runPanelCommand } from "./panel-command.js";
 import { runDowngradeCommand, runPlanCommand, runUpgradeCommand } from "./plan-command.js";
+import { runPlansCommand } from "./plans-command.js";
 import { runPolicyCommand } from "./policy-command.js";
 import { queueStatusLines, runQueueCommand } from "./queue-command.js";
 import { personAtTerminal } from "./relay-sign-in-here.js";
@@ -39,6 +41,7 @@ import { runRouterCommand } from "./router-command.js";
 import { runSkillsCommand } from "./skills-command.js";
 import { queueTaskPorts } from "./task-ports.js";
 import { namesTask, runTaskVerb, type TaskVerb } from "./task-verbs.js";
+import { runTeamCommand } from "./team-command.js";
 import { runTelemetryCommand } from "./telemetry-command.js";
 import { runTestCommand } from "./test-command.js";
 import { runTrustCommand } from "./trust-command.js";
@@ -104,6 +107,8 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 
 	switch (command) {
 		case "agents":
+			// `agents list` and `agents add` are the agent CLIs (V2); a bare `agents` still opens the sessions view.
+			if (args[1] === "list" || args[1] === "add") return finish(await runAgentsCommand(args.slice(1)));
 			return { handled: false, args: args.slice(1), explicitAgentsView: true };
 		case "list":
 			return runInternalAgentCommand("list", args.slice(1));
@@ -176,6 +181,10 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return finish(await runRouterCommand(args.slice(1)));
 		case "plan":
 			return runPlan(args.slice(1));
+		case "plans":
+			return finish(await runPlansCommand(args.slice(1)));
+		case "team":
+			return finish(await runTeamCommand(args.slice(1)));
 		case "upgrade":
 			return runUpgrade(args.slice(1));
 		case "downgrade":
