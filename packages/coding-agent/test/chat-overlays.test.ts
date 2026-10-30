@@ -29,8 +29,8 @@ import {
 import { DiffReviewOverlay, parsePatch } from "../src/modes/interactive/components/diff-review-overlay.js";
 import { KeysOverlay, keySections, layoutSections } from "../src/modes/interactive/components/keys-overlay.js";
 import { LessonsOverlay } from "../src/modes/interactive/components/lessons-overlay.js";
-import type { OverlayPorts } from "../src/modes/interactive/components/overlay-ports.js";
-import { overlayRequest, overlaysPart } from "../src/modes/interactive/components/overlays-part.js";
+import { chatOverlayPorts, type OverlayPorts } from "../src/modes/interactive/components/overlay-ports.js";
+import { overlayRequest, overlaysPart, withOverlayVerbs } from "../src/modes/interactive/components/overlays-part.js";
 import { WatchOverlay, watchFilters, watchLineOf } from "../src/modes/interactive/components/watch-overlay.js";
 import { WhyOverlay } from "../src/modes/interactive/components/why-overlay.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
@@ -271,6 +271,45 @@ describe("the overlays part", () => {
 		expect(surface.dispatchKey("/", { editorFocused: false, editorEmpty: false, streaming: false })).toBe(false);
 		for (const entry of open()) entry.component.handleInput?.(ESC);
 		surface.dispose();
+	});
+});
+
+describe("other parts open the overlays (the wave-2 stack's wiring)", () => {
+	test("watch, diff and why from another part open their overlay; any other verb runs as before", async () => {
+		const { host, calls, open } = fakeHost();
+		const wrapped = withOverlayVerbs(host, () => fakePorts().ports);
+		// C-c's w on the arm blocks.
+		await wrapped.runTaskVerb("watch", "upload-limits");
+		expect(open().at(-1)?.component).toBeInstanceOf(WatchOverlay);
+		// The cards' "Review the diff here" and their why.
+		await wrapped.runTaskVerb("diff", "231");
+		expect(open().at(-1)?.component).toBeInstanceOf(DiffReviewOverlay);
+		await wrapped.runTaskVerb("why", "214");
+		expect(open().at(-1)?.component).toBeInstanceOf(WhyOverlay);
+		expect(calls.verbs).toEqual([]);
+		// Anything else, or a task the board does not have, is the chat's own verb.
+		await wrapped.runTaskVerb("stop", "upload-limits");
+		await wrapped.runTaskVerb("watch", "nope");
+		expect(calls.verbs).toEqual(["stop upload-limits", "watch nope"]);
+		// The rest of the host is the host's.
+		expect(wrapped.columns()).toBe(137);
+		expect(wrapped.cwd()).toBe("/repo");
+		for (const entry of open()) entry.component.handleInput?.(ESC);
+	});
+
+	test("rewording a lesson is offered while lessons for arms (D-109) are on", () => {
+		const { host } = fakeHost();
+		const ports = chatOverlayPorts(host);
+		const saved = process.env.RELAY_META_LESSONS;
+		try {
+			process.env.RELAY_META_LESSONS = "1";
+			expect(ports.canReword).toBe(true);
+			process.env.RELAY_META_LESSONS = "0";
+			expect(ports.canReword).toBe(false);
+		} finally {
+			if (saved === undefined) delete process.env.RELAY_META_LESSONS;
+			else process.env.RELAY_META_LESSONS = saved;
+		}
 	});
 });
 

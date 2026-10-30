@@ -105,6 +105,37 @@ export function openTaskOverlay(host: ChatSurfaceHost, ports: OverlayPorts, requ
 	}
 }
 
+/** The task verbs that have an overlay of their own: run from another part, they open it instead of printing. */
+const OVERLAY_VERBS: ReadonlySet<string> = new Set(["watch", "diff", "why"]);
+
+/**
+ * The host as another part sees it, with `watch`, `diff` and `why` opening their overlay (`openTaskOverlay`) instead of
+ * printing what `relay <verb>` would: C-c's `w` on the arm blocks and the cards' "Review the diff here" (C-d, C-e).
+ * Any other verb, or one whose task is not on the board, runs as before. The real ports are made the first time one
+ * opens. Added when the wave-2 stack put the cards, the arm blocks and the overlays on one branch (30 Oct 2026).
+ */
+export function withOverlayVerbs(host: ChatSurfaceHost, ports?: () => OverlayPorts): ChatSurfaceHost {
+	let made: OverlayPorts | undefined;
+	const portsNow = () => {
+		made ??= ports ? ports() : chatOverlayPorts(host);
+		return made;
+	};
+	const runTaskVerb: ChatSurfaceHost["runTaskVerb"] = async (verb, args) => {
+		if (OVERLAY_VERBS.has(verb)) {
+			const request = overlayRequest(`/${verb}${args ? ` ${args}` : ""}`, host.board());
+			if (request && openTaskOverlay(host, portsNow(), request)) return;
+		}
+		return host.runTaskVerb(verb, args);
+	};
+	return new Proxy(host, {
+		get(target, key) {
+			if (key === "runTaskVerb") return runTaskVerb;
+			const value = Reflect.get(target, key, target);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+}
+
 /** The part the chat installs (`chat-surface-parts.ts`). */
 export function overlaysPart(options: OverlaysPartOptions = {}): ChatSurfacePart {
 	return {

@@ -20,6 +20,7 @@ import type { TaskView } from "../../../core/tasks/view.js";
 import { CapCard } from "./cap-card.js";
 import type { ChatCard } from "./chat-card.js";
 import type { ChatSurface, ChatSurfaceHost, ChatSurfacePart } from "./chat-surface.js";
+import { withOverlayVerbs } from "./overlays-part.js";
 import { ProvenCard } from "./proven-card.js";
 import { QuestionCard, questionKey } from "./question-card.js";
 import { isRedMain, RedMainCard } from "./red-main-card.js";
@@ -137,7 +138,8 @@ export class TaskCards {
 export const taskCardsPart: ChatSurfacePart = {
 	id: "task-cards",
 	install(surface: ChatSurface, host: ChatSurfaceHost) {
-		const cards = new TaskCards(host);
+		// "Review the diff here" and the other watch, diff and why choices open their overlay (C-f).
+		const cards = new TaskCards(withOverlayVerbs(host));
 		const stopBoard = surface.onBoard((board) => cards.setBoard(board));
 		const stopKeys = surface.addKeyHandler({
 			id: "task-cards.menu",

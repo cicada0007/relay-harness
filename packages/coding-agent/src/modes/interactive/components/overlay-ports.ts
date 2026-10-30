@@ -4,8 +4,9 @@
  *
  * - tasks, a task's log and its change: the task verbs' own port (`queueTaskPorts`, the one `relay status`, `relay
  *   log` and `relay diff` read), never the queue directly;
- * - lessons: the `relay lessons` verb's port. When lessons for arms (E9, D-108) lands, its rows arrive here through the
- *   same port with no change to the overlay; until then rewording a lesson is not offered (`canReword`);
+ * - lessons: the `relay lessons` verb's port, which lists this repository's lessons too while lessons for arms (E9,
+ *   D-109) are on; then a proposed lesson can be accepted in the person's own words (`canReword`, switched on in the
+ *   wave-2 stack once D-109's `acceptLesson(id, text)` was below it);
  * - a person's words to a task: `task-follow-up.ts`, which goes through the existing steer and retry verbs;
  * - the repository's `.relay/config.toml`: read and written as text, line by line, so its comments stay.
  *
@@ -21,6 +22,7 @@ import type { TaskLogLine } from "../../../cli/task-log.js";
 import { localClock, queueTaskPorts } from "../../../cli/task-ports.js";
 import type { TaskBoard, TaskDiff, TaskLessons } from "../../../cli/task-verbs.js";
 import type { Clock } from "../../../cli/task-words.js";
+import { metaLessonsEnabled } from "../../../core/meta/lessons/switch.js";
 import type { TaskView } from "../../../core/tasks/view.js";
 import { RELAY_CONFIG_FILE } from "../onboarding-prefs.js";
 import type { ChatSurfaceHost } from "./chat-surface.js";
@@ -39,7 +41,7 @@ export interface OverlayPorts {
 	/** Accepts a proposed lesson, in new words when `text` is given and `canReword` is true. Says what it did. */
 	acceptLesson(id: string, text?: string): Promise<string>;
 	removeLesson(id: string): Promise<string>;
-	/** Whether a lesson can be accepted in the person's own words here (E9 adds it). */
+	/** Whether a lesson can be accepted in the person's own words here: while lessons for arms (E9, D-109) are on. */
 	canReword: boolean;
 	/** Sends a person's words to the task: steer, retry or follow-up (`task-follow-up.ts`). */
 	send(view: TaskView, text: string, where?: FollowUpWhere): Promise<FollowUpSent>;
@@ -65,9 +67,11 @@ export function chatOverlayPorts(host: ChatSurfaceHost): OverlayPorts {
 		},
 		diff: (view) => verbs().diff(view),
 		lessons: () => verbs().lessons(),
-		acceptLesson: (id) => verbs().acceptLesson(id),
+		acceptLesson: (id, text) => (text ? verbs().acceptLesson(id, text) : verbs().acceptLesson(id)),
 		removeLesson: (id) => verbs().removeLesson(id),
-		canReword: false,
+		get canReword() {
+			return metaLessonsEnabled();
+		},
 		async send(view, text, where) {
 			const queue = await followUpQueue(host.cwd());
 			if (!queue) throw new Error(`${host.cwd()} is not inside a git repository.`);
