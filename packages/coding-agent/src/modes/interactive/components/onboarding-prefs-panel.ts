@@ -20,7 +20,7 @@ import {
 } from "../onboarding-prefs.js";
 import { theme } from "../theme/theme.js";
 import { MenuPanel } from "./menu-panel.js";
-import { wrapHanging, wrapKeys } from "./onboarding-wrap.js";
+import { wrapHanging, wrapKeys, wrapRow } from "./onboarding-wrap.js";
 
 export type PrefsStage = "rules" | "saving" | "telemetry";
 
@@ -118,10 +118,12 @@ export class OnboardingPrefsPanel extends Container implements Focusable {
 			const selected = index === this.selected;
 			const label = `${index + 1}. ${choice.label}`.padEnd(34);
 			lines.push(
-				...wrapHanging(
-					`${selected ? theme.fg("accent", "❯ ") : "  "}${selected ? theme.bold(theme.fg("accent", label)) : theme.fg("text", label)}${theme.fg("muted", choice.detail)}`,
+				...wrapRow(
+					`${selected ? theme.fg("accent", "❯ ") : "  "}${selected ? theme.bold(theme.fg("accent", label)) : theme.fg("text", label)}`,
+					choice.detail,
 					width,
 					36,
+					(text) => theme.fg("muted", text),
 				),
 			);
 		}

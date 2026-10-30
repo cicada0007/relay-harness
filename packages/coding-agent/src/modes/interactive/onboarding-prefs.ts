@@ -148,7 +148,11 @@ export const TELEMETRY_SENT_ONLY = [
 	"see exactly what's sent: relay telemetry show · kept for you on this machine, not in the repo",
 ] as const;
 export const TELEMETRY_CHOICES = [
-	{ id: "share", label: "Share anonymous usage", detail: "helps us fix things" },
+	{
+		id: "share",
+		label: "Share anonymous usage",
+		detail: "helps us fix things · signed in, your account also gets each session's cost",
+	},
 	{
 		id: "dont",
 		label: "Don't share",

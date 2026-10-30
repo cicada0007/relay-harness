@@ -21,7 +21,7 @@ import { startUnattendedRun } from "../src/core/queue/control.js";
 import { buildAttemptPrompt, personRulesText } from "../src/core/queue/task-runner.js";
 import { howATaskRuns } from "../src/modes/interactive/components/onboarding-agents-panel.js";
 import { formatRepoCount } from "../src/modes/interactive/components/onboarding-repo-panel.js";
-import { wrapHanging, wrapKeys } from "../src/modes/interactive/components/onboarding-wrap.js";
+import { wrapHanging, wrapKeys, wrapRow } from "../src/modes/interactive/components/onboarding-wrap.js";
 import { taskCounts } from "../src/modes/interactive/components/status-line.js";
 import {
 	FirstTaskController,
@@ -312,7 +312,7 @@ describe("5 · a plan's budget is a share of it; dollars only with an API key", 
 			"Proof     your own checks must pass: npm run test (green on main just now)",
 			"At most   25% of your 5-hour window, keeping 20% of the week · it works while this terminal is open",
 		]);
-		expect(planShareStatusLabel()).toBe("25% of 5h a task · 20% of week kept");
+		expect(planShareStatusLabel()).toBe("task 25% of 5h · 20% wk kept");
 	});
 });
 
@@ -332,6 +332,17 @@ describe("6 · first-run lines wrap; none is cut with ...", () => {
 			"enter save · b bell · d desktop · m motion · esc back",
 			"ctrl+c quit (nothing half-done is kept)",
 		]);
+	});
+
+	it("keeps a choice's detail beside its label, going on under it", () => {
+		const label = "  2. Don't share".padEnd(36);
+		expect(
+			wrapRow(label, "nothing is sent, not even your account's session costs · Relay works the same", 76, 36),
+		).toEqual([
+			`${label}nothing is sent, not even your account's`,
+			`${" ".repeat(36)}session costs · Relay works the same`,
+		]);
+		expect(wrapRow("  1. Share   ", "helps us fix things", 76, 13)).toEqual(["  1. Share   helps us fix things"]);
 	});
 
 	it("draws how a task runs only where it fits, and the words otherwise", () => {

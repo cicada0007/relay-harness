@@ -26,7 +26,7 @@ import {
 import { firstRunKeysHint } from "../onboarding-stepper.js";
 import { theme } from "../theme/theme.js";
 import { MenuPanel } from "./menu-panel.js";
-import { wrapHanging, wrapKeys } from "./onboarding-wrap.js";
+import { wrapHanging, wrapKeys, wrapRow } from "./onboarding-wrap.js";
 
 export interface OnboardingRepoPanelOptions {
 	header: Component;
@@ -81,11 +81,12 @@ class RepoBody implements Component {
 					? theme.bold(theme.fg("accent", repo.name.padEnd(nameWidth)))
 					: theme.fg("text", repo.name.padEnd(nameWidth));
 				const where = theme.fg("dim", displayPath(repo.path, this.options.home).padEnd(pathWidth));
-				const detail = theme.fg(
-					"muted",
-					`${formatRepoRow(repo, now, index === 0)}${repo.here ? " · this folder" : ""}`,
+				const detail = `${formatRepoRow(repo, now, index === 0)}${repo.here ? " · this folder" : ""}`;
+				lines.push(
+					...wrapRow(`  ${pointer}${name}${where}`, detail, width, 4 + nameWidth, (text) =>
+						theme.fg("muted", text),
+					),
 				);
-				lines.push(...wrapHanging(`  ${pointer}${name}${where}${detail}`, width, 4 + nameWidth));
 			}
 			lines.push(theme.fg("dim", "    ↑↓ move · enter pick · or cd into any repo and run relay there"));
 			return lines;
@@ -179,10 +180,12 @@ class RepoBody implements Component {
 				const pointer = selected ? theme.fg("accent", "❯ ") : "  ";
 				const label = `${index + 1}. ${choice.label}`.padEnd(labelWidth);
 				lines.push(
-					...wrapHanging(
-						`${pointer}${selected ? theme.bold(theme.fg("accent", label)) : theme.fg("text", label)}${theme.fg("muted", choice.detail ?? "")}`,
+					...wrapRow(
+						`${pointer}${selected ? theme.bold(theme.fg("accent", label)) : theme.fg("text", label)}`,
+						choice.detail ?? "",
 						width,
 						labelWidth + 2,
+						(text) => theme.fg("muted", text),
 					),
 				);
 			}

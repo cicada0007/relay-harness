@@ -22,7 +22,7 @@ import {
 import { firstRunKeysHint } from "../onboarding-stepper.js";
 import { theme } from "../theme/theme.js";
 import { MenuPanel } from "./menu-panel.js";
-import { wrapHanging, wrapKeys } from "./onboarding-wrap.js";
+import { wrapHanging, wrapKeys, wrapRow } from "./onboarding-wrap.js";
 
 export interface OnboardingAgentsPanelOptions {
 	header: Component;
@@ -67,9 +67,14 @@ class AgentsBody implements Component {
 			const signed = row.cells[2] as string;
 			const tone = (cell: string) =>
 				theme.fg(cell.startsWith("✓") ? "success" : cell.startsWith("✗") ? "warning" : "muted", cell);
-			const line = `  ${theme.bold(theme.fg("text", row.cells[0] as string))} ${tone(installed.padEnd(20))} ${tone(signed.padEnd(26))} ${theme.fg("muted", row.next)}`;
+			const head = `  ${theme.bold(theme.fg("text", row.cells[0] as string))} ${tone(installed.padEnd(20))} `;
 			// Wider than the screen, the row wraps under its cells; it is never cut (first-run fixes, 30 Oct 2026).
-			lines.push(...wrapHanging(line, width, 9));
+			if (visibleWidth(head) + 27 + visibleWidth(row.next) <= width) {
+				lines.push(`${head}${tone(signed.padEnd(26))} ${theme.fg("muted", row.next)}`);
+			} else {
+				lines.push(...wrapRow(head, signed, width, 9, tone));
+				lines.push(...wrapRow(" ".repeat(9), row.next, width, 9, (text) => theme.fg("muted", text)));
+			}
 		}
 		lines.push("");
 		wrap(
@@ -211,10 +216,8 @@ class AgentsBody implements Component {
 					? theme.bold(theme.fg("accent", label))
 					: theme.fg("text", label);
 			lines.push(
-				...wrapHanging(
-					`${pointer}${styledLabel}${theme.fg(choice.disabled ? "dim" : "muted", choice.detail)}`,
-					width,
-					labelWidth + 2,
+				...wrapRow(`${pointer}${styledLabel}`, choice.detail, width, labelWidth + 2, (text) =>
+					theme.fg(choice.disabled ? "dim" : "muted", text),
 				),
 			);
 		}

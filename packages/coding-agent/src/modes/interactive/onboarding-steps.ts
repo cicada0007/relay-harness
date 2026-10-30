@@ -309,7 +309,7 @@ export function spendCapStatusLabel(perTaskUsd: number | undefined): string | un
  * and the week kept for the person, in place of "cap $25 a task", which is for an API key alone.
  */
 export function planShareStatusLabel(): string {
-	return `${PLAN_TASK_SHARE_PCT}% of 5h a task · ${PLAN_WEEK_RESERVE_PCT}% of week kept`;
+	return `task ${PLAN_TASK_SHARE_PCT}% of 5h · ${PLAN_WEEK_RESERVE_PCT}% wk kept`;
 }
 
 /** "$25 per task, $100 per day". */

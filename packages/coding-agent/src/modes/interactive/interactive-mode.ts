@@ -2341,11 +2341,16 @@ export class InteractiveMode {
 		return this.firstRunOnPlans || this.headerAgents.some((agent) => agent.ready && agent.plan !== undefined);
 	}
 
-	/** Whether the chat's provider is paid with an API key the person gave. */
+	/**
+	 * Whether the chat's provider is paid with an API key the person gave: stored with /connect, in the environment, or
+	 * in models.json. A provider an extension registers brings its own way to pay, so its key is not counted.
+	 */
 	private chatUsesApiKey(provider: string): boolean {
 		if (this.modelRegistry.authStorage.get(provider)?.type === "api_key") return true;
 		const source = this.modelRegistry.getProviderAuthStatus(provider).source;
-		return source === "environment" || source === "models_json_key" || source === "models_json_command";
+		if (source === "environment") return true;
+		if (this.modelRegistry.isExtensionProvider(provider)) return false;
+		return source === "models_json_key" || source === "models_json_command";
 	}
 
 	/** Whether the chat's AI is a plan sign-in (Claude Pro/Max, ChatGPT, Copilot), not an API key. */

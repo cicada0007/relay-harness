@@ -19,6 +19,44 @@ export function wrapHanging(text: string, width: number, indent: number): string
 	return lines.map((line, index) => (index === 0 ? line : `${" ".repeat(indent)}${line.replace(/^\s+/u, "")}`));
 }
 
+/**
+ * A row of a label (`head`, styled already) and its detail (`tail`, plain, styled by `paint`): one line when it fits;
+ * otherwise the detail fills the first line after the label and goes on under it, `indent` spaces in.
+ */
+export function wrapRow(
+	head: string,
+	tail: string,
+	width: number,
+	indent: number,
+	paint: (text: string) => string = (text) => text,
+): string[] {
+	const headWidth = visibleWidth(head);
+	if (headWidth + visibleWidth(tail) <= width) return [`${head}${paint(tail)}`];
+	const room = Math.max(10, width - indent);
+	const lines: string[] = [];
+	let current = "";
+	let limit = Math.max(0, width - headWidth);
+	for (const word of tail.split(" ").filter((each) => each !== "")) {
+		const next = current === "" ? word : `${current} ${word}`;
+		if (current !== "" && visibleWidth(next) > limit) {
+			lines.push(current);
+			current = word;
+			limit = room;
+		} else if (current === "" && visibleWidth(word) > limit && lines.length === 0 && limit < room) {
+			// Not even one word fits beside the label: the detail starts on the next line.
+			lines.push("");
+			current = word;
+			limit = room;
+		} else {
+			current = next;
+		}
+	}
+	if (current !== "") lines.push(current);
+	return lines.map((line, index) =>
+		index === 0 ? `${head}${line === "" ? "" : paint(line)}` : `${" ".repeat(indent)}${paint(line)}`,
+	);
+}
+
 /** A keys line in lines of `width`, broken only between its " · " parts. `paint` styles each finished line. */
 export function wrapKeys(text: string, width: number, paint: (line: string) => string = (line) => line): string[] {
 	const parts = text.split(" · ");
