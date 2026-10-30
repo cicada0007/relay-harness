@@ -396,3 +396,41 @@ export function looksLikeTask(message: string): boolean {
 	const verb = (words[0] ?? "").toLowerCase().replace(/[^a-z]/gu, "");
 	return TASK_VERBS.has(verb);
 }
+
+/** "yes", "yes do that,", "ok go ahead", "do it": a reply that takes up what the chat just offered. */
+const ACCEPTANCE =
+	/^(?:(?:ok(?:ay)?|alright|yes|yeah|yep|sure|great|please|pls)\b[\s,.!:-]*)*(?:(?:yes|yeah|yep)\b(?![\s,.!-]*(?:but|thanks|thank)\b)|do (?:that|it|this)\b|go ahead\b|let'?s do (?:it|that)\b|make (?:it|that) a task\b)/iu;
+
+/**
+ * Added 31 Oct 2026 (canvas round 2, C03). The task the chat's own reply offered to make, as its words say it: the
+ * lines after "I can turn it into a task, for example:" (C02 "limit uploads to 10/min per signed-in user and 5/min per
+ * IP for anonymous ones, returning 429 with Retry-After."). Undefined when the reply offered no task.
+ */
+export function offeredTask(reply: string): string | undefined {
+	const match =
+		/\b(?:turn (?:it|this|that) into|make (?:it|this|that)|start) a task\b[^\n]*?(?:for example|like this|e\.g\.)?:?\s*\n?([\s\S]*)$/iu.exec(
+			reply,
+		);
+	if (!match) return undefined;
+	const lines: string[] = [];
+	for (const raw of (match[1] ?? "").split("\n")) {
+		const line = raw.trim();
+		if (!line) {
+			if (lines.length > 0) break;
+			continue;
+		}
+		lines.push(line);
+	}
+	const text = lines.join(" ").trim();
+	return text.length > 0 ? text : undefined;
+}
+
+/**
+ * True when a message takes up a task the chat just offered (C03: "yes do that, 10/min per user, 429 with
+ * retry-after, anonymous by IP" after C02's offer). Never for a question or a command.
+ */
+export function acceptsOffer(message: string): boolean {
+	const text = message.trim();
+	if (text.length === 0 || text.length > 2000 || /^[/!]/u.test(text) || /\?\s*$/u.test(text)) return false;
+	return ACCEPTANCE.test(text);
+}

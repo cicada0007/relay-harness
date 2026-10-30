@@ -38,10 +38,17 @@ import {
 	truncateToWidth,
 } from "@relay/tui";
 import { APP_NAME } from "../../../config.js";
-import { editDraft, looksLikeTask, type TaskDraft, understandRequest } from "../../../core/tasks/draft.js";
+import {
+	acceptsOffer,
+	editDraft,
+	looksLikeTask,
+	offeredTask,
+	type TaskDraft,
+	understandRequest,
+} from "../../../core/tasks/draft.js";
 import type { TaskRequirement } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
-import type { ChatSurface, ChatSurfaceHost, ChatSurfacePart } from "./chat-surface.js";
+import type { ChatAgentEvent, ChatSurface, ChatSurfaceHost, ChatSurfacePart } from "./chat-surface.js";
 import type { TaskStartPorts } from "./task-card-ports.js";
 import {
 	CARD_BOX_MIN_WIDTH,
@@ -575,6 +582,16 @@ export function taskCardPart(options: TaskCardPartOptions = {}): ChatSurfacePart
 				});
 			// C03 or P1: whether something was said in this chat before the task (a question, an answer).
 			let conversation = false;
+			// The chat's own last reply, as text, for the task it may have offered (C02 → C03).
+			let lastReply: string | undefined;
+			const stopReplies = surface.onAgentEvent((event) => {
+				if (event.type !== "agent_end") return;
+				const text = replyText(event.messages);
+				if (text) {
+					lastReply = text;
+					conversation = true;
+				}
+			});
 			// T06/T07: the status line's left side says the task waits on the person while the card asks.
 			const stopSegment = surface.addStatusSegment({
 				id: "task-card.state",
@@ -610,12 +627,17 @@ export function taskCardPart(options: TaskCardPartOptions = {}): ChatSurfacePart
 						}
 						return true;
 					}
-					if (!looksLikeTask(text) || completingFileName(text)) {
+					// C03: "yes do that, …" takes up the task the chat's last reply offered (C02's "I can turn it into a
+					// task, for example: …"); the offer and the person's words are read together.
+					const offer = conversation && lastReply ? offeredTask(lastReply) : undefined;
+					const accepted = offer !== undefined && acceptsOffer(text);
+					if ((!accepted && !looksLikeTask(text)) || completingFileName(text)) {
 						if (text.trim() && !/^[/!]/u.test(text.trim())) conversation = true;
 						return false;
 					}
 					const card = new TaskCard(host, text.trim(), {
-						understand: (request) => understand(request, host),
+						understand: (request) =>
+							understand(accepted ? `${offer}\n\nThe person's reply: ${request}` : request, host),
 						start: start(host),
 						check: (requirement) => check(requirement, host),
 						afterConversation: conversation || host.isStreaming(),
@@ -637,10 +659,30 @@ export function taskCardPart(options: TaskCardPartOptions = {}): ChatSurfacePart
 				stopKeys();
 				stopSegment();
 				stopHint();
+				stopReplies();
 				open?.dispose();
 			};
 		},
 	};
+}
+
+/** The text of the last assistant message among a reply's messages, or undefined. */
+export function replyText(messages: ChatAgentEvent["messages"]): string | undefined {
+	for (const message of [...(messages ?? [])].reverse()) {
+		if (message.role !== "assistant") continue;
+		const content = (message as { content?: unknown }).content;
+		if (typeof content === "string") return content;
+		if (!Array.isArray(content)) return undefined;
+		const text = content
+			.map((part) =>
+				part && typeof part === "object" && (part as { type?: unknown }).type === "text"
+					? String((part as { text?: unknown }).text ?? "")
+					: "",
+			)
+			.join("");
+		return text || undefined;
+	}
+	return undefined;
 }
 
 /** True while the prompt ends in an @ file name being completed, where ↵ picks the file rather than sending. */

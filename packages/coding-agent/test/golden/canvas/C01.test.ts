@@ -9,7 +9,7 @@
  */
 
 import { beforeAll, describe, expect, test } from "vitest";
-import { headerText } from "../../../src/modes/interactive/components/chat-header.js";
+import { headerText, updateNews } from "../../../src/modes/interactive/components/chat-header.js";
 import { HomeBlock } from "../../../src/modes/interactive/components/home-block.js";
 import { initTheme, theme } from "../../../src/modes/interactive/theme/theme.js";
 import { arm, board, header, hostFor, NOW, task } from "./design-data.js";
@@ -41,18 +41,21 @@ const VIEWS = [
 	}),
 ];
 
-const NEWS = [
-	"Refactors in TypeScript repos now try claude first",
-	"/why explains any route or pick, with the numbers behind it",
-	"^D detaches from a task; Relay keeps every agent running (leave the laptop plugged in)",
-];
+/** The news as the chat builds it after an update: two lines of the changelog entry, then the ^D tip (round 2). */
+const NEWS = updateNews(
+	[
+		"- Refactors in TypeScript repos now try claude first. The router learned it from your outcomes.",
+		"- `/why` explains any route or pick, with the numbers behind it.",
+		"- A third line the banner has no room for.",
+	].join("\n"),
+);
 
 /** Canvas conflicts: the rows C01 draws unlike T00 and the T-series, and which they follow. */
 const CONFLICTS = {
 	codexShare: "C01 says 'Claude 6% · codex 4%'; T04 capitalises both ('Claude 8% · Codex 5%'), which Relay follows",
 	prompt: "C01 boxes the prompt (╭ › Ask anything… ╮); T00 draws it between two rules, which Relay follows",
 	statusLine:
-		"C01: 'scriptonia ⎇ main · 1 working · 2 need you · ? shortcuts'; T00/T03/T04/T23: 'scriptonia main · 1 running ·  2  need you … ? keys'",
+		"decision 13: the T-pages form everywhere ('scriptonia main · 1 running ·  2  need you … ? keys'), not C01's 'scriptonia ⎇ main · 1 working · 2 need you · ? shortcuts'",
 };
 
 function render(): string[] {

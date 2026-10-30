@@ -128,3 +128,14 @@ export function whatsNewLines(entry: string, max = 3): string[] {
 	}
 	return lines;
 }
+
+/** C01's last line of What's new, the canvas's own words: how to leave a task running. */
+export const DETACH_TIP = "^D detaches from a task; Relay keeps every agent running (leave the laptop plugged in)";
+
+/**
+ * C01's "What's new in 0.7" after an update (canvas round 2, 31 Oct 2026): two lines from this version's changelog
+ * entry, then the ^D tip, as drawn. Only the tip when the entry is missing.
+ */
+export function updateNews(entry: string | undefined): string[] {
+	return [...(entry ? whatsNewLines(entry, 2) : []), DETACH_TIP];
+}

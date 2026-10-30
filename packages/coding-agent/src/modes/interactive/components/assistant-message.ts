@@ -72,6 +72,27 @@ class CollapsedThinkingRow implements Component {
 	invalidate(): void {}
 }
 
+/** C02's reply row: the block's first row starts with "● " where its two columns of padding were. */
+export class ReplyBullet implements Component {
+	constructor(private readonly body: Component) {}
+
+	render(width: number): string[] {
+		const lines = this.body.render(width);
+		const first = lines.findIndex((line) => visibleWidth(line.trim()) > 0);
+		if (first < 0) return lines;
+		const row = lines[first] ?? "";
+		const lead = /^((?:\x1b\[[0-9;]*m)*) {2}/u.exec(row);
+		if (!lead) return lines;
+		const out = [...lines];
+		out[first] = `${lead[1]}${theme.bold(theme.fg("text", "●"))} ${row.slice(lead[0].length)}`;
+		return out;
+	}
+
+	invalidate(): void {
+		this.body.invalidate();
+	}
+}
+
 /**
  * One-line summary for a collapsed thinking block: the first sentence of the
  * trace, stripped of markdown emphasis and truncated. While streaming, the
@@ -310,13 +331,15 @@ export class AssistantMessageComponent extends Container {
 				// Set paddingY=0 to avoid extra spacing before tool executions
 				const mermaidTransform = this.mermaidTransform;
 				const isStreaming = this.isStreaming;
-				const markdown = new Markdown(content.text.trim(), 1, 0, this.markdownTheme, undefined, {
+				// C02 (canvas round 2, 31 Oct 2026): "● I'll read the upload route…": the reply's words two columns in,
+				// its first row led by a bright ●, code four in, as the canvas draws the chat's own answers.
+				const markdown = new Markdown(content.text.trim(), 2, 0, this.markdownTheme, undefined, {
 					transform:
 						mermaidTransform && ((md, availableWidth) => mermaidTransform(md, availableWidth, isStreaming)),
 				});
 				this.blockMarkdowns.set(i, markdown);
 				this.lastBlockTexts.set(i, content.text.trim());
-				this.contentContainer.addChild(markdown);
+				this.contentContainer.addChild(new ReplyBullet(markdown));
 			} else if (showsThinking && content?.type === "thinking" && content.thinking.trim()) {
 				// Add spacing only when another visible assistant content block follows.
 				// This avoids a superfluous blank line before separately-rendered tool execution blocks.
