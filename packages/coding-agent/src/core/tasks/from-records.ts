@@ -255,6 +255,7 @@ export function taskViewFromRecords(records: TaskRecords): TaskView {
 		const resumesAt =
 			task.waiting.resumesAt ?? records.planUsage?.find((usage) => usage.provider === provider)?.resetsAt;
 		if (resumesAt !== undefined) view.resumesAt = resumesAt;
+		if (provider === "claude" || provider === "codex") view.waitingFor = provider;
 	}
 	return view;
 }

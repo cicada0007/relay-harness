@@ -97,9 +97,9 @@ export function padCells(text: string, width: number): string {
 	return text + " ".repeat(Math.max(0, width - visibleWidth(text)));
 }
 
-/** The width of a card's label column ("Not verified", "Cause"): narrower on a narrow terminal. */
-export function labelWidth(width: number): number {
-	return width >= CARD_WIDE ? 14 : 13;
+/** The width of a card's label column ("Not verified", "Cause"): the longest label and two spaces. */
+export function labelWidth(_width: number): number {
+	return 14;
 }
 
 /** One labelled row: "Cause         Relay's sandbox has no WebKit …". The label is quiet, the value text. */
@@ -278,7 +278,8 @@ export abstract class TaskCard implements Component {
 		} else if (menu && menu.choices.length > 0 && !this.frozen) {
 			lines.push("", ...this.menuLines(menu, width));
 		}
-		return lines.map((line) => truncateToWidth(line, width, ""));
+		// T00 rule 7: nothing wraps; a row too long for the terminal ends in "…".
+		return lines.map((line) => (visibleWidth(line) <= width ? line : truncateToWidth(line, width, "…")));
 	}
 
 	invalidate(): void {}

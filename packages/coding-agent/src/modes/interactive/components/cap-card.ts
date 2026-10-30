@@ -3,7 +3,8 @@
  * 5-hour window is full, or the task used its 25% of it, D-107), so the task waits for the reset with its work saved
  * (E3, `TaskView.state` `waiting` with `resumesAt`), and goes on by itself then:
  *
- *     ◷ Plan limit reached on claude · cause: your Claude Max 5-hour window is full, not an error · next: resumes at 21:00
+ *     ◷ Plan limit reached on claude · next: resumes at 21:00
+ *       cause: your Claude Max 5-hour window is full, not an error
  *
  *       claude   ◷ waiting for the 21:00 reset · 3 files changed · work kept on relay/stream-exports
  *                picks up from that commit after the reset · nothing is lost, nothing is redone
@@ -29,12 +30,21 @@ import { type CardContext, type CardMenu, clockWords, cutCells, PLAN_WORDS, padC
 
 /** The agents that wait: those on a plan that have not ended. */
 export function waitingArms(view: TaskView): ArmView[] {
-	return view.arms.filter((arm) => arm.plan && !arm.ended);
+	return view.arms.filter(
+		(arm) => arm.plan && !arm.ended && (view.waitingFor === undefined || arm.plan.provider === view.waitingFor),
+	);
 }
 
-/** The plan the task waits for: its first waiting agent's. */
+/** The plan the task waits for: as the runner said, else its first waiting agent's. */
 function waitingProvider(view: TaskView): PlanProvider | undefined {
-	return waitingArms(view)[0]?.plan?.provider;
+	return view.waitingFor ?? waitingArms(view)[0]?.plan?.provider;
+}
+
+/** "claude waits", "codex and claude wait". */
+function whoWaits(view: TaskView): string {
+	const names = waitingArms(view).map((arm) => arm.name);
+	if (names.length === 0) return `${view.name} waits`;
+	return `${names.join(" and ")} ${names.length === 1 ? "waits" : "wait"}`;
 }
 
 export class CapCard extends TaskCard {
@@ -64,11 +74,7 @@ export class CapCard extends TaskCard {
 		const ref = taskRef(view);
 		const at = this.resetWords();
 		return {
-			title: `While ${
-				waitingArms(view)
-					.map((arm) => arm.name)
-					.join(" and ") || view.name
-			} waits`,
+			title: `While ${whoWaits(view)}`,
 			choices: [
 				{
 					label: at === "the reset" ? "Wait for the reset" : `Wait, resume at ${at}`,
@@ -104,7 +110,8 @@ export class CapCard extends TaskCard {
 			: `the task used its 25% of your ${planName} 5-hour window, not an error`;
 		const width = context.width;
 		const lines = [
-			` ${theme.fg("dim", "◷")} ${theme.bold(theme.fg("text", `Plan limit reached on ${who}`))}${theme.fg("text", ` · cause: ${cause} · next: resumes at ${at}`)}`,
+			` ${theme.fg("dim", "◷")} ${theme.bold(theme.fg("text", `Plan limit reached on ${who}`))}${theme.fg("text", ` · next: resumes at ${at}`)}`,
+			`   ${theme.fg("text", `cause: ${cause}`)}`,
 			"",
 		];
 		for (const arm of arms) {

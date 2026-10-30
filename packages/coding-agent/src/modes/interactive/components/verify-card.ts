@@ -113,7 +113,7 @@ export class VerifyCard extends TaskCard {
 				);
 			} else {
 				lines.push(
-					` ${theme.fg("dim", "○")} ${theme.fg("muted", "still working · Relay's checks start once it says done")}`,
+					` ${theme.fg("dim", "○")} ${theme.fg("muted", "Relay's checks on its final commit show here as they run")}`,
 				);
 			}
 		}

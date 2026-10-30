@@ -62,15 +62,11 @@ function changeWords(arm: { change?: ArmView["change"] }): string | undefined {
 /** One agent's line in the race: how it ended, its change, its usage and time, and whether it was picked. */
 function raceWords(arm: ArmView): { verdict: string; rest: string } {
 	const ended = arm.ended;
-	const verdict = ended?.proven
-		? "proven ✓"
-		: ended?.proven === false
-			? "proof failed ✗"
-			: ended
-				? "stopped"
-				: "working";
+	// The attempt handed over in a proven task is the one Relay's checks proved, even when its own row did not say so.
+	const proven = ended?.proven === true || (ended?.picked === true && ended.proven !== false);
+	const verdict = proven ? "proven ✓" : ended?.proven === false ? "proof failed ✗" : ended ? "stopped" : "working";
 	const rest = [
-		ended?.proven ? changeWords(arm) : ended?.why,
+		proven ? changeWords(arm) : ended?.why,
 		arm.usage5hPct === undefined ? undefined : `${arm.name} ${arm.usage5hPct}%`,
 		ended?.durationMs === undefined ? undefined : durationWords(ended.durationMs),
 		ended?.picked ? "picked" : undefined,
@@ -170,8 +166,12 @@ export class ProvenCard extends TaskCard {
 			);
 		}
 		const notVerified = [...(proof?.notVerified ?? [])];
-		if (level === "L1" || level === undefined) notVerified.push("your CI hasn't run yet (L2)", "your approval (L3)");
-		else if (level === "L2") notVerified.push("your approval (L3)");
+		// The levels still to come; the task view may already list them (from-records adds them on a proven task).
+		const gap = (mark: string, words: string) => {
+			if (!notVerified.some((item) => item.includes(mark))) notVerified.push(words);
+		};
+		if (level === "L1" || level === undefined) gap("(L2)", "your CI hasn't run yet (L2)");
+		if (level !== "L3") gap("(L3)", "your approval (L3)");
 		field("Not verified", notVerified.join(" · "));
 		const scope = proof?.scope;
 		if (scope) {
@@ -197,7 +197,7 @@ export class ProvenCard extends TaskCard {
 			lines.push("", ` ${theme.bold(theme.fg("text", "The race"))}`);
 			for (const arm of view.arms) {
 				const { verdict, rest } = raceWords(arm);
-				const colour = arm.ended?.proven ? "success" : arm.ended?.proven === false ? "error" : "muted";
+				const colour = verdict.startsWith("proven") ? "success" : arm.ended?.proven === false ? "error" : "muted";
 				lines.push(
 					cutCells(
 						` ${theme.fg("text", padCells(arm.name, 9))}${theme.fg(colour, padCells(verdict, 16))}${theme.fg("muted", rest)}`,

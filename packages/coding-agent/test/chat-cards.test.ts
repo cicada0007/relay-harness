@@ -279,9 +279,8 @@ describe("T21 the plan-limit card", () => {
 		const { card, calls } = shown((host) => new CapCard(host, issue224, boardOf([issue224])));
 		const text = plain(card).join("\n");
 		const at = clockWords(CLAUDE_RESET);
-		expect(text).toContain(
-			`◷ Plan limit reached on claude · cause: the task used its 25% of your Claude Max 5-hour window, not an error · next: resumes at ${at}`,
-		);
+		expect(text).toContain(`◷ Plan limit reached on claude · next: resumes at ${at}`);
+		expect(text).toContain("cause: the task used its 25% of your Claude Max 5-hour window, not an error");
 		expect(text).toContain(`waiting for the ${at} reset · 2 files changed · work kept on relay/224`);
 		expect(text).toContain("nothing is lost, nothing is redone");
 		expect(text).toContain("Nothing was bought and nothing was swapped. claude stays on opus-5.5.");
@@ -293,6 +292,19 @@ describe("T21 the plan-limit card", () => {
 		card.handleKey("\r", EMPTY);
 		await flush();
 		expect(calls.editor).toBe("/stop 224");
+	});
+
+	test("only the agents on the plan that waits are named", () => {
+		const both: TaskView = {
+			...issue224,
+			waitingFor: "claude",
+			arms: [...issue224.arms, { ...uploadLimitsRacing.arms[0]!, sandbox: "b" }],
+		};
+		const { card } = shown((host) => new CapCard(host, both, boardOf([both])));
+		const text = plain(card).join("\n");
+		expect(text).toContain("Plan limit reached on claude · next");
+		expect(text).toContain("While claude waits");
+		expect(text).not.toMatch(/codex +◷/u);
 	});
 
 	test("a full window says so", () => {

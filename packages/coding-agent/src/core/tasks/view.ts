@@ -318,6 +318,11 @@ export interface TaskView {
 	times: { createdAt: number; startedAt?: number; updatedAt: number; finishedAt?: number };
 	/** When a waiting task resumes: the plan's reset (E3). Board ◷ "resumes 21:00". */
 	resumesAt?: number;
+	/**
+	 * Added 30 Oct 2026 (C-d): whose plan a waiting task waits for (E3's `Task.waiting.provider`), so T21's card names
+	 * the agents that wait and the plan that is full. Unset when the runner did not say.
+	 */
+	waitingFor?: PlanProvider;
 }
 
 /**

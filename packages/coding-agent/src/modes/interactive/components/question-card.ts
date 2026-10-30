@@ -53,7 +53,7 @@ export class QuestionCard extends TaskCard {
 		}
 		if (view.state === "stopped") return "This question closed: the task stopped.";
 		if (view.state === "needs-answer") return "That question closed; a new one is below.";
-		return "Answered. The agent picks it up from here.";
+		return `No longer waiting on you: ${this.view.question?.arm ?? "the agent"} goes on.`;
 	}
 
 	override menu(): CardMenu | undefined {

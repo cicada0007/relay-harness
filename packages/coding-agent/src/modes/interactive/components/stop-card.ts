@@ -71,7 +71,8 @@ export function tookWords(view: TaskView): string | undefined {
 /** One agent's end, as a stop card's row says it: "proof failed ✗ · 1 failed: reproduce R1". */
 function triedWords(arm: ArmView): string {
 	const ended = arm.ended;
-	if (!ended) return "still working";
+	// A stopped task's agent with no end of its own was stopped with it, before Relay checked it.
+	if (!ended) return "not verified · stopped with the task";
 	const verdict =
 		ended.proven === true
 			? "proven ✓"
