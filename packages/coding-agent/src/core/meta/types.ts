@@ -74,6 +74,21 @@ export interface Runnable {
 	setup?: string[];
 	/** Where the setup and the checks run, relative to the repository root, when not at the root (D-100). */
 	workingDirectory?: string;
+	/**
+	 * Added by D-100's amendment of 30 Oct 2026 (E6). The tests that failed on main when the snapshot was made, by the
+	 * check that failed them: the red-main baseline. A task whose only failures are these is not blamed on its agents,
+	 * and one that meets them before any agent starts stops (T22), unless the blueprint allows them.
+	 */
+	baseline?: BaselineFailure[];
+}
+
+/** Added by D-100's amendment of 30 Oct 2026 (E6). One check that failed on main in the snapshot, and its failed tests. */
+export interface BaselineFailure {
+	command: string;
+	/** The commit the snapshot was tried on. */
+	commit: string;
+	/** The tests its output says failed, as the runner printed them. */
+	failing: string[];
 }
 
 /**
@@ -254,6 +269,12 @@ export interface VerifierCheck {
 	by?: string;
 	/** Added by D-99's amendment of 30 Oct 2026 (E5). The integrity check's findings, one per test touched. */
 	touched?: TestTouch[];
+	/**
+	 * Added by D-99's amendment of 30 Oct 2026 (E6). For a project check: the tests its output says failed (a failed
+	 * check), or the failed tests the blueprint allows that it passed despite (`allowed`).
+	 */
+	failing?: string[];
+	allowed?: string[];
 }
 
 /** Added by D-99's amendment of 30 Oct 2026 (E5). One existing test an attempt changed, skipped or deleted. */

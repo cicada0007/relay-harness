@@ -26,6 +26,10 @@
  * saying why, when it cannot (`E2BTasks.openAt`); and each of its model calls takes a slot of its provider's pool
  * (`core/meta/limits.ts`), waiting when every one is in use.
  *
+ * Amended 30 Oct 2026 (E7, D-108): a question for the person in the harness's output (a permission Claude Code was
+ * refused, an approval Codex asked for) stops the harness at once, and the arm ends with it (`ArmRunOutput.question`)
+ * for the arm runner to park.
+ *
  * Amended 30 Oct 2026 (D-107, the founder's decision 4): with the plan meter given (`CliArmOptions.plan`), an arm on this
  * machine whose harness is signed in with a Claude or ChatGPT plan runs on the plan (`core/plan-usage/plan-arm.ts`): no
  * dollar cap, stopped at the task's share of the 5-hour window or the week's reserve, and paused at a plan limit with
@@ -180,6 +184,7 @@ async function runInstalled(options: CliArmOptions, input: ArmRunInput, ready: s
 	let timeLimited = false;
 	const stderr: string[] = [];
 	let stop: (() => void) | undefined;
+	let asking = false;
 	const atLimit = () => {
 		if (atBudget) return;
 		atBudget = true;
@@ -221,6 +226,11 @@ async function runInstalled(options: CliArmOptions, input: ArmRunInput, ready: s
 		onLine: (line) => {
 			stream.add(line);
 			input.report?.line(line);
+			// E7: a question for the person stops the harness there; the arm runner parks it.
+			if (stream.question && !asking) {
+				asking = true;
+				stop?.();
+			}
 			if (stream.costUsd >= limit) atLimit();
 			else if (minuteUsd > 0 && stream.costUsd !== knownUsd) {
 				knownUsd = stream.costUsd;
@@ -411,6 +421,8 @@ async function runInSandbox(
 		onLine: (line) => {
 			stream.add(line);
 			input.report?.line(line);
+			// E7: a question for the person stops the harness there; the arm runner parks it.
+			if (stream.question) stopHarness();
 		},
 		onStderr: (line) => {
 			stderr.push(line);
@@ -496,6 +508,10 @@ function ended(
 	const base = { steps: stream.steps, costUsd, ...ranWith(stream) };
 	if (exit.aborted) {
 		return { ...base, ending: "timed-out", error: "the task was stopped before this arm finished" };
+	}
+	// E7: stopped at a question for the person, which the arm runner parks; its work so far is in its copy.
+	if (stream.question) {
+		return { ...base, ending: "finished", question: stream.question };
 	}
 	if (exit.atBudget || stream.atBudget) {
 		return { ...base, ending: "stopped-at-budget" };

@@ -594,6 +594,8 @@ export class QueueStore {
 				...(usd !== undefined ? { usd } : task.budgets.usd !== undefined ? { usd: task.budgets.usd } : {}),
 			};
 			delete task.parkedReason;
+			// E6: the structured stop was the parked attempt's; the retry starts afresh.
+			delete task.stop;
 			delete task.finishedAt;
 			delete task.recoveries;
 			task.updatedAt = now;

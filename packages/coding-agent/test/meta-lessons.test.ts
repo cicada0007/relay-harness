@@ -536,6 +536,7 @@ describe("every arm is told the lessons", () => {
 			{ brief, budgets: {} } as unknown as Parameters<typeof armTask>[0],
 			arm("a2", "relay"),
 			undefined,
+			undefined,
 			lessons,
 		);
 		expect(copy.brief).toBe(`${brief}\n\n${words}`);

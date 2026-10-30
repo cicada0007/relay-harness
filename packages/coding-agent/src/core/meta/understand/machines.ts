@@ -63,6 +63,8 @@ export interface MachineRun {
 	durationMs: number;
 	/** The end of its output. */
 	output: string;
+	/** E6: it failed only tests the blueprint allows to fail (`Recipe.allowedFailures`), named as its runner printed them. */
+	allowed?: string[];
 }
 
 /**

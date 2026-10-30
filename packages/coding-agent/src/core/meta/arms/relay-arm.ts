@@ -98,7 +98,7 @@ export class RelayArmDriver implements ArmDriver {
 		}
 		const request = this.options.request;
 		let costUsd = 0;
-		const task = armTask(request.task, arm, input.ports, input.task.lessons);
+		const task = armTask(request.task, arm, input.ports, input.questionContract, input.task.lessons);
 		// A follow-up is the next try of the arm's own copy of the task: a try of its own, so nothing the first round
 		// used counts against the repair's budget, and its session is told what was not accepted.
 		const attempt = followUp ? request.attempt + 1 : request.attempt;
@@ -157,8 +157,18 @@ export class RelayArmDriver implements ArmDriver {
 	}
 }
 
-/** The arm's own copy of the queue task: a fresh session, the arm's budget and model, its strategy and its port. */
-export function armTask(task: Task, arm: ArmSpec, ports?: ArmPorts, lessons?: readonly string[]): Task {
+/**
+ * The arm's own copy of the queue task: a fresh session, the arm's budget and model, its strategy and its port; and,
+ * amended 30 Oct 2026 (E7, D-108), how it asks the person (`QUESTION.md`), when the run has a question desk.
+ * Amended 30 Oct 2026 (D-109): and the lessons the repository's person accepted.
+ */
+export function armTask(
+	task: Task,
+	arm: ArmSpec,
+	ports?: ArmPorts,
+	questions?: string,
+	lessons?: readonly string[],
+): Task {
 	const copy = structuredClone(task);
 	delete copy.sessionFile;
 	if (Number.isFinite(arm.budgetUsd)) {
@@ -168,6 +178,7 @@ export function armTask(task: Task, arm: ArmSpec, ports?: ArmPorts, lessons?: re
 	if (strategy) copy.brief = `${copy.brief}\n\n${strategy}`;
 	const port = portWords(ports);
 	if (port) copy.brief = `${copy.brief}\n\n${port}`;
+	if (questions) copy.brief = `${copy.brief}\n\n${questions}`;
 	// D-109: the lessons the repository's person accepted, as every other arm is told them.
 	const taught = lessonsWords(lessons);
 	if (taught) copy.brief = `${copy.brief}\n\n${taught}`;
