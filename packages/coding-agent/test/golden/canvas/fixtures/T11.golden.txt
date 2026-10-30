@@ -1,0 +1,40 @@
+upload-limits  ⠸ Working 7m 41s · 2 agents · Claude 12% · Codex 8%                                                                       
+  codex          ⠇ Verifying  said done · not verified yet · Relay checking a clean copy            +72 −2   4 files   Codex 8%          
+  claude         ⠏ Working    4/7 · writing the test for R3 · Edit tests/api/upload.limit.test.ts  +63      2 files   Claude 12%         
+                                                                                                                                         
+^D                                                                                                                                       
+Detached. Both agents keep running on this machine, even if you close this terminal. Leave it plugged in; Relay keeps it awake.          
+You'll hear only when a task needs your answer, is proven, stops, or hits a limit: bell, desktop and phone, naming the task and agent.   
+                                                                                                                                         
+~/code/scriptonia $ relay queue "remove the 4 dependencies knip reports as unused"                                                       
+✓ Queued  knip-cleanup  small · 1 agent · R1–R2 · ~2% of Codex · starts now in its own sandbox                                           
+                                                                                                                                         
+~/code/scriptonia $ relay queue "#219"                                                                                                   
+✓ Queued  #219 Dark mode flicker  from GitHub · medium · 1 agent · ~6% of Claude · next                                                  
+                                                                                                                                         
+~/code/scriptonia $ relay status                                                                                                         
+relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · ~/code/scriptonia · main · 3 agents running here                                 
+                                                                                                                                         
+Running                                                                                                                                  
+  ⠸ upload-limits                      Working 7m 41s · 2 agents · verifying codex · Claude 12% Codex 8%   relay attach upload-limits    
+  ⠦ knip-cleanup                       Working 4s · 1 agent · codex                                        relay attach knip-cleanup     
+                                                                                                                                         
+Queued                                                                                                                                   
+  ○ #219      Dark mode flicker        queued · from GitHub · next                                                                       
+                                                                                                                                         
+claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%  · 0 need you                                                                           
+                                                                                                                                         
+Re-attach  relay attach upload-limits (the board for that task) · relay attach upload-limits claude (claude's own screen)                
+           inside an agent, keys go to it · ctrl+] then d detach · ctrl+] then b board · relay on its own opens everything               
+                                                                                                                                         
+~/code/scriptonia $                                                                                                                      
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         

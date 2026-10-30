@@ -3,6 +3,7 @@ export {
 	type AutocompleteProvider,
 	type AutocompleteSuggestions,
 	CombinedAutocompleteProvider,
+	fileEntryFacts,
 	type SlashCommand,
 } from "./autocomplete.js";
 export {
@@ -19,6 +20,7 @@ export {
 export { Box } from "./components/box.js";
 export { CancellableLoader } from "./components/cancellable-loader.js";
 export { Editor, type EditorOptions, type EditorTheme } from "./components/editor.js";
+export { agoWords, FileCompletionList, type FileListTheme, fileFacts } from "./components/file-completion-list.js";
 export { Image, type ImageOptions, type ImageTheme } from "./components/image.js";
 export { Input } from "./components/input.js";
 export { Loader, type LoaderIndicatorOptions, type LoaderStallOptions } from "./components/loader.js";

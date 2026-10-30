@@ -1,0 +1,40 @@
+~/code/scriptonia $ relay                                                                                                                
+                                                                                                                                         
+relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · ~/code/scriptonia · main                                                         
+                                                                                                                                         
+Nothing needs you. Nothing is running.                                                                                                   
+                                                                                                                                         
+From this repo                                                                                                                           
+  1  TODO      api/export.ts:88      stream large exports instead of buffering      hard     2 agents   ~15% of a 5h window              
+  2  #219      from GitHub           dark mode flickers light on first load         medium   1 agent    ~6% of a 5h window               
+  3  knip      4 unused deps         remove dependencies nothing imports            small    1 agent    ~2% of a 5h window               
+                                                                                                                                         
+1–3 start one   or describe a task below                                                                                                 
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+›  describe a task, or / for commands · enter send · ctrl+j newline · ctrl+g editor                                                      
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+scriptonia main · idle                                                           claude 5h 8% · wk 41%  │  codex 5h 0% · wk 22%    ? keys

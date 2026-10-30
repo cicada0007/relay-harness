@@ -1,0 +1,744 @@
+{
+ "id": "M02",
+ "title": "M02 · State changes, needs you, stalled",
+ "page": "motion",
+ "explanation": true,
+ "font": "JetBrains Mono",
+ "snippets": [
+  {
+   "n": 1,
+   "label": "window \"scriptonia — relay\"",
+   "rows": [
+    {
+     "row": 0,
+     "text": "  ○ #230  export-tz       claude  queued · starts when a claude slot frees",
+     "runs": [
+      {
+       "col": 2,
+       "text": "○",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      },
+      {
+       "col": 4,
+       "text": "#230",
+       "role": "white",
+       "fg": "#F5F5F5",
+       "bg": null
+      },
+      {
+       "col": 10,
+       "text": "export-tz       claude",
+       "role": "text",
+       "fg": "#DADADA",
+       "bg": null
+      },
+      {
+       "col": 34,
+       "text": "queued · starts when a claude slot frees",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 1,
+     "text": "                                  position 1 of 1 in the claude queue",
+     "runs": [
+      {
+       "col": 34,
+       "text": "position 1 of 1 in the claude queue",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 3,
+     "text": "  ◌ #229  pdf-render      codex   no output for 2m24s · last: Bash pnpm build",
+     "runs": [
+      {
+       "col": 2,
+       "text": "◌",
+       "role": "amber",
+       "fg": "#FBBF24",
+       "bg": null
+      },
+      {
+       "col": 4,
+       "text": "#229",
+       "role": "white",
+       "fg": "#F5F5F5",
+       "bg": null
+      },
+      {
+       "col": 10,
+       "text": "pdf-render      codex",
+       "role": "text",
+       "fg": "#DADADA",
+       "bg": null
+      },
+      {
+       "col": 34,
+       "text": "no output for 2m24s",
+       "role": "amber",
+       "fg": "#FBBF24",
+       "bg": null
+      },
+      {
+       "col": 54,
+       "text": "· last: Bash pnpm build",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 4,
+     "text": "                                  spinner stopped · timer keeps counting · w watch · s stop",
+     "runs": [
+      {
+       "col": 34,
+       "text": "spinner stopped · timer keeps counting · w watch · s stop",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 2,
+   "label": "window \"1 needs you · 1 working — scriptonia — relay\"",
+   "rows": [
+    {
+     "row": 0,
+     "text": "relay 0.7 · scriptonia · main               1 needs you · 1 stopped · 1 proven · 1 working",
+     "runs": [
+      {
+       "col": 0,
+       "text": "relay 0.7 · scriptonia · main",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      },
+      {
+       "col": 44,
+       "text": "1 needs you",
+       "role": "amber",
+       "fg": "#FBBF24",
+       "bg": null
+      },
+      {
+       "col": 56,
+       "text": "· 1 stopped · 1 proven · 1 working",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 1,
+     "text": "  ? #230  export-tz       claude  needs your answer  \"UTC or the viewer's timezone?\"",
+     "runs": [
+      {
+       "col": 2,
+       "text": "?",
+       "role": "amber bold",
+       "fg": "#FBBF24",
+       "bg": null
+      },
+      {
+       "col": 4,
+       "text": "#230",
+       "role": "white",
+       "fg": "#F5F5F5",
+       "bg": null
+      },
+      {
+       "col": 10,
+       "text": "export-tz       claude",
+       "role": "text",
+       "fg": "#DADADA",
+       "bg": null
+      },
+      {
+       "col": 34,
+       "text": "needs your answer",
+       "role": "amber",
+       "fg": "#FBBF24",
+       "bg": null
+      },
+      {
+       "col": 53,
+       "text": "\"UTC or the viewer's timezone?\"",
+       "role": "text",
+       "fg": "#DADADA",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 2,
+     "text": "  ✗ #224  csv-unicode     claude  stopped · needs iconv-lite, which you haven't allowed",
+     "runs": [
+      {
+       "col": 2,
+       "text": "✗",
+       "role": "red",
+       "fg": "#F87171",
+       "bg": null
+      },
+      {
+       "col": 4,
+       "text": "#224",
+       "role": "white",
+       "fg": "#F5F5F5",
+       "bg": null
+      },
+      {
+       "col": 10,
+       "text": "csv-unicode     claude",
+       "role": "text",
+       "fg": "#DADADA",
+       "bg": null
+      },
+      {
+       "col": 34,
+       "text": "stopped",
+       "role": "red",
+       "fg": "#F87171",
+       "bg": null
+      },
+      {
+       "col": 42,
+       "text": "· needs iconv-lite, which you haven't allowed",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 3,
+     "text": "› ✓ #231  upload-limits   codex   proven L2 · 14 passed · PR #231 ready for review",
+     "runs": [
+      {
+       "col": 0,
+       "text": "› ",
+       "role": "text on selected",
+       "fg": "#DADADA",
+       "bg": "#262626"
+      },
+      {
+       "col": 2,
+       "text": "✓",
+       "role": "green on selected",
+       "fg": "#4ADE80",
+       "bg": "#262626"
+      },
+      {
+       "col": 3,
+       "text": " ",
+       "role": "text on selected",
+       "fg": "#DADADA",
+       "bg": "#262626"
+      },
+      {
+       "col": 4,
+       "text": "#231",
+       "role": "white on selected",
+       "fg": "#F5F5F5",
+       "bg": "#262626"
+      },
+      {
+       "col": 8,
+       "text": "  upload-limits   codex   ",
+       "role": "text on selected",
+       "fg": "#DADADA",
+       "bg": "#262626"
+      },
+      {
+       "col": 34,
+       "text": "proven",
+       "role": "green on selected",
+       "fg": "#4ADE80",
+       "bg": "#262626"
+      },
+      {
+       "col": 40,
+       "text": " L2 ",
+       "role": "text on selected",
+       "fg": "#DADADA",
+       "bg": "#262626"
+      },
+      {
+       "col": 44,
+       "text": "·",
+       "role": "dim on selected",
+       "fg": "#8C8C8C",
+       "bg": "#262626"
+      },
+      {
+       "col": 45,
+       "text": " ",
+       "role": "text on selected",
+       "fg": "#8C8C8C",
+       "bg": "#262626"
+      },
+      {
+       "col": 46,
+       "text": "14",
+       "role": "dim on selected",
+       "fg": "#8C8C8C",
+       "bg": "#262626"
+      },
+      {
+       "col": 48,
+       "text": " ",
+       "role": "text on selected",
+       "fg": "#8C8C8C",
+       "bg": "#262626"
+      },
+      {
+       "col": 49,
+       "text": "passed",
+       "role": "dim on selected",
+       "fg": "#8C8C8C",
+       "bg": "#262626"
+      },
+      {
+       "col": 55,
+       "text": " ",
+       "role": "text on selected",
+       "fg": "#8C8C8C",
+       "bg": "#262626"
+      },
+      {
+       "col": 56,
+       "text": "·",
+       "role": "dim on selected",
+       "fg": "#8C8C8C",
+       "bg": "#262626"
+      },
+      {
+       "col": 57,
+       "text": " ",
+       "role": "text on selected",
+       "fg": "#8C8C8C",
+       "bg": "#262626"
+      },
+      {
+       "col": 58,
+       "text": "PR",
+       "role": "dim on selected",
+       "fg": "#8C8C8C",
+       "bg": "#262626"
+      },
+      {
+       "col": 60,
+       "text": " ",
+       "role": "text on selected",
+       "fg": "#8C8C8C",
+       "bg": "#262626"
+      },
+      {
+       "col": 61,
+       "text": "#231",
+       "role": "dim on selected",
+       "fg": "#8C8C8C",
+       "bg": "#262626"
+      },
+      {
+       "col": 65,
+       "text": " ",
+       "role": "text on selected",
+       "fg": "#8C8C8C",
+       "bg": "#262626"
+      },
+      {
+       "col": 66,
+       "text": "ready",
+       "role": "dim on selected",
+       "fg": "#8C8C8C",
+       "bg": "#262626"
+      },
+      {
+       "col": 71,
+       "text": " ",
+       "role": "text on selected",
+       "fg": "#8C8C8C",
+       "bg": "#262626"
+      },
+      {
+       "col": 72,
+       "text": "for",
+       "role": "dim on selected",
+       "fg": "#8C8C8C",
+       "bg": "#262626"
+      },
+      {
+       "col": 75,
+       "text": " ",
+       "role": "text on selected",
+       "fg": "#8C8C8C",
+       "bg": "#262626"
+      },
+      {
+       "col": 76,
+       "text": "review",
+       "role": "dim on selected",
+       "fg": "#8C8C8C",
+       "bg": "#262626"
+      },
+      {
+       "col": 82,
+       "text": "        ",
+       "role": "text on selected",
+       "fg": null,
+       "bg": "#262626"
+      }
+     ]
+    },
+    {
+     "row": 4,
+     "text": "  ⠏ #227  search-index    claude  Working  7m 02s ·  24.4k tok · esc to interrupt",
+     "runs": [
+      {
+       "col": 2,
+       "text": "⠏ #227",
+       "role": "white",
+       "fg": "#F5F5F5",
+       "bg": null
+      },
+      {
+       "col": 10,
+       "text": "search-index    claude  Working",
+       "role": "text",
+       "fg": "#DADADA",
+       "bg": null
+      },
+      {
+       "col": 43,
+       "text": "7m 02s",
+       "role": "white",
+       "fg": "#F5F5F5",
+       "bg": null
+      },
+      {
+       "col": 50,
+       "text": "·",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      },
+      {
+       "col": 53,
+       "text": "24.4k tok",
+       "role": "text",
+       "fg": "#DADADA",
+       "bg": null
+      },
+      {
+       "col": 63,
+       "text": "· esc to interrupt",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 5,
+     "text": "  ◷ #228  docs-links      codex   waiting · Codex resets 21:00 · work saved",
+     "runs": [
+      {
+       "col": 2,
+       "text": "◷",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      },
+      {
+       "col": 4,
+       "text": "#228",
+       "role": "white",
+       "fg": "#F5F5F5",
+       "bg": null
+      },
+      {
+       "col": 10,
+       "text": "docs-links      codex   waiting",
+       "role": "text",
+       "fg": "#DADADA",
+       "bg": null
+      },
+      {
+       "col": 42,
+       "text": "· Codex resets 21:00 · work saved",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 6,
+     "text": "  ○ #235  avatar-resize   claude  queued · starts when a claude slot frees",
+     "runs": [
+      {
+       "col": 2,
+       "text": "○",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      },
+      {
+       "col": 4,
+       "text": "#235",
+       "role": "white",
+       "fg": "#F5F5F5",
+       "bg": null
+      },
+      {
+       "col": 10,
+       "text": "avatar-resize   claude  queued",
+       "role": "text",
+       "fg": "#DADADA",
+       "bg": null
+      },
+      {
+       "col": 41,
+       "text": "· starts when a claude slot frees",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 7,
+     "text": "──────────────────────────────────────────────────────────────────────────────────────────",
+     "runs": [
+      {
+       "col": 0,
+       "text": "──────────────────────────────────────────────────────────────────────────────────────────",
+       "role": "faint",
+       "fg": "#262626",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 8,
+     "text": "↑↓ select · enter open · a answer · w watch · s stop",
+     "runs": [
+      {
+       "col": 0,
+       "text": "↑↓ select · enter open · a answer · w watch · s stop",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 3,
+   "label": "States: glyph · class · word. Six task states, plus three phases a row passes through.",
+   "rows": [
+    {
+     "row": 0,
+     "text": "○  .d   queued",
+     "runs": [
+      {
+       "col": 0,
+       "text": "○",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      },
+      {
+       "col": 3,
+       "text": ".d   queued",
+       "role": "text",
+       "fg": "#DADADA",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 1,
+     "text": "⠹  .w   Working · Running tests",
+     "runs": [
+      {
+       "col": 0,
+       "text": "⠹",
+       "role": "white",
+       "fg": "#F5F5F5",
+       "bg": null
+      },
+      {
+       "col": 3,
+       "text": ".w   Working · Running tests",
+       "role": "text",
+       "fg": "#DADADA",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 2,
+     "text": "◷  .d   waiting · Claude resets 21:00",
+     "runs": [
+      {
+       "col": 0,
+       "text": "◷",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      },
+      {
+       "col": 3,
+       "text": ".d   waiting · Claude resets 21:00",
+       "role": "text",
+       "fg": "#DADADA",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 3,
+     "text": "?  .y   needs your answer \"…\"",
+     "runs": [
+      {
+       "col": 0,
+       "text": "?",
+       "role": "amber bold",
+       "fg": "#FBBF24",
+       "bg": null
+      },
+      {
+       "col": 3,
+       "text": ".y   needs your answer \"…\"",
+       "role": "text",
+       "fg": "#DADADA",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 4,
+     "text": "✗  .r   stopped · proof failed + count",
+     "runs": [
+      {
+       "col": 0,
+       "text": "✗",
+       "role": "red",
+       "fg": "#F87171",
+       "bg": null
+      },
+      {
+       "col": 3,
+       "text": ".r   stopped · proof failed + count",
+       "role": "text",
+       "fg": "#DADADA",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 5,
+     "text": "✓  .ac  proven L2 · 14 passed",
+     "runs": [
+      {
+       "col": 0,
+       "text": "✓",
+       "role": "green",
+       "fg": "#4ADE80",
+       "bg": null
+      },
+      {
+       "col": 3,
+       "text": ".ac  proven L2 · 14 passed",
+       "role": "text",
+       "fg": "#DADADA",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 6,
+     "text": "◇  .d   said done · not verified yet",
+     "runs": [
+      {
+       "col": 0,
+       "text": "◇",
+       "role": "dim",
+       "fg": "#8C8C8C",
+       "bg": null
+      },
+      {
+       "col": 3,
+       "text": ".d   said done · not verified yet",
+       "role": "text",
+       "fg": "#DADADA",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 7,
+     "text": "⠼  .w   Verifying 9/14 tests",
+     "runs": [
+      {
+       "col": 0,
+       "text": "⠼",
+       "role": "white",
+       "fg": "#F5F5F5",
+       "bg": null
+      },
+      {
+       "col": 3,
+       "text": ".w   Verifying 9/14 tests",
+       "role": "text",
+       "fg": "#DADADA",
+       "bg": null
+      }
+     ]
+    },
+    {
+     "row": 8,
+     "text": "◌  .y   no output for 1m30s",
+     "runs": [
+      {
+       "col": 0,
+       "text": "◌",
+       "role": "amber",
+       "fg": "#FBBF24",
+       "bg": null
+      },
+      {
+       "col": 3,
+       "text": ".y   no output for 1m30s",
+       "role": "text",
+       "fg": "#DADADA",
+       "bg": null
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "size": {
+  "cols": 90,
+  "rows": 5
+ }
+}

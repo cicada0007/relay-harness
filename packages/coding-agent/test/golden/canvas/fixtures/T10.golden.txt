@@ -1,0 +1,40 @@
+› add rate limiting to @src/api/upload.ts, 10 req/min per user, 429 with retry-after                                                     
+                                                                                                                                         
+✓ Understood    feature · hard · R1–R4                                                                                                   
+✓ Snapshot      snap_9f2c · cached                                                                                                       
+✓ Route         codex + claude · up to 25% of a 5-hour window each, then it pauses                                                       
+✓ Started       2 agents · sandbox a, b on this machine · 09:14 · gpt-6.1-sol and opus-5.5, as configured                                
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+upload-limits  ⠙ Working 7m 20s · 2 agents · Claude 12% · Codex 8%                                                                       
+                                                                                                                                         
+  codex          ⠧ Verifying  said done · not verified yet · Relay checking a clean copy            +72 −2   4 files   Codex 8%          
+  claude         ⠹ Working    3/7 · writing the test for R2 · Edit tests/api/upload.limit.test.ts  +63      2 files   Claude 12%         
+                                                                                                                                         
+Stop which agent?                                                                                                                        
+› claude         Claude 12% used · writing tests · 2 files changed · 13% left of its 25% budget                                          
+  codex          Codex 8% used · said done · not verified yet · Relay's check is running                                                 
+                                                                                                                                         
+Stopping is clean: Relay interrupts claude like esc, lets the current tool call finish, then commits to relay/upload-limits-claude.      
+Kept: sandbox b's snapshot (snap_b_0720), the transcript and the log. /resume claude picks up from exactly there. codex keeps running.   
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? Stop claude?   y stop   N keep running   esc cancel                                                                                    
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+scriptonia main · upload-limits ⠙ 2 agents · 0 need you                        claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%    ? keys

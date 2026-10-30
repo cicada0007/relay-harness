@@ -1,7 +1,8 @@
 import { spawn } from "child_process";
-import { readdirSync, statSync } from "fs";
+import { readdirSync, readFileSync, statSync } from "fs";
 import { homedir } from "os";
 import { basename, dirname, join } from "path";
+import { fileFacts } from "./components/file-completion-list.js";
 import { fuzzyFilter } from "./fuzzy.js";
 import { getSlashCommandContext } from "./slash-command-context.js";
 
@@ -90,6 +91,25 @@ function extractQuotedPrefix(text: string): string | null {
 	}
 
 	return text.slice(quoteStart);
+}
+
+/** A file's lines (up to 512 KB read) and change time, or a folder's entry count, for the @ list (T05). */
+export function fileEntryFacts(
+	path: string,
+	folder: boolean,
+): { lines?: number; changedMs?: number; files?: number; folder: boolean } {
+	try {
+		if (folder) return { folder, files: readdirSync(path).filter((name) => !name.startsWith(".")).length };
+		const stat = statSync(path);
+		const facts: { lines?: number; changedMs?: number; folder: boolean } = { folder, changedMs: stat.mtimeMs };
+		if (stat.size <= 512 * 1024) {
+			const text = readFileSync(path, "utf8");
+			facts.lines = text.length === 0 ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
+		}
+		return facts;
+	} catch {
+		return { folder };
+	}
 }
 
 function parsePathPrefix(prefix: string): { rawPrefix: string; isAtPrefix: boolean; isQuotedPrefix: boolean } {
@@ -880,7 +900,6 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 				const displayPath = scopedQuery
 					? this.scopedPathForDisplay(scopedQuery.displayBase, pathWithoutSlash)
 					: pathWithoutSlash;
-				const entryName = basename(pathWithoutSlash);
 				const completionPath = isDirectory ? `${displayPath}/` : displayPath;
 				const value = buildCompletionValue(completionPath, {
 					isDirectory,
@@ -888,10 +907,11 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 					isQuotedPrefix: options.isQuotedPrefix,
 				});
 
+				// T05: the whole path, and what it is: its lines and when it changed, or a folder's file count.
 				suggestions.push({
 					value,
-					label: entryName + (isDirectory ? "/" : ""),
-					description: displayPath,
+					label: completionPath,
+					description: fileFacts(fileEntryFacts(join(fdBaseDir, entryPath), isDirectory), Date.now()),
 				});
 			}
 

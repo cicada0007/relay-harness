@@ -2,18 +2,20 @@
  * THE META-HARNESS'S ONE SWITCH (D-98, D-103).
  *
  * `RELAY_META=1` turns the meta-harness on for `relay queue run`, and `=0` off; unset takes META_DEFAULT, which is
- * false. A person turns on the whole of it with that one variable: with it on, every part is on unless its own variable
- * says off (`RELAY_META_UNDERSTAND=0`, `RELAY_META_ROUTER=0`, `RELAY_META_VERIFY=0`), and a part that is off is replaced
- * by its plain stand-in. With it off, no queue task is worked by the meta-harness, whatever the parts' variables say; a
- * part's own variable then turns on only what it turned on before (its own command, background job or note).
+ * true since 30 Oct 2026 (the founder's decision 10, "race by default": a task goes to claude and codex as the design
+ * draws it, and to Relay's own agent only when neither is connected; D-103's amendment of that day). With it on, every
+ * part is on unless its own variable says off (`RELAY_META_UNDERSTAND=0`, `RELAY_META_ROUTER=0`, `RELAY_META_VERIFY=0`),
+ * and a part that is off is replaced by its plain stand-in. A person turns all of it off with `RELAY_META=0`: no queue
+ * task is worked by the meta-harness then, whatever the parts' variables say; a part's own variable turns on only what
+ * it turned on before (its own command, background job or note).
  *
  * The rule is `metaPartEnabled`, and every part's switch (`understand/switch.ts`, `router/switch.ts`,
  * `verify/switch.ts`, `lessons/switch.ts`) is it. Run arms has no switch of its own: it is the meta-harness; nor do
  * the plan budget and the questions, which are on whenever it is.
  */
 
-/** What the switch is when RELAY_META does not say. Off until the founders turn it on. */
-export const META_DEFAULT = false;
+/** What the switch is when RELAY_META does not say: on (decision 10, 30 Oct 2026). `RELAY_META=0` turns it off. */
+export const META_DEFAULT = true;
 
 export const META_ENV = "RELAY_META";
 
@@ -111,7 +113,7 @@ export const META_PARTS: readonly MetaPartEntry[] = [
 
 /** The one-switch rule, in plain words, as relay.arch and `relay arch` say it. */
 export const META_SWITCH_WORDS =
-	"Off unless RELAY_META=1. With it on, every part is on unless its own variable says off (RELAY_META_UNDERSTAND=0 and so on), and a part that is off is replaced by its plain stand-in; with it off, no queue task is worked by the meta-harness, whatever the parts' variables say.";
+	"On unless RELAY_META=0. With it on, every part is on unless its own variable says off (RELAY_META_UNDERSTAND=0 and so on), and a part that is off is replaced by its plain stand-in; with it off, no queue task is worked by the meta-harness, whatever the parts' variables say.";
 
 /** The parts that are on, by id, for a process with this environment while the meta-harness is on. */
 export function metaPartsOn(env: NodeJS.ProcessEnv = process.env): Record<MetaPartEntry["id"], boolean> {

@@ -1,7 +1,7 @@
 /**
  * The redesign's E8 (D-98 and D-101, amended 30 Oct 2026): every arm on this machine in its own sandboxed copy, with
  * its own port and a clean environment, no network for Codex unless the person says so, Claude Code in its own
- * sandbox, and Codex on the starting table for hard tasks.
+ * sandbox, and Codex on the starting table (for hard tasks; for every task since decision 10, 30 Oct 2026).
  *
  * The harnesses are the fake `claude` and `codex` (`fixtures/fake-harnesses.ts`), which write the arguments and the
  * environment they were started with to `$HOME/<name>-call.json`, and a fake declared harness written here that does
@@ -24,6 +24,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { relayArch } from "../src/core/arch/arch.js";
+import type { RelayArch } from "../src/core/arch/schema.js";
 import { cliArmDriver } from "../src/core/meta/arms/cli-arm.js";
 import { declaredArmDriver, parseHarnessDeclaration } from "../src/core/meta/arms/declared.js";
 import { CLAUDE_CODE, CODEX } from "../src/core/meta/arms/harnesses.js";
@@ -405,17 +406,24 @@ describe("Claude Code's and Codex's sandboxes, and each arm's port (E8)", () => 
 	});
 });
 
-describe("Codex on the starting table for hard tasks (E8, decision 5)", () => {
+describe("Codex on the starting table (E8, decision 5; decision 10, race by default)", () => {
 	const rules = routerRules(relayArch());
 
-	it("is in relay.arch: a third arm on hard tasks, left out when it cannot be used, started without being allowed", () => {
+	it("is in relay.arch: the first arm of every row, Claude Code's otherwise, raced against Claude Code on hard tasks, started without being allowed", () => {
 		for (const row of rules.table.filter((each) => each.difficulty.includes("hard"))) {
-			expect(row.arms.map((each) => each.harness)).toEqual(["relay", "claude-code", "codex"]);
-			expect(row.arms.at(-1)).toEqual({ harness: "codex", strategy: "direct", optional: true });
+			const second = row.kinds?.includes("bug") ? "reproduce-first" : "plan-first";
+			expect(row.arms).toEqual([
+				{ harness: "codex", strategy: "direct", otherwise: { harness: "claude-code", strategy: second } },
+				{ harness: "claude-code", strategy: "direct", otherwise: { harness: "codex", strategy: second } },
+			]);
 		}
 		for (const row of rules.table.filter((each) => !each.difficulty.includes("hard"))) {
-			expect(row.arms.map((each) => each.harness)).toEqual(["relay"]);
+			expect(row.arms).toEqual([
+				{ harness: "codex", strategy: "direct", otherwise: { harness: "claude-code", strategy: "direct" } },
+			]);
 		}
+		// Relay's own arm is in no row: it takes a place only when neither can be used (route.ts).
+		for (const row of rules.table) expect(row.arms.some((each) => each.harness === "relay")).toBe(false);
 		expect(startingHarnessIds(rules)).toEqual(["claude-code", "codex"]);
 	});
 
@@ -442,14 +450,54 @@ describe("Codex on the starting table for hard tasks (E8, decision 5)", () => {
 				budgetUsd: 10,
 			};
 			const hard = await route(task, { ...PROFILE, kind: "feature", difficulty: "hard" });
-			expect(hard.arms.map((each) => each.harness)).toEqual(["relay", "claude-code", "codex"]);
+			expect(hard.arms.map((each) => each.harness)).toEqual(["claude-code", "codex"]);
+			const medium = await route(task, { ...PROFILE, kind: "feature", difficulty: "medium" });
+			expect(medium.arms.map((each) => each.harness)).toEqual(["codex"]);
 			const signedOut = createRoute({
 				agentDir: root,
 				probe: async (harness) => ({ installed: true, signedIn: harness !== "codex" }),
 			});
 			const without = await signedOut(task, { ...PROFILE, kind: "feature", difficulty: "hard" });
-			expect(without.arms.map((each) => each.harness)).toEqual(["relay", "claude-code"]);
-			expect(without.reason).toContain("Codex is not signed in here, so it is left out.");
+			expect(without.arms.map((each) => `${each.harness}:${each.strategy}`)).toEqual([
+				"claude-code:direct",
+				"claude-code:plan-first",
+			]);
+			expect(without.reason).toContain(
+				"Codex is not signed in here, so Claude Code planning first takes its place.",
+			);
+			// A row that names Codex as optional (the table before decision 10, pinned here) still leaves it out,
+			// never replacing it, when it cannot be used.
+			const arch = relayArch();
+			const optional: RelayArch = {
+				...arch,
+				router: {
+					...routerRules(arch),
+					table: routerRules(arch).table.map((row) =>
+						row.id === "hard"
+							? {
+									...row,
+									arms: [
+										{ harness: "relay", strategy: "direct" },
+										{
+											harness: "claude-code",
+											strategy: "direct",
+											otherwise: { harness: "relay", strategy: "plan-first" },
+										},
+										{ harness: "codex", strategy: "direct", optional: true },
+									],
+								}
+							: row,
+					),
+				},
+			};
+			const signedOutOptional = createRoute({
+				agentDir: root,
+				arch: optional,
+				probe: async (harness) => ({ installed: true, signedIn: harness !== "codex" }),
+			});
+			const left = await signedOutOptional(task, { ...PROFILE, kind: "feature", difficulty: "hard" });
+			expect(left.arms.map((each) => each.harness)).toEqual(["relay", "claude-code"]);
+			expect(left.reason).toContain("Codex is not signed in here, so it is left out.");
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}

@@ -343,7 +343,11 @@ describe("the plan meter on the status line (D-107, M03)", () => {
 		expect(meterTier(92)).toBe("full");
 		expect(meterTier(68)).toBe("compact");
 		expect(meterTier(50)).toBe("minimal");
+		// From 100 columns the providers are set apart with "  │  " (T03, T04); M03's 92 columns draw " │ ".
 		expect(formatPlanMeter([claude, codex], { columns: 137, now: NOW })).toBe(
+			"claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%",
+		);
+		expect(formatPlanMeter([claude, codex], { columns: 92, now: NOW })).toBe(
 			"claude 5h 34% · wk 52% │ codex 5h 18% · wk 30%",
 		);
 		expect(formatPlanMeter([claude, codex], { columns: 68, now: NOW })).toBe("claude 34%·52 │ codex 18%·30");
@@ -362,7 +366,7 @@ describe("the plan meter on the status line (D-107, M03)", () => {
 		);
 		const full = reading({ fiveHourPct: 100, weekPct: 64 });
 		expect(formatPlanMeter([full, { ...codex, fiveHourPct: 30, weekPct: 33 }], { columns: 137, now: NOW })).toBe(
-			"claude 5h 100% ↻21:00 · wk 64% │ codex 5h 30% · wk 33%",
+			"claude 5h 100% ↻21:00 · wk 64%  │  codex 5h 30% · wk 33%",
 		);
 		// A window that has reset since its reading reads 0%.
 		expect(formatPlanMeter([reading({ fiveHourPct: 90, resetsAt: NOW - 1 })], { columns: 137, now: NOW })).toBe(
@@ -378,7 +382,8 @@ describe("the plan meter on the status line (D-107, M03)", () => {
 			now: NOW,
 			paint: (role, text) => (role === "dim" ? text : `<${role}>${text}</${role}>`),
 		});
-		expect(drawn).toBe("codex 5h <alert>97%</alert> ↻19:40 · wk <warn>88%</warn>");
+		// The reset time takes its value's colour (M03).
+		expect(drawn).toBe("codex 5h <alert>97%</alert> <alert>↻19:40</alert> · wk <warn>88%</warn>");
 	});
 
 	it("never names a model or shows dollars", () => {

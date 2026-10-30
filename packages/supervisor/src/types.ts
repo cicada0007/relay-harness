@@ -371,6 +371,18 @@ export interface TaskLogChange {
 	removed: number;
 }
 
+/** Added 30 Oct 2026 (C05, T09): an edit's changed lines, from `start` (1-based, in the new file), as a unified diff. */
+export interface TaskLogHunk {
+	start: number;
+	/** Each "+…", "-…" or " …" (context). */
+	lines: string[];
+}
+
+/** At most this many lines of an edit's hunk are kept in the log. */
+export const TASK_LOG_HUNK_LINES = 40;
+/** A thought or a note is cut at this many characters in the log. */
+export const TASK_LOG_TEXT_MAX = 400;
+
 /** What one line says, by its kind. */
 export type TaskLogLine =
 	/** The task moved to another of the six states. `reason` says why, in the engine's words. */
@@ -406,9 +418,42 @@ export type TaskLogLine =
 			/** What its output said about tests: "419 passing", "2 failed". */
 			summary?: string;
 			claim?: boolean;
+			/** Added 30 Oct 2026 (C05): its output's last line that says something, "PASS tests/api/upload.test.ts (14 tests) 2.1s". */
+			output?: string;
 	  }
-	/** An agent changed a file: wrote it whole (`write`), deleted it, or edited it. */
-	| { kind: "edit"; path: string; write?: boolean; deleted?: boolean; added?: number; removed?: number }
+	/**
+	 * An agent changed a file: wrote it whole (`write`), deleted it, or edited it. **Amendment, 30 Oct 2026 (the canvas
+	 * match, C04/C05/T09):** `note` is the agent's own one-line reason said with the edit (C04's "└ sliding window with
+	 * INCR + EXPIRE on the shared client"), and `hunk` the changed lines with the line they start at, at most
+	 * `TASK_LOG_HUNK_LINES`, each prefixed "+", "-" or " " as a unified diff (C05's inline diff, T09's expanded row).
+	 */
+	| {
+			kind: "edit";
+			path: string;
+			write?: boolean;
+			deleted?: boolean;
+			added?: number;
+			removed?: number;
+			note?: string;
+			hunk?: TaskLogHunk;
+	  }
+	/**
+	 * Added 30 Oct 2026 (C04, T09): an agent read a file, and how many lines; `paths` when it read several at once (one
+	 * turn's reads), `path` being the first. Rows fold reads in a row into one.
+	 */
+	| { kind: "read"; path: string; paths?: string[]; lines?: number }
+	/** Added 30 Oct 2026 (T09): an agent searched: its pattern, where, and how many matches. */
+	| { kind: "search"; pattern: string; paths?: string[]; matches?: number }
+	/**
+	 * Added 30 Oct 2026 (C04, C05, T09): what an agent said it is thinking, as it said it, its own line breaks kept (cut
+	 * at `TASK_LOG_TEXT_MAX`).
+	 */
+	| { kind: "think"; text: string }
+	/**
+	 * Added 30 Oct 2026 (C04, T08, T09): an agent started a tool call that has not finished yet: C04's live row
+	 * "⠙ Bash pnpm test tests/api  Running tests · 38s". Its finished line (a run, an edit, a read) follows.
+	 */
+	| { kind: "tool"; verb: string; target: string; lines?: number }
 	/** Where an agent is in its own plan: "4/6 running the API tests for R1–R3". */
 	| { kind: "plan"; index: number; of: number; text: string }
 	/** The tokens an agent has used so far (fresh input and output; not prompt-cache reads). */

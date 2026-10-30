@@ -3,10 +3,10 @@
  *
  * The meta-harness's router decides which arms work a task (one Relay attempt, or two at once, Relay and Claude Code
  * or two Relay attempts that go about it differently), records what every arm did, and once a week learns from those
- * records which arms win which tasks in this repository. It is built switched off, so nothing a person sees or pays for
- * changes until the founders turn it on.
+ * records which arms win which tasks in this repository. It was built switched off; since 30 Oct 2026 it is on with
+ * the meta-harness, which is on unless `RELAY_META=0` (decision 10, D-103's amendment).
  *
- * `RELAY_META_ROUTER=1` turns it on and `=0` off; unset, it is on while the meta-harness is (`RELAY_META=1`, the one
+ * `RELAY_META_ROUTER=1` turns it on and `=0` off; unset, it is on while the meta-harness is (on unless `RELAY_META=0`, the one
  * switch, D-103), else `META_ROUTER_DEFAULT`, which is false. Off, the
  * meta-harness gets the plain stand-ins (one Relay arm, nothing recorded), nothing of it reads or writes a file, there
  * is no `relay router`, no weekly job in the background service and no note in the chat, the Relay window or the panel.
@@ -14,7 +14,7 @@
 
 import { metaPartEnabled } from "../switch.js";
 
-/** What the switch is when RELAY_META_ROUTER does not say. Off until the founders turn it on. */
+/** What the switch is when RELAY_META_ROUTER does not say. On with the meta-harness; this is only for `RELAY_META=0`. */
 export const META_ROUTER_DEFAULT = false;
 
 export const META_ROUTER_ENV = "RELAY_META_ROUTER";

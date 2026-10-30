@@ -1,0 +1,346 @@
+{
+ "id": "T23",
+ "title": "T23 · Home at 80×24",
+ "page": "tui",
+ "explanation": false,
+ "font": "JetBrains Mono",
+ "size": {
+  "cols": 80,
+  "rows": 24
+ },
+ "statedSize": "80x24",
+ "windowTitle": "2 need you · 1 working — scriptonia — relay — 80×24",
+ "overflowRows": 0,
+ "overflowCols": 3,
+ "rows": [
+  {
+   "row": 0,
+   "text": "relay 0.7 · claude ✓ · codex ✓ · ~/code/scriptonia · main",
+   "runs": [
+    {
+     "col": 0,
+     "text": "relay 0.7 · claude ✓ · codex ✓ · ~/code/scriptonia · main",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 1,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 2,
+   "text": "Needs you",
+   "runs": [
+    {
+     "col": 0,
+     "text": "Needs you",
+     "role": "white",
+     "fg": "#F4F4F4",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 3,
+   "text": "  ! #214      Login loops on Safa… stopped ✗ 2 failing",
+   "runs": [
+    {
+     "col": 2,
+     "text": "! ",
+     "role": "faint on inverse",
+     "fg": "#101010",
+     "bg": "#E4E4E4"
+    },
+    {
+     "col": 4,
+     "text": "#214      Login loops on Safa…",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    },
+    {
+     "col": 35,
+     "text": "stopped ✗",
+     "role": "red",
+     "fg": "#F07167",
+     "bg": null
+    },
+    {
+     "col": 45,
+     "text": "2 failing",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 4,
+   "text": "  ! PR #231   upload-limits        proven ✓ L1 · codex",
+   "runs": [
+    {
+     "col": 2,
+     "text": "! ",
+     "role": "faint on inverse",
+     "fg": "#101010",
+     "bg": "#E4E4E4"
+    },
+    {
+     "col": 4,
+     "text": "PR #231   upload-limits",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    },
+    {
+     "col": 35,
+     "text": "proven ✓",
+     "role": "green",
+     "fg": "#5BD08B",
+     "bg": null
+    },
+    {
+     "col": 44,
+     "text": "L1 · codex",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 5,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 6,
+   "text": "Running",
+   "runs": [
+    {
+     "col": 0,
+     "text": "Running",
+     "role": "white",
+     "fg": "#F4F4F4",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 7,
+   "text": "  ⠼ Working on stream-exports · 2 agents · 6m 10s · claude 4% · codex 3%",
+   "runs": [
+    {
+     "col": 2,
+     "text": "⠼",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    },
+    {
+     "col": 4,
+     "text": "Working on stream-exports · 2 agents · 6m 10s · claude 4% · codex 3%",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 8,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 9,
+   "text": "Queued",
+   "runs": [
+    {
+     "col": 0,
+     "text": "Queued",
+     "role": "white",
+     "fg": "#F4F4F4",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 10,
+   "text": "  ○ #219      Dark mode flicker",
+   "runs": [
+    {
+     "col": 2,
+     "text": "○",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    },
+    {
+     "col": 4,
+     "text": "#219      Dark mode flicker",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 11,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 12,
+   "text": "… 4 more proven this week · /status shows all",
+   "runs": [
+    {
+     "col": 0,
+     "text": "… 4 more proven this week · /status shows all",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 13,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 14,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 15,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 16,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 17,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 18,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 19,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 20,
+   "text": "───────────────────────────────────────────────────────────────────────────────────",
+   "runs": [
+    {
+     "col": 0,
+     "text": "───────────────────────────────────────────────────────────────────────────────────",
+     "role": "faint",
+     "fg": "#2C2C2C",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 21,
+   "text": "›  a task, or /                                         enter send · ctrl+j newline",
+   "runs": [
+    {
+     "col": 0,
+     "text": "›",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    },
+    {
+     "col": 2,
+     "text": " ",
+     "role": "text on inverse",
+     "fg": "#101010",
+     "bg": "#E4E4E4"
+    },
+    {
+     "col": 3,
+     "text": "a task, or /                                         enter send · ctrl+j newline",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 22,
+   "text": "───────────────────────────────────────────────────────────────────────────────────",
+   "runs": [
+    {
+     "col": 0,
+     "text": "───────────────────────────────────────────────────────────────────────────────────",
+     "role": "faint",
+     "fg": "#2C2C2C",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 23,
+   "text": "scriptonia main · 1 running ·  2  need you · claude 34%·52 │ codex 18%·30         ?",
+   "runs": [
+    {
+     "col": 0,
+     "text": "scriptonia",
+     "role": "white",
+     "fg": "#F4F4F4",
+     "bg": null
+    },
+    {
+     "col": 11,
+     "text": "main · 1 running ·",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    },
+    {
+     "col": 30,
+     "text": " ",
+     "role": "text on inverse",
+     "fg": "#101010",
+     "bg": "#E4E4E4"
+    },
+    {
+     "col": 31,
+     "text": "2",
+     "role": "faint on inverse",
+     "fg": "#101010",
+     "bg": "#E4E4E4"
+    },
+    {
+     "col": 32,
+     "text": "  ",
+     "role": "text on inverse",
+     "fg": "#101010",
+     "bg": "#E4E4E4"
+    },
+    {
+     "col": 34,
+     "text": "need you · claude 34%·52 │ codex 18%·30         ?",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    }
+   ]
+  }
+ ]
+}

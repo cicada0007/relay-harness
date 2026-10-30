@@ -329,7 +329,9 @@ describe("every overlay closes with Esc and gives the prompt back", () => {
 			make(host, fakePorts().ports).open(true);
 			await flush();
 			expect(open()).toHaveLength(1);
-			press(ESC);
+			// T09: in watch, esc interrupts the agent watched (after asking); ctrl+] then d goes back (decision 12).
+			if (name === "watch") press("\x1d", "d");
+			else press(ESC);
 			expect(open()).toHaveLength(0);
 			expect(calls.focused).toBe("editor");
 		});
@@ -368,21 +370,20 @@ describe("T09 watch", () => {
 	test("numbers the log, filters by agent, and follows the end", async () => {
 		const { host, press } = fakeHost();
 		const overlay = new WatchOverlay({ host, ports: fakePorts().ports, taskId: "upload-limits", refreshMs: 0 });
-		overlay.open(true);
+		overlay.open();
 		await flush();
 		let text = plain(overlay.render(137)).join("\n");
-		expect(text).toContain("0001");
-		expect(text).toContain("claude  Read src/api/upload.ts");
 		expect(text).toMatch(/1 codex\s+2 claude\s+3 relay\s+0 all/u);
-		// Green only on Relay's own command; an agent's own run is not proof.
-		expect(text).toContain("exit 0 · its own run, not proof");
 		expect(watchFilters(racing, LOG)).toEqual(["codex", "claude", "relay"]);
 		press("2");
 		text = plain(overlay.render(137)).join("\n");
+		expect(text).toContain("watch claude");
 		expect(text).not.toContain("plan 2/7");
-		expect(text).toContain("Bash pnpm typecheck");
 		press("0");
-		expect(plain(overlay.render(137)).join("\n")).toContain("plan 2/7");
+		text = plain(overlay.render(137)).join("\n");
+		expect(text).toContain("0001");
+		expect(text).toContain("plan 2/7");
+		expect(text).toContain("□ ······ HEAD · NOW");
 		expect(plain(overlay.render(137)).find((line) => line.startsWith("›"))).toContain("0004");
 	});
 
@@ -410,23 +411,23 @@ describe("T09 watch", () => {
 		);
 	});
 
-	test("the composer steers through the follow-up path, and Esc keeps an unsent draft", async () => {
+	test("the composer steers through the follow-up path, and an unsent draft is kept for next time", async () => {
 		const { host, press } = fakeHost();
 		const fake = fakePorts();
 		const overlay = new WatchOverlay({ host, ports: fake.ports, taskId: "upload-limits", refreshMs: 0 });
-		overlay.open(true);
+		overlay.open();
 		await flush();
 		press(..."use lib/redis");
-		expect(plain(overlay.render(137)).join("\n")).toContain("› to upload-limits  use lib/redis");
+		expect(plain(overlay.render(137)).join("\n")).toContain("use lib/redis");
 		// Digits go into a draft once it has text.
 		press("2");
 		press(ENTER);
 		await flush();
 		expect(fake.sent).toEqual([{ view: "upload-limits", text: "use lib/redis2" }]);
 		expect(plain(overlay.render(137)).join("\n")).toContain("Queued for upload-limits.");
-		press(..."half typed", ESC);
+		press(..."half typed", "\x1d", "d");
 		const again = new WatchOverlay({ host, ports: fake.ports, taskId: "upload-limits", refreshMs: 0 });
-		again.open(true);
+		again.open();
 		await flush();
 		expect(plain(again.render(137)).join("\n")).toContain("half typed");
 		again.close();
@@ -437,7 +438,7 @@ describe("T09 watch", () => {
 		setMotionMode("reduced");
 		try {
 			const overlay = new WatchOverlay({ host, ports: fakePorts().ports, taskId: "upload-limits", refreshMs: 0 });
-			overlay.open(true);
+			overlay.open();
 			await flush();
 			expect(plain(overlay.render(137))[0]).toContain("● Working");
 		} finally {

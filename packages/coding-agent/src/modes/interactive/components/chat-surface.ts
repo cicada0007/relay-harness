@@ -54,6 +54,11 @@ export interface ChatSurfaceHost {
 	setEditorText(text: string): void;
 	/** Gives the prompt the keyboard and hands it this key, as if typed there. */
 	typeIntoEditor(data: string): void;
+	/**
+	 * Puts a component where the prompt is, with the keyboard (P3's choices), or the prompt back with `undefined`.
+	 * Optional: a host without it leaves the prompt where it is.
+	 */
+	replacePrompt?(component: Component | undefined): void;
 	/** Opens a link in the person's browser (a pull request). */
 	openUrl(url: string): void;
 	/** Runs a task verb in the chat exactly as its slash command does: `/why 214` prints into the chat. */
@@ -64,6 +69,19 @@ export interface ChatSurfaceHost {
 	showStatus(text: string): void;
 	/** True while the chat's own agent is answering. */
 	isStreaming(): boolean;
+	/**
+	 * Added 30 Oct 2026 (the canvas match, lane "while it runs"). The plan meter of the status line's right side (M03),
+	 * at most `room` columns on a line `columns` wide, so a full-screen view (T09, C05, T14) keeps the status line as
+	 * drawn. Unset where there is no meter (tests that do not need one).
+	 */
+	planMeter?(columns: number, room: number): string | undefined;
+	/** Added 30 Oct 2026 (same): the branch the chat's folder is on, for a view's status line ("⎇ main"). */
+	branch?(): string | undefined;
+	/**
+	 * Added 30 Oct 2026 (same, M06): stops drawing the chat and hands the terminal to `run` (an agent's own screen in a
+	 * PTY), then draws the chat again exactly as it was.
+	 */
+	handOver?<T>(run: () => Promise<T>): Promise<T>;
 }
 
 /** A block in the live region just above the prompt. Blocks draw in `order`, lowest first. */
@@ -107,6 +125,18 @@ export interface ChatKeyHandler {
 	handle(data: string, context: KeyContext): boolean;
 }
 
+/**
+ * What the chat's own agent did, as parts are told it (added 30 Oct 2026 for C02's answer line): a reply started,
+ * a tool call ended, the reply ended with its messages. Only the fields parts read; the chat passes its events as
+ * they are.
+ */
+export interface ChatAgentEvent {
+	type: string;
+	toolName?: string;
+	isError?: boolean;
+	messages?: ReadonlyArray<{ role?: string; provider?: string; model?: string }>;
+}
+
 /** One piece of the redesigned chat. `install` registers what it needs and may return its own clean-up. */
 export interface ChatSurfacePart {
 	id: string;
@@ -121,6 +151,7 @@ export class ChatSurface {
 	private readonly segments: StatusSegment[] = [];
 	private readonly keys: ChatKeyHandler[] = [];
 	private readonly boardListeners = new Set<(board: TaskBoard | undefined) => void>();
+	private readonly agentListeners = new Set<(event: ChatAgentEvent) => void>();
 	private readonly disposers: Dispose[] = [];
 	private host: ChatSurfaceHost | undefined;
 
@@ -162,6 +193,23 @@ export class ChatSurface {
 		const board = this.host?.board();
 		if (board) listener(board);
 		return () => this.boardListeners.delete(listener);
+	}
+
+	/** Told each event of the chat's own agent (C02's answer line). */
+	onAgentEvent(listener: (event: ChatAgentEvent) => void): Dispose {
+		this.agentListeners.add(listener);
+		return () => this.agentListeners.delete(listener);
+	}
+
+	/** The chat calls this with each event of its own agent. */
+	publishAgentEvent(event: ChatAgentEvent): void {
+		for (const listener of [...this.agentListeners]) {
+			try {
+				listener(event);
+			} catch {
+				// A listener that throws misses this event.
+			}
+		}
 	}
 
 	/** The chat calls this after each read of the tasks. */
@@ -208,6 +256,7 @@ export class ChatSurface {
 		this.segments.length = 0;
 		this.keys.length = 0;
 		this.boardListeners.clear();
+		this.agentListeners.clear();
 		this.host = undefined;
 	}
 

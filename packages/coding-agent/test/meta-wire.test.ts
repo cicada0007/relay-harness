@@ -56,7 +56,7 @@ import {
 	queueRunnerFor,
 	withQueueChecks,
 } from "../src/core/meta/queue-runner.js";
-import { planRoute } from "../src/core/meta/router/route.js";
+import { createRoute, planRoute } from "../src/core/meta/router/route.js";
 import { fillPullRequestOutcomes, readOutcomes } from "../src/core/meta/router/store.js";
 import { META_ROUTER_ENV, metaRouterEnabled } from "../src/core/meta/router/switch.js";
 import { routerRules } from "../src/core/meta/router/table.js";
@@ -80,12 +80,15 @@ import { createRealParts } from "../src/core/meta/wire.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 import { installFakeHarnesses } from "./fixtures/fake-harnesses.js";
+import { archBeforeDecision10 } from "./fixtures/router-table-before-decision-10.js";
 
 describe("one switch for the whole meta-harness (D-103)", () => {
-	it("turns every part on with RELAY_META=1 unless its own variable says off, and changes nothing with it off", () => {
+	it("turns every part on, unset or with RELAY_META=1, unless its own variable says off, and changes nothing with RELAY_META=0", () => {
 		const rows: Array<[NodeJS.ProcessEnv, { meta: boolean; understand: boolean; router: boolean; verify: boolean }]> =
 			[
-				[{}, { meta: false, understand: false, router: false, verify: false }],
+				// On by default since decision 10 (30 Oct 2026, race by default).
+				[{}, { meta: true, understand: true, router: true, verify: true }],
+				[{ RELAY_META_VERIFY: "0" }, { meta: true, understand: true, router: true, verify: false }],
 				[{ RELAY_META: "1" }, { meta: true, understand: true, router: true, verify: true }],
 				[
 					{ RELAY_META: "on", RELAY_META_UNDERSTAND: "0" },
@@ -109,7 +112,10 @@ describe("one switch for the whole meta-harness (D-103)", () => {
 					{ RELAY_META: "0", RELAY_META_UNDERSTAND: "1" },
 					{ meta: false, understand: true, router: false, verify: false },
 				],
-				[{ RELAY_META_ROUTER: "1" }, { meta: false, understand: false, router: true, verify: false }],
+				[
+					{ RELAY_META: "0", RELAY_META_ROUTER: "1" },
+					{ meta: false, understand: false, router: true, verify: false },
+				],
 				[{ RELAY_META: "0" }, { meta: false, understand: false, router: false, verify: false }],
 			];
 		for (const [env, want] of rows) {
@@ -166,7 +172,7 @@ describe("one switch for the whole meta-harness (D-103)", () => {
 
 	it("gives the queue its own runner while RELAY_META is off, whatever the parts' variables say", () => {
 		const runner: TaskRunner = { run: async () => ({}) };
-		const env = { RELAY_META_UNDERSTAND: "1", RELAY_META_ROUTER: "1", RELAY_META_VERIFY: "1" };
+		const env = { RELAY_META: "0", RELAY_META_UNDERSTAND: "1", RELAY_META_ROUTER: "1", RELAY_META_VERIFY: "1" };
 		const off = queueRunnerFor({
 			enabled: metaEnabled(env),
 			runner,
@@ -256,7 +262,6 @@ describe("the parts' wiring (D-103)", () => {
 		});
 		expect(plan.budgetUsd).toBe(Number.POSITIVE_INFINITY);
 		expect(plan.arms.map((arm) => [arm.harness, arm.strategy, arm.budgetUsd])).toEqual([
-			["relay", "reproduce-first", Number.POSITIVE_INFINITY],
 			["claude-code", "direct", Number.POSITIVE_INFINITY],
 			["codex", "direct", Number.POSITIVE_INFINITY],
 		]);
@@ -745,6 +750,7 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 	});
 
 	afterEach(() => {
+		setMetaPart("route", undefined);
 		faux.unregister();
 		rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
 	});
@@ -822,6 +828,14 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 		const model = registry.find(PROVIDER, "strong");
 		if (!model) throw new Error("no faux model");
 		const plain = relayWorker(FIXED);
+		// These runs race the scripted Relay worker against the fake `claude`, as the starting table did before decision
+		// 10 (30 Oct 2026). relay.arch's own table no longer starts Relay's arm beside Claude Code, so the real router
+		// routes here with that table pinned (`fixtures/router-table-before-decision-10.ts`); every other part is the
+		// real one, and the router still finds the fake `claude` on this run's PATH.
+		setMetaPart("route", (context) => {
+			const route = createRoute({ agentDir, env, arch: archBeforeDecision10(RELAY_ARCH) });
+			return (task, profile) => route(task, profile, context.oneAtATime ? { oneAtATime: true } : {});
+		});
 		const worked = queueRunnerFor({
 			enabled: metaEnabled(env),
 			runner: plain,

@@ -1,0 +1,519 @@
+{
+ "id": "P3",
+ "title": "P3 · Come back to results",
+ "page": "pain",
+ "explanation": false,
+ "font": "JetBrains Mono",
+ "size": {
+  "cols": 139,
+  "rows": 38
+ },
+ "statedSize": null,
+ "windowTitle": "1 needs you — scriptonia — relay",
+ "overflowRows": 0,
+ "overflowCols": 6,
+ "rows": [
+  {
+   "row": 0,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 1,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 2,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 3,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 4,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 5,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 6,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 7,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 8,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 9,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 10,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 11,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 12,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 13,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 14,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 15,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 16,
+   "text": "~/code/scriptonia $ relay",
+   "runs": [
+    {
+     "col": 0,
+     "text": "~/code/scriptonia $",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    },
+    {
+     "col": 20,
+     "text": "relay",
+     "role": "text",
+     "fg": "#DADADA",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 17,
+   "text": "relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · ~/code/scriptonia · main",
+   "runs": [
+    {
+     "col": 0,
+     "text": "relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · ~/code/scriptonia · main",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 18,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 19,
+   "text": "While you were away · yesterday 17:52 → now",
+   "runs": [
+    {
+     "col": 0,
+     "text": "While you were away",
+     "role": "white bold",
+     "fg": "#F5F5F5",
+     "bg": null
+    },
+    {
+     "col": 20,
+     "text": "· yesterday 17:52 → now",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 20,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 21,
+   "text": "  ? #230 export timezones   needs your answer   \"Should exported dates use UTC or the viewer's timezone?\"",
+   "runs": [
+    {
+     "col": 2,
+     "text": "?",
+     "role": "amber",
+     "fg": "#FBBF24",
+     "bg": null
+    },
+    {
+     "col": 4,
+     "text": "#230 export timezones",
+     "role": "white",
+     "fg": "#F5F5F5",
+     "bg": null
+    },
+    {
+     "col": 28,
+     "text": "needs your answer",
+     "role": "amber",
+     "fg": "#FBBF24",
+     "bg": null
+    },
+    {
+     "col": 48,
+     "text": "\"Should exported dates use UTC or the viewer's timezone?\"",
+     "role": "text",
+     "fg": "#DADADA",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 22,
+   "text": "                                                 claude · parked at 4% of Claude · nothing else waited on it · bell + phone sent",
+   "runs": [
+    {
+     "col": 49,
+     "text": "claude · parked at 4% of Claude · nothing else waited on it · bell + phone sent",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 23,
+   "text": "  ✗ #224 CSV unicode        stopped   fix needs a new package (iconv-lite) you haven't allowed",
+   "runs": [
+    {
+     "col": 2,
+     "text": "✗",
+     "role": "red",
+     "fg": "#F87171",
+     "bg": null
+    },
+    {
+     "col": 4,
+     "text": "#224 CSV unicode",
+     "role": "white",
+     "fg": "#F5F5F5",
+     "bg": null
+    },
+    {
+     "col": 28,
+     "text": "stopped",
+     "role": "red",
+     "fg": "#F87171",
+     "bg": null
+    },
+    {
+     "col": 38,
+     "text": "fix needs a new package (iconv-lite) you haven't allowed",
+     "role": "text",
+     "fg": "#DADADA",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 24,
+   "text": "  ✓ upload-limits           PR #231   proven L2 · Relay's tests + your CI · review from @api-team",
+   "runs": [
+    {
+     "col": 2,
+     "text": "✓",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 4,
+     "text": "upload-limits",
+     "role": "white",
+     "fg": "#F5F5F5",
+     "bg": null
+    },
+    {
+     "col": 28,
+     "text": "PR #231",
+     "role": "text",
+     "fg": "#DADADA",
+     "bg": null
+    },
+    {
+     "col": 38,
+     "text": "proven",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 45,
+     "text": "L2 · Relay's tests + your CI · review from @api-team",
+     "role": "text",
+     "fg": "#DADADA",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 25,
+   "text": "  ✓ #219 dark mode          PR #233   proven L2 · Relay's tests + your CI · ready to merge",
+   "runs": [
+    {
+     "col": 2,
+     "text": "✓",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 4,
+     "text": "#219 dark mode",
+     "role": "white",
+     "fg": "#F5F5F5",
+     "bg": null
+    },
+    {
+     "col": 28,
+     "text": "PR #233",
+     "role": "text",
+     "fg": "#DADADA",
+     "bg": null
+    },
+    {
+     "col": 38,
+     "text": "proven",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 45,
+     "text": "L2 · Relay's tests + your CI · ready to merge",
+     "role": "text",
+     "fg": "#DADADA",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 26,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 27,
+   "text": "  One agent on #219 repeated the same plan 3 times. Relay stopped it at 2% and restarted it fresh.",
+   "runs": [
+    {
+     "col": 2,
+     "text": "One agent on #219 repeated the same plan 3 times. Relay stopped it at 2% and restarted it fresh.",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 28,
+   "text": "  Used: claude 23% · codex 6%, both reset since · weekly: claude 61%, codex 34%",
+   "runs": [
+    {
+     "col": 2,
+     "text": "Used: claude 23% · codex 6%, both reset since · weekly: claude 61%, codex 34%",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 29,
+   "text": "  Nothing pushed to main · no tests were changed to pass · every command is in relay log",
+   "runs": [
+    {
+     "col": 2,
+     "text": "Nothing pushed to main · no tests were changed to pass · every command is in relay log",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 30,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 31,
+   "text": "╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮",
+   "runs": [
+    {
+     "col": 0,
+     "text": "╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 32,
+   "text": "│ ❯ 1. Answer #230                     it picks up in ~1 minute                                                                           │",
+   "runs": [
+    {
+     "col": 0,
+     "text": "│ ❯ 1. Answer #230",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 39,
+     "text": "it picks up in ~1 minute",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    },
+    {
+     "col": 138,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 33,
+   "text": "│   2. Merge PR #233                                                                                                                      │",
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 4,
+     "text": "2. Merge PR #233",
+     "role": "text",
+     "fg": "#DADADA",
+     "bg": null
+    },
+    {
+     "col": 138,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 34,
+   "text": "│   3. Read the proof for PR #231                                                                                                         │",
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 4,
+     "text": "3. Read the proof for PR #231",
+     "role": "text",
+     "fg": "#DADADA",
+     "bg": null
+    },
+    {
+     "col": 138,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 35,
+   "text": "│   4. Decide on #224                                                                                                                     │",
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    },
+    {
+     "col": 4,
+     "text": "4. Decide on #224",
+     "role": "text",
+     "fg": "#DADADA",
+     "bg": null
+    },
+    {
+     "col": 138,
+     "text": "│",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 36,
+   "text": "╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯",
+   "runs": [
+    {
+     "col": 0,
+     "text": "╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯",
+     "role": "green",
+     "fg": "#4ADE80",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 37,
+   "text": "scriptonia · main · 1 needs you · enter choose · esc dismiss · also on each PR and issue           claude 5h 0% · wk 61%  │  codex 5h 0% · wk 34%",
+   "runs": [
+    {
+     "col": 0,
+     "text": "scriptonia · main · 1 needs you · enter choose · esc dismiss · also on each PR and issue           claude 5h 0% · wk 61%  │  codex 5h 0% · wk 34%",
+     "role": "dim",
+     "fg": "#8C8C8C",
+     "bg": null
+    }
+   ]
+  }
+ ]
+}

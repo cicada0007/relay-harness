@@ -5,8 +5,8 @@ import type { RelayArch } from "./schema.js";
 export const RELAY_ARCH: RelayArch = {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 22,
-	"hash": "c734313ae806a54f4d88add6bbeca89a69840b1251740f7ed92510dd3606b9c1",
+	"version": 23,
+	"hash": "c4470080e60cf62c16398833140bebfad58fd8b6a645450f2a826f4ce78cfac1",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -798,11 +798,15 @@ export const RELAY_ARCH: RelayArch = {
 				],
 				"arms": [
 					{
-						"harness": "relay",
-						"strategy": "direct"
+						"harness": "codex",
+						"strategy": "direct",
+						"otherwise": {
+							"harness": "claude-code",
+							"strategy": "direct"
+						}
 					}
 				],
-				"words": "On easy tasks a second attempt added nothing in Relay's tests and doubled the cost."
+				"words": "One agent: codex when it is signed in here, else claude, else Relay's own. On easy tasks a second attempt added nothing in Relay's tests and doubled the cost."
 			},
 			{
 				"id": "medium",
@@ -811,11 +815,15 @@ export const RELAY_ARCH: RelayArch = {
 				],
 				"arms": [
 					{
-						"harness": "relay",
-						"strategy": "direct"
+						"harness": "codex",
+						"strategy": "direct",
+						"otherwise": {
+							"harness": "claude-code",
+							"strategy": "direct"
+						}
 					}
 				],
-				"words": "One attempt, until this repository's own results show a second one pays on tasks like it."
+				"words": "One agent: codex when it is signed in here, else claude, else Relay's own, until this repository's own results show a second one pays on tasks like it."
 			},
 			{
 				"id": "hard-bug",
@@ -828,24 +836,23 @@ export const RELAY_ARCH: RelayArch = {
 				],
 				"arms": [
 					{
-						"harness": "relay",
-						"strategy": "reproduce-first"
+						"harness": "codex",
+						"strategy": "direct",
+						"otherwise": {
+							"harness": "claude-code",
+							"strategy": "reproduce-first"
+						}
 					},
 					{
 						"harness": "claude-code",
 						"strategy": "direct",
 						"otherwise": {
-							"harness": "relay",
-							"strategy": "direct"
+							"harness": "codex",
+							"strategy": "reproduce-first"
 						}
-					},
-					{
-						"harness": "codex",
-						"strategy": "direct",
-						"optional": true
 					}
 				],
-				"words": "On hard tasks a second attempt and a good pick did better than one attempt in Relay's tests; Codex joins as a third once it is installed and signed in here."
+				"words": "Two agents race, codex and claude, each signed in as you: on hard tasks a second attempt and a good pick did better than one in Relay's tests. With one of them signed in it races itself, reproducing the bug first the second time; with neither, Relay's own agent does."
 			},
 			{
 				"id": "hard",
@@ -854,24 +861,23 @@ export const RELAY_ARCH: RelayArch = {
 				],
 				"arms": [
 					{
-						"harness": "relay",
-						"strategy": "direct"
+						"harness": "codex",
+						"strategy": "direct",
+						"otherwise": {
+							"harness": "claude-code",
+							"strategy": "plan-first"
+						}
 					},
 					{
 						"harness": "claude-code",
 						"strategy": "direct",
 						"otherwise": {
-							"harness": "relay",
+							"harness": "codex",
 							"strategy": "plan-first"
 						}
-					},
-					{
-						"harness": "codex",
-						"strategy": "direct",
-						"optional": true
 					}
 				],
-				"words": "On hard tasks a second attempt and a good pick did better than one attempt in Relay's tests; Codex joins as a third once it is installed and signed in here."
+				"words": "Two agents race, codex and claude, each signed in as you: on hard tasks a second attempt and a good pick did better than one in Relay's tests. With one of them signed in it races itself, planning first the second time; with neither, Relay's own agent does."
 			}
 		],
 		"verifierShare": 0.2,
@@ -905,14 +911,14 @@ export const RELAY_ARCH: RelayArch = {
 		"startingHarnesses": [
 			{
 				"harness": "codex",
-				"why": "Relay's start rule since 30 Oct 2026: a hard task starts Claude Code and Codex beside Relay, each signed in as you."
+				"why": "Relay's start rule since 30 Oct 2026 (decision 10, race by default): tasks go to codex and claude, each signed in as you, and to Relay's own agent only when neither is."
 			}
 		],
 		"learnSchedule": "0 6 * * 1"
 	},
 	"meta": {
 		"switch": "RELAY_META",
-		"words": "Off unless RELAY_META=1. With it on, every part is on unless its own variable says off (RELAY_META_UNDERSTAND=0 and so on), and a part that is off is replaced by its plain stand-in; with it off, no queue task is worked by the meta-harness, whatever the parts' variables say.",
+		"words": "On unless RELAY_META=0. With it on, every part is on unless its own variable says off (RELAY_META_UNDERSTAND=0 and so on), and a part that is off is replaced by its plain stand-in; with it off, no queue task is worked by the meta-harness, whatever the parts' variables say.",
 		"parts": [
 			{
 				"id": "understand",

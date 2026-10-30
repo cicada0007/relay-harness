@@ -425,9 +425,9 @@ describe("8 · the receipt: the repo's own command, setup's files left out, and 
 		expect(task?.history.at(-1)?.diff?.files).toBe(1);
 	}, 60_000);
 
-	it("counts a proven task on its own, not as needing you", () => {
+	it("counts a proven task on its own, and (match the canvas, T04/T23) among those that need you", () => {
 		const view = (state: string) => ({ state }) as never;
-		expect(taskCounts([view("proven")])).toEqual({ needYou: 0, working: 0, waiting: 0, queued: 0, proven: 1 });
+		expect(taskCounts([view("proven")])).toEqual({ needYou: 1, working: 0, waiting: 0, queued: 0, proven: 1 });
 	});
 });
 

@@ -98,8 +98,11 @@ function proposed(text: string, source: Parameters<typeof proposeLesson>[1]["sou
 }
 
 describe("the switch", () => {
-	it("is off until RELAY_META_LESSONS or RELAY_META turns it on", () => {
-		expect(metaLessonsEnabled({})).toBe(false);
+	it("is on by default with the meta-harness, and off with RELAY_META=0 or RELAY_META_LESSONS=0 (decision 10)", () => {
+		expect(metaLessonsEnabled({})).toBe(true);
+		expect(metaLessonsEnabled({ RELAY_META: "0" })).toBe(false);
+		expect(metaLessonsEnabled({ RELAY_META_LESSONS: "0" })).toBe(false);
+		expect(metaLessonsEnabled({ RELAY_META: "0", RELAY_META_LESSONS: "1" })).toBe(true);
 		expect(metaLessonsEnabled({ RELAY_META: "1" })).toBe(true);
 		expect(metaLessonsEnabled({ RELAY_META: "1", RELAY_META_LESSONS: "0" })).toBe(false);
 		expect(metaLessonsEnabled(ON)).toBe(true);
@@ -107,7 +110,9 @@ describe("the switch", () => {
 
 	it("gives an arm no lessons while it is off, whatever is accepted", () => {
 		acceptLesson(repo, proposed(LIMITS).id, { now: NOW });
-		expect(lessonsForArms(repo, {})).toEqual([]);
+		expect(lessonsForArms(repo, { RELAY_META: "0" })).toEqual([]);
+		expect(lessonsForArms(repo, { RELAY_META_LESSONS: "0" })).toEqual([]);
+		expect(lessonsForArms(repo, {})).toEqual([LIMITS]);
 		expect(lessonsForArms(repo, ON)).toEqual([LIMITS]);
 	});
 });

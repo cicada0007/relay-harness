@@ -1,0 +1,40 @@
+› /chat                                                                                                                                  
+chat · scriptonia · codex (gpt-6.1-sol, your ChatGPT plan) · reads the repo, never writes to it                                          
+                                                                                                                                         
+you    why does upload.ts accept anonymous uploads at all?                                                                               
+                                                                                                                                         
+relay  Line 31 skips the session check when the request carries a share token                                                            
+       (src/api/upload.ts:31). It came in with PR #142 so people with a share link                                                       
+       can add files without an account. There's no limit on it today.                                                                   
+       Read src/api/upload.ts, src/lib/share.ts · PR #142   ctrl+o full transcript                                                       
+                                                                                                                                         
+you    so anyone with a link can upload as fast as they like?                                                                            
+                                                                                                                                         
+relay  Yes. Each request is checked for a valid token and nothing else.                                                                  
+                                                                                                                                         
+you    ok. limit anonymous uploads by IP, 5 a minute, signed-in users unaffected                                                         
+                                                                                                                                         
+relay  That's a task, not a question. From this conversation:                                                                            
+                                                                                                                                         
+         R1  6th anonymous upload in 60s from one IP returns 429                                                                         
+         R2  signed-in uploads are never limited by this rule                                                                            
+                                                                                                                                         
+       proven ✓ when Relay runs both as tests on a clean copy and they pass · scope: src/api/upload.ts and its tests                     
+       small · 1 agent · ~4% of your codex 5-hour window · runs alongside the 1 task already running                                     
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? Start it as a task?   Y start   e edit requirements   n keep chatting                                                                  
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+scriptonia main · chat · 1 running · 0 need you ·  claude 5h 38% · wk 53%  │  codex 5h 21% · wk 31%               esc leave chat   ? keys

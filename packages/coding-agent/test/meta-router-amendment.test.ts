@@ -43,6 +43,7 @@ import type {
 } from "../src/core/meta/types.js";
 import { createRealParts } from "../src/core/meta/wire.js";
 import type { PanelLearnedNotes } from "../src/panel/api-types.js";
+import { routerRulesBeforeDecision10 } from "./fixtures/router-table-before-decision-10.js";
 import { openPanel } from "./panel-headless.js";
 import { openWindow } from "./window-headless.js";
 import { startWindowPanel, type WindowPanel } from "./window-test-server.js";
@@ -109,6 +110,13 @@ function profile(kind: TaskKind, difficulty: TaskDifficulty): TaskProfile {
 	return { kind, difficulty, runnable: { ok: true, checks: ["npm test"] }, reason: "made up" };
 }
 
+/**
+ * Exploring is worked out against the starting table as it was before decision 10 (30 Oct 2026), pinned in
+ * `fixtures/router-table-before-decision-10.ts`: these plans are about how an arm is added or swapped, which the table
+ * only feeds. `rules` gives relay.arch's own table instead.
+ */
+const RULES_BEFORE_DECISION_10 = routerRulesBeforeDecision10(RULES);
+
 function plan(
 	id: string,
 	kind: TaskKind,
@@ -118,12 +126,13 @@ function plan(
 		budgetUsd?: number;
 		oneAtATime?: boolean;
 		local?: ArmOutcome[];
+		rules?: typeof RULES;
 	} = {},
 ) {
 	return planRoute({
 		task: metaTask({ id, budgetUsd: options.budgetUsd ?? 10 }),
 		profile: profile(kind, difficulty),
-		rules: RULES,
+		rules: options.rules ?? RULES_BEFORE_DECISION_10,
 		minSamples: MIN,
 		...(options.local
 			? { table: buildRouterTable({ projectKey: PROJECT, local: options.local, shared: [], now: NOW, arch: ARCH }) }
@@ -222,6 +231,24 @@ describe("exploring (D-101, amended 25 Oct 2026)", () => {
 		expect(twoRelays.reason).toContain(
 			"To learn, Relay planning first takes the place of Relay working straight at it on this task:",
 		);
+
+		// relay.arch's own table since decision 10: the one Codex arm of an easy task stays, and one is added beside it.
+		const current = plan("t0003", "docs", "easy", { rules: RULES });
+		expect(armsOf(current.arms)).toEqual([
+			["claude-code", "direct", 4],
+			["codex", "direct", 4],
+		]);
+		expect(current.reason).toContain(
+			"An easy docs change: one Codex attempt. One agent: codex when it is signed in here, else claude, else Relay's own.",
+		);
+		expect(current.reason).toContain("To learn, this task also tries Claude Code:");
+		// And a hard task's race: Relay's own arm takes one place, to learn.
+		const raced = plan("t0007", "bug", "hard", { rules: RULES });
+		expect(armsOf(raced.arms)).toEqual([
+			["relay", "direct", 4],
+			["codex", "direct", 4],
+		]);
+		expect(raced.reason).toContain("To learn, Relay takes the place of Claude Code on this task:");
 	});
 
 	it("never explores a task worked one attempt at a time, one too small for one more arm, or one with no budget", () => {
@@ -444,11 +471,14 @@ describe("what became of the pull requests, without the client model (D-101, ame
 
 	it("reads each pull request it waits on from GitHub itself, by the client model's own rules", async () => {
 		const { github } = sevenPulls();
+		// Lessons (D-109) are on with the meta-harness since decision 10 and read an edited pull request again for its
+		// change; this test is about the router's own reads, so they are off here.
+		const env = { RELAY_META_LESSONS: "0" };
 		const first = await learnRepository({
 			agentDir,
 			projectKey: PROJECT,
 			now: NOW,
-			env: {},
+			env,
 			github: { ...TOKEN, fetch: github.fetch },
 		});
 		expect(first.filled).toEqual([
@@ -494,7 +524,7 @@ describe("what became of the pull requests, without the client model (D-101, ame
 					projectKey: PROJECT,
 					now: NOW,
 					github: { ...TOKEN, fetch: github.fetch },
-					env: {},
+					env,
 				})
 			).filled,
 		).toEqual([]);
@@ -503,7 +533,7 @@ describe("what became of the pull requests, without the client model (D-101, ame
 			agentDir,
 			projectKey: PROJECT,
 			now: NOW + 12 * DAY,
-			env: {},
+			env,
 			github: { ...TOKEN, fetch: github.fetch },
 		});
 		expect(later.filled).toEqual([{ taskId: "t5", number: 5, outcome: "merged" }]);
@@ -669,8 +699,8 @@ describe("the weekly note in the chat, the Relay window and the panel (D-101, am
 		const hereText = noteFor(here);
 		const otherText = noteFor(repositoryDir(agentDir, "acme/other"));
 
-		// Off: nothing is read or marked.
-		open = await startWindowPanel(root, { cwd: repo, env: {} });
+		// Off (on by default since decision 10, so said here): nothing is read or marked.
+		open = await startWindowPanel(root, { cwd: repo, env: { RELAY_META_ROUTER: "0" } });
 		expect((await post<PanelLearnedNotes>(open, "/api/learned-notes", {})).value).toEqual({ notes: [] });
 		expect((await post<PanelLearnedNotes>(open, "/api/learned-notes", { path: repo })).value).toEqual({ notes: [] });
 		const unmarked = JSON.parse(readFileSync(notesPath(here), "utf8")) as { notes: Array<{ shownAt?: string }> };
