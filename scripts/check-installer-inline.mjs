@@ -151,7 +151,7 @@ relay_sl_2="Download relay 9.9.9"
 relay_fetch https://relayevals.com/releases/v9.9.9/x.tgz "$TMPDIR/out" || relay_fail_fetch 2 "relay 9.9.9" https://relayevals.com/releases/v9.9.9/x.tgz`);
 		check(readFileSync(join(missing.dir, "calls"), "utf-8").trim() === "1", "a 404: expected one try only");
 		check(
-			missing.out.includes("relay-install: ✗ stopped · relay 9.9.9 isn't at https://relayevals.com/releases/v9.9.9/x.tgz (HTTP 404)") &&
+			missing.out.includes("relay-install: ✗ stopped · relay 9.9.9 isn't at https://relayevals.com/releases/v9.9.9/x.tgz · HTTP 404") &&
 				missing.out.includes("cause: Relay's release server, not your machine"),
 			`a 404: expected the missing-release copy\n${missing.out}`,
 		);
@@ -162,7 +162,7 @@ relay_fetch https://relayevals.com/stable "$TMPDIR/out" || relay_fail_fetch 2 "t
 		check(
 			server.out.includes("✗ Download relay 9.9.9 stopped · 3 tries") &&
 				!server.out.includes("10s each") &&
-				server.out.includes("answered with an error (HTTP 503)"),
+				server.out.includes("answered with an error · HTTP 503"),
 			`three 503s: expected 3 tries and the server's error\n${server.out}`,
 		);
 	}
@@ -180,8 +180,8 @@ rm -f "$relay_fetch_out.headers"
 relay_download_meta 0
 printf 'WAIT[%s]\\n' "$relay_sm_2"`);
 		check(
-			bar.out.includes("META[ · 18.4 MB ▓▓▓▓▓▓░░░░░░ 50% · 3.1 MB/s · ~3s]"),
-			`the bar: expected half a bar, 3.1 MB/s and ~3s left\n${bar.out}`,
+			bar.out.includes("META[ · 18.4 MB  ▓▓▓▓▓▓░░░░░░  50% ·  9.2 MB ·  3.1 MB/s · ~3s]"),
+			`the bar: expected half a bar, 9.2 MB in, 3.1 MB/s and ~3s left\n${bar.out}`,
 		);
 		check(bar.out.includes("WAIT[ · connecting…]"), `the bar: expected "connecting…" before the length is known\n${bar.out}`);
 	}
@@ -230,7 +230,7 @@ printf '%s' "$relay_frame_text"`);
 		for (const line of lines) {
 			check([...line].length <= cols - 1, `${cols} columns: "${line}" is ${[...line].length} wide`);
 		}
-		check(block.out.includes(cols < 64 ? "Relay 0.6.122 · step 2 of 5" : "Relay 0.6.122 · installer"), `${cols} columns: expected the header\n${block.out}`);
+		check(block.out.includes(cols < 64 ? "Relay 0.6.122 · step 2 of 5" : "Relay  0.6.122 · installer"), `${cols} columns: expected the header\n${block.out}`);
 		check(block.out.includes("○ Verify checksum"), `${cols} columns: expected a pending step\n${block.out}`);
 		check(block.out.includes("✓ Found macOS 15"), `${cols} columns: expected a done step\n${block.out}`);
 	}
@@ -248,9 +248,11 @@ printf '%s' "$relay_frame_text"`);
 		const answer = run(
 			`
 relay_live=1
+version=0.6.122 relay_done_elapsed=4.2s relay_digest=9f2c0000e1a0 relay_installed_bin="$HOME/.relay/bin/relay"
+relay_path_head="PATH added to ~/.zshrc" relay_path_paren="(1 line)"
 relay_ask_setup
 printf 'ANSWER %s\\n' "$relay_setup_answer"`,
-			{ RELAY_INSTALLER_TTY: device },
+			{ RELAY_INSTALLER_TTY: device, RELAY_INSTALL_HOLD: "0" },
 		);
 		check(answer.out.includes(`ANSWER ${expected}`), `"Set up now?" with ${label}: expected ${expected}\n${answer.out}`);
 		check(

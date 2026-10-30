@@ -350,7 +350,7 @@ ${run.output}`);
 			`${name}: expected the export line for ${join(prefix, "bin")} in ~/.zshrc`,
 		);
 		for (const line of [
-			"Relay 9.9.9 · installer",
+			"Relay  9.9.9 · installer",
 			`✓ relay ${version} installed in `,
 			"PATH added to ~/.zshrc (1 line) · uninstall: relay uninstall",
 			"nothing is sent to Relay during install",

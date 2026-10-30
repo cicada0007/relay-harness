@@ -6,15 +6,22 @@
  * nothing), ctrl+c leaves.
  */
 
+import { type Component, Container, type Focusable, getKeybindings, truncateToWidth } from "@relay/tui";
 import {
-	type Component,
-	Container,
-	type Focusable,
-	getKeybindings,
-	truncateToWidth,
-	wrapTextWithAnsi,
-} from "@relay/tui";
+	type BaselineRowView,
+	baselineFootRows,
+	baselineRow,
+	choiceBox,
+	firstRunKeys,
+	ink,
+	mainVerdictRow,
+	proofRows,
+	repoFoldedRows,
+	repoListRows,
+	runOnMainRows,
+} from "../onboarding-canvas.js";
 import {
+	type BaselineResult,
 	type BaselineRow,
 	displayPath,
 	formatBaselineRow,
@@ -23,10 +30,6 @@ import {
 	formatRepoRow,
 	type OnboardingRepoFlow,
 } from "../onboarding-repo.js";
-import { firstRunKeysHint } from "../onboarding-stepper.js";
-import { theme } from "../theme/theme.js";
-import { MenuPanel } from "./menu-panel.js";
-import { wrapHanging, wrapKeys, wrapRow } from "./onboarding-wrap.js";
 
 export interface OnboardingRepoPanelOptions {
 	header: Component;
@@ -48,162 +51,134 @@ class RepoBody implements Component {
 		const flow = this.options.flow;
 		const state = flow.state;
 		const lines: string[] = [];
-		const wrap = (text: string) => lines.push(...wrapTextWithAnsi(text, width));
 		const now = this.options.now?.() ?? Date.now();
 		const rows = this.options.getRows?.() ?? 40;
 		if (state.stage === "scanning") {
-			wrap(`${theme.fg("accent", "●")} ${theme.bold(theme.fg("text", "Which repo should Relay work in?"))}`);
-			lines.push(theme.fg("muted", "  Looking under ~/code and the usual folders…"));
+			lines.push(`${ink.green("●")} ${ink.text("Which repo should Relay work in?")}`);
+			lines.push(`    ${ink.dim("Looking under ~/code and the usual folders…")}`);
 			return lines;
 		}
-		if (state.stage === "pick") {
-			const note = formatRepoCount(state.repos);
-			wrap(
-				`${theme.fg("accent", "●")} ${theme.bold(theme.fg("text", "Which repo should Relay work in?"))}   ${theme.fg("muted", note)}`,
+		if (state.repos.length === 0 && state.stage === "pick") {
+			lines.push(
+				`${ink.green("●")} ${ink.text("Which repo should Relay work in?")}   ${ink.dim(formatRepoCount(state.repos))}`,
 			);
-			lines.push("");
-			if (state.repos.length === 0) {
-				wrap(theme.fg("muted", "  cd into any repo and run relay there, or press enter to go on in this folder."));
-				return lines;
-			}
-			const visible = Math.max(3, Math.min(state.repos.length, rows - 16));
-			const start = Math.max(0, Math.min(state.selected - Math.floor(visible / 2), state.repos.length - visible));
-			const nameWidth = Math.min(18, Math.max(...state.repos.map((repo) => repo.name.length)) + 2);
-			const pathWidth = Math.min(
-				28,
-				Math.max(...state.repos.map((repo) => displayPath(repo.path, this.options.home).length)) + 2,
+			lines.push(
+				"",
+				`    ${ink.dim("cd into any repo and run relay there, or press enter to go on in this folder.")}`,
 			);
-			for (const [offset, repo] of state.repos.slice(start, start + visible).entries()) {
-				const index = start + offset;
-				const selected = index === state.selected;
-				const pointer = selected ? theme.fg("accent", "❯ ") : "  ";
-				const name = selected
-					? theme.bold(theme.fg("accent", repo.name.padEnd(nameWidth)))
-					: theme.fg("text", repo.name.padEnd(nameWidth));
-				const where = theme.fg("dim", displayPath(repo.path, this.options.home).padEnd(pathWidth));
-				const detail = `${formatRepoRow(repo, now, index === 0)}${repo.here ? " · this folder" : ""}`;
-				lines.push(
-					...wrapRow(`  ${pointer}${name}${where}`, detail, width, 4 + nameWidth, (text) =>
-						theme.fg("muted", text),
-					),
-				);
-			}
-			lines.push(theme.fg("dim", "    ↑↓ move · enter pick · or cd into any repo and run relay there"));
 			return lines;
 		}
-		const repo = state.repo;
-		if (repo) {
-			wrap(
-				`${theme.fg("success", "✓")} ${theme.fg("text", repo.name)}${theme.fg("muted", ` · ${displayPath(repo.path, this.options.home)} · ${formatRepoRow(repo, now)}`)}`,
-			);
-			lines.push("");
-		}
+		// The list stays on screen once a repo is picked, with ❯ on it (O07).
+		const pickedIndex =
+			state.stage === "pick" ? state.selected : Math.max(0, state.repos.indexOf(state.repo as never));
+		const visible = Math.max(3, Math.min(state.repos.length, rows - 16));
+		const start = Math.max(0, Math.min(pickedIndex - Math.floor(visible / 2), state.repos.length - visible));
+		const shown = state.repos.slice(start, start + visible);
+		lines.push(
+			...repoListRows(
+				width,
+				shown.map((repo, offset) => ({
+					name: repo.name,
+					path: displayPath(repo.path, this.options.home),
+					detail: `${formatRepoRow(repo, now, start + offset === 0)}${repo.here ? " · this folder" : ""}`,
+				})),
+				pickedIndex - start,
+				"~/code",
+			),
+		);
+		if (state.stage === "pick") return lines;
+		lines.push("");
 		if (state.commands.length === 0) {
-			wrap(
-				`${theme.fg("accent", "●")} ${theme.bold(theme.fg("text", "Proof commands"))}   ${theme.fg("muted", "none found")}`,
-			);
-			wrap(
-				theme.fg(
-					"muted",
-					"  Relay found no test, lint or type check in this repo's files. On the first task it finds how the repo is tested, then every change must pass that.",
-				),
+			lines.push(`${ink.green("●")} ${ink.text("Proof commands")}   ${ink.dim("none found")}`);
+			lines.push(
+				`${"  "}${ink.dim("Relay found no test, lint or type check in this repo's files. On the first task it finds how the repo is tested.")}`,
 			);
 		} else {
-			wrap(
-				`${theme.fg("accent", "●")} ${theme.bold(theme.fg("text", "Proof commands"))}   ${theme.fg("muted", `found in ${state.source ?? "the repo's files"} · Relay runs these itself, never an agent`)}`,
+			lines.push(
+				...proofRows(
+					state.source ?? "the repo's files",
+					state.commands.map((command) => ({ command: command.command, what: command.kind })),
+				),
 			);
-			lines.push("");
-			const commandWidth = Math.max(...state.commands.map((command) => command.command.length)) + 3;
-			for (const command of state.commands) {
-				const row = state.rows.find((each) => each.command === command.command);
-				lines.push(...wrapHanging(this.commandLine(command.command, command.kind, row, commandWidth), width, 6));
-			}
 		}
-		if (state.error) {
-			lines.push("");
-			wrap(theme.fg("warning", `The run on main didn't start: ${state.error}`));
-		}
-		if (state.stage === "commands" && state.commands.length > 0) {
-			lines.push("");
-			wrap(
-				`  ${theme.fg("text", "Run them once on main to check they pass?")}   ${theme.fg("muted", "in a clean copy · uses no AI")}`,
-			);
+		if (state.error) lines.push("", `  ${ink.amber(`The run on main didn't start: ${state.error}`)}`);
+		if (state.commands.length > 0) {
+			if (state.stage === "commands") lines.push("", ...runOnMainRows(undefined, state.selected));
+			else lines.push("", ...runOnMainRows(undefined, 0, state.skipped ? 1 : 0));
 		}
 		if (state.stage === "running") {
 			lines.push("");
-			wrap(
-				theme.fg(
-					"dim",
-					"  on the default branch, in a clean copy, not your working tree · esc stops it and keeps nothing",
-				),
-			);
+			for (const row of state.rows) lines.push(baselineRow(baselineView(row)));
 		}
 		if (state.stage === "result") {
-			lines.push("");
 			const result = state.result;
+			lines.push("");
 			if (state.skipped || !result) {
-				wrap(theme.fg("muted", "Skipped: the first task checks main before it starts."));
-			} else if (result.green) {
-				wrap(`${theme.fg("success", "✓")} ${theme.fg("text", formatGreenLine(result))}`);
-				wrap(theme.fg("dim", `  ${result.base} @ ${result.commit} · ran in a clean copy, not your working tree`));
+				lines.push(`  ${ink.dim("Skipped: the first task checks main before it starts.")}`);
 			} else {
-				wrap(`${theme.fg("error", "✗")} ${theme.bold(theme.fg("text", formatRedLine(result)))}`);
-				for (const row of result.rows.filter((each) => each.state === "failed")) {
-					for (const name of row.failing ?? []) wrap(theme.fg("muted", `    ✗ ${name}`));
-					if (!row.failing?.length)
-						for (const tail of row.tail ?? []) lines.push(truncateToWidth(theme.fg("dim", `    ${tail}`), width));
+				lines.push(mainVerdictRow(result.green, verdictWords(result)), "");
+				for (const row of result.rows) {
+					lines.push(baselineRow(baselineView(row)));
+					if (row.state === "failed") {
+						for (const name of row.failing ?? []) lines.push(`        ${ink.dim(`✗ ${name}`)}`);
+						if (!row.failing?.length)
+							for (const tail of row.tail ?? []) lines.push(truncateToWidth(`        ${ink.dim(tail)}`, width));
+					}
 				}
-				wrap(theme.fg("dim", `  ${result.base} @ ${result.commit} · ran in a clean copy, not your working tree`));
+				lines.push(
+					"",
+					...baselineFootRows(result.commit).slice(0, result.green || state.knownFailures.length === 0 ? 3 : 1),
+				);
 				if (state.knownFailures.length > 0) {
-					wrap(
-						theme.fg(
-							"warning",
-							`  Marked as known: ${state.knownFailures.join(", ")} · saved with your rules, and listed in every proof that relies on them`,
-						),
-					);
-				} else {
-					wrap(
-						theme.fg(
-							"muted",
-							"  If main is red, Relay says which tests fail and why, and stops here. It can't prove changes on a red main: fix it first, or mark the known failures (they're listed in the proof of every PR that relies on them).",
-						),
+					lines.push(
+						`  ${ink.amber(`Marked as known: ${state.knownFailures.join(", ")} · saved with your rules, and listed in every proof that relies on them`)}`,
 					);
 				}
 			}
 		}
 		const choices = flow.choices();
-		if (choices.length > 0) {
-			lines.push("");
-			const labelWidth = Math.max(...choices.map((choice, index) => `${index + 1}. ${choice.label}`.length)) + 3;
-			for (const [index, choice] of choices.entries()) {
-				const selected = index === state.selected;
-				const pointer = selected ? theme.fg("accent", "❯ ") : "  ";
-				const label = `${index + 1}. ${choice.label}`.padEnd(labelWidth);
-				lines.push(
-					...wrapRow(
-						`${pointer}${selected ? theme.bold(theme.fg("accent", label)) : theme.fg("text", label)}`,
-						choice.detail ?? "",
-						width,
-						labelWidth + 2,
-						(text) => theme.fg("muted", text),
-					),
-				);
-			}
+		if (choices.length > 0 && state.stage !== "commands") {
+			lines.push(
+				...choiceBox(width, {
+					choices: choices.map((choice) => ({
+						label: choice.label,
+						...(choice.detail ? { detail: choice.detail } : {}),
+					})),
+					selected: state.selected,
+					focused: true,
+				}),
+			);
 		}
 		return lines;
 	}
+}
 
-	private commandLine(command: string, kind: string, row: BaselineRow | undefined, width: number): string {
-		const name = theme.fg("text", command.padEnd(width));
-		if (!row) return `    ${theme.fg("dim", "·")} ${name}${theme.fg("muted", kind)}`;
-		const mark =
-			row.state === "passed"
-				? theme.fg("success", "✓")
-				: row.state === "failed"
-					? theme.fg("error", "✗")
-					: theme.fg("accent", "●");
-		return `    ${mark} ${name}${theme.fg(row.state === "failed" ? "warning" : "muted", formatBaselineRow(row))}`;
-	}
+function baselineView(row: BaselineRow): BaselineRowView {
+	const state =
+		row.state === "passed"
+			? "pass"
+			: row.state === "failed"
+				? "fail"
+				: row.state === "running"
+					? "running"
+					: "queued";
+	return { command: row.command, state, detail: formatBaselineRow(row) };
+}
+
+/** "412 tests passed in 38s", or what failed. */
+function verdictWords(result: BaselineResult): string {
+	return result.green
+		? formatGreenLine(result)
+				.replace(/^\S+ is green · /u, "")
+				.replace(/ · used no AI$/u, "")
+		: formatRedLine(result).replace(/^\S+ is red · /u, "");
+}
+
+/** The step's folded lines, kept above the rules (O08's top). */
+export function repoFolded(flow: OnboardingRepoFlow): string[] {
+	const result = flow.state.result;
+	if (!result || flow.state.skipped) return [];
+	return repoFoldedRows(result.rows.slice(-1).map(baselineView), verdictWords(result), result.green);
 }
 
 export class OnboardingRepoPanel extends Container implements Focusable {
@@ -211,20 +186,15 @@ export class OnboardingRepoPanel extends Container implements Focusable {
 
 	constructor(private readonly options: OnboardingRepoPanelOptions) {
 		super();
-		const panel = new MenuPanel({ title: "" });
-		this.addChild(panel);
-		panel.addChild(options.header);
-		panel.addChild(new RepoBody(options));
-		panel.addChild({
-			invalidate() {},
-			render: (width: number) => ["", ...wrapKeys(this.hint(), width, (line) => theme.fg("dim", line))],
-		});
+		this.addChild(options.header);
+		this.addChild(new RepoBody(options));
 	}
 
-	private hint(): string {
+	/** The keys row's words, for the screen's last row. */
+	keys(): string {
 		const stage = this.options.flow.state.stage;
 		if (stage === "running") return "esc stop the run (keeps nothing) · ctrl+c quit (nothing half-done is kept)";
-		return firstRunKeysHint(true);
+		return firstRunKeys(true);
 	}
 
 	handleInput(data: string): void {

@@ -1,0 +1,20 @@
+Last login: Tue Oct 27 09:14:02 on ttys002                                   
+relayevals@Sathwiks-MacBook-Air ~ % curl -fsSL https://relayevals.com/install
+.sh | bash                                                                   
+  ✓ Found macOS 15 · Apple silicon · zsh                                     
+  ✓ Downloaded relay 0.6.122 · 18.4 MB in 2.9s                               
+  ✗ Verify checksum and signature stopped                                    
+                                                                             
+✗ stopped · the download didn't match its checksum                           
+    expected  sha256 9f2c…e1a0   published at relayevals.com/sha256          
+    got       sha256 41b7…07dc                                               
+  nothing was installed · the download was deleted · ~/.zshrc untouched      
+  usually a cut-off download, or a proxy that rewrites files                 
+  next: run the same command again                                           
+        fails twice? don't install it another way · report it:               
+        relayevals.com/security                                              
+                                                                             
+relayevals@Sathwiks-MacBook-Air ~ %                                          
+                                                                             
+                                                                             
+                                                                             

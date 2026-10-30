@@ -283,7 +283,7 @@ const cases = [];
 			"relay-install: sha256 ",
 			`relay-install: installed ${link(run.home)} (no sudo)`,
 			`relay-install:   export PATH="${join(run.home, ".relay", "bin")}:$PATH"`,
-			"relay-install: next: ~/.relay/bin/relay --version",
+			"relay-install: next: relay --version · relay ci --help",
 		]) {
 			check(run.output.includes(line), `${name}: expected "${line}"\n${run.output}`);
 		}
@@ -298,7 +298,7 @@ const cases = [];
 		check(run.status === 0, `${name}: expected exit 0\n${run.output}`);
 		check(run.output.includes("relay-install: not a terminal (CI=true)"), `${name}: expected the CI line\n${run.output}`);
 		check(
-			run.output.includes(`relay-install:   echo "${join(run.home, ".relay", "bin")}" >> "$GITHUB_PATH"`),
+			run.output.includes(`relay-install:   echo "$HOME/.relay/bin" >> "$GITHUB_PATH"`),
 			`${name}: expected the $GITHUB_PATH line\n${run.output}`,
 		);
 	});

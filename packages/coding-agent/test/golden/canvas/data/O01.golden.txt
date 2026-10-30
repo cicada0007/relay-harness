@@ -1,0 +1,42 @@
+Last login: Tue Oct 27 09:41:12 on ttys002                                                                                                 
+relayevals@Sathwiks-MacBook-Air ~ % curl -fsSL https://relayevals.com/install.sh | bash                                                    
+                                                                                                                                           
+  · · · · · · · · · · · · · →  Relay 0.6.122                                                                                               
+  ✓ relay 0.6.122 installed in 4.2s                                                                                                        
+    ~/.relay/bin/relay · sha256 9f2c…e1a0 ✓ · signed by Relay ✓                                                                            
+    PATH added to ~/.zshrc (1 line) · uninstall: relay uninstall                                                                           
+                                                                                                                                           
+  read what this script does: relayevals.com/install.sh · nothing is sent to Relay during install                                          
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           

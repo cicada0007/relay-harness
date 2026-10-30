@@ -322,10 +322,10 @@ import { formatKeyText, keyHint, keyText, rawKeyHint } from "./components/keybin
 import { MenuList, MenuPanel, MenuRow } from "./components/menu-panel.js";
 import { createMermaidMarkdownTransform } from "./components/mermaid.js";
 import type { AuthSelectorProvider } from "./components/oauth-selector.js";
-import { OnboardingAgentsPanel } from "./components/onboarding-agents-panel.js";
+import { agentsFolded, OnboardingAgentsPanel } from "./components/onboarding-agents-panel.js";
 import { OnboardingMenuComponent } from "./components/onboarding-menu.js";
 import { OnboardingPrefsPanel } from "./components/onboarding-prefs-panel.js";
-import { OnboardingRepoPanel } from "./components/onboarding-repo-panel.js";
+import { OnboardingRepoPanel, repoFolded } from "./components/onboarding-repo-panel.js";
 import { providerRetryHub } from "./components/provider-retry.js";
 import {
 	MalformedRefinementOutcomeMessageComponent,
@@ -376,7 +376,7 @@ import { CtrlCLadder, LADDER_ARM_MS } from "./control/ctrl-c-ladder.js";
 import { exitLines, runningAgents } from "./control/exit-words.js";
 import { INTERRUPTED_WORDS } from "./control/interrupted.js";
 import { FeatureHintDeck } from "./feature-hints.js";
-import { FirstTaskController } from "./first-task.js";
+import { FirstTaskController, FirstTaskKeysHint } from "./first-task.js";
 import { scopeHeartbeatsToSession } from "./heartbeat-scope.js";
 import {
 	collectMarkedImages,
@@ -399,6 +399,7 @@ import {
 	OnboardingAgentsFlow,
 	type OnboardingAgentsPorts,
 } from "./onboarding-agents.js";
+import { firstTaskPlaceholder, rulesFoldedRows, signedInRows, stepperNote } from "./onboarding-canvas.js";
 import { DEFAULT_PREFS, dontShare, renderRelayConfig, writeRelayConfig } from "./onboarding-prefs.js";
 import {
 	defaultRepoPorts,
@@ -1231,6 +1232,8 @@ export class InteractiveMode {
 	private firstRunAgents: AgentName[] = [];
 	private firstRunStartedAt: number | undefined;
 	private firstRunPlanUsageKnown = false;
+	/** The rules' last line and the saved file, kept above the first task (O09's top). */
+	private firstRunFoldedRules: string[] | undefined;
 	/** The status line's "cap $25 a task", read from policies.json at start and whenever it changes. */
 	private spendCapLabel: string | undefined;
 	/** Connection changes applied by the sync agent, shown here once each (`core/connections/notices.ts`). */
@@ -1372,6 +1375,10 @@ export class InteractiveMode {
 	private spendGate: SpendGateController | undefined;
 	/** First run's first task in the chat (D-81, amended 24 Oct 2026); only after a first run that connected an AI. */
 	private firstTask: FirstTaskController | undefined;
+	/** Takes O09's keys row away again. */
+	private firstTaskHint: (() => void) | undefined;
+	/** What stands in the prompt's place now (`ChatSurfaceHost.replacePrompt`), if anything. */
+	private promptReplacement: Component | undefined;
 	private sessionRecap: string | undefined;
 
 	private customFooter: (Component & { dispose?(): void }) | undefined = undefined;
@@ -2440,6 +2447,7 @@ export class InteractiveMode {
 			},
 			replacePrompt: (component) => {
 				// P3's choices take the prompt's place (T00: the prompt is the bottom three rows' first two).
+				this.promptReplacement = component;
 				this.editorContainer.clear();
 				if (component) {
 					this.editorContainer.addChild(component);
@@ -2450,6 +2458,7 @@ export class InteractiveMode {
 				}
 				this.ui.requestRender();
 			},
+			promptReplacement: () => this.promptReplacement,
 			openUrl: (url) => openUrl(url),
 			runTaskVerb: (verb, args) => this.handleTaskVerbCommand(verb, args ?? ""),
 			showOverlay: (component, options) => this.ui.showOverlay(component, options),
@@ -2799,6 +2808,8 @@ export class InteractiveMode {
 					return phase.kind === "ready" && phase.via === "plan";
 				});
 				this.firstRunPlanUsageKnown = this.firstRunAgents.some((name) => state.rows[name].check?.usage);
+				// The step folds to its checks and how a task runs, above the next one (O07).
+				menu.pushHistory([...agentsFolded(state), ""]);
 				menu.markStepComplete("agents");
 				if (isOnboardingModelReady(this.getOnboardingState())) {
 					menu.markStepComplete("connect");
@@ -2852,6 +2863,10 @@ export class InteractiveMode {
 						));
 					if (settled) return;
 					this.firstRunRepo = picked;
+					if (repoFlow) {
+						const folded = repoFolded(repoFlow);
+						if (folded.length > 0) menu.pushHistory([...folded, ""]);
+					}
 					menu.markStepComplete("repo");
 					if (picked) goTo("prefs");
 					else afterPrefs();
@@ -2914,6 +2929,8 @@ export class InteractiveMode {
 					},
 					onTelemetry: (share) => {
 						if (settled) return;
+						// The rules fold to their last line and the saved file, kept above the first task (O09).
+						this.firstRunFoldedRules = rulesFoldedRows(panel.getPrefs().motion, panel.isKept());
 						if (share) markCountsNoticeShown();
 						else dontShare(this.settingsManager);
 						this.countsNoticeUnderWelcome = true;
@@ -3065,6 +3082,8 @@ export class InteractiveMode {
 				menu.setRelaySignInState(state);
 				if (state.phase === "linked") {
 					relayProblem = undefined;
+					// "✓ Signed in as …" stays above Connect agents (O05).
+					menu.pushHistory([...signedInRows({ who: state.account ?? state.producerId }, false), ""]);
 					menu.markStepComplete("relay");
 					afterRelay();
 				} else if (state.phase === "failed") {
@@ -3087,10 +3106,8 @@ export class InteractiveMode {
 					case "sign-in":
 						relayDriver ??= this.createRelaySignInDriver(
 							relayState,
-							(account) => {
-								if (settled) return;
-								this.showStatus(`Signed in to Relay as ${account.githubLogin ?? account.producerId}.`);
-							},
+							// First run keeps "✓ Signed in as …" on its own screen (O04/O05), so the chat says nothing more.
+							() => {},
 							"first-run",
 						);
 						void relayDriver.start(provider);
@@ -3131,7 +3148,21 @@ export class InteractiveMode {
 				// The banner is the welcome on the first screen, the sign-in (O03); not on a later step.
 				showBanner: freshRun && relayFirst,
 				motion: motionFromEnv(),
-				getStepperNote: () => (lastStep === "prefs" ? "step 3 of 4 · your rules" : undefined),
+				getStepperNote: () => (lastStep === "prefs" ? stepperNote(2, "rules") : undefined),
+				// The keys row's right part: where Relay is, the repo and its branch once one is picked (O03–O08).
+				getWhere: () => {
+					const repo = this.firstRunRepo?.repo ?? repoFlow?.state.repo;
+					if (repo && (lastStep === "repo" || lastStep === "prefs") && repoFlow?.state.stage !== "pick") {
+						return `${displayPath(repo.path, os.homedir())} · ${repo.branch}`;
+					}
+					let here = "~";
+					try {
+						here = displayPath(this.getCurrentCwd(), os.homedir());
+					} catch {
+						// A folder that cannot be read back keeps "~": the keys row only says where Relay is.
+					}
+					return `${here} · relay ${VERSION}`;
+				},
 				getRows: () => this.ui.terminal.rows,
 				requestRender: () => this.ui.requestRender(),
 				onSelectProvider: connect,
@@ -3182,7 +3213,8 @@ export class InteractiveMode {
 			else if (initialStep === "repo") openRepo();
 			else if (initialStep === "prefs") openPrefs();
 			// Last statement: the overlay must mount synchronously (ENG-4658).
-			handle = this.showFullPaneOverlay(menu, 96);
+			// Full width, flush left, as drawn (O03–O08).
+			handle = this.showFullPaneOverlay(menu, { fullWidth: true });
 		});
 	}
 
@@ -3241,7 +3273,8 @@ export class InteractiveMode {
 	 * repository (first-task.ts). A number picks one and runs it as a queue task here; anything typed is a prompt.
 	 */
 	private offerFirstTask(): void {
-		if (this.firstRunConnectedLine) {
+		// First run that reached its end shows the stepper and the starters as drawn (O09), with no extra line above.
+		if (this.firstRunConnectedLine && this.firstRunStartedAt === undefined) {
 			this.chatContainer.addChild(new Spacer(1));
 			this.chatContainer.addChild(
 				new Text(`${theme.fg("success", "✓")} ${theme.fg("text", this.firstRunConnectedLine)}`, 1, 0),
@@ -3268,6 +3301,7 @@ export class InteractiveMode {
 				agents: this.firstRunAgents,
 				...(this.firstRunStartedAt !== undefined ? { setupMs: Date.now() - this.firstRunStartedAt } : {}),
 				planUsageShown: this.firstRunPlanUsageKnown,
+				...(this.firstRunFoldedRules ? { foldedAbove: this.firstRunFoldedRules } : {}),
 				// What the repo step found and ran, so the plan names it rather than looking again (first-run fixes).
 				...(this.firstRunRepo && this.firstRunRepo.commands.length > 0
 					? {
@@ -3293,6 +3327,27 @@ export class InteractiveMode {
 				return model ? `${model.provider}/${model.id}` : undefined;
 			},
 			preparePython: (onProgress) => python.wait(onProgress),
+			// O09: while the starters are offered, the prompt says how to pick one, and the keys row says where plan
+			// usage lives from now on (only when the plan's usage is known).
+			onOffer: (open, count) => {
+				this.firstTaskHint?.();
+				this.firstTaskHint = undefined;
+				if (!open) {
+					this.defaultEditor.setPlaceholder(promptPlaceholder);
+					this.ui.requestRender();
+					return;
+				}
+				this.defaultEditor.setPlaceholder(firstTaskPlaceholder(count));
+				if (this.firstRunPlanUsageKnown) {
+					this.firstTaskHint = this.chatSurface.addLiveBlock({
+						id: "first-task.keys",
+						order: 0,
+						place: "below",
+						component: new FirstTaskKeysHint(),
+					});
+				}
+				this.ui.requestRender();
+			},
 		});
 		void python.start();
 		void this.firstTask.offer();
@@ -7125,8 +7180,9 @@ export class InteractiveMode {
 		this.footer.invalidate();
 		this.loadingAnimation?.markActivity();
 		this.updateConnectionStateFromEvent(event);
-		// C02: the chat's parts are told what its own agent does (the answer line under a reply).
-		this.chatSurface.publishAgentEvent(event as ChatAgentEvent);
+		// C02: the chat's parts are told what its own agent does (the answer line under a reply). Optional: a mode
+		// built without its chat surface (the event tests build one from the prototype) has no parts to tell.
+		this.chatSurface?.publishAgentEvent(event as ChatAgentEvent);
 		// A new user message resets the activity tracker to 0, so the in-flight baseline must
 		// reset with it. (agent_start on auto-retry does not reset the tracker.)
 		if (event.type === "message_start") {
@@ -10443,7 +10499,8 @@ export class InteractiveMode {
 				},
 				onCancel: finish,
 			});
-			handle = this.showFullPaneOverlay(menu, 96);
+			// Full width, flush left, as drawn (O03–O08).
+			handle = this.showFullPaneOverlay(menu, { fullWidth: true });
 			this.refreshOpenModelList = updateOpenModelList;
 			refreshModels(initialModelSearch !== undefined);
 		});

@@ -1,0 +1,38 @@
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+    ✓ pnpm test        exit 0 · 412 passed · 0 failed · 0 skipped · 38s                                                                    
+                                                                                                                                           
+✓ main is green · 412 tests passed in 38s · used no AI                                                                                     
+                                                                                                                                           
+  ✓ Sign in   ✓ Connect agents   ● Pick a repo   ○ First task          step 3 of 4 · your rules · about 30s left                           
+                                                                                                                                           
+● Your rules for scriptonia. Safe defaults; change any line now, or later with relay config.                                               
+                                                                                                                                           
+  Allowed   edit code and tests · run the proof commands                                                                                   
+  Never     push to main · read ~ or .env · add packages · reach the internet                                                              
+                                                                                                   ╭───────────────────────╮               
+            each agent works in its own sandboxed copy, with its own port and env                  │ ▄▄▄▄▄▄▄   ▄   ▄▄▄▄▄▄▄ │               
+                                                                                                   │ █ ▄▄▄ █ █▄▄▀█ █ ▄▄▄ █ │               
+  Budget    a task may use up to 25% of a 5-hour window, then it pauses                            │ █ ███ █  ▄▄   █ ███ █ │               
+            keep 20% of each weekly limit for your own work                                        │ █▄▄▄▄▄█ ▄ █▀▄ █▄▄▄▄▄█ │               
+                                                                                                   │ ▄  ▄  ▄▄█▄███▄▄▄ ▄▄   │               
+            never buy extra usage or fall back to a weaker model without asking                    │ ▄▄▄██ ▄█▄ ▄ ▄ ▄▄ █▀▀█ │               
+                                                                                                   │ ▄▄█▄██▄▄ █▀▄▀█  ▀█▄██ │               
+  Tell me   when a task is proven, stopped, has a question, or hits a limit                        │ ▄▄▄▄▄▄▄ ▄██▄▄▄▄▀▄██▀  │               
+            ✓ this terminal (bell)   ✓ desktop   ○ phone · Pro, included in your trial             │ █ ▄▄▄ █     ▀ █▄██▄█  │               
+                                                                                                   │ █ ███ █ ▄▀ █▄▄ ▄▄▄█▄  │               
+            phone: scan the code → · waiting for a scan · or later: relay phone pair               │ █▄▄▄▄▄█ █▄  ▀   ▄▀▀▀  │               
+                                                                                                   ╰───────────────────────╯               
+  Look      theme auto · motion full · inline                                                      scan to pair your phone                 
+            follows your terminal · one spinner, /motion reduced or off · your scrollback stays    or relayevals.com/pair · 7KQM           
+✓ Saved to .relay/config — commit it to share with your team                                                                               
+● One question, asked once: share anonymous usage with Relay?   nothing has been sent so far                                               
+  Sent only   counts and timings of tasks, versions, errors · never code, paths, prompts or logins                                         
+              see exactly what's sent: relay telemetry show · kept for you on this machine, not in the repo                                
+╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ❯ 1. Share anonymous usage (helps us fix things)                                                                                        │
+│   2. Don't share                                      Relay works the same either way · change it any time: relay telemetry             │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+enter choose · esc back · s skip · ctrl+c quit (nothing half-done is kept)                                           ~/code/scriptonia · main

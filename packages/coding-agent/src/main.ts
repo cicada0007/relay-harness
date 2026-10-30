@@ -35,6 +35,7 @@ import { buildInitialMessage } from "./cli/initial-message.js";
 import { listModels } from "./cli/list-models.js";
 import { installOwnedSessionRecoveryTracking, isOwnedSessionWorkerProcess } from "./cli/owned-session-worker.js";
 import { handlePublicCommand } from "./cli/public-command.js";
+import { openRepoScreens } from "./cli/repo-screens.js";
 import {
 	looksLikeSessionPath,
 	resolveSessionPath,
@@ -1309,7 +1310,7 @@ export async function main(args: string[], options?: MainOptions) {
 
 	validateForkFlags(parsed);
 
-	const cwd = parsed.cwd ? resolve(expandTildePath(parsed.cwd)) : process.cwd();
+	let cwd = parsed.cwd ? resolve(expandTildePath(parsed.cwd)) : process.cwd();
 	if (parsed.cwd) {
 		try {
 			process.chdir(cwd);
@@ -1318,6 +1319,19 @@ export async function main(args: string[], options?: MainOptions) {
 			console.error(chalk.red(`Error: Cannot use cwd ${cwd}: ${message}`));
 			process.exit(1);
 		}
+	}
+	// T01, T02 (30 Oct 2026): `relay` typed alone outside a repository offers the recent ones; in one not set up yet,
+	// its first run. Each returns the folder the chat opens in.
+	if (appMode === "interactive" && typedArgs.length === 0) {
+		const screenSettings = SettingsManager.create(cwd, getAgentDir());
+		const opened = await openRepoScreens({
+			cwd,
+			agentDir: getAgentDir(),
+			firstRunSettled: screenSettings.getOnboardingShown(),
+			theme: screenSettings.getTheme(),
+		});
+		if (opened === "exit") process.exit(0);
+		cwd = opened;
 	}
 	if (parsed.daemonSocket) {
 		// After --cwd so a relative socket path resolves against the requested directory.

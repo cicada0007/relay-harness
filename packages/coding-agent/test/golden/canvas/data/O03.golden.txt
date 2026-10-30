@@ -1,0 +1,42 @@
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+Last login: Tue Oct 27 09:12:44 on ttys004                                                                                                 
+relayevals@Sathwiks-MacBook-Air ~ % curl -fsSL https://relayevals.com/install.sh | bash                                                    
+✓ relay 0.6.122 installed in 4.2s                                                                                                          
+  ~/.relay/bin/relay · sha256 9f2c…e1a0 ✓ · signed by Relay ✓                                                                              
+  PATH added to ~/.zshrc (1 line) · uninstall: relay uninstall                                                                             
+  new terminals will find relay; this one is ready too                                                                                     
+                                                                                                                                           
+Set up now? About 2 minutes: sign in, connect claude and codex, pick a repo.  ✓ 1. Set up now                                              
+                                                                                                                                           
+          ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·                                                                                    
+    ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·                                                                                  
+  ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·                                                                                
+    ·   ·   ·   ·      ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄       ·   ·   ·   ·                                                                              
+  ·   ·   ·   ·      ▄▀                  ▀▄   ·   ·   ·   ·                                                                                
+    ·   ·   ·   ·   █                      █    ·   ·   ·   ·                                                                              
+  ·   ·   ·   ·      ▀▄                  ▄▀   ·   ·   ·   ·                                                                                
+    ·   ·   ·   ·      ▀▀▀▀▀▀▀ ▀▀ ▀▀▀▀▀▀▀       ·   ·   ·   ·                                                                              
+  ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·                                                                                
+    ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·                                                                                  
+          ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·                                                                                    
+                                                                                                                                           
+  Welcome to Relay                                                                                                                         
+  relay 0.6.122 · first run · this banner won't show again                                                                                 
+                                                                                                                                           
+  Give it a task.                                                                                                                          
+  It runs claude and codex in parallel, proves the result with your tests, and opens a PR.                                                 
+  You can walk away.                                                                                                                       
+                                                                                                                                           
+  ● Sign in   ○ Connect agents   ○ Pick a repo   ○ First task        step 1 of 4 · about 2 min                                             
+                                                                                                                                           
+  Press enter to sign in to Relay. Your Claude and ChatGPT logins come next and stay with claude and codex.                                
+                                                                                                                                           
+enter continue · esc back · s skip · ctrl+c quit (nothing half-done is kept)                                               ~ · relay 0.6.122
+                                                                                                                                           
+                                                                                                                                           

@@ -152,6 +152,8 @@ export abstract class ChatCard implements Component {
 	protected tick = 0;
 	/** The width the card was last drawn at; its menu's shape (box or keys) follows it. */
 	private drawnWidth: number | undefined;
+	/** True while the menu is drawn in the prompt's place (`card-prompt.ts`) rather than under the card. */
+	private menuInPrompt = false;
 
 	constructor(
 		protected readonly host: ChatSurfaceHost,
@@ -209,6 +211,27 @@ export abstract class ChatCard implements Component {
 		if (this.frozen || this.outcome !== undefined) return false;
 		if (!this.host.isLatestInChat(this)) return false;
 		return (this.menu()?.choices.length ?? 0) > 0;
+	}
+
+	/**
+	 * Whether the menu draws in the prompt's place (C08, C10, P4, P5, T13, T15, T21, T22 draw it there) or under the
+	 * card. `card-prompt.ts` sets it while it holds the prompt's place for this card.
+	 */
+	setMenuInPrompt(on: boolean): void {
+		if (this.menuInPrompt === on) return;
+		this.menuInPrompt = on;
+		this.host.requestRender();
+	}
+
+	/**
+	 * The menu's rows as the prompt's place draws them: a `box` menu's box, or a `keys` menu's row between its two rules.
+	 * Empty when the card is not asking (or its menu is drawn inside the card, C06).
+	 */
+	promptRows(width: number): string[] {
+		const menu = this.menu();
+		if (!menu || menu.style === "inline" || menu.choices.length === 0 || !this.asking()) return [];
+		const rows = menu.style === "keys" ? this.keyRows(menu, width).slice(1) : this.boxRows(menu, width);
+		return rows.map((line) => (visibleWidth(line) <= width ? line : truncateToWidth(line, width, "…")));
 	}
 
 	/** Keeps what it shows and stops taking keys. */
@@ -335,7 +358,7 @@ export abstract class ChatCard implements Component {
 		const menu = this.menu();
 		if (menu?.style !== "inline") {
 			if (this.outcome) lines.push("", ` ${theme.fg("dim", this.outcome)}`);
-			else if (this.outcome === undefined && menu && menu.choices.length > 0 && !this.frozen) {
+			else if (this.outcome === undefined && menu && menu.choices.length > 0 && !this.frozen && !this.menuInPrompt) {
 				lines.push(...(menu.style === "keys" ? this.keyRows(menu, width) : this.boxRows(menu, width)));
 			}
 		}

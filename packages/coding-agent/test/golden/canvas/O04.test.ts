@@ -1,0 +1,62 @@
+/** O04 against the canvas: first run's own rows with the design's sample data at 139 wide, row for row and by colour. */
+
+import chalk from "chalk";
+import { beforeAll, describe, expect, it } from "vitest";
+import { initTheme } from "../../../src/modes/interactive/theme/theme.js";
+import { goldenBlock } from "./canvas-golden.js";
+import { expectScreen, noSkip } from "./first-run-golden.js";
+import { o04 } from "./first-run-screens.js";
+
+beforeAll(() => {
+	chalk.level = 3;
+	initTheme("relay");
+});
+
+describe("O04", () => {
+	it("draws the design's rows and colours", () => {
+		expectScreen("O04", o04(), {
+			// Decision 9: signing in is required: no s key, and no "Use without an account" row.
+			exceptions: [
+				{ row: 16, instead: "  c copy link · enter open again", decision: 9 },
+				{ row: 19, instead: null, decision: 9 },
+				{ row: 20, instead: null, decision: 9 },
+				{ row: 21, instead: null, decision: 9 },
+				{ row: 30, instead: noSkip(goldenBlock("O04")[30]), decision: 9 },
+			],
+		});
+	});
+});
+
+describe("O04's keys do what the hint says", () => {
+	it("enter signs in, enter again opens the page, c copies the link, esc cancels; no s key (decision 9)", async () => {
+		const { FirstRunSignInBody } = await import("../../../src/modes/interactive/components/onboarding-sign-in.js");
+		const actions: string[] = [];
+		const copied: string[] = [];
+		const body = new FirstRunSignInBody({
+			header: { invalidate() {}, render: () => [] },
+			onAction: (action, provider) => actions.push(provider ? `${action}:${provider}` : action),
+			openBrowser: true,
+			copy: async (text) => copied.push(text),
+		});
+		body.handleInput("s");
+		expect(actions).toEqual([]);
+		body.handleInput("\r");
+		expect(actions).toEqual(["sign-in"]);
+		body.setState({
+			phase: "waiting",
+			userCode: "KQ7M-4D2P",
+			verificationUri: "https://relayevals.com/activate",
+			verificationUriComplete: "https://relayevals.com/activate?code=KQ7M-4D2P",
+			secondsRemaining: 840,
+		});
+		body.handleInput("\r");
+		body.handleInput("c");
+		body.handleInput("\x1b");
+		expect(actions).toEqual(["sign-in", "open-browser", "cancel"]);
+		expect(copied).toEqual(["https://relayevals.com/activate?code=KQ7M-4D2P"]);
+		body.setState({ phase: "failed", message: "Could not reach relayevals.com." });
+		body.handleInput("G");
+		body.handleInput("\r");
+		expect(actions.slice(-2)).toEqual(["sign-in:google", "sign-in:google"]);
+	});
+});

@@ -552,6 +552,20 @@ relay_c_ok=
 relay_c_bad=
 relay_c_accent=
 relay_c_reset=
+relay_c_white=
+relay_c_faint=
+relay_c_ask=
+relay_c_brand=
+relay_live_lead=0
+relay_done_elapsed=
+relay_block_rows=0
+relay_pl_1=
+relay_pl_2=
+relay_pl_3=
+relay_pl_4=
+relay_pl_5=
+relay_path_head=
+relay_path_paren=
 relay_st_1=pending
 relay_st_2=pending
 relay_st_3=pending
@@ -575,14 +589,17 @@ relay_installed_bin=
 relay_digest=
 relay_download_bytes=0
 relay_signature_ok=0
-relay_path_line_done=
 relay_notes=
 relay_try_note=
 relay_fetch_detail=
+relay_fetch_said=
+relay_fetch_total=0
 relay_fetch_kind=
 relay_fetch_code=
 relay_script_url="${RELAY_INSTALL_SCRIPT_URL:-relayevals.com/install.sh}"
 relay_retry_delay="${RELAY_INSTALL_RETRY_DELAY:-2}"
+# How long the finished checklist, then the summary, stay up before the next frame (O01: 0.5 s).
+relay_hold="${RELAY_INSTALL_HOLD:-0.5}"
 relay_timer_tool=
 # How relay is installed (I2, decision 8): binary (the native build, no Node or npm), npm (the fallback, for one
 # release), or auto: the native build when the release has one for this machine, else npm.
@@ -622,12 +639,7 @@ relay_ui_init() {
 		relay_motion=reduced
 	fi
 	if [ "$relay_live" = 1 ] && [ -z "${NO_COLOR:-}" ]; then
-		relay_c_bold="${relay_esc}[1m"
-		relay_c_dim="${relay_esc}[2m"
-		relay_c_ok="${relay_esc}[32m"
-		relay_c_bad="${relay_esc}[31m"
-		relay_c_accent="${relay_esc}[38;2;127;91;213m"
-		relay_c_reset="${relay_esc}[0m"
+		relay_ui_colours
 	fi
 	relay_shell_name="${SHELL:-sh}"
 	relay_shell_name="${relay_shell_name##*/}"
@@ -642,6 +654,22 @@ relay_ui_init() {
 			relay_live_wide=0
 		fi
 	fi
+}
+
+# The design's colour roles (O01, O02, O10), as plain 16- and 256-colour codes every terminal reads alike: dim text,
+# faint dots, white for what matters, green ✓, red ✗ and "stopped", amber for the question mark, Relay's violet for
+# the arrow and the name.
+relay_ui_colours() {
+	relay_c_bold="${relay_esc}[1m"
+	relay_c_dim="${relay_esc}[38;5;245m"
+	relay_c_faint="${relay_esc}[38;5;238m"
+	relay_c_white="${relay_esc}[97m"
+	relay_c_ok="${relay_esc}[32m"
+	relay_c_bad="${relay_esc}[31m"
+	relay_c_ask="${relay_esc}[1;33m"
+	relay_c_brand="${relay_esc}[1;38;2;110;86;207m"
+	relay_c_accent="${relay_esc}[38;2;110;86;207m"
+	relay_c_reset="${relay_esc}[0m"
 }
 
 # A plain line, for CI and anything that is not a terminal.
@@ -684,15 +712,32 @@ relay_short_digest() {
 	printf '%s…%s' "$(printf '%s' "$1" | cut -c1-4)" "$(printf '%s' "$1" | cut -c"$((relay_sd_len - 3))"-)"
 }
 
+# The columns a line takes on screen: its characters, without colour codes. Every character the installer draws is one
+# column wide, so UTF-8 continuation bytes are simply not counted (in the C locale, so it is the same everywhere).
+relay_width() {
+	printf '%s' "$1" | sed "s/${relay_esc}\[[0-9;]*m//g" | LC_ALL=C awk '{ gsub(/[\200-\277]/, ""); n += length($0) } END { print n + 0 }'
+}
+
+# How many rows a line takes in this terminal, wrapping included.
+relay_rows_of() {
+	relay_ro_w=$(relay_width "$1")
+	relay_ro_cols="${relay_screen_cols:-80}"
+	if [ "$relay_ro_w" -le "$relay_ro_cols" ]; then
+		printf '1'
+	else
+		printf '%s' "$(((relay_ro_w + relay_ro_cols - 1) / relay_ro_cols))"
+	fi
+}
+
 # ── The capsule (O01) ──
 # 25 columns by 5 rows. The middle row carries arrows that slide right while work runs; reduced motion holds one ●.
 relay_capsule_row() {
 	case "$1" in
-		1) printf '   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄    ' ;;
-		2) printf ' ▄▀                  ▀▄  ' ;;
-		3) printf '█%s█ ' "$(relay_capsule_middle)" ;;
-		4) printf ' ▀▄                  ▄▀  ' ;;
-		5) printf '   ▀▀▀▀▀▀▀ ▀▀ ▀▀▀▀▀▀▀    ' ;;
+		1) printf '%s   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄    %s' "$relay_c_white" "$relay_c_reset" ;;
+		2) printf '%s ▄▀                  ▀▄  %s' "$relay_c_white" "$relay_c_reset" ;;
+		3) printf '%s█%s%s%s█ %s' "$relay_c_white" "$relay_c_accent" "$(relay_capsule_middle)" "$relay_c_white" "$relay_c_reset" ;;
+		4) printf '%s ▀▄                  ▄▀  %s' "$relay_c_white" "$relay_c_reset" ;;
+		5) printf '%s   ▀▀▀▀▀▀▀ ▀▀ ▀▀▀▀▀▀▀    %s' "$relay_c_white" "$relay_c_reset" ;;
 	esac
 }
 
@@ -727,23 +772,46 @@ relay_spinner() {
 	esac
 }
 
-# One step's line: "  ○ label" pending, "  ⠹ label meta" running, "  ✓ label" done, "  ✗ label stopped" failed.
+# One step's line (O01's checklist): "  ○ Download relay 0.6.122 · 18.4 MB" pending (dim), "  ⠹ Downloading relay
+# 0.6.122 · 18.4 MB  ▓▓▓▓░░ 62% · …" running (white, its numbers dim), "  ✓ Downloaded relay 0.6.122 · 18.4 MB in 2.4s"
+# done, "  ✗ Download relay 0.6.122 stopped · 3 tries, 10s each" failed (O10).
 relay_step_line() {
 	eval "relay_sx_state=\$relay_st_$1 relay_sx_label=\$relay_sl_$1 relay_sx_meta=\$relay_sm_$1"
 	case "$relay_sx_state" in
-		pending) printf '  %s○ %s%s' "$relay_c_dim" "$relay_sx_label" "$relay_c_reset" ;;
-		running) printf '  %s%s%s %s%s' "$relay_c_accent" "$(relay_spinner)" "$relay_c_reset" "$relay_sx_label" "$relay_sx_meta" ;;
-		done) printf '  %s✓%s %s' "$relay_c_ok" "$relay_c_reset" "$relay_sx_label" ;;
-		failed) printf '  %s✗%s %s %sstopped%s%s' "$relay_c_bad" "$relay_c_reset" "$relay_sx_label" "$relay_c_bad" "$relay_c_reset" "$relay_sx_meta" ;;
+		pending) printf '  %s○ %s%s%s' "$relay_c_dim" "$relay_sx_label" "$relay_sx_meta" "$relay_c_reset" ;;
+		running) printf '  %s%s %s%s%s%s%s' "$relay_c_white" "$(relay_spinner)" "$relay_sx_label" "$relay_c_reset" \
+			"$relay_c_dim" "$relay_sx_meta" "$relay_c_reset" ;;
+		done) printf '  %s✓%s %s%s%s%s' "$relay_c_ok" "$relay_c_reset" "$relay_sx_label" "$relay_c_dim" "$relay_sx_meta" "$relay_c_reset" ;;
+		failed) printf '  %s✗%s %s %sstopped%s%s%s%s' "$relay_c_bad" "$relay_c_reset" "$relay_sx_label" "$relay_c_bad" \
+			"$relay_c_reset" "$relay_c_dim" "$relay_sx_meta" "$relay_c_reset" ;;
 	esac
 }
 
+# "Relay  0.6.122 · installer": the name in Relay's violet, the rest dim.
 relay_header_title() {
 	if [ -n "${relay_count_version:-}" ] && [ "$relay_count_version" != unknown ]; then
-		printf 'Relay %s · installer' "$relay_count_version"
+		printf '%sRelay%s%s  %s · installer%s' "$relay_c_brand" "$relay_c_reset" "$relay_c_dim" "$relay_count_version" "$relay_c_reset"
 	else
-		printf 'Relay · installer'
+		printf '%sRelay%s%s  installer%s' "$relay_c_brand" "$relay_c_reset" "$relay_c_dim" "$relay_c_reset"
 	fi
+}
+
+# "Installing · step 2 of 5 · 1s" while it works, "Installed · 5 of 5 · 4.2s" when every step is done.
+relay_header_phase() {
+	if [ -n "$relay_live_done_line" ]; then
+		printf '%sInstalled%s%s · 5 of 5 · %s%s' "$relay_c_white" "$relay_c_reset" "$relay_c_dim" "$relay_done_elapsed" "$relay_c_reset"
+		return
+	fi
+	relay_hp_step=1
+	for relay_hp_i in 1 2 3 4 5; do
+		eval "relay_hp_state=\$relay_st_$relay_hp_i"
+		[ "$relay_hp_state" = running ] && relay_hp_step="$relay_hp_i"
+	done
+	relay_hp_secs=0
+	if [ -n "${relay_install_started_ds:-}" ]; then
+		relay_hp_secs=$((($(relay_now_ds) - relay_install_started_ds) / 10))
+	fi
+	printf '%sInstalling%s%s · step %s of 5 · %ss%s' "$relay_c_white" "$relay_c_reset" "$relay_c_dim" "$relay_hp_step" "$relay_hp_secs" "$relay_c_reset"
 }
 
 # The header's third row: "one native binary · no sudo · nothing sent" when the native build is going in and the
@@ -762,19 +830,19 @@ relay_compose_frame() {
 	if [ "$relay_live_wide" = 1 ]; then
 		for relay_cf_row in 1 2 3 4 5; do
 			case "$relay_cf_row" in
-				1) relay_cf_side="${relay_c_bold}$(relay_header_title)${relay_c_reset}" ;;
-				2) relay_cf_side="${relay_c_dim}${relay_live_phase}${relay_c_reset}" ;;
+				1) relay_cf_side="$(relay_header_title)" ;;
+				2) relay_cf_side="$(relay_header_phase)" ;;
 				3) relay_cf_side="${relay_c_dim}$(relay_header_promise)${relay_c_reset}" ;;
 				*) relay_cf_side= ;;
 			esac
-			relay_frame_text="${relay_frame_text}  ${relay_c_accent}$(relay_capsule_row "$relay_cf_row")${relay_c_reset}  ${relay_cf_side}
+			relay_frame_text="${relay_frame_text}  $(relay_capsule_row "$relay_cf_row")  ${relay_cf_side}
 "
 		done
 		relay_frame_text="${relay_frame_text}
 "
 	else
 		# Narrow: the header in one row, the phase as its step number.
-		relay_frame_text="  ${relay_c_bold}$(relay_header_title | sed 's/ · installer$//')${relay_c_reset} ${relay_c_dim}· $(printf '%s' "$relay_live_phase" | sed 's/ · .*//')${relay_c_reset}
+		relay_frame_text="  ${relay_c_brand}Relay${relay_c_reset} ${relay_c_dim}$(printf '%s' "${relay_count_version:-}" | sed 's/^unknown$//')$(relay_header_phase | sed "s/${relay_esc}\[[0-9;]*m//g; s/^Installing//; s/^Installed/ ·/; s/ · [0-9.]*s$//")${relay_c_reset}
 "
 	fi
 	for relay_cf_step in 1 2 3 4 5; do
@@ -812,9 +880,11 @@ relay_live_clear() {
 	relay_live_rows=0
 }
 
+# In a terminal: one blank row under the command, then the block. Not a terminal: the two plain lines that say so.
 relay_live_start() {
 	if [ "$relay_live" = 1 ]; then
 		printf '%s\n' "$relay_hide_cursor"
+		relay_live_lead=1
 		relay_live_draw
 	else
 		if [ "$relay_ci" = 1 ]; then
@@ -822,24 +892,13 @@ relay_live_start() {
 		else
 			relay_say "not a terminal: plain lines, no colour, no prompts"
 		fi
-		relay_say "if a step fails it exits 1 and says why"
+		relay_say "if a step fails it exits 1 and leaves nothing half-installed"
 	fi
 }
 
 #   $1 step  $2 state  $3 label  [$4 meta]
 relay_step_set() {
 	eval "relay_st_$1=\$2 relay_sl_$1=\$3 relay_sm_$1=\${4:-}"
-	case "$2" in
-		running)
-			case "$1" in
-				1) relay_live_phase="step 1 of 5 · checking this machine" ;;
-				2) relay_live_phase="step 2 of 5 · downloading" ;;
-				3) relay_live_phase="step 3 of 5 · verifying" ;;
-				4) relay_live_phase="step 4 of 5 · installing" ;;
-				5) relay_live_phase="step 5 of 5 · adding to PATH" ;;
-			esac
-			;;
-	esac
 	relay_live_draw
 }
 
@@ -865,15 +924,23 @@ relay_live_wait() {
 }
 
 # ── Failures (O10): what happened, whose it is, what to do next ──
-# The block keeps the steps that finished and the one that stopped, then the explanation below it, then exit 1.
+# The block gives way to the steps that finished and the one that stopped, by the name it had before it ran ("✗ Verify
+# checksum and signature stopped"), right under the command; then the explanation, a blank row, and exit 1. The
+# explanation's lines carry their own colours (empty in plain mode).
 #   $1 the step that stopped  $2 a note after "stopped" (may be empty)  then the explanation's lines
 relay_stop() {
 	relay_stop_step="$1"
 	relay_stop_note="$2"
 	shift 2
 	relay_step_break
+	eval "relay_ss_pending=\${relay_pl_$relay_stop_step:-}"
+	if [ -n "$relay_ss_pending" ]; then
+		eval "relay_sl_$relay_stop_step=\$relay_ss_pending"
+	fi
 	if [ "$relay_live" = 1 ]; then
 		eval "relay_st_$relay_stop_step=failed relay_sm_$relay_stop_step=\${relay_stop_note:+ · \$relay_stop_note}"
+		relay_live_rows=$((relay_live_rows + relay_live_lead))
+		relay_live_lead=0
 		relay_live_clear
 		for relay_ss_step in 1 2 3 4 5; do
 			eval "relay_ss_state=\$relay_st_$relay_ss_step"
@@ -882,15 +949,10 @@ relay_stop() {
 			esac
 		done
 		printf '\n'
-		relay_ss_first=1
 		for relay_ss_line in "$@"; do
-			if [ "$relay_ss_first" = 1 ]; then
-				printf '%s%s%s\n' "$relay_c_bad" "$relay_ss_line" "$relay_c_reset"
-				relay_ss_first=0
-			else
-				printf '%s\n' "$relay_ss_line"
-			fi
+			printf '%s\n' "$relay_ss_line"
 		done
+		printf '\n'
 	else
 		eval "relay_ss_label=\$relay_sl_$relay_stop_step"
 		relay_say "✗ $relay_ss_label stopped${relay_stop_note:+ · $relay_stop_note}"
@@ -901,27 +963,42 @@ relay_stop() {
 	exit 1
 }
 
+# "✗ " in red, then the line's words in white: the first line of every stop.
+relay_x() {
+	printf '%s✗%s %s%s%s' "$relay_c_bad" "$relay_c_reset" "$relay_c_white" "$1" "$relay_c_reset"
+}
+
+# "  nothing was installed · …": the fact in white, the rest dim.
+relay_nothing() {
+	printf '  %s%s%s%s · %s%s' "$relay_c_white" "$1" "$relay_c_reset" "$relay_c_dim" "$2" "$relay_c_reset"
+}
+
+relay_d() {
+	printf '%s%s%s' "$relay_c_dim" "$1" "$relay_c_reset"
+}
+
 relay_untouched() {
 	printf '%s untouched' "$relay_profile_display"
 }
 
 relay_fail_unsupported() {
 	relay_step_set 1 running "$relay_os_line"
-	relay_stop 1 "" "✗ stopped · $1" \
-		"  nothing was downloaded or installed · $(relay_untouched)" \
+	relay_pl_1="$relay_os_line"
+	relay_stop 1 "" "$(relay_x "stopped · $1")" \
+		"$(relay_nothing "nothing was downloaded or installed" "$(relay_untouched)")" \
 		"" \
-		"  supported  macOS 13+ (Apple silicon or Intel)" \
-		"             Linux x86_64 or arm64 · Windows through WSL 2" \
-		"             not supported: 32-bit systems, macOS 12 and older" \
+		"  $(relay_d supported)  macOS 13+ (Apple silicon or Intel)" \
+		"             Linux x86_64 or arm64 (glibc 2.31+) · Windows through WSL 2" \
+		"             $(relay_d "not supported: 32-bit systems, macOS 12 and older")" \
 		"" \
 		"  next: $2" \
-		"        or run relay on a supported machine · relayevals.com/docs/systems"
+		"        $(relay_d "or run relay on a supported machine · relayevals.com/docs/systems")"
 }
 
 relay_fail_tool() {
-	relay_stop "$1" "" "✗ stopped · this machine has no $2, which the installer needs" \
-		"  cause: a tool missing on this machine, not Relay" \
-		"  nothing was installed · $(relay_untouched)" \
+	relay_stop "$1" "" "$(relay_x "stopped · this machine has no $2, which the installer needs")" \
+		"  $(relay_d "cause: a tool missing on this machine, not Relay")" \
+		"$(relay_nothing "nothing was installed" "$(relay_untouched)")" \
 		"  next: install $2, then run the same command again"
 }
 
@@ -931,41 +1008,43 @@ relay_fail_fetch() {
 	[ -n "$relay_ff_host" ] || relay_ff_host="$3"
 	case "$relay_fetch_kind" in
 		network)
-			relay_stop "$1" "$relay_try_note" "✗ couldn't reach $relay_ff_host · $relay_fetch_detail" \
-				"  cause: your network or a proxy, not Relay" \
-				"  nothing was installed · $([ "$1" = 2 ] && printf 'nothing was downloaded' || printf 'the download was deleted') · $(relay_untouched)" \
+			relay_stop "$1" "$relay_try_note" \
+				"$(relay_x "couldn't reach $relay_ff_host")$(relay_d " · $relay_fetch_detail")" \
+				"  $(relay_d "cause: your network or a proxy, not Relay")" \
+				"$(relay_nothing "nothing was installed" "$([ "$1" = 2 ] && printf 'nothing was downloaded' || printf 'the download was deleted') · $(relay_untouched)")" \
 				"" \
 				"  if you're behind a proxy, set HTTPS_PROXY and run it again:" \
 				"    export HTTPS_PROXY=http://proxy.yourcompany.com:8080" \
-				"  no proxy? check your connection · service status: status.relayevals.com" \
+				"  $(relay_d "no proxy? check your connection · service status: status.relayevals.com")" \
 				"  next: run the same command again once you're online"
 			;;
 		missing)
-			relay_stop "$1" "" "✗ stopped · $2 isn't at $3 ($relay_fetch_detail)" \
-				"  cause: Relay's release server, not your machine" \
-				"  nothing was installed · $(relay_untouched)" \
-				"  next: run the same command again in a few minutes · service status: status.relayevals.com" \
-				"        to install a version you name: RELAY_VERSION=<version>"
+			relay_stop "$1" "" "$(relay_x "stopped · $2 isn't at $3")$(relay_d " · $relay_fetch_detail")" \
+				"  $(relay_d "cause: Relay's release server, not your machine")" \
+				"$(relay_nothing "nothing was installed" "$(relay_untouched)")" \
+				"  next: run the same command again in a few minutes" \
+				"        $(relay_d "service status: status.relayevals.com · to install a version you name: RELAY_VERSION=<version>")"
 			;;
 		*)
-			relay_stop "$1" "$relay_try_note" "✗ stopped · $relay_ff_host answered with an error ($relay_fetch_detail)" \
-				"  cause: Relay's release server, not your machine" \
-				"  nothing was installed · $(relay_untouched)" \
-				"  next: run the same command again in a few minutes · service status: status.relayevals.com"
+			relay_stop "$1" "$relay_try_note" "$(relay_x "stopped · $relay_ff_host answered with an error")$(relay_d " · $relay_fetch_detail")" \
+				"  $(relay_d "cause: Relay's release server, not your machine")" \
+				"$(relay_nothing "nothing was installed" "$(relay_untouched)")" \
+				"  next: run the same command again in a few minutes" \
+				"        $(relay_d "service status: status.relayevals.com")"
 			;;
 	esac
 }
 
-#   $1 expected digest  $2 the digest of what arrived  $3 the SHA256SUMS address
+#   $1 expected digest  $2 the digest of what arrived
 relay_fail_checksum() {
-	relay_stop 3 "" "✗ stopped · the download didn't match its checksum" \
-		"    expected  sha256 $(relay_short_digest "$1")   published at $3" \
-		"    got       sha256 $(relay_short_digest "$2")" \
-		"  nothing was installed · the download was deleted · $(relay_untouched)" \
-		"  usually a cut-off download, or a proxy that rewrites files" \
+	relay_stop 3 "" "$(relay_x "stopped · the download didn't match its checksum")" \
+		"    $(relay_d expected)  sha256 $(relay_short_digest "$1")   $(relay_d "published at relayevals.com/sha256")" \
+		"    $(relay_d got)       sha256 $(relay_short_digest "$2")" \
+		"$(relay_nothing "nothing was installed" "the download was deleted · $(relay_untouched)")" \
+		"  $(relay_d "usually a cut-off download, or a proxy that rewrites files")" \
 		"  next: run the same command again" \
-		"        fails twice? don't install it another way · report it:" \
-		"        relayevals.com/security"
+		"        $(relay_d "fails twice? don't install it another way · report it:")" \
+		"        $(relay_d "relayevals.com/security")"
 }
 
 # ── Fetching, with 3 tries for the network ──
@@ -991,6 +1070,16 @@ relay_fetch() {
 				relay_live_draw
 				sleep 0.1
 			done
+		elif [ "$relay_fetch_progress" = progress ] && [ -z "$relay_fetch_said" ]; then
+			# Plain lines (O10 4): "downloading relay 0.6.122 (18.9 MB)" once the server has said how big it is.
+			while kill -0 "$relay_fetch_pid" 2>/dev/null && [ "$(relay_fetch_length)" = 0 ]; do
+				sleep 0.05
+			done
+			relay_fetch_total=$(relay_fetch_length)
+			if [ "$relay_fetch_total" != 0 ]; then
+				relay_say "downloading relay $version ($(relay_mb_text "$relay_fetch_total"))"
+				relay_fetch_said=1
+			fi
 		else
 			relay_live_spin "$relay_fetch_pid"
 		fi
@@ -1002,6 +1091,10 @@ relay_fetch() {
 		relay_fetch_code=$(cat "$relay_fetch_out.code" 2>/dev/null || :)
 		if [ "$relay_fetch_status" = 0 ]; then
 			relay_fetch_elapsed=$(($(relay_now_ds) - relay_fetch_started))
+			if [ "$relay_fetch_progress" = progress ] && [ "$relay_plain" = 1 ] && [ -z "$relay_fetch_said" ]; then
+				relay_say "downloading relay $version ($(relay_mb_text "$(wc -c <"$relay_fetch_out" | tr -d ' ')"))"
+				relay_fetch_said=1
+			fi
 			rm -f "$relay_fetch_out.code"
 			return 0
 		fi
@@ -1049,27 +1142,34 @@ relay_fetch() {
 	done
 }
 
-# The download's bar: "▓▓▓▓▓▓▓▓░░░░ 62% · 6.1 MB/s · ~1s", from the bytes on disk and the length the server sent.
+# The length the server sent for the file being fetched, 0 until it is known.
+relay_fetch_length() {
+	cat "$relay_fetch_out.headers" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }'
+}
+
+# The download's bar (O01): " · 18.4 MB  ▓▓▓▓▓▓▓▓░░░░  62% · 11.4 MB ·  6.1 MB/s · ~1s", from the bytes on disk and the
+# length the server sent; the filled part white, the rest faint, the numbers dim. Narrow: " · 62% · ~1s".
 relay_download_meta() {
 	relay_dm_got=0
 	if [ -f "$relay_fetch_out" ]; then
 		relay_dm_got=$(wc -c 2>/dev/null <"$relay_fetch_out" || printf '0')
 	fi
 	relay_dm_got=$((relay_dm_got + 0))
-	relay_dm_total=$(cat "$relay_fetch_out.headers" 2>/dev/null | tr -d '\r' |
-		awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }')
+	relay_dm_total=$(relay_fetch_length)
 	relay_dm_ds=$(($(relay_now_ds) - $1))
-	relay_sm_2=$(awk -v got="$relay_dm_got" -v total="$relay_dm_total" -v ds="$relay_dm_ds" -v narrow="$((1 - relay_live_wide))" 'BEGIN {
+	relay_sm_2=$(awk -v got="$relay_dm_got" -v total="$relay_dm_total" -v ds="$relay_dm_ds" -v narrow="$((1 - relay_live_wide))" \
+		-v w="$relay_c_white" -v f="$relay_c_faint" -v d="$relay_c_dim" 'BEGIN {
 		if (total <= 0) { printf " · connecting…"; exit }
 		pct = int(got * 100 / total); if (pct > 100) pct = 100
-		filled = int(pct * 12 / 100); bar = ""
-		for (i = 0; i < 12; i++) bar = bar (i < filled ? "▓" : "░")
+		filled = int(got * 12 / total); if (filled > 12) filled = 12
+		on = ""; off = ""
+		for (i = 0; i < 12; i++) { if (i < filled) on = on "▓"; else off = off "░" }
 		secs = ds / 10; if (secs <= 0) secs = 0.1
 		rate = got / secs
 		left = rate > 0 ? (total - got) / rate : 0
 		if (left < 1) left = 1
 		if (narrow) printf " · %d%% · ~%ds", pct, left + 0.5
-		else printf " · %.1f MB %s %d%% · %.1f MB/s · ~%ds", total / 1000000, bar, pct, rate / 1000000, left + 0.5
+		else printf " · %.1f MB  %s%s%s%s%s %4s · %4.1f MB · %4.1f MB/s · ~%ds", total / 1000000, w, on, f, off, d, pct "%", got / 1000000, rate / 1000000, left + 0.5
 	}')
 }
 
@@ -1147,7 +1247,7 @@ relay_install_node_inline() {
 	if node_install_needs_sudo "$relay_in_method"; then
 		if [ "$relay_live" != 1 ] || ! ( : <>/dev/tty ) 2>/dev/null; then
 			relay_count_step=INSTALL_NODE_MISSING
-			relay_stop 1 "" "✗ stopped · relay needs Node.js $relay_min_node or newer, and installing it with $relay_in_label needs sudo" \
+			relay_stop 1 "" "$(relay_x "stopped · relay needs Node.js $relay_min_node or newer, and installing it with $relay_in_label needs sudo")" \
 				"  cause: Node.js is missing on this machine, and there is no terminal to ask for your password" \
 				"  nothing was installed · $(relay_untouched)" \
 				"  next: install Node.js $relay_min_node or newer, then run the same command again"
@@ -1168,7 +1268,7 @@ relay_install_node_inline() {
 		relay_count_step=INSTALL_NODE_MISSING
 		relay_in_tail=$(tail -n 6 "$relay_in_dir/output" 2>/dev/null | sed 's/^/    /')
 		rm -rf "$relay_in_dir"
-		relay_stop 1 "" "✗ stopped · installing Node.js with $relay_in_label failed (exit $relay_in_status)" \
+		relay_stop 1 "" "$(relay_x "stopped · installing Node.js with $relay_in_label failed (exit $relay_in_status)")" \
 			"  cause: $relay_in_label on this machine, not Relay" \
 			"$relay_in_tail" \
 			"  nothing else was installed · $(relay_untouched)" \
@@ -1182,7 +1282,7 @@ relay_install_node_inline() {
 	hash -r 2>/dev/null || :
 	if ! relay_node_ready; then
 		relay_count_step=INSTALL_NODE_MISSING
-		relay_stop 1 "" "✗ stopped · Node.js was installed with $relay_in_label, but this shell still can't run Node.js $relay_min_node or newer" \
+		relay_stop 1 "" "$(relay_x "stopped · Node.js was installed with $relay_in_label, but this shell still can't run Node.js $relay_min_node or newer")" \
 			"  cause: the Node.js on this machine, not Relay" \
 			"  nothing else was installed · $(relay_untouched)" \
 			"  next: open a new terminal and run the same command again"
@@ -1201,41 +1301,50 @@ relay_sha256_file() {
 }
 
 # The PATH, as O01's fifth step: a line in the profile in a terminal; in CI the job is told the line to add.
+# Leaves the summary's PATH row in relay_path_head and relay_path_paren ("PATH added to ~/.zshrc", "(1 line)").
 relay_path_step() {
 	relay_ps_bin="$1"
 	relay_installed_bin="$relay_ps_bin/$relay_cmd"
 	relay_path_bin="$relay_ps_bin"
 	relay_path_comment="${2:-Relay}"
+	relay_ps_where=$(relay_display_path "$relay_ps_bin")
+	relay_pl_5="Add $relay_ps_where to PATH in $relay_profile_display"
+	relay_path_paren=
 	if original_relay_path=$(resolve_relay_with_original_path) && [ "$original_relay_path" -ef "$relay_installed_bin" ]; then
-		relay_step_set 5 done "PATH already finds $relay_cmd · nothing changed"
+		relay_step_set 5 done "PATH already finds $relay_cmd" " · nothing changed"
 		[ "$relay_plain" = 1 ] && relay_say "PATH already finds $relay_cmd · nothing changed"
-		relay_path_line_done="PATH already finds $relay_cmd · uninstall: $relay_cmd uninstall"
+		relay_path_head="PATH already finds $relay_cmd"
 		return 0
 	fi
-	relay_step_set 5 running "Add $(relay_display_path "$relay_ps_bin") to PATH in $relay_profile_display"
+	relay_step_set 5 running "Adding $relay_ps_where to PATH in $relay_profile_display"
 	if [ "$relay_live" != 1 ]; then
 		# Not a terminal (CI, a log file): the PATH is the job's own business, so the line is printed, not written.
 		relay_say "PATH not changed (non-interactive) · add it yourself:"
 		if [ -n "${GITHUB_PATH:-}" ]; then
-			relay_say "  echo \"$relay_ps_bin\" >> \"\$GITHUB_PATH\""
+			case "$relay_ps_bin" in
+				"$HOME"/*) relay_ps_shown="\$HOME/${relay_ps_bin#"$HOME"/}" ;;
+				*) relay_ps_shown="$relay_ps_bin" ;;
+			esac
+			relay_say "  echo \"$relay_ps_shown\" >> \"\$GITHUB_PATH\""
 		else
 			relay_say "  $(relay_path_line)"
 		fi
-		relay_path_line_done="PATH not changed"
+		relay_path_head="PATH not changed"
 		return 0
 	fi
 	if ! profile=$(detect_shell_profile); then
 		relay_count_outcome=INSTALL_NOT_ON_PATH
-		relay_step_set 5 done "PATH not changed · no shell profile to add it to"
+		relay_step_set 5 done "PATH not changed" " · no shell profile to add it to"
 		relay_notes="${relay_notes}Add this to your shell profile to use $relay_cmd from new shells:
   $(relay_path_line)
 "
-		relay_path_line_done="PATH not changed · add the line below · uninstall: $relay_cmd uninstall"
+		relay_path_head="PATH not changed"
+		relay_path_paren="(add the line below)"
 		return 0
 	fi
 	if shell_profile_has_relay_path "$profile"; then
 		relay_step_set 5 done "PATH line already in $relay_profile_display"
-		relay_path_line_done="PATH line already in $relay_profile_display · uninstall: $relay_cmd uninstall"
+		relay_path_head="PATH line already in $relay_profile_display"
 		return 0
 	fi
 	mkdir -p "$(dirname "$profile")"
@@ -1243,37 +1352,166 @@ relay_path_step() {
 		printf '\n# %s\n' "$relay_path_comment"
 		printf '%s\n' "$(relay_path_line)"
 	} >>"$profile"
-	relay_step_set 5 done "Added $(relay_display_path "$relay_ps_bin") to PATH in $relay_profile_display"
-	relay_path_line_done="PATH added to $relay_profile_display (1 line) · uninstall: $relay_cmd uninstall"
+	relay_step_set 5 done "Added $relay_ps_where to PATH in $relay_profile_display" " · 1 line"
+	relay_path_head="PATH added to $relay_profile_display"
+	relay_path_paren="(1 line)"
 }
 
-# The summary the block collapses to (O01's last frame, O02's top).
-relay_summary() {
-	relay_su_elapsed=$(relay_ds_text $(($(relay_now_ds) - relay_install_started_ds)))
-	relay_su_sig=
+# ── The summary the block collapses to (O01), the question under it (O02), and the answer (O03) ──
+# One block under the command, drawn in place: relay_block_draw takes away the rows it drew last and draws a form.
+#   done      O01: the arrow line, "✓ relay 0.6.122 installed in 4.2s", where it went, the PATH line, the script link
+#   asked     O02: the same with "· no sudo" and whether this terminal finds relay, then the boxed "Set up now?"
+#   now|later O03: the summary flush left, then the question with its answer on one line; the blank row under the
+#             command goes too, so first run starts right below
+relay_block_rows=0
+relay_as_sel=1
+
+# Prints one line of the block and counts the rows it takes.
+relay_emit() {
+	printf '%s\n' "$1"
+	relay_block_rows=$((relay_block_rows + $(relay_rows_of "$1")))
+}
+
+relay_sig_marks() {
+	printf ' %s✓%s' "$relay_c_ok" "$relay_c_reset"
 	if [ "$relay_signature_ok" = 1 ]; then
-		relay_su_sig=" · signed by Relay ✓"
+		printf ' %s· signed by Relay%s %s✓%s' "$relay_c_dim" "$relay_c_reset" "$relay_c_ok" "$relay_c_reset"
 	fi
+}
+
+relay_this_terminal_line() {
+	if relay_on_current_path; then
+		printf 'new terminals will find %s; this one is ready too' "$relay_cmd"
+	else
+		printf 'new terminals will find %s' "$relay_cmd"
+	fi
+}
+
+# A row of the "Set up now?" box: "│" + the content padded to the box's inside + "│", the borders green.
+relay_box_row() {
+	relay_br_pad=$((relay_box_inner - $(relay_width "$1")))
+	[ "$relay_br_pad" -lt 0 ] && relay_br_pad=0
+	relay_emit "${relay_c_ok}│${relay_c_reset}$1$(printf '%*s' "$relay_br_pad" '')${relay_c_ok}│${relay_c_reset}"
+}
+
+relay_block_draw() {
+	relay_bd_form="$1"
+	relay_bd_up="$relay_block_rows"
+	case "$relay_bd_form" in now|later) relay_bd_up=$((relay_bd_up + relay_live_lead)); relay_live_lead=0 ;; esac
+	if [ "$relay_bd_up" -gt 0 ]; then
+		printf '\r%s[%dA%s[J' "$relay_esc" "$relay_bd_up" "$relay_esc"
+	fi
+	relay_block_rows=0
+	relay_bd_where=$(relay_display_path "$relay_installed_bin")
+	relay_bd_sha="sha256 $(relay_short_digest "$relay_digest")"
+	relay_bd_paren="${relay_path_paren:+ $relay_path_paren}"
+	case "$relay_bd_form" in
+	now|later)
+		relay_emit "${relay_c_ok}✓${relay_c_reset} relay $version installed in $relay_done_elapsed"
+		relay_emit "  $(relay_d "$relay_bd_where · $relay_bd_sha")$(relay_sig_marks)"
+		relay_emit "  $(relay_d "$relay_path_head$relay_bd_paren · uninstall: $relay_cmd uninstall")"
+		relay_emit "  $(relay_d "$(relay_this_terminal_line)")"
+		relay_block_notes
+		relay_emit ""
+		if [ "$relay_bd_form" = now ]; then
+			relay_emit "Set up now? $(relay_d "About 2 minutes: sign in, connect claude and codex, pick a repo.")  ${relay_c_ok}✓${relay_c_reset} 1. Set up now"
+		else
+			relay_emit "Set up now? $(relay_d "About 2 minutes: sign in, connect claude and codex, pick a repo.")  ${relay_c_ok}✓${relay_c_reset} 2. Later — run $relay_cmd any time"
+		fi
+		return 0
+		;;
+	esac
+	relay_emit "  ${relay_c_faint}· · · · · · · · · · · · ·${relay_c_reset} ${relay_c_brand}→  Relay${relay_c_reset} $(relay_d "$version")"
+	relay_emit "  ${relay_c_ok}✓${relay_c_reset} ${relay_c_bold}${relay_c_white}relay $version installed${relay_c_reset} $(relay_d "in $relay_done_elapsed")"
+	if [ "$relay_bd_form" = asked ]; then
+		relay_emit "    ${relay_c_white}$relay_bd_where${relay_c_reset} $(relay_d "· $relay_bd_sha")$(relay_sig_marks) $(relay_d "· no sudo")"
+	else
+		relay_emit "    ${relay_c_white}$relay_bd_where${relay_c_reset} $(relay_d "· $relay_bd_sha")$(relay_sig_marks)"
+	fi
+	relay_emit "    $relay_path_head${relay_path_paren:+ $(relay_d "$relay_path_paren")} $(relay_d "· uninstall:") $relay_cmd uninstall"
+	if [ "$relay_bd_form" = asked ]; then
+		relay_emit "    $(relay_d "$(relay_this_terminal_line)")"
+	fi
+	relay_block_notes
+	relay_emit ""
+	relay_emit "  $(relay_d "read what this script does: $relay_script_url · nothing is sent to Relay during install")"
+	[ "$relay_bd_form" = asked ] || return 0
+	relay_emit ""
+	relay_question_rows
+}
+
+# Warnings and notes from the install (a signature that could not be checked, another relay first on PATH), dim, under
+# the summary.
+relay_block_notes() {
+	if [ -n "$relay_signature_note" ]; then
+		relay_emit "    $(relay_d "$relay_signature_note")"
+	fi
+	if [ -n "$relay_notes" ]; then
+		relay_bn_rest="$relay_notes"
+		while [ -n "$relay_bn_rest" ]; do
+			relay_bn_line="${relay_bn_rest%%
+*}"
+			relay_bn_rest="${relay_bn_rest#*
+}"
+			[ "$relay_bn_line" = "$relay_bn_rest" ] && relay_bn_rest=
+			[ -n "$relay_bn_line" ] && relay_emit "    $(relay_d "$relay_bn_line")"
+		done
+	fi
+}
+
+# The question (O02): a green box 98 columns wide with the two choices, the keys under it, and on the right where the
+# answer is read from. A terminal narrower than the box gets the same rows without it.
+relay_question_rows() {
+	relay_qr_q="${relay_c_ask}?${relay_c_reset} ${relay_c_bold}${relay_c_white}Set up now?${relay_c_reset} $(relay_d "About 2 minutes: sign in, connect claude and codex, pick a repo.")"
+	if [ "$relay_as_sel" = 1 ]; then
+		relay_qr_1="${relay_c_ok}❯ 1. Set up now${relay_c_reset}                    $(relay_d "continues right here · step 1 of 4 · about 2 min")"
+		relay_qr_2="  2. Later — run $relay_cmd any time   $(relay_d "nothing else changes; $relay_cmd starts setup when you run it")"
+	else
+		relay_qr_1="  1. Set up now                    $(relay_d "continues right here · step 1 of 4 · about 2 min")"
+		relay_qr_2="${relay_c_ok}❯ 2. Later — run $relay_cmd any time${relay_c_reset}   $(relay_d "nothing else changes; $relay_cmd starts setup when you run it")"
+	fi
+	relay_qr_keys="enter continue · esc back · s skip · ctrl+c quit (nothing half-done is kept)"
+	relay_qr_tty="answer read from /dev/tty · works under curl | bash"
+	if [ "${relay_screen_cols:-80}" -ge 98 ]; then
+		relay_box_inner=96
+		relay_emit "${relay_c_ok}╭$(printf '%96s' '' | sed 's/ /─/g')╮${relay_c_reset}"
+		relay_box_row " $relay_qr_q"
+		relay_box_row ""
+		relay_box_row " $relay_qr_1"
+		relay_box_row " $relay_qr_2"
+		relay_emit "${relay_c_ok}╰$(printf '%96s' '' | sed 's/ /─/g')╯${relay_c_reset}"
+	else
+		relay_emit "$relay_qr_q"
+		relay_emit ""
+		if [ "$relay_as_sel" = 1 ]; then
+			relay_emit "${relay_c_ok}❯ 1. Set up now${relay_c_reset}"
+			relay_emit "  2. Later — run $relay_cmd any time"
+		else
+			relay_emit "  1. Set up now"
+			relay_emit "${relay_c_ok}❯ 2. Later — run $relay_cmd any time${relay_c_reset}"
+		fi
+		relay_emit ""
+	fi
+	relay_qr_gap=$((${relay_screen_cols:-80} - $(relay_width "$relay_qr_keys") - $(relay_width "$relay_qr_tty")))
+	if [ "$relay_qr_gap" -ge 2 ]; then
+		relay_emit "$(relay_d "$relay_qr_keys$(printf '%*s' "$relay_qr_gap" '')$relay_qr_tty")"
+	else
+		relay_emit "$(relay_d "$relay_qr_keys")"
+	fi
+}
+
+# The summary: in a terminal, every step ✓ for half a second, then the block collapses to O01's summary; in plain
+# lines, the closing lines of O10's CI log.
+relay_summary() {
+	relay_done_elapsed=$(relay_ds_text $(($(relay_now_ds) - relay_install_started_ds)))
 	relay_su_where=$(relay_display_path "$relay_installed_bin")
 	if [ "$relay_live" = 1 ]; then
 		relay_live_done_line=1
+		relay_live_draw
+		sleep "$relay_hold"
 		relay_live_clear
-		printf '  %s· · · · · · · · · · · · · →%s  Relay %s\n\n' "$relay_c_dim" "$relay_c_reset" "$version"
-		printf '  %s✓%s %srelay %s installed in %s%s\n' "$relay_c_ok" "$relay_c_reset" "$relay_c_bold" "$version" "$relay_su_elapsed" "$relay_c_reset"
-		printf '    %s · sha256 %s ✓%s · no sudo\n' "$relay_su_where" "$(relay_short_digest "$relay_digest")" "$relay_su_sig"
-		printf '    %s\n' "$relay_path_line_done"
-		if [ -n "$relay_signature_note" ]; then
-			printf '    %s\n' "$relay_signature_note"
-		fi
-		if relay_on_current_path; then
-			printf '    new terminals will find %s; this one is ready too\n' "$relay_cmd"
-		else
-			printf '    new terminals will find %s\n' "$relay_cmd"
-		fi
-		printf '  %sread what this script does: %s · nothing is sent to Relay during install%s\n' "$relay_c_dim" "$relay_script_url" "$relay_c_reset"
-		if [ -n "$relay_notes" ]; then
-			printf '\n%s' "$relay_notes"
-		fi
+		relay_block_rows=0
+		relay_block_draw done
 		return 0
 	fi
 	if [ -n "$relay_signature_note" ]; then
@@ -1285,8 +1523,8 @@ relay_summary() {
 		done
 	fi
 	relay_say "telemetry off (no one to ask here) · nothing was sent"
-	relay_say "done in $relay_su_elapsed · exit 0"
-	relay_say "next: $relay_su_where --version"
+	relay_say "done in $relay_done_elapsed · exit 0"
+	relay_say "next: $relay_cmd --version · $relay_cmd ci --help"
 }
 
 # Whether the shell that ran this script would start this install by name.
@@ -1308,12 +1546,13 @@ relay_ask_setup() {
 	[ "$relay_live" = 1 ] || return 0
 	( : <>"$relay_as_tty" ) 2>/dev/null || return 0
 	relay_as_sel=1
-	relay_as_drawn=0
 	relay_as_saved=$(stty -g <"$relay_as_tty" 2>/dev/null || :)
 	stty -icanon -echo min 1 time 0 <"$relay_as_tty" 2>/dev/null || :
 	printf '%s' "$relay_hide_cursor"
+	# O01's summary stays up a moment, then O02 adds what it knows and asks.
+	sleep "$relay_hold"
 	while :; do
-		relay_as_draw
+		relay_block_draw asked
 		relay_as_key=$(dd bs=1 count=1 <"$relay_as_tty" 2>/dev/null || :)
 		case "$relay_as_key" in
 			"$relay_esc")
@@ -1323,7 +1562,7 @@ relay_ask_setup() {
 				case "$relay_as_rest" in
 					"[A") relay_as_sel=1 ;;
 					"[B") relay_as_sel=2 ;;
-					# Esc on its own (or a key this question has no use for): later.
+					# Esc on its own (or a key this question has no use for): back out, later.
 					*) relay_setup_answer=later; break ;;
 				esac
 				;;
@@ -1341,46 +1580,13 @@ relay_ask_setup() {
 	if [ -n "$relay_as_saved" ]; then
 		stty "$relay_as_saved" <"$relay_as_tty" 2>/dev/null || :
 	fi
-	relay_as_draw final
+	relay_block_draw "$relay_setup_answer"
 	printf '%s' "$relay_show_cursor"
 }
 
-relay_as_draw() {
-	if [ "$relay_as_drawn" -gt 0 ]; then
-		printf '\r%s[%dA%s[J' "$relay_esc" "$relay_as_drawn" "$relay_esc"
-	fi
-	if [ "${1:-}" = final ]; then
-		if [ "$relay_setup_answer" = now ]; then
-			printf '\n%s?%s Set up now? About 2 minutes: sign in, connect claude and codex, pick a repo.  %s✓ 1. Set up now%s\n' \
-				"$relay_c_accent" "$relay_c_reset" "$relay_c_ok" "$relay_c_reset"
-		else
-			printf '\n%s?%s Set up now?  %s2. Later%s · run %s any time; it starts setup then\n' \
-				"$relay_c_accent" "$relay_c_reset" "$relay_c_dim" "$relay_c_reset" "$relay_cmd"
-		fi
-		relay_as_drawn=0
-		return 0
-	fi
-	if [ "$relay_as_sel" = 1 ]; then
-		relay_as_r1="${relay_c_accent}❯ 1. Set up now${relay_c_reset}                  continues right here · step 1 of 4 · about 2 min"
-		relay_as_r2="  2. Later — run $relay_cmd any time   ${relay_c_dim}nothing else changes; $relay_cmd starts setup when you run it${relay_c_reset}"
-	else
-		relay_as_r1="  1. Set up now                  ${relay_c_dim}continues right here · step 1 of 4 · about 2 min${relay_c_reset}"
-		relay_as_r2="${relay_c_accent}❯ 2. Later — run $relay_cmd any time${relay_c_reset}   nothing else changes; $relay_cmd starts setup when you run it"
-	fi
-	printf '\n%s?%s Set up now? About 2 minutes: sign in, connect claude and codex, pick a repo.\n\n%s\n%s\n\n%s\n' \
-		"$relay_c_accent" "$relay_c_reset" "$relay_as_r1" "$relay_as_r2" \
-		"${relay_c_dim}enter continue · esc later · s skip · ctrl+c quit (nothing half-done is kept)${relay_c_reset}"
-	relay_as_drawn=7
-}
-
-# Hands this terminal to relay's first run: the installed command, its input from /dev/tty.
+# Hands this terminal to relay's first run: the installed command, its input from /dev/tty, one blank row between.
 relay_start_setup() {
-	[ "$relay_setup_answer" = now ] || {
-		if [ "$relay_live" = 1 ]; then
-			printf '\nRun %s any time; it starts setup then.\n' "$(relay_on_current_path && printf '%s' "$relay_cmd" || relay_display_path "$relay_installed_bin")"
-		fi
-		return 0
-	}
+	[ "$relay_setup_answer" = now ] || return 0
 	PATH="$(dirname "$relay_installed_bin"):$PATH"
 	export PATH
 	relay_count_flush_marker
@@ -1596,14 +1802,14 @@ relay_node_can_verify() {
 relay_binary_step() {
 	relay_count_step=INSTALL_BROKEN
 	relay_bs_root=$(relay_binary_root)
-	relay_step_set 4 running "Installing to $(relay_display_path "$relay_bs_root/bin") (no sudo)"
+	relay_step_set 4 running "Installing to $(relay_display_path "$relay_bs_root/bin")" "  (no sudo)"
 	relay_bs_log="$relay_dl_dir/binary.log"
 	relay_install_binary "$tarball_path" "$version" >"$relay_bs_log" 2>&1 </dev/null &
 	if relay_live_wait $!; then
 		:
 	else
 		relay_bs_tail=$(tail -n 6 "$relay_bs_log" 2>/dev/null | sed 's/^/    /')
-		relay_stop 4 "" "✗ stopped · relay $version was downloaded and verified, but didn't install" \
+		relay_stop 4 "" "$(relay_x "stopped · relay $version was downloaded and verified, but didn't install")" \
 			"  cause: Relay's build for $relay_binary_platform_name, not your machine (it passed its checksum)" \
 			"$relay_bs_tail" \
 			"  nothing else changed: a relay you had before still starts · $(relay_untouched)" \
@@ -1613,7 +1819,7 @@ relay_binary_step() {
 	relay_installed_bin="$relay_bs_root/bin/$relay_cmd"
 	relay_install_bin_dir="$relay_bs_root/bin"
 	relay_path_comment="Relay native binary"
-	relay_step_set 4 done "Installed $(relay_display_path "$relay_installed_bin") (no sudo)"
+	relay_step_set 4 done "Installed $(relay_display_path "$relay_installed_bin")" "  (no sudo)"
 	[ "$relay_plain" = 1 ] && relay_say "installed $relay_installed_bin (no sudo)"
 	return 0
 }
@@ -1629,24 +1835,30 @@ relay_main_inline() {
 	}
 
 	relay_count_step=INSTALL_NODE_MISSING
-	relay_sl_1="Check this machine"
+	# Each step's name before it runs (O01); a step that stops is shown by it (O10).
+	relay_this_machine="this machine"
+	[ "$(relay_os_name)" = Darwin ] && relay_this_machine="this Mac"
+	relay_sl_1="Check $relay_this_machine"
 	relay_sl_2="Download relay"
 	relay_sl_3="Verify checksum"
 	if [ -n "$relay_release_signers" ] || relay_signature_required; then
 		relay_sl_3="Verify checksum and signature"
 	fi
-	relay_sl_4="Install relay (no sudo)"
+	relay_sl_4="Install relay"
+	relay_sm_4="  (no sudo)"
 	relay_sl_5="Add relay to PATH in $relay_profile_display"
+	relay_pl_1="$relay_sl_1" relay_pl_2="$relay_sl_2" relay_pl_3="$relay_sl_3" relay_pl_4="$relay_sl_4"
+	relay_pl_5="$relay_sl_5"
 	relay_check_machine
 	relay_choose_method
 	relay_live_start
-	relay_step_set 1 running "Checking this machine"
+	relay_step_set 1 running "Checking $relay_this_machine"
 	# The native build needs no Node; npm does, so Node is checked (and installed) only for npm.
 	if [ "$relay_method" = npm ]; then
 		relay_node_step
 	fi
 	relay_step_set 1 done "$relay_os_line"
-	[ "$relay_plain" = 1 ] && relay_say "$(printf '%s' "$relay_os_line" | sed 's/^Found/found/')"
+	[ "$relay_plain" = 1 ] && relay_say "$(printf '%s' "$relay_os_line" | sed 's/^Found/found/; s/Linux/linux/')"
 
 	# Step 2: which version, then the package, with the bar.
 	relay_count_step=INSTALL_DOWNLOAD
@@ -1661,7 +1873,7 @@ relay_main_inline() {
 		relay_channel="${1:-$relay_release_channel}"
 		case "$relay_channel" in
 			stable|beta) ;;
-			*) relay_stop 2 "" "✗ stopped · there is no release channel called $relay_channel" \
+			*) relay_stop 2 "" "$(relay_x "stopped · there is no release channel called $relay_channel")" \
 				"  cause: RELAY_RELEASE_CHANNEL on this machine" "  next: use stable or beta" ;;
 		esac
 		relay_fetch "$relay_base_url/$relay_channel" "$relay_dl_dir/channel" ||
@@ -1670,6 +1882,7 @@ relay_main_inline() {
 	fi
 	relay_count_version="$version"
 	checksums_url="$relay_base_url/releases/v$version/SHA256SUMS"
+	relay_pl_2="Download relay $version"
 	relay_step_set 2 running "Downloading relay $version"
 	relay_fetch "$checksums_url" "$relay_dl_dir/SHA256SUMS" ||
 		relay_fail_fetch 2 "relay $version's checksums" "$checksums_url"
@@ -1688,19 +1901,18 @@ relay_main_inline() {
 	if [ -n "$relay_release_signers" ] || relay_signature_required; then
 		curl -fsSL --connect-timeout 10 "$checksums_url.sig" -o "$signature_path" 2>/dev/null || rm -f "$signature_path"
 	fi
-	[ "$relay_plain" = 1 ] && relay_say "downloading relay $version"
 	relay_fetch "$tarball_url" "$tarball_path" progress || relay_fail_fetch 2 "relay $version" "$tarball_url"
 	relay_download_bytes=$(wc -c <"$tarball_path")
 	relay_download_bytes=$((relay_download_bytes + 0))
-	relay_step_set 2 done "Downloaded relay $version · $(relay_mb_text "$relay_download_bytes") in $(relay_ds_text "$relay_fetch_elapsed")"
-	[ "$relay_plain" = 1 ] && relay_say "downloaded $(relay_mb_text "$relay_download_bytes") in $(relay_ds_text "$relay_fetch_elapsed")"
+	relay_step_set 2 done "Downloaded relay $version" " · $(relay_mb_text "$relay_download_bytes") in $(relay_ds_text "$relay_fetch_elapsed")"
+	[ "$relay_plain" = 1 ] && relay_say "downloaded in $(relay_ds_text "$relay_fetch_elapsed")"
 
 	# Step 3: the checksum (and the signature, once Relay's release keys are pinned).
 	relay_count_step=INSTALL_CHECKSUM
-	relay_step_set 3 running "$relay_sl_3"
+	relay_step_set 3 running "$(printf '%s' "$relay_pl_3" | sed 's/^Verify/Verifying/')"
 	relay_expected=$(awk -v file="$tarball_name" '$2 == file || $2 == "*" file { print $1; exit }' "$relay_dl_dir/SHA256SUMS")
 	if [ -z "$relay_expected" ]; then
-		relay_stop 3 "" "✗ stopped · relay $version's checksums don't list $tarball_name" \
+		relay_stop 3 "" "$(relay_x "stopped · relay $version's checksums don't list $tarball_name")" \
 			"  cause: Relay's release, not your machine" \
 			"  nothing was installed · the download was deleted · $(relay_untouched)" \
 			"  next: run the same command again in a few minutes · report it: relayevals.com/security"
@@ -1708,10 +1920,14 @@ relay_main_inline() {
 	relay_digest=$(relay_sha256_file "$tarball_path" || :)
 	if [ "$relay_digest" != "$relay_expected" ]; then
 		rm -f "$tarball_path"
-		relay_fail_checksum "$relay_expected" "${relay_digest:-none}" "$(printf '%s' "$checksums_url" | sed 's#^[a-z]*://##')"
+		relay_fail_checksum "$relay_expected" "${relay_digest:-none}"
 	fi
 	verify_relay_release_signature "$version" "$relay_dl_dir/SHA256SUMS" "$signature_path"
-	relay_step_set 3 done "Verified sha256 $(relay_short_digest "$relay_digest") ✓$([ "$relay_signature_ok" = 1 ] && printf ' · signed by Relay ✓')"
+	if [ "$relay_signature_ok" = 1 ]; then
+		relay_step_set 3 done "Verified checksum and signature" " · sha256 $(relay_short_digest "$relay_digest") · signed by Relay"
+	else
+		relay_step_set 3 done "Verified checksum" " · sha256 $(relay_short_digest "$relay_digest")"
+	fi
 	[ "$relay_plain" = 1 ] && relay_say "sha256 $(relay_short_digest "$relay_digest") ok$([ "$relay_signature_ok" = 1 ] && printf ' · signature ok')"
 
 	# Step 4: the native build goes into ~/.relay/bin; or npm installs the verified package (into a folder this account
@@ -1759,7 +1975,7 @@ relay_npm_step() {
 	else
 		relay_npm_where=$(npm prefix -g 2>/dev/null || printf 'npm')
 	fi
-	relay_step_set 4 running "Installing to $(relay_display_path "$relay_npm_where") (no sudo)"
+	relay_step_set 4 running "Installing to $(relay_display_path "$relay_npm_where")" "  (no sudo)"
 	clear_stale_relay_alias >/dev/null
 	clear_retired_gate_alias
 	relay_npm_log="$relay_dl_dir/npm.log"
@@ -1775,7 +1991,7 @@ relay_npm_step() {
 	else
 		relay_npm_status=$?
 		relay_npm_tail=$(tail -n 8 "$relay_npm_log" 2>/dev/null | sed 's/^/    /')
-		relay_stop 4 "" "✗ stopped · npm couldn't install relay (exit $relay_npm_status)" \
+		relay_stop 4 "" "$(relay_x "stopped · npm couldn't install relay (exit $relay_npm_status)")" \
 			"  cause: npm on this machine, not the download (it passed its checksum)" \
 			"$relay_npm_tail" \
 			"  $(relay_untouched)" \
@@ -1802,13 +2018,13 @@ relay_npm_step() {
 	fi
 	if ! relay_smoke=$("$relay_installed_bin" --version 2>&1); then
 		relay_smoke=$(printf '%s\n' "$relay_smoke" | tail -n 6 | sed 's/^/    /')
-		relay_stop 4 "" "✗ stopped · relay was installed but doesn't start" \
+		relay_stop 4 "" "$(relay_x "stopped · relay was installed but doesn't start")" \
 			"  cause: Relay's package, not your machine" \
 			"$relay_smoke" \
 			"  $(relay_untouched)" \
 			"  next: report it with the lines above: relayevals.com/docs"
 	fi
-	relay_step_set 4 done "Installed $(relay_display_path "$relay_installed_bin") (no sudo)"
+	relay_step_set 4 done "Installed $(relay_display_path "$relay_installed_bin")" "  (no sudo)"
 	[ "$relay_plain" = 1 ] && relay_say "installed $relay_installed_bin (no sudo)"
 	return 0
 }
@@ -1821,7 +2037,7 @@ relay_choose_method() {
 		binary|native) relay_install_method=binary ;;
 		npm) relay_install_method=npm ;;
 		*)
-			relay_stop 1 "" "✗ stopped · RELAY_INSTALL_METHOD is $relay_install_method, which is not a way to install relay" \
+			relay_stop 1 "" "$(relay_x "stopped · RELAY_INSTALL_METHOD is $relay_install_method, which is not a way to install relay")" \
 				"  cause: RELAY_INSTALL_METHOD on this machine, not Relay" \
 				"  nothing was downloaded or installed · $(relay_untouched)" \
 				"  next: set it to binary or npm, or unset it"
@@ -1831,10 +2047,12 @@ relay_choose_method() {
 	if [ "$relay_install_method" != npm ] && [ -n "${HOME:-}" ] &&
 		relay_binary_platform_name=$(relay_binary_platform); then
 		relay_method=binary
-		relay_sl_4="Install to ~/.relay/bin (no sudo)"
+		relay_sl_4="Install to ~/.relay/bin"
 		relay_sl_5="Add ~/.relay/bin to PATH in $relay_profile_display"
+		relay_pl_4="$relay_sl_4"
+		relay_pl_5="$relay_sl_5"
 	elif [ "$relay_install_method" = binary ]; then
-		relay_stop 1 "" "✗ stopped · there is no native build of relay for this machine ($(relay_os_name) $(relay_os_arch)$(relay_is_musl && printf ', musl'))" \
+		relay_stop 1 "" "$(relay_x "stopped · there is no native build of relay for this machine ($(relay_os_name) $(relay_os_arch)$(relay_is_musl && printf ', musl'))")" \
 			"  cause: the native builds cover macOS and glibc Linux on x86_64 and arm64" \
 			"  nothing was downloaded or installed · $(relay_untouched)" \
 			"  next: install with npm instead: RELAY_INSTALL_METHOD=npm"
@@ -1857,15 +2075,17 @@ relay_node_step() {
 #   $1 version
 relay_binary_fallback() {
 	if [ "$relay_install_method" = binary ]; then
-		relay_stop 2 "" "✗ stopped · relay $1 has no native build for $relay_binary_platform_name" \
+		relay_stop 2 "" "$(relay_x "stopped · relay $1 has no native build for $relay_binary_platform_name")" \
 			"  cause: Relay's release, not your machine" \
 			"  nothing was installed · $(relay_untouched)" \
 			"  next: install with npm instead: RELAY_INSTALL_METHOD=npm"
 	fi
 	relay_method=npm
 	relay_binary_fallback_note="relay $1 has no native build for $relay_binary_platform_name, so npm installed it."
-	relay_sl_4="Install relay (no sudo)"
+	relay_sl_4="Install relay"
 	relay_sl_5="Add relay to PATH in $relay_profile_display"
+	relay_pl_4="$relay_sl_4"
+	relay_pl_5="$relay_sl_5"
 	# The Node checks keep their own `version`; the release's is put back after them.
 	relay_bf_version="$1"
 	relay_node_step
@@ -3449,7 +3669,7 @@ relay_signature_refuse() {
 		# Inline (O10): the step stops, with whose it is and what to do next.
 		relay_sr_first=$(printf '%s' "$1" | sed 's/^error: //')
 		shift
-		relay_stop 3 "" "✗ stopped · $relay_sr_first" \
+		relay_stop 3 "" "$(relay_x "stopped · $relay_sr_first")" \
 			"  cause: Relay's release, not your machine · the download was deleted · $(relay_untouched)" \
 			"$@" \
 			"  next: run the same command again in a few minutes · fails twice? report it: relayevals.com/security"

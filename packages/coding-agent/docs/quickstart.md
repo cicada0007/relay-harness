@@ -22,17 +22,23 @@ The installer draws inline, under the command, in at most 12 rows, and never cle
 
 ```text
   · · · · · · · · · · · · · →  Relay 0.6.122
-
   ✓ relay 0.6.122 installed in 4.2s
-    ~/.relay/bin/relay · sha256 9f2c…e1a0 ✓ · no sudo
+    ~/.relay/bin/relay · sha256 9f2c…e1a0 ✓ · signed by Relay ✓ · no sudo
     PATH added to ~/.zshrc (1 line) · uninstall: relay uninstall
-    new terminals will find relay
+    new terminals will find relay; this one is ready too
+
   read what this script does: relayevals.com/install.sh · nothing is sent to Relay during install
 
-? Set up now? About 2 minutes: sign in, connect claude and codex, pick a repo.
+╭────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ? Set up now? About 2 minutes: sign in, connect claude and codex, pick a repo.                 │
+│                                                                                                │
+│ ❯ 1. Set up now                    continues right here · step 1 of 4 · about 2 min            │
+│   2. Later — run relay any time   nothing else changes; relay starts setup when you run it     │
+╰────────────────────────────────────────────────────────────────────────────────────────────────╯
+enter continue · esc back · s skip · ctrl+c quit (nothing half-done is kept)     answer read from /dev/tty · works under curl | bash
 ```
 
-"Set up now?" is read from your terminal, so it works under `curl | bash`; `RELAY_INSTALL_SETUP=now` or `later` answers it ahead. The arrows in the logo move only while work runs; `RELAY_MOTION=reduced` (or the Mac's Reduce motion) keeps them still. When a step fails, it says what happened, whose it is (your network, Relay's release server, npm on this machine) and what to do next; the network steps try 3 times. Not in a terminal, or in CI, it prints plain `relay-install:` lines, asks nothing, leaves your PATH alone and prints the line to add (for GitHub Actions, `echo "<bin>" >> "$GITHUB_PATH"`).
+"signed by Relay ✓" appears only when the release signature verified. "Set up now?" is read from your terminal, so it works under `curl | bash`: Enter or 1 sets up now, in the same terminal (the block becomes one line, "Set up now? … ✓ 1. Set up now", and setup starts under it); 2, s or Esc leaves it for later. `RELAY_INSTALL_SETUP=now` or `later` answers it ahead. The arrows in the logo move only while work runs; `RELAY_MOTION=reduced` (or the Mac's Reduce motion) keeps them still. When a step fails, the step is named by what it was about to do ("✗ Verify checksum and signature stopped"), then what happened, whose it is (your network, Relay's release server, npm on this machine) and what to do next; the network steps try 3 times. Not in a terminal, or in CI, it prints plain `relay-install:` lines, asks nothing, leaves your PATH alone and prints the line to add (for GitHub Actions, `echo "$HOME/.relay/bin" >> "$GITHUB_PATH"`), and ends `done in 2.6s · exit 0`.
 
 Nothing is sent to Relay during install. The installer leaves its one anonymous count (installed, or the step that stopped it) for Relay, which sends it with its other counts only after it has shown you its notice; `relay telemetry show` prints exactly what is waiting, and `relay telemetry off` turns the counts off.
 
@@ -106,6 +112,8 @@ One word for one thing: **Connect AI** is a model provider (`/connect` inside `r
 With `RELAY_SIGN_IN_FIRST=0`, the Relay account is optional and comes after Connect AI, and Relay asks for it once this machine has done $20 of work ([Plans](plans.md#sign-in-after-20-of-work)).
 
 ## First Task
+
+`relay` started outside a git repository lists the repositories Relay already works in, each with where its tasks are: ↵ opens the chat in one, `i` makes the folder you are in a repository. The first `relay` in a repository you have not set up shows how Relay will work there (agents, proof, scope, budget, a snapshot run of its install, test and build) and saves those defaults to `.relay/config.toml`; Esc goes on with them. `relay init` shows the same summary and saves only when you say so.
 
 No repository on this machine yet? `relay init --repo owner/name` clones a public GitHub repository into `~/.relay/agent/repos/<owner>/<name>` and offers to set it up ([Connect a repository](queue.md#connect-a-repository-relay-init)); `relay queue run` outside any repository offers the same clone.
 

@@ -1,0 +1,48 @@
+## snippet 1 · Clears the screen
+Last login: …  ✗ gone  · whole window redrawn
+
+## snippet 2 · Draws inline, under the command O01
+Last login: …  ✓ stays  · installer uses ≤12 rows below
+
+## snippet 3 · A full-screen logo that never stops moving
+~30 rows of logo · arrows loop on the done screen too
+
+## snippet 4 · A small logo that moves only while work happens O01 O10
+25×5 capsule · → arrows ≤10 fps · stop dead, collapse to 1 line
+
+## snippet 5 · Vague steps, no numbers
+Downloading Relay v0.6.122..  Preparing global install.
+Installing Relay...  Installing runtime packages.
+
+## snippet 6 · A checklist with real progress O01
+✓ Found macOS 15 · Apple silicon · zsh
+⠹ Downloading relay 0.6.122 ▓▓▓▓▓▓▓▓░░░░ 62% · 6.1 MB/s · ~1s
+
+## snippet 7 · A telemetry ping before you agreed to anything
+title: curl -fs -m 3 -o /dev/null -X POST … --data {"events":[…
+
+## snippet 8 · Nothing is sent until you choose O01 O08
+nothing is sent to Relay during install
+
+## snippet 9 · Ends on a big logo and leaves you to it
+Welcome to Relay  cd your-project · relay  connect a model and start coding
+
+## snippet 10 · A summary you can trust, then setup in the same terminal O02 O03–O09
+✓ relay 0.6.122 installed in 4.2s · sha256 ✓ · signed ✓
+? Set up now? sign in · connect claude and codex · pick a repo
+
+## snippet 11 · under 10 s
+download 18.4 MB  ~2.4 s
+verify sha256 + sig 0.6 s
+install + PATH     0.9 s   demo: 4.2 s
+
+## snippet 12 · about 2 min
+sign in to Relay (or skip)      ~30 s
+connect claude and codex        ~45 s
+pick a repo · run tests on main ~40 s uses no AI
+
+## snippet 13 · 5–10 min
+a small task found in the repo
+~3% of your Claude 5-hour window
+proven by your tests, then a PR
+

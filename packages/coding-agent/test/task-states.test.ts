@@ -736,10 +736,15 @@ describe("the meta-harness's arms write the task's log as they work (E1)", () =>
 			// The model Claude Code chose, from its stream's first line, in place of the route's "default".
 			"claude  start  claude-sonnet-5-5               sandbox a",
 			"claude  plan   2/3                             Writing claude.txt",
+			// The tool each call is on while it runs (the canvas match, lane "while it runs": T08's tool column).
+			"claude  tool   Write claude.txt                running",
 			"claude  write  claude.txt                      +2",
+			"claude  tool   Edit README.md                  running",
 			"claude  edit   README.md                       +1",
 			"claude  plan   3/3                             Running the checks",
+			"claude  tool   Bash npm test                   running",
 			"claude  run    npm test                        3 passed · claim",
+			"claude  tool   Bash npm run lint               running",
 			"claude  run    npm run lint                    exit 2",
 			"claude  said   done",
 		]);
@@ -755,7 +760,10 @@ describe("the meta-harness's arms write the task's log as they work (E1)", () =>
 		});
 		expect(of("codex").filter((line) => !line.includes("tokens") && !line.startsWith("codex   ended"))).toEqual([
 			"codex   start  gpt-5.6-sol                     sandbox b",
+			"codex   tool   Bash ls                         running",
 			"codex   run    ls                              exit 0",
+			// Its reasoning, line breaks kept (the canvas match, lane "while it runs": T09's think rows).
+			'codex   think  "I should write codex.txt"',
 			"codex   write  codex.txt",
 			"codex   said   done",
 		]);

@@ -1,11 +1,12 @@
 import type { Api, Model } from "@relay/ai";
-import { type Component, Container, type Focusable, getKeybindings, type TUI } from "@relay/tui";
+import { type Component, Container, type Focusable, getKeybindings, type TUI, visibleWidth } from "@relay/tui";
 import { VERSION } from "../../../config.js";
 import type { AuthStorage } from "../../../core/auth-storage.js";
 import type { FoundAi } from "../../../core/found-ai.js";
 import { foundAiLine } from "../../../core/found-ai.js";
 import type { ModelRegistry } from "../../../core/model-registry.js";
 import type { SignInProvider } from "../../../core/relay-account/device-login.js";
+import { firstRunKeys, keysRow } from "../onboarding-canvas.js";
 import { type MotionMode, stageOfStep } from "../onboarding-stepper.js";
 import {
 	API_KEY_ROW,
@@ -20,6 +21,8 @@ import { getMenuPanelInnerWidth } from "./menu-panel.js";
 import { ModelSelectorComponent } from "./model-selector.js";
 import { type AuthSelectorAction, type AuthSelectorProvider, OAuthSelectorComponent } from "./oauth-selector.js";
 import { OnboardingHeaderComponent } from "./onboarding-header.js";
+import { FirstRunSignInBody } from "./onboarding-sign-in.js";
+import { wrapHanging } from "./onboarding-wrap.js";
 import { type RelaySignInAction, RelaySignInComponent, type RelaySignInState, SIGN_IN_WAYS } from "./relay-sign-in.js";
 import { type MachineWord, machineWord } from "./spend-gate-panel.js";
 
@@ -132,6 +135,8 @@ export interface OnboardingMenuOptions {
 	motion?: MotionMode;
 	/** "Setup done in 2m 10s" and the like, in place of the stepper's time left. */
 	getStepperNote?: () => string | undefined;
+	/** Where Relay is, on the right of the keys row: "~ · relay 0.6.122", "~/code/scriptonia · main". */
+	getWhere?: () => string;
 }
 
 /** What Connect AI shows: the one question while looking or once something was found, or the short list. */
@@ -161,6 +166,10 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 	private readonly completed = new Set<OnboardingStep>();
 	private _focused = false;
 	private renderWidth = 78;
+	/** First run's own sign-in, as drawn (O03/O04), with sign in first. */
+	private readonly firstRunSignIn: FirstRunSignInBody | undefined;
+	/** What finished steps keep on screen above the one now (O05–O08's tops). */
+	private readonly history: string[] = [];
 
 	constructor(private readonly options: OnboardingMenuOptions) {
 		super();
@@ -172,6 +181,8 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 		for (const step of steps.slice(0, Math.max(0, steps.indexOf(options.initialStep)))) {
 			if (step !== "relay") this.completed.add(step);
 		}
+		// The keys row and the blank row above it are the menu's: the step's own screen has the rest.
+		const bodyRows = options.getRows ? () => Math.max(6, (options.getRows?.() ?? 40) - 2) : undefined;
 		this.header = new OnboardingHeaderComponent({
 			version: options.version ?? VERSION,
 			getStage: () => stageOfStep(this.activeStep),
@@ -179,7 +190,7 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 			getHint: () => (this.activeStep === "connect" || this.activeStep === "choose" ? connectHint() : undefined),
 			showBanner: options.showBanner === true,
 			motion: options.motion ?? "full",
-			...(options.getRows ? { getRows: options.getRows } : {}),
+			...(bodyRows ? { getRows: bodyRows } : {}),
 			requestRender: options.requestRender,
 		});
 		const stepBar = this.header;
@@ -213,7 +224,7 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 			options.onCancel,
 			authStatus,
 			{
-				getRows: options.getRows,
+				getRows: bodyRows,
 				header: stepBar,
 				getHeaderRows,
 				title: connectTitle,
@@ -234,7 +245,7 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 			options.onCancel,
 			authStatus,
 			{
-				getRows: options.getRows,
+				getRows: bodyRows,
 				header: stepBar,
 				getHeaderRows,
 				title: "Every AI provider",
@@ -259,7 +270,7 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 				configuredProviders: options.configuredProviders,
 				header: stepBar,
 				getHeaderRows,
-				getRows: options.getRows,
+				getRows: bodyRows,
 				subtitle: `Picked for the AI you connected. ${tabKey} switches between these and every model.`,
 			},
 		);
@@ -269,7 +280,7 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 		const relay = new RelaySignInComponent({ phase: "idle" }, options.onRelayAction, {
 			header: stepBar,
 			getHeaderRows,
-			getRows: options.getRows,
+			getRows: bodyRows,
 			openBrowser: options.relayOpenBrowser ?? true,
 			escapeOnlyHint: true,
 			...(signInFirst
@@ -291,6 +302,13 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 					}),
 		});
 
+		this.firstRunSignIn = signInFirst
+			? new FirstRunSignInBody({
+					header: stepBar,
+					onAction: (action, provider) => options.onRelayAction(action, provider),
+					openBrowser: options.relayOpenBrowser ?? true,
+				})
+			: undefined;
 		this.bodies = { question, connect, connectAll, choose, relay };
 		this.addChild(this.activeBody);
 	}
@@ -303,6 +321,8 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 			return this.connectView === "all" ? this.bodies.connectAll : this.bodies.connect;
 		}
 		if (this.activeStep === "choose") return this.bodies.choose;
+		// The email way asks its address and code in place: the sign-in screen that has the input for them.
+		if (this.firstRunSignIn && this.firstRunSignIn.getState().phase !== "email") return this.firstRunSignIn;
 		return this.bodies.relay;
 	}
 
@@ -315,9 +335,46 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 		this.activeBody.focused = value;
 	}
 
+	/**
+	 * The screen as drawn: what finished steps kept, the step now, and the keys row last, the newest lines at the
+	 * bottom of the screen (O03–O08).
+	 */
 	override render(width: number): string[] {
 		this.renderWidth = width;
-		return super.render(width);
+		const body = super.render(width);
+		const keys = keysRow(
+			width,
+			this.keysText(),
+			this.options.getWhere?.() ?? `~ · relay ${this.options.version ?? VERSION}`,
+		);
+		// A box ends right above the keys row, as drawn; anything else has a blank row between.
+		const last = [...body].reverse().find((line) => line.trim() !== "") ?? "";
+		const boxed = /╯\S*$/u.test(last.replace(/\x1b\[[0-9;]*m/gu, "").trimEnd());
+		while (boxed && body.length > 0 && body[body.length - 1]?.trim() === "") body.pop();
+		// A row wider than the screen wraps under its own text, never cut (a narrow terminal, 80×24).
+		const fitRow = (line: string): string[] => {
+			if (visibleWidth(line) <= width) return [line];
+			const indent = /^ */u.exec(line.replace(/\x1b\[[0-9;]*m/gu, ""))?.[0].length ?? 0;
+			return wrapHanging(line, width, Math.min(indent + 2, 12));
+		};
+		const all = [...this.history, ...body, ...(boxed ? [] : [""])].flatMap(fitRow).concat(fitRow(keys));
+		const rows = this.options.getRows?.() ?? all.length;
+		if (!Number.isFinite(rows) || rows <= 0) return all;
+		if (all.length >= rows) return all.slice(all.length - rows);
+		return [...Array.from({ length: rows - all.length }, () => ""), ...all];
+	}
+
+	/** The keys row's words: the step's own, else first run's. */
+	private keysText(): string {
+		const body = this.activeBody as { keys?: () => string };
+		if (typeof body.keys === "function") return body.keys();
+		return firstRunKeys(true);
+	}
+
+	/** Lines a finished step keeps above the next one. */
+	pushHistory(lines: readonly string[]): void {
+		this.history.push(...lines);
+		this.options.requestRender();
 	}
 
 	getActiveStep(): OnboardingStep {
@@ -421,7 +478,10 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 
 	/** The Relay account step's sign-in, as its driver reports it. */
 	setRelaySignInState(state: RelaySignInState): void {
+		const before = this.activeBody;
 		this.bodies.relay.setState(state);
+		this.firstRunSignIn?.setState(state);
+		if (this.activeBody !== before) this.swapBody(() => {});
 		this.options.requestRender();
 	}
 

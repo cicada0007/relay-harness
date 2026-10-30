@@ -66,6 +66,7 @@ import { PLAN_TASK_SHARE_PCT, PLAN_WEEK_RESERVE_PCT } from "../../core/plan-usag
 import type { UnattendedStart } from "../../core/queue/control.js";
 import { FRESH_SETUP_ENV, isFreshProject, SET_UP_TASK } from "../../core/queue/fresh-setup.js";
 import type { AgentName } from "./onboarding-agents.js";
+import { firstTaskKeysRow, firstTaskRows, stepperRow } from "./onboarding-canvas.js";
 import { TASK_FIVE_HOUR_PCT } from "./onboarding-prefs.js";
 import { formatSetupTime, formatStepper } from "./onboarding-stepper.js";
 import { formatDollars } from "./onboarding-steps.js";
@@ -184,6 +185,8 @@ export interface FirstTaskOfferContext {
 	 * fixes, 30 Oct 2026): the plan names them instead of saying it will find out how the repo is tested.
 	 */
 	proof?: { commands: readonly string[]; green?: boolean };
+	/** What first run's last step kept on screen ("Look …", "✓ Saved to .relay/config …"), above the offer (O09). */
+	foldedAbove?: readonly string[];
 }
 
 /** The lead's "~3% of your Claude 5-hour window", for the first agent connected. */
@@ -373,6 +376,12 @@ export interface FirstTaskHost {
 	 * ready; rejects with why it could not be. Added 30 Oct 2026 (first-run fixes).
 	 */
 	preparePython?: (onProgress: (step: string) => void) => Promise<void>;
+	/**
+	 * Added 30 Oct 2026 (the canvas stack's wiring, O09): told when the offer of starters opens (`count` of them) and
+	 * when it is put aside, so the chat's prompt says "describe a task, or type 1–3 to pick one · @ to mention a file"
+	 * and the keys row points at where plan usage lives from now on.
+	 */
+	onOffer?: (open: boolean, count: number) => void;
 	suggest?: (options: SuggestFirstTasksOptions) => Promise<FirstTaskSuggestions>;
 	env?: NodeJS.ProcessEnv;
 	now?: () => number;
@@ -457,6 +466,14 @@ export class FirstTaskController {
 		for (const component of looking) this.host.container.removeChild(component);
 		this.found = found;
 		this.offerOpen = found.kind !== "nothing";
+		this.host.onOffer?.(found.kind === "suggestions", found.kind === "suggestions" ? found.suggestions.length : 0);
+		if (found.kind === "suggestions" || this.host.context?.setupMs !== undefined) {
+			// As drawn (O09): the stepper's last stage, then the starters with their estimates, flush left.
+			this.host.container.addChild(new Spacer(1));
+			this.host.container.addChild(new FirstTaskOfferBlock(found, this.host.context ?? {}));
+			this.host.requestRender();
+			return;
+		}
 		const lines = formatFirstTaskOffer(found, this.host.context);
 		for (const [index, line] of lines.entries()) this.say(styleOfferLine(line), index === 0 ? 1 : 0);
 		this.host.requestRender();
@@ -466,7 +483,7 @@ export class FirstTaskController {
 	isPick(text: string): boolean {
 		if (!this.offerOpen) return false;
 		if (readFirstTaskPick(text, this.found) !== undefined) return true;
-		this.offerOpen = false;
+		this.closeOffer();
 		return false;
 	}
 
@@ -475,7 +492,7 @@ export class FirstTaskController {
 		const number = readFirstTaskPick(text, this.found);
 		const found = this.found;
 		if (number === undefined || !found || found.kind === "nothing" || !this.offerOpen) return;
-		this.offerOpen = false;
+		this.closeOffer();
 		try {
 			const prepared = await this.prepare(found, number);
 			if (this.disposed) return;
@@ -488,9 +505,16 @@ export class FirstTaskController {
 	}
 
 	dispose(): void {
+		if (this.offerOpen) this.closeOffer();
 		this.disposed = true;
 		if (this.timer) clearInterval(this.timer);
 		this.timer = undefined;
+	}
+
+	/** The offer is put aside: the prompt says what it always says again. */
+	private closeOffer(): void {
+		this.offerOpen = false;
+		this.host.onOffer?.(false, 0);
 	}
 
 	private async prepare(
@@ -707,6 +731,63 @@ export class FirstTaskController {
 		for (const component of added) this.host.container.addChild(component);
 		this.host.requestRender();
 		return added;
+	}
+}
+
+/**
+ * O09's keys row, between the prompt and the status line while the offer is open: the prompt's keys, then "new: your
+ * plan usage lives here from now on ↘" pointing at the status line's meter.
+ */
+export class FirstTaskKeysHint implements Component {
+	invalidate(): void {}
+
+	render(width: number): string[] {
+		return [firstTaskKeysRow(width)];
+	}
+}
+
+/** The offer of starters as the canvas draws it (O09), from onboarding-canvas.ts. */
+export class FirstTaskOfferBlock implements Component {
+	constructor(
+		private readonly found: FirstTaskFound,
+		private readonly context: FirstTaskOfferContext,
+	) {}
+
+	invalidate(): void {}
+
+	render(width: number): string[] {
+		const agents = this.context.agents ?? [];
+		const found = this.found;
+		const rows: string[] = [];
+		if (this.context.foldedAbove?.length) rows.push(...this.context.foldedAbove, "");
+		if (this.context.setupMs !== undefined) {
+			rows.push(stepperRow(3, `Setup done in ${formatSetupTime(this.context.setupMs)}`, { noteGreen: true }), "");
+		}
+		if (found.kind !== "suggestions") {
+			// Nothing found, or an empty folder: what the offer says, under the stepper (O09's frame).
+			for (const line of formatFirstTaskOffer(found, { ...this.context, setupMs: undefined })) {
+				rows.push(...wrapTextWithAnsi(styleOfferLine(line), Math.max(20, width - 2)).map((row) => `  ${row}`));
+			}
+			return rows;
+		}
+		const first = found.suggestions[0]?.kind ?? "todo";
+		rows.push(
+			...firstTaskRows(width, {
+				repoName: shortName(found.name),
+				estimate: `${formatStarterEstimate(first)}${leadShare(first, agents)}`.replace(/^ · /u, ""),
+				selected: 0,
+				starters: found.suggestions.map((suggestion) => {
+					const [minutes, ...usage] = formatStarterEstimate(suggestion.kind, agents).split(" · ");
+					return {
+						title: suggestion.title,
+						minutes,
+						...(usage.length > 0 ? { usage: usage.join(" · ") } : {}),
+						why: suggestion.why,
+					};
+				}),
+			}),
+		);
+		return rows;
 	}
 }
 

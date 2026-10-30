@@ -1,0 +1,42 @@
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+  ✓ claude signed in · Claude Max · Relay saw "signed in", never the login                                                                 
+                                                                                                                                           
+  codex · not installed · how should codex sign in?  ✓ 1. Your ChatGPT plan (Plus/Pro)                                                     
+  Install codex with npm i -g @openai/codex?  ✓ yes                                                                                        
+  ✓ codex installed · 14s                                                                                                                  
+                                                                                                                                           
+  codex's own login · codex's screen, as codex draws it · opened OpenAI's sign-in page in your browser                                     
+  ✓ codex signed in · ChatGPT Pro · Relay saw "signed in", never the login                                                                 
+                                                                                                                                           
+  Quick check · one tiny prompt to each agent, to read its model, plan and limits                                                          
+                                                                                                                                           
+  ✓ claude · opus-5.5 · Claude Max · 5h 12% · wk 30% · answered in 1.2s                                                                    
+  ✓ codex  · gpt-6.1-sol · ChatGPT Pro · 5h 4% · wk 18% · answered in 0.9s                                                                 
+  check used under 1% of each 5-hour window                                                                                                
+                                                                                                                                           
+  How a task runs                                                                                                                          
+  Each task can race both. The better proven result wins.                                                                                  
+                                                                                                                                           
+    task ─┬─ claude  works in its own copy ─┐                                                                                              
+          │                                 ├─ Relay runs your tests on both ─→ proven ✓ or proof failed ✗                                 
+          └─ codex   works in its own copy ─┘                                                                                              
+                                                                                                                                           
+  An agent saying "done" counts for nothing until your tests pass. If both are proven, you see both and why one won;                       
+  the winner becomes the PR. Each agent spends its own plan's limits, never more than your task budget.                                    
+                                                                                                                                           
+  Only one agent connected? Relay still works: it races two attempts of the same agent. Add the other any time: relay agents               
+                                                                                                                                           
+  ✓ Sign in   ✓ Connect agents   ● Pick a repo   ○ First task        step 2 of 4 done · next: pick a repo · about 1 min                    
+                                                                                                                                           
+enter continue · esc back · s skip · ctrl+c quit (nothing half-done is kept)                                               ~ · relay 0.6.122
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           

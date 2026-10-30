@@ -348,8 +348,8 @@ describe("first run in the terminal: sign in first, Connect AI, the cap without 
 			expect(menu.getActiveStep()).toBe("relay");
 			const flat = screen(first);
 			expect(flat).toContain("● Sign in ○ Connect agents ○ Pick a repo ○ First task step 1 of 4 · about 2 min");
-			expect(flat).toContain("Sign in to Relay");
-			for (const way of ["GitHub", "Google", "Agent ID", "email"]) expect(flat).toContain(way);
+			// O03: Enter signs in on relayevals.com, whose page offers the ways in; their keys still pick one here.
+			expect(flat).toContain("Press enter to sign in to Relay.");
 			expect(flat).not.toContain("Not now");
 			expect(savedStep()).toBe("relay");
 
@@ -395,9 +395,9 @@ describe("first run in the terminal: sign in first, Connect AI, the cap without 
 			menu.handleInput("\x1b");
 			expect(menu.getActiveStep()).toBe("relay");
 			menu.handleInput("\r"); // GitHub
-			await vi.waitFor(() => expect(screen(first)).toContain("Opened your browser · or use code RLAY-A1B2-C3D4"));
+			await vi.waitFor(() => expect(screen(first)).toContain("│ code RLAY-A1B2-C3D4"));
 			menu.handleInput("\x1b"); // stops the wait
-			await vi.waitFor(() => expect(screen(first)).toContain("GitHub"));
+			await vi.waitFor(() => expect(screen(first)).toContain("Press enter to sign in to Relay."));
 			expect(menu.getActiveStep()).toBe("relay");
 			expect(loadRelayAccount()).toBeUndefined();
 			menu.handleInput("\x03");
@@ -438,7 +438,7 @@ describe("first run in the terminal: sign in first, Connect AI, the cap without 
 			});
 			const menu = first.menu();
 			menu.handleInput("a"); // Agent ID
-			await vi.waitFor(() => expect(screen(first)).toContain("Try again"));
+			await vi.waitFor(() => expect(screen(first)).toContain("enter try again"));
 			expect(screen(first)).toContain("Could not reach https://relay.test");
 			expect(screen(first)).not.toContain("Not now");
 			menu.handleInput("\r"); // Try again
