@@ -1,0 +1,7 @@
+Scriptonia · Team · October
+  Seats         10, paid for by Scriptonia · $20/seat yearly, $25 monthly
+  Sandbox pool  100h this month · 58h 20m used · resets Nov 1 · ████████████░░░░░░░░ 58% · 10h per seat, pooled
+  Team limits   at most 40 turns a task · autonomy deliver · on an API key: $5 a task · version 4 · members can't loosen these
+  People        the roster and each person's sandbox use: https://relayevals.com/control/team
+
+  Change sandbox caps, the team's limits or invite someone: https://relayevals.com/control/team

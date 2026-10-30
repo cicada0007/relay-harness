@@ -701,16 +701,59 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		examples: ["plan", "plan --refresh", "plan --json"],
 	},
 	{
-		path: ["upgrade"],
-		usage: "upgrade [pro|team] [--yearly]",
-		summary: "Open the page that starts Pro, a team, or a pack of sandbox minutes",
+		path: ["plans"],
+		usage: "plans [--json] [--refresh]",
+		summary: "The plan you're on this month, and every plan side by side",
 		description:
-			"Opens relayevals.com and prints the link. A machine not signed in to Relay is signed in first, in the terminal, so the plan reaches it; a script or CI is refused instead. Nothing is bought in the terminal: the page states the price, takes the payment through Polar, and starts the free trial instead when the account has never used it. For two hours afterwards the machine asks for its plan again whenever its answer is more than a minute old, so the new plan applies as soon as the checkout is done.",
+			"Prints the plan this machine is on with this month's sandbox minutes and your own Claude and ChatGPT plan usage as %, then Free, Pro, Team and Enterprise side by side with Relay's prices. At a terminal on Free it ends with one choice, Upgrade or stay; a script gets the command to run instead. Columns drop from the right in a narrow terminal. relay plan is the longer account of the same answer.",
+		options: [
+			"--json     Print the plan, every plan's limits, minutes and price, and the AI usage %",
+			"--refresh  Ask relayevals.com now rather than using the hour-old answer",
+		],
+		examples: ["plans", "plans --json"],
+	},
+	{
+		path: ["upgrade"],
+		usage: "upgrade [pro|team] [--yearly|--monthly] [--pack] [--no-wait] [--json]",
+		summary: "Pick a plan, open checkout in your browser, and wait for it to start",
+		description:
+			"At a terminal, a bare relay upgrade lists Pro yearly, Pro monthly and Team with Relay's prices; the pick opens checkout on relayevals.com, and the command waits, asking for the plan every few seconds, until it changes (Esc stops waiting), then prints what the new plan changed. A machine not signed in to Relay is signed in first, in the terminal, so the plan reaches it; a script or CI is refused instead. Nothing is bought in the terminal: the page states the price, takes the payment through Polar, and starts the free trial instead when the account has never used it. For two hours afterwards the machine asks for its plan again whenever its answer is more than a minute old, so the new plan applies as soon as the checkout is done.",
 		options: [
 			"--yearly   Ask for the yearly price (monthly otherwise)",
+			"--monthly  Ask for the monthly price",
 			"--pack     500 sandbox minutes, bought once",
+			"--no-wait  Open the page and end, without waiting for the plan to change",
+			"--json     Print the link and the plan this machine is on now; never waits",
 		],
-		examples: ["upgrade", "upgrade pro --yearly", "upgrade team"],
+		examples: ["upgrade", "upgrade pro --yearly", "upgrade team", "upgrade --no-wait"],
+	},
+	{
+		path: ["team"],
+		usage: "team [--json] [--refresh]",
+		summary: "Your team: seats, the sandbox pool this month and the limits every member is held to",
+		description:
+			"Read-only. Prints what this machine already asks relayevals.com for: the team's name and seats, the pooled sandbox minutes this month, and the team's limits, which no member can loosen. The roster, caps, the policy and invites are changed on relayevals.com, and the command prints the link.",
+		options: [
+			"--json     Print the team, its pool, its limits and the answer's age",
+			"--refresh  Ask relayevals.com now rather than using the hour-old answers",
+		],
+		examples: ["team", "team --json"],
+	},
+	{
+		path: ["agents", "list"],
+		usage: "agents list [--json]",
+		summary: "The agent CLIs Relay can race here: claude, codex and your own",
+		description:
+			"Lists claude and codex, installed or not and signed in or not, with each plan's usage as %, and every CLI you declared (meta.harnesses). Relay never reads, stores or proxies these logins. `agents` on its own still opens the sessions view.",
+		examples: ["agents list", "agents list --json"],
+	},
+	{
+		path: ["agents", "add"],
+		usage: "agents add [claude|codex] [--json]",
+		summary: "Install an agent CLI after asking, then run its own login in this terminal",
+		description:
+			"Without a name, the first of claude and codex that is not connected. A missing one is installed with npm after asking; then the vendor's own login runs in this terminal and Relay only waits for it to end. With nobody at the terminal it prints the commands to run and changes nothing. A CLI of your own is declared, not added: docs/queue.md.",
+		examples: ["agents add", "agents add codex"],
 	},
 	{
 		path: ["downgrade"],
