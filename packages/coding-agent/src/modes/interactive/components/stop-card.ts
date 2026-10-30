@@ -143,10 +143,10 @@ export class StopCard extends ChatCard {
 		if (stop?.whose) field("Whose", WHOSE_WORDS[stop.whose]);
 		const proof = view.proof;
 		if (!proof?.level) {
-			// Nothing reached L1, so no attempt became a pull request, however many there were.
+			// Nothing reached L1, so no attempt became a pull request, however many there were (fits 80 columns).
 			const became =
 				view.arms.length === 1
-					? "the attempt did not become a pull request"
+					? "no pull request was opened"
 					: view.arms.length === 2
 						? "neither attempt became a pull request"
 						: "no attempt became a pull request";

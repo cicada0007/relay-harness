@@ -377,7 +377,7 @@ describe("C10, T15, P5 the honest stop card", () => {
 			return plain(card).find((line) => line.includes("Level")) ?? "";
 		};
 		const [codex, claude] = stopped214.arms;
-		expect(level([codex!])).toContain("nothing reached L1, so the attempt did not become a pull request");
+		expect(level([codex!])).toContain("nothing reached L1, so no pull request was opened");
 		expect(level([codex!, claude!])).toContain("nothing reached L1, so neither attempt became a pull request");
 		expect(level([])).toContain("nothing reached L1, so no attempt became a pull request");
 		expect(level([codex!, claude!, { ...codex!, name: "relay" }])).toContain("so no attempt became a pull request");
