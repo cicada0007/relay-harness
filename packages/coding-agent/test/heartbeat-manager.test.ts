@@ -42,8 +42,8 @@ describe("HeartbeatManagerComponent", () => {
 		setKeybindings(new KeybindingsManager());
 	});
 
-	it("uses a terminal-stable default shortcut", () => {
-		expect(KEYBINDINGS["app.heartbeats.open"].defaultKeys).toBe("ctrl+r");
+	it("has no default key since ctrl+r became T19's history search; /heartbeats opens it", () => {
+		expect(KEYBINDINGS["app.heartbeats.open"].defaultKeys).toEqual([]);
 		expect(KEYBINDINGS["app.heartbeats.openSelected"].defaultKeys).toBe("right");
 	});
 
@@ -99,7 +99,7 @@ describe("HeartbeatManagerComponent", () => {
 		expect(stripAnsi(component.render(80).join("\n"))).toContain("2 heartbeats.");
 	});
 
-	it("uses arrows to open and go back, and closes with escape or the toggle shortcut", () => {
+	it("uses arrows to open and go back, and closes with escape", () => {
 		let closeCount = 0;
 		const component = new HeartbeatManagerComponent({
 			getHeartbeats: () => [heartbeat("user", { source: "heartbeat" })],
@@ -126,9 +126,6 @@ describe("HeartbeatManagerComponent", () => {
 		component.handleInput("\r");
 		component.handleInput("\x1b");
 		expect(closeCount).toBe(2);
-
-		component.handleInput("\x12");
-		expect(closeCount).toBe(3);
 	});
 
 	it("pauses and stops individual heartbeats immediately", async () => {

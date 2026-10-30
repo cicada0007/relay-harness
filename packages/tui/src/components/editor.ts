@@ -484,6 +484,32 @@ export class Editor implements Component, Focusable {
 		}
 	}
 
+	/** ^R's search: the words searched for, and the history entry last shown for them. */
+	private historySearch: { query: string; index: number; shown: string } | undefined;
+
+	/**
+	 * ^R (T19, "search your history"): the newest earlier prompt that contains what is typed (any case) replaces it;
+	 * ^R again goes further back with the same words. An empty prompt steps through every earlier prompt. Typing anything
+	 * else starts a new search. Returns false when nothing (further back) matches, and leaves the prompt as it is.
+	 */
+	searchHistory(): boolean {
+		const text = this.getText();
+		const going = this.historySearch && this.historySearch.shown === text ? this.historySearch : undefined;
+		const query = going?.query ?? text.trim();
+		const needle = query.toLowerCase();
+		for (let index = (going?.index ?? -1) + 1; index < this.history.length; index++) {
+			const entry = this.history[index]!;
+			if (entry === text || !entry.toLowerCase().includes(needle)) continue;
+			if (!going) this.pushUndoSnapshot();
+			this.lastAction = null;
+			this.historyIndex = -1;
+			this.setTextInternal(entry);
+			this.historySearch = { query, index, shown: entry };
+			return true;
+		}
+		return false;
+	}
+
 	/** Internal setText that doesn't reset history state - used by navigateHistory */
 	private setTextInternal(text: string): void {
 		const lines = text.split("\n");

@@ -170,13 +170,16 @@ export async function understandRequest(request: string, ports: DraftPorts): Pro
 	let model: string | undefined;
 	let costUsd: number | undefined;
 	let shown: string[] = [];
+	let readShare: TaskDraft["readShare"];
 	if (ports.requirements) {
+		const before = ports.usage?.() ?? [];
 		const files = ports.facts ? await contractFiles(area, ports.facts).catch(() => []) : [];
 		shown = files.map((file) => file.path);
 		const reply = await ports
 			.requirements({ request: read, lessons, files, max: ports.max })
 			.catch((error: unknown): ModelReply<ContractAnswer> => ({ error: String(error), costUsd: 0 }));
 		if (reply.costUsd > 0) costUsd = reply.costUsd;
+		readShare = readShareOf(reply.model, before, ports.usage?.() ?? []);
 		if (reply.value && reply.value.requirements.length > 0) {
 			requirements = reply.value.requirements.map((each) => ({ ...each }));
 			assumptions = reply.value.assumptions;
@@ -223,7 +226,33 @@ export async function understandRequest(request: string, ports: DraftPorts): Pro
 		...(proof.length > 0 ? { proof } : {}),
 		...(snapshot ? { snapshot } : {}),
 		...(usage.length > 0 ? { usage } : {}),
+		...(readShare ? { readShare } : {}),
 	};
+}
+
+/** The model providers that run on a person's plan, and whose plan: Claude Code's login, Codex's. */
+const PLAN_OF_MODEL_PROVIDER: Readonly<Record<string, PlanProvider>> = {
+	"claude-plan": "claude",
+	"openai-codex": "codex",
+};
+
+/**
+ * What reading the request used of a plan (T06's "under 1% of Claude"): when the contract call ran on a model that
+ * runs on the person's plan, the rise of that plan's 5-hour window across the call, as the plan meter read it before and
+ * after. Unset when the call ran on an API key, on Relay's stand-in, or no model answered: nothing of a plan was used.
+ */
+export function readShareOf(
+	model: string | undefined,
+	before: readonly PlanUsage[],
+	after: readonly PlanUsage[],
+): TaskDraft["readShare"] {
+	const provider = model ? PLAN_OF_MODEL_PROVIDER[model.split("/")[0] ?? ""] : undefined;
+	if (!provider) return undefined;
+	const pct = (list: readonly PlanUsage[]) => list.find((usage) => usage.provider === provider)?.fiveHourPct;
+	const start = pct(before);
+	const end = pct(after);
+	const rise = start === undefined || end === undefined ? 0 : Math.max(0, end - start);
+	return { provider, pct: Math.round(rise * 10) / 10 };
 }
 
 /**

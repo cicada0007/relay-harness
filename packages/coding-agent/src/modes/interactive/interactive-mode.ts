@@ -5868,6 +5868,11 @@ export class InteractiveMode {
 			void this.showHeartbeatManager();
 		});
 		this.defaultEditor.onAction("app.editor.external", () => this.openExternalEditor());
+		this.defaultEditor.onAction("app.history.search", () => {
+			this.defaultEditor.searchHistory();
+			this.ui.requestRender();
+		});
+		this.defaultEditor.onAction("app.screen.clear", () => this.clearScreenKeepScrollback());
 		this.defaultEditor.onAction("app.prompt.stash", () => this.handlePromptStash());
 		this.defaultEditor.onAction("app.message.followUp", () => this.handleFollowUp());
 		this.defaultEditor.onAction("app.message.navigateOlder", () => this.browseQueueSelection(-1));
@@ -5943,6 +5948,19 @@ export class InteractiveMode {
 		this.promptStashState.queuedStashes = existing.length > 0 ? existing : undefined;
 		this.promptDraftEditorInStash = true;
 		this.savePromptDraftNow();
+	}
+
+	/**
+	 * ^L (T19, "clear the screen · scrollback is kept"): everything above the prompt scrolls into the terminal's
+	 * scrollback and the screen starts empty, with the prompt and the status line. An answer still streaming stays, so
+	 * it goes on in view. Nothing is erased and nothing in the session changes.
+	 */
+	private clearScreenKeepScrollback(): void {
+		const streaming = this.streamingComponent;
+		this.headerContainer.clear();
+		this.chatContainer.clear();
+		if (streaming) this.chatContainer.addChild(streaming);
+		this.ui.clearScreen();
 	}
 
 	private handlePromptStash(): void {
@@ -12176,7 +12194,7 @@ export class InteractiveMode {
 		const newLine = this.getEditorKeyDisplay("tui.input.newLine");
 		const clearInput = this.getAppKeyDisplay("app.input.clear");
 		const shortcutsKey = this.getAppKeyDisplay("app.shortcuts");
-		const selectModel = this.getAppKeyDisplay("app.model.select");
+		const selectModel = this.getAppKeyDisplay("app.model.select") || "/model";
 		const expandTools = this.getAppKeyDisplay("app.tools.expand");
 		const expandMessages = this.getAppKeyDisplay("app.messages.expand");
 		const expandEdits = this.getAppKeyDisplay("app.edits.expand");
@@ -12231,13 +12249,13 @@ ${shortcutsKey ? `\`${shortcutsKey}\` quick shortcuts · ` : ""}\`/hotkeys\` ful
 		const interrupt = this.getAppKeyDisplay("app.interrupt");
 		const shortcutsKey = this.getAppKeyDisplay("app.shortcuts");
 		const exit = this.getAppKeyDisplay("app.exit");
-		const selectModel = this.getAppKeyDisplay("app.model.select");
+		const selectModel = this.getAppKeyDisplay("app.model.select") || "/model";
 		const expandTools = this.getAppKeyDisplay("app.tools.expand");
 		const expandMessages = this.getAppKeyDisplay("app.messages.expand");
 		const expandEdits = this.getAppKeyDisplay("app.edits.expand");
 		const toggleThinking = this.getAppKeyDisplay("app.thinking.toggle");
 		const focusSubagents = this.getAppKeyDisplay("app.subagents.focus");
-		const manageHeartbeats = this.getAppKeyDisplay("app.heartbeats.open");
+		const manageHeartbeats = this.getAppKeyDisplay("app.heartbeats.open") || "/heartbeats";
 		const externalEditor = this.getAppKeyDisplay("app.editor.external");
 		const promptStash = this.getAppKeyDisplay("app.prompt.stash");
 		const followUp = this.getAppKeyDisplay("app.message.followUp");
