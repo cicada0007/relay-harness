@@ -22,6 +22,7 @@ vi.mock("node:child_process", async (importOriginal) => {
 });
 
 import { type DaemonInfo, discoverOwnDaemons } from "../src/cli/daemon-ps.js";
+import { daemonSocketSuffix } from "../src/modes/daemon/daemon-socket.js";
 import { FleetReader } from "../src/panel/fleet.js";
 import { PanelState } from "../src/panel/state.js";
 
@@ -162,7 +163,9 @@ describe("discoverOwnDaemons", () => {
 		roots.push(root);
 		process.env.TMPDIR = root;
 		try {
-			const socketDir = join(root, `relay-${process.getuid?.() ?? "user"}`);
+			// This Relay's own socket folder: relay-<uid> for the account's own agent dir, relay-<uid>-<hash> for any other
+			// (a scratch HOME, RELAY_CODING_AGENT_DIR), since the first-run fixes (#268).
+			const socketDir = join(root, `relay-${daemonSocketSuffix()}`);
 			mkdirSync(socketDir, { recursive: true });
 			const supervisor = join(socketDir, "daemon.sock");
 			await listening(supervisor);

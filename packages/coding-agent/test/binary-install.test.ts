@@ -14,6 +14,7 @@ import {
 	mkdtempSync,
 	readFileSync,
 	readlinkSync,
+	realpathSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -116,11 +117,14 @@ describe("detectBinaryInstall", () => {
 		const install = layout();
 		installBinaryArchive(makeArchive("1.0.0"), "1.0.0", install, "relay");
 		const real = join(install.versionsDir, "1.0.0", "relay");
+		// It answers with real paths, resolved as the binary's own path is: the same folders when the home or temp folder
+		// is reached through a link (macOS's /tmp is /private/tmp).
+		const root = realpathSync(install.root);
 		expect(detectBinaryInstall(real, "relay")).toEqual({
-			root: install.root,
-			binDir: join(install.root, "bin"),
-			versionsDir: install.versionsDir,
-			link: install.link,
+			root,
+			binDir: join(root, "bin"),
+			versionsDir: join(root, "versions"),
+			link: join(root, "bin", "relay"),
 			currentVersion: "1.0.0",
 		});
 		// Started through the link, it is the same install.

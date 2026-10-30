@@ -9,7 +9,16 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -210,7 +219,9 @@ describe("Claude Code's and Codex's sandboxes, and each arm's port (E8)", () => 
 		})(task, PROFILE, plan([arm("a1", "claude-code")]));
 		expect(attempt?.ending).toBe("finished");
 		const { args, env, cwd } = call("claude");
-		expect(cwd).toBe(attempt?.worktree);
+		// The fake reports process.cwd(), which the system resolves: under a temp folder reached through a link (macOS's
+		// /tmp is /private/tmp) it is the same folder by its real path.
+		expect(cwd).toBe(realpathSync(attempt?.worktree ?? ""));
 		expect(args.slice(2)).toEqual([
 			"--output-format",
 			"stream-json",

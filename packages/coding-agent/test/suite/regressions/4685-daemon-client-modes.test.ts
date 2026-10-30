@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCliSubprocessEnv, createCliSubprocessLaunchSpec } from "../../../src/cli/subprocess-launch.js";
 import { ENV_AGENT_DIR } from "../../../src/config.js";
 import type { AutonomousRuntimeState } from "../../../src/core/autonomous.js";
+import { spendGateWarning } from "../../../src/core/relay-account/spend.js";
 import type { DaemonSocketClient } from "../../../src/modes/daemon/active-session-state.js";
 import { DaemonClient } from "../../../src/modes/daemon/daemon-client.js";
 import { DaemonSupervisor } from "../../../src/modes/daemon/daemon-supervisor.js";
@@ -400,10 +401,14 @@ describe("ENG-4685 daemon-backed client modes", () => {
 			{
 				agentDir: join(root, "agent"),
 				stdin: '{"id":"prompt","type":"prompt","message":"finish before EOF"}\n',
+				// The default, whatever the shell running the suite says.
+				environment: { RELAY_SIGN_IN_FIRST: "1" },
 			},
 		);
 
-		expect(result).toMatchObject({ code: 0, signal: null, stderr: "" });
+		// The machine is not signed in and nobody is at this run's terminal, so sign in first (D-81, #244) says so in one
+		// line and lets it go on; nothing else reaches stderr.
+		expect(result).toMatchObject({ code: 0, signal: null, stderr: `${spendGateWarning("first")}\n` });
 		expect(result.stdout).toContain('{"id":"prompt","type":"response","command":"prompt","success":true}');
 		expect(result.stdout).toContain("rpc eof response");
 		expect(result.stdout).toContain('"type":"agent_end"');
