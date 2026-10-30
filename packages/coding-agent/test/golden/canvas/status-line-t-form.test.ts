@@ -32,7 +32,7 @@ function line(surface: ChatSurface, views = [exportTimezones, loginLoops, upload
 }
 
 describe("the status line, T-pages form (decision 13)", () => {
-	test("C06: a long hint gives way, item by item, before the meter loses its full form", () => {
+	test("C06: the meter narrows by M03's steps before a hint item goes, and never drops while the hint shows", () => {
 		const surface = new ChatSurface();
 		surface.addStatusSegment({
 			id: "card",
@@ -42,16 +42,16 @@ describe("the status line, T-pages form (decision 13)", () => {
 		});
 		const row = line(surface);
 		expect(row).toBe(
-			"scriptonia main · 1 running ·  3  need you      claude 5h 42% · wk 53%  │  codex 5h 26% · wk 31%    ↑↓ or 1–4 choose · enter answer   ? keys",
+			"scriptonia main · 1 running ·  3  need you     claude 42%·53  │  codex 26%·31    ↑↓ or 1–4 choose · enter answer · esc answer later   ? keys",
 		);
 		expect(row).toHaveLength(140);
-		// Wider: the whole hint; narrower than the meter needs with any hint: no hint, the meter whole.
+		// Wider: the meter's full form and the whole hint; narrower: the compact meter stays, the hint's last items go.
 		expect(line(surface, undefined, 160)).toContain(
-			"wk 31%    ↑↓ or 1–4 choose · enter answer · esc answer later   ? keys",
+			"claude 5h 42% · wk 53%  │  codex 5h 26% · wk 31%    ↑↓ or 1–4 choose · enter answer · esc answer later   ? keys",
 		);
-		const narrow = line(surface, undefined, 104);
-		expect(narrow).toContain("claude 5h 42% · wk 53%  │  codex 5h 26% · wk 31%    ? keys");
-		expect(narrow).not.toContain("choose");
+		expect(line(surface, undefined, 104)).toMatch(
+			/claude 42%·53 {2}│ {2}codex 26%·31 {4}↑↓ or 1–4 choose {3}\? keys$/u,
+		);
 	});
 
 	test("T05: a short hint fits as drawn, 4 after the meter, 3 before ? keys", () => {

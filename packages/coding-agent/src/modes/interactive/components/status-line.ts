@@ -18,8 +18,8 @@
  * **Amendment, 31 Oct 2026 (canvas round 2, decision 13: this form on every screen, the C screens too).** A card's or
  * menu's key hint ("↑↓ or 1–4 choose · enter answer · esc answer later", C06) is no longer on the left, where it pushed
  * the meter off the line: it sits after the meter and before "? keys", as T05 draws "enter send · ctrl+j newline", and
- * it is the first thing to give way, its items last first, so the meter keeps its full form (M03 lists a hint nowhere
- * among what is never cut). The task in focus can speak where "1 running" or "idle" would be (T12 "upload-limits ⠧
+ * the meter makes room for it by M03's own steps first ("5h 34% · wk 52%" → "34%·52"); when that is not enough, the
+ * hint's items go, last first, so the meter never drops off the line while a hint shows. The task in focus can speak where "1 running" or "idle" would be (T12 "upload-limits ⠧
  * verifying · 0 need you", T15 "#214 stopped ·  1  needs you").
  *
  * Every value is read when it is drawn, from the latest board the chat read (`ChatSurfaceHost.board`); nothing here
@@ -113,10 +113,9 @@ export class StatusLineComponent {
 			.map((segment) => safeRender(() => segment.render(context)))
 			.filter((text): text is string => !!text);
 		const keys = theme.fg("muted", "? keys");
-		// Round 2 (decision 13, M03): the meter keeps its full form while anything else can give way. The hint's items
-		// go first, last first; then the registered right segments, last first; only then does the meter narrow by
-		// M03's own steps.
-		const full = this.data.planMeter(width, Number.MAX_SAFE_INTEGER) ?? "";
+		// Round 2 (decision 13, M03): the meter narrows by M03's own steps (resets, then "34%·52") before a hint item
+		// goes, but it never drops out while a hint is shown: the hint's items go, last first, before that. The registered
+		// right segments go after the hint, last first; only then does the meter take M03's last step.
 		const roomFor = (hintItems: readonly string[], kept: readonly string[]) =>
 			width -
 			leftWidth() -
@@ -125,11 +124,12 @@ export class StatusLineComponent {
 			KEYS_GAP -
 			kept.reduce((sum, text) => sum + visibleWidth(text) + GAP, 0) -
 			(hintItems.length > 0 ? visibleWidth(hintText(hintItems)) + HINT_GAP : 0);
+		const meterIn = (room: number) => (room > 0 ? (this.data.planMeter(width, room) ?? "") : "");
+		const anyMeter = meterIn(Number.MAX_SAFE_INTEGER) !== "";
 		let kept = [...extras];
-		while (hints.length > 0 && roomFor(hints, kept) < visibleWidth(full)) hints = hints.slice(0, -1);
-		while (kept.length > 0 && roomFor(hints, kept) < visibleWidth(full)) kept = kept.slice(0, -1);
-		const room = roomFor(hints, kept);
-		const meter = room > 0 ? (visibleWidth(full) <= room ? full : (this.data.planMeter(width, room) ?? "")) : "";
+		while (hints.length > 0 && anyMeter && meterIn(roomFor(hints, kept)) === "") hints = hints.slice(0, -1);
+		while (kept.length > 0 && anyMeter && meterIn(roomFor(hints, kept)) === "") kept = kept.slice(0, -1);
+		const meter = meterIn(roomFor(hints, kept));
 		const right = [meter, ...kept].filter((text) => text !== "").join(" ".repeat(GAP));
 		const hint = hints.length > 0 ? `${hintText(hints)}${" ".repeat(HINT_GAP)}` : "";
 		const tail = right ? `${right}${" ".repeat(KEYS_GAP)}${hint}${keys}` : `${hint}${keys}`;
