@@ -12,6 +12,7 @@ import { recapPart } from "./away-recap.js";
 import type { ChatSurfacePart } from "./chat-surface.js";
 import { learnedPart } from "./learned-card.js";
 import { overlaysPart } from "./overlays-part.js";
+import { questionNotifyPart } from "./question-notify.js";
 import { taskCardPart } from "./task-card.js";
 import { taskCardsPart } from "./task-cards.js";
 
@@ -27,6 +28,8 @@ export const CHAT_SURFACE_PARTS: readonly ChatSurfacePart[] = [
 	// C-h: the "While you were away" recap (P3, M03) and the after-merge "Relay learned" card (C12).
 	recapPart(),
 	learnedPart(),
+	// D-108's amendment: a question from a run outside this chat (the background service) is told once, through the hub.
+	questionNotifyPart(),
 	// C-f: the Esc overlays: / palette, ? keys, /watch, /diff, /why, /lessons, /keys, /config.
 	overlaysPart(),
 	// C-c: the live arm blocks above the prompt while a task is worked (C04, T08), and C05's transcript on ctrl+o.
