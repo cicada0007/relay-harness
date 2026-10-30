@@ -18,13 +18,13 @@ curl -fsSL https://relayevals.com/install.sh | bash -s -- beta
 
 Both commands fetch versioned Relay release artifacts and install the `relay` command. The inherited npm workspace identifiers in the source tree are not the public install path.
 
-The installer draws inline, under the command, in at most 12 rows, and never clears your screen. It checks this machine (macOS 13 or later, or 64-bit Linux; Windows through WSL 2), downloads with a bar, %, MB/s and the seconds left, verifies the SHA-256 checksum (and the release signature once Relay's keys are pinned), installs with npm into a folder you own (no sudo), and adds one PATH line to your shell profile:
+The installer draws inline, under the command, in at most 12 rows, and never clears your screen. It checks this machine (macOS 13 or later, or 64-bit Linux; Windows through WSL 2), downloads with a bar, %, MB/s and the seconds left, verifies the SHA-256 checksum (and the release signature once Relay's keys are pinned), installs Relay's native binary into `~/.relay/bin` (no Node.js, no npm, no sudo), and adds one PATH line to your shell profile:
 
 ```text
   · · · · · · · · · · · · · →  Relay 0.6.122
 
   ✓ relay 0.6.122 installed in 4.2s
-    ~/.relay/npm-global/bin/relay · sha256 9f2c…e1a0 ✓ · no sudo
+    ~/.relay/bin/relay · sha256 9f2c…e1a0 ✓ · no sudo
     PATH added to ~/.zshrc (1 line) · uninstall: relay uninstall
     new terminals will find relay
   read what this script does: relayevals.com/install.sh · nothing is sent to Relay during install
@@ -36,9 +36,11 @@ The installer draws inline, under the command, in at most 12 rows, and never cle
 
 Nothing is sent to Relay during install. The installer leaves its one anonymous count (installed, or the step that stopped it) for Relay, which sends it with its other counts only after it has shown you its notice; `relay telemetry show` prints exactly what is waiting, and `relay telemetry off` turns the counts off.
 
-It installs Node.js only when it is missing or too old, and asks once, in a terminal, only if that needs your sudo password. Relay's Python runtime is set up the first time a task needs it; `RELAY_BOOTSTRAP_KERNEL_ON_INSTALL=1` sets it up during the install instead. `RELAY_INSTALL_INTERACTIVE=1` brings back the full-screen installer and its questions.
+The native binary covers macOS (Apple silicon and Intel) and glibc Linux on x86_64 and arm64. Each version unpacks into `~/.relay/versions/<version>` and `~/.relay/bin/relay` links to it; `relay update` puts the next version beside it, checks it starts, then moves the link, keeping the version it replaced. For one release npm stays as the fallback: a release with no native build for this machine (a musl Linux such as Alpine, or an older version named with `RELAY_VERSION`) installs with npm as before, and so does `RELAY_INSTALL_METHOD=npm`; `RELAY_INSTALL_METHOD=binary` refuses rather than fall back. Without Node.js, the release signature is checked with OpenSSH's `ssh-keygen`.
 
-To remove Relay, run `relay uninstall`. It lists what it will remove (the app, its background service, the Python runtime Relay set up and the PATH lines Relay added), asks once whether to export your local history first and once whether to keep `~/.relay`, then says what it removed. It never touches your repositories, their `relay/*` branches, or a uv or Python you installed yourself.
+On the npm path, it installs Node.js only when it is missing or too old, and asks once, in a terminal, only if that needs your sudo password. Relay's Python runtime is set up the first time a task needs it; `RELAY_BOOTSTRAP_KERNEL_ON_INSTALL=1` sets it up during the install instead. `RELAY_INSTALL_INTERACTIVE=1` brings back the full-screen installer and its questions.
+
+To remove Relay, run `relay uninstall`. It lists what it will remove (the app, which for the native binary is `~/.relay/bin/relay` and `~/.relay/versions`, its background service, the Python runtime Relay set up and the PATH lines Relay added), asks once whether to export your local history first and once whether to keep `~/.relay`, then says what it removed. It never touches your repositories, their `relay/*` branches, or a uv or Python you installed yourself.
 
 The first time you run `relay`, setup walks four stages in the same terminal, on one stepper (`● Sign in ○ Connect agents ○ Pick a repo ○ First task`):
 
