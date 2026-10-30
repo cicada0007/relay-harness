@@ -535,6 +535,11 @@ export class InProcessAgentConnection implements AgentConnection {
 		this.session.abortRetry();
 	}
 
+	/** M04: skip the rest of the wait before the next retry. Only this connection has it; the daemon's does not yet. */
+	async retryNow(): Promise<void> {
+		this.session.retryNow();
+	}
+
 	async reload(): Promise<void> {
 		await this.session.reload();
 	}
