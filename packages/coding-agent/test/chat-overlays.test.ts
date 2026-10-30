@@ -470,7 +470,8 @@ describe("T14 / C09 diff review", () => {
 		await flush();
 		let text = plain(overlay.render(137)).join("\n");
 		expect(text).toContain("PR #231");
-		expect(text).toContain("hunk 1 of 2 · file 1 of 2");
+		expect(text).toContain("hunk 1 of 2 · lines 12–16");
+		expect(text).toContain("reviewing PR #231 · file 1 of 2");
 		expect(text).toContain("not verified");
 		press("]");
 		expect(plain(overlay.render(137)).join("\n")).toContain("hunk 2 of 2");
@@ -480,7 +481,7 @@ describe("T14 / C09 diff review", () => {
 		press("c", ..."move 60 into config/limits.ts");
 		text = plain(overlay.render(137)).join("\n");
 		expect(text).toContain("you on 15");
-		expect(text).toContain("re-proven before PR #231 updates");
+		expect(text).toContain("re-proven before the PR updates");
 		press(ENTER);
 		await flush();
 		expect(fake.sent).toEqual([

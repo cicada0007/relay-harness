@@ -235,7 +235,8 @@ export interface ProofView {
 	/** C08 Scope: "4 files, all in the plan · no new packages · +74 −2". */
 	scope?: ChangeSize & { allInPlan?: boolean; newPackages?: number };
 	/** C08 Review: the cross-reviewer and its words. */
-	review?: { by: string; quote: string };
+	/** The reviewer's note; `line` is the changed line it is about, when the reviewer named one (T14 "line 16 · opus-5.5"). */
+	review?: { by: string; quote: string; line?: number };
 	/**
 	 * Added 30 Oct 2026 (results). The pull request's CI as last read (E5's proof-level record, `meta/verify/levels.ts`):
 	 * C08 "CI ⠧ running 1m 12s". `since` is when the read began. Unset when it was never read.

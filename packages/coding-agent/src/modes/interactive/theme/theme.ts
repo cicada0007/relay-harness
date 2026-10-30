@@ -541,6 +541,18 @@ export class Theme {
 		return bgAnsi(rgbToHex(blendColor(base, background, DIFF_TINT_ALPHA)), "truecolor");
 	}
 
+	/**
+	 * Added 31 Oct 2026 (canvas round 2, T14): the words that changed inside a changed line, on the line's tint at twice
+	 * its strength, so they read as green or red under the selection. Without truecolor, `diffWord` (reverse).
+	 */
+	diffWordTint(side: DiffSide, text: string): string {
+		if (this.mode !== "truecolor") return this.diffWord(side, text);
+		const background = getDefaultTerminalColors()?.background;
+		if (!background) return this.diffWord(side, text);
+		const base = DIFF_BASE[displayOptions.diffPalette][side];
+		return `${bgAnsi(rgbToHex(blendColor(base, background, DIFF_TINT_ALPHA * 2)), "truecolor")}${text}\x1b[49m`;
+	}
+
 	/** The colour an added or removed line's +/− and text take: the theme's `diff.*` key, the palette, then the role. */
 	diffLine(side: DiffSide, text: string): string {
 		if (this.mode === "none") return text;

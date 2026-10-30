@@ -1,34 +1,44 @@
 /**
- * T14 / C09 · REVIEWING THE DIFF HERE (`/diff`, `d`; wave 2 of the redesign, C-f, 30 Oct 2026). An Esc overlay over
- * the chat with a task's change against its base, one file at a time, read through `relay diff`'s port:
+ * T14 / C09 · REVIEWING THE DIFF HERE (`/diff`, `d`; wave 2 of the redesign, C-f, 30 Oct 2026; drawn as the canvas
+ * draws T14 on 31 Oct 2026). Full screen (decision 12), a task's change against its base, one file and one hunk at a
+ * time, read through `relay diff`'s port:
  *
- *     PR #231  relay/upload-limits → main · 4 files +74 −2                       ✓ proven L1 · by codex
- *     ──────────────────────────────────────────────────────────────────────────────────────────────────────
- *     files                         src/middleware/rateLimit.ts  +24 −1  modified · hunk 1 of 2 · file 1 of 4
- *     › src/middleware/rateLimit…      12  12    export function rateLimit(opts: Opts) {
- *       src/lib/ratelimit.ts  ✓        14     −    const id = req.user.id
- *     proves                        ›      14 +    const id = req.session?.userId ?? `ip:${req.ip}`
- *       R1 R2 R3 R4                    you on 16  move 60 into config/limits.ts
- *     not verified                         Queued … · Relay re-runs the proof before PR #231 updates
- *     ──────────────────────────────────────────────────────────────────────────────────────────────────────
- *     j k line   ] [ hunk   n p file   c comment   e explain   m merge   o open on GitHub   l log   esc back
+ *     PR #231  relay/upload-limits → main · 4 files +74 −2                       ✓ proven L1 · Relay's tests on a clean copy · R1–R4 · by codex
+ *     ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+ *     files                                   src/middleware/rateLimit.ts  +24 −1  modified · hunk 1 of 2 · lines 1–20
+ *     › src/middleware/rateLimit.ts  +24 −1   unified · side-by-side at 160+ columns (this one is 137) · t toggle · z unfold context
+ *       src/lib/ratelimit.ts        +36        1  import { redis } from '../lib/redis'
+ *       tests/api/upload.limit…     +11           ⋯ 9 unchanged lines
+ *     proves                                  14 −    const id = req.user.id
+ *       R1 R2 R3 R4 via                       14 +    const id = req.session?.userId ?? `ip:${req.ip}`
+ *       upload.limit.test.ts                      ⋯ 18 unchanged lines · hunk 2 at line 39
+ *     not verified
+ *       production Redis · your CI            you on 16  move 60 into config/limits.ts
+ *     review note                             enter send as a follow-up to codex on this branch · re-proven before the PR updates · esc cancel
  *
- * - **Keys** (C09, T14): j/k a line, ]/[ a hunk, n/p a file (a file is "viewed ✓" once opened), c a comment on the
- *   selected line, e ask the chat about it, m merge (the `/merge` verb, which refuses anything not proven), o open the
- *   pull request, l the task's log (T09), q or esc back.
- * - **A comment is a follow-up that is proven again** (C09): enter sends it through `task-follow-up.ts`. A proven
- *   task's pull request gets a follow-up task on its branch, so the pull request only updates after Relay proves the
- *   follow-up; a task still being worked is told at the end of its agents' turns; a stopped one runs again with it.
- * - The left column (files, what it proves, scope, what was not verified, the review note) shows from 110 columns;
- *   below that the file's own lines take the width. Nothing wraps; long lines are cut.
- * - Unified only. Side-by-side at 160+ columns (t) and unfolding context (z) are not built.
+ * - **The file column** (from 110 columns): the files with their size, the selected one on the selected tint (a file
+ *   is "viewed ✓" once opened); what it proves and via which test; scope; what was not verified; the review note and
+ *   the line it is about. Below 110 columns the file's own lines take the width.
+ * - **The file's lines**: one number (the new line's, or the old one's for a removed line), the sign, the text. A run
+ *   of more than `FOLD_RUN` unchanged lines inside a hunk shows its first and last two around "⋯ N unchanged lines";
+ *   `z` unfolds them all and folds them again. The change the selection is in sits on the selected tint, with the words
+ *   that changed in each removed/added pair on their own tint. The next hunk is one row: how many unchanged lines lie
+ *   before it and where it starts.
+ * - **Keys** (C09, T14): j/k a line, ]/[ a hunk, n/p a file, c a comment on the selected line, e ask the chat about it,
+ *   m merge (the `/merge` verb, which refuses anything not proven), o open the pull request, l the task's log (T09), q
+ *   or esc back. `t` toggles side-by-side only from 160 columns, which is not built yet, so it does nothing.
+ * - **A comment is a follow-up that is proven again** (C09): written under its hunk, enter sends it through
+ *   `task-follow-up.ts`. A proven task's pull request gets a follow-up task on its branch, so the pull request only
+ *   updates after Relay proves the follow-up; a task still being worked is told at the end of its agents' turns; a
+ *   stopped one runs again with it.
+ * - Nothing wraps; long lines are cut.
  */
 
 import { matchesKey, visibleWidth } from "@relay/tui";
 import type { FollowUpWhere } from "../../../cli/task-follow-up.js";
 import type { TaskDiff } from "../../../cli/task-verbs.js";
 import { matchTask } from "../../../cli/task-verbs.js";
-import { boardOrder, cut } from "../../../cli/task-words.js";
+import { boardOrder } from "../../../cli/task-words.js";
 import type { TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
 import type { ChatSurfaceHost } from "./chat-surface.js";
@@ -42,6 +52,7 @@ import {
 	keyChar,
 	LineDraft,
 	overlayHeight,
+	rule,
 	scrollTop,
 } from "./overlay-frame.js";
 import type { OverlayPorts } from "./overlay-ports.js";
@@ -130,7 +141,16 @@ interface ReviewComment {
 
 /** Below this width the left column folds away (T23: columns drop from the right; here the side panel goes). */
 export const REVIEW_SIDE_MIN_WIDTH = 110;
-const SIDE_WIDTH = 30;
+/** T14: the left column is 40 wide; the file's own lines start at column 40. */
+const SIDE_WIDTH = 40;
+/** T14: a file's size starts at this column of the left column, or two after a longer name. */
+const SIDE_SIZE_COLUMN = 30;
+/** A run of unchanged lines inside a hunk longer than this folds to its first and last two (T14 "⋯ 9 unchanged lines"). */
+const FOLD_RUN = 6;
+const FOLD_KEEP = 2;
+
+/** One row of the file column: a diff row by its index, or a run of unchanged lines folded to one. */
+type ShownRow = { kind: "row"; index: number } | { kind: "fold"; index: number; count: number };
 
 export interface DiffReviewOptions {
 	host: ChatSurfaceHost;
@@ -155,6 +175,8 @@ export class DiffReviewOverlay extends EscOverlay {
 	private readonly comments: ReviewComment[] = [];
 	private composing: LineDraft | undefined;
 	private sending = false;
+	/** `z`: unchanged lines inside a hunk shown in full rather than folded. */
+	private unfolded = false;
 
 	constructor(options: DiffReviewOptions) {
 		super(options.host);
@@ -198,7 +220,9 @@ export class DiffReviewOverlay extends EscOverlay {
 		this.fileIndex = Math.max(0, Math.min(this.files.length - 1, index));
 		this.viewed.add(this.fileIndex);
 		const rows = this.file()?.rows ?? [];
-		const first = rows.findIndex((row) => row.kind !== "hunk" && row.kind !== "meta");
+		// The first change, else the first line.
+		const change = rows.findIndex((row) => row.kind === "add" || row.kind === "del");
+		const first = change >= 0 ? change : rows.findIndex((row) => row.kind !== "hunk" && row.kind !== "meta");
 		this.selected = first < 0 ? 0 : first;
 		this.top = 0;
 	}
@@ -220,12 +244,28 @@ export class DiffReviewOverlay extends EscOverlay {
 		const moveTo = (index: number) => {
 			this.selected = Math.max(0, Math.min(rows.length - 1, index));
 		};
+		// j and k move over the lines shown: a folded run and a hunk's own row are stepped over.
+		const lines = file ? this.lineRows(file) : [];
+		const step = (by: 1 | -1) => {
+			const at = lines.indexOf(this.selected);
+			const next =
+				at < 0 ? lines.find((index) => (by > 0 ? index > this.selected : index < this.selected)) : lines[at + by];
+			if (next !== undefined) this.selected = next;
+		};
 		if (char === "j" || matchesKey(data, "down")) {
-			moveTo(this.selected + 1);
+			step(1);
 			return true;
 		}
 		if (char === "k" || matchesKey(data, "up")) {
-			moveTo(this.selected - 1);
+			step(-1);
+			return true;
+		}
+		if (char === "z") {
+			this.unfolded = !this.unfolded;
+			return true;
+		}
+		if (char === "t") {
+			// Side-by-side needs 160 columns (T14); at this width the review stays unified.
 			return true;
 		}
 		if (char === "]" || char === "[") {
@@ -321,23 +361,23 @@ export class DiffReviewOverlay extends EscOverlay {
 
 	render(width: number): string[] {
 		const height = overlayHeight(this.host);
-		const footer = this.composing ? 2 : 0;
 		// Decision 12 (T14): full screen, with the status line as drawn under a rule of its own.
-		const rows = bodyRows(height, footer + 2);
+		const rows = bodyRows(height, 2);
 		const view = this.view();
 		const side = width >= REVIEW_SIDE_MIN_WIDTH;
-		const mainWidth = side ? width - SIDE_WIDTH - 2 : width;
+		const mainWidth = side ? width - SIDE_WIDTH : width;
 		const main = this.mainLines(rows, mainWidth);
-		const body = side
-			? main.map((line, index) => `${fitLine(this.sideLines(view)[index] ?? "", SIDE_WIDTH)}  ${line}`)
-			: main;
-		return frame({
+		const sideRows = side ? this.sideLines(view) : [];
+		const body = side ? main.map((line, index) => `${fitLine(sideRows[index] ?? "", SIDE_WIDTH)}${line}`) : main;
+		const framed = frame({
 			width,
 			title: this.title(view, width),
 			body,
-			footer: this.composing ? this.composerLines(width) : [],
 			keys: this.keys(width),
-		})
+		});
+		// T14 draws the rule under the title four columns short of the right edge.
+		framed[1] = fitLine(rule(width - 4), width);
+		return framed
 			.concat([fitLine(theme.fg("dim", "─".repeat(width)), width), fitLine(this.statusLine(view, width), width)])
 			.slice(0, height);
 	}
@@ -389,31 +429,74 @@ export class DiffReviewOverlay extends EscOverlay {
 			while (out.length < rows) out.push("");
 			return out.map((line) => fitLine(line, width));
 		}
-		const hunk = (file.rows[this.selected]?.hunk ?? 0) + 1;
+		const hunk = file.rows[this.selected]?.hunk ?? 0;
+		const span = hunkSpan(file, hunk);
 		out.push(
-			`${theme.bold(theme.fg("text", file.path))}  ${theme.fg("muted", `+${file.added} −${file.removed}`)}  ${theme.fg(
-				"dim",
-				`${file.status} · hunk ${Math.min(hunk, Math.max(1, file.hunks))} of ${Math.max(1, file.hunks)} · file ${this.fileIndex + 1} of ${this.files.length}`,
+			`${theme.bold(theme.fg("text", file.path))}  ${theme.fg("success", `+${file.added}`)} ${theme.fg("error", `−${file.removed}`)}  ${theme.fg(
+				"muted",
+				[
+					file.status,
+					`hunk ${Math.min(hunk + 1, Math.max(1, file.hunks))} of ${Math.max(1, file.hunks)}`,
+					span ? `lines ${span.from}–${span.to}` : "",
+				]
+					.filter(Boolean)
+					.join(" · "),
 			)}`,
 		);
-		// Each diff row, then any comment left on it right under it.
+		const key = (label: string, verb: string) => `${theme.fg("text", label)} ${theme.fg("muted", verb)}`;
+		out.push(
+			`${theme.fg("muted", `unified · side-by-side at 160+ columns (this one is ${this.host.columns()}) · `)}${key("t", "toggle · ")}${key("z", "unfold context")}`,
+		);
+		const gutter = Math.max(2, ...file.rows.map((row) => String(row.new ?? row.old ?? "").length));
+		const block = changeBlock(file, this.selected);
+		const words = wordSpans(file, block);
+		const indent = " ".repeat(gutter + 2);
 		const drawn: Array<{ text: string; row: number }> = [];
-		file.rows.forEach((row, index) => {
-			drawn.push({ text: this.diffLine(row, index === this.selected), row: index });
+		// One hunk at a time (T14 "hunk 1 of 2"): its own row and lines, then the next one's row, which says where it is.
+		const inView = (shown: ShownRow) => {
+			const row = file.rows[shown.index];
+			return row?.hunk === hunk || (row?.kind === "hunk" && row.hunk === hunk + 1);
+		};
+		for (const shown of this.shownRows(file).filter(inView)) {
+			if (shown.kind === "fold") {
+				drawn.push({ text: `${indent}${theme.fg("muted", `⋯ ${shown.count} unchanged lines`)}`, row: shown.index });
+				continue;
+			}
+			const index = shown.index;
+			const row = file.rows[index]!;
+			if (row.kind === "hunk") {
+				const gap = hunkGapWords(file, row);
+				if (gap) drawn.push({ text: `${indent}${theme.fg("muted", gap)}`, row: index });
+				continue;
+			}
+			drawn.push({ text: this.diffLine(row, gutter, block.has(index), words.get(index), width), row: index });
+			// Each comment left on the line, right under it.
 			const line = row.new ?? row.old;
 			for (const comment of this.comments) {
-				if (comment.file !== file.path || comment.line !== line || row.kind === "hunk") continue;
+				if (comment.file !== file.path || comment.line !== line) continue;
 				drawn.push({
-					text: `           ${theme.fg("accent", `you on ${comment.line}`)}  ${theme.fg("text", comment.text)}`,
+					text: `${indent}${theme.fg("accent", `you on ${comment.line}`)}  ${theme.fg("text", comment.text)}`,
 					row: index,
 				});
 				const said = comment.result
 					? theme.fg(comment.result.ok ? "muted" : "warning", comment.result.said)
 					: theme.fg("dim", "sending…");
-				drawn.push({ text: `           ${said}`, row: index });
+				drawn.push({ text: `${indent}${said}`, row: index });
 			}
-		});
-		const room = rows - 1;
+		}
+		if (this.composing) {
+			// T14: the comment is written under the hunk it is about, after the row that ends it.
+			let last = drawn.length - 1;
+			while (last > 0 && (file.rows[drawn[last]!.row]?.hunk ?? -1) !== hunk) last--;
+			const next = drawn[last + 1];
+			const after =
+				next && file.rows[next.row]?.kind === "hunk" && file.rows[next.row]?.hunk === hunk + 1
+					? last + 2
+					: last + 1;
+			const composer = this.composerLines(width).map((text) => ({ text, row: this.selected }));
+			drawn.splice(after, 0, { text: "", row: this.selected }, ...composer);
+		}
+		const room = rows - out.length;
 		const at = drawn.findIndex((each) => each.row === this.selected);
 		this.top = scrollTop(this.top, Math.max(0, at), room, drawn.length);
 		out.push(...drawn.slice(this.top, this.top + room).map((each) => each.text));
@@ -421,34 +504,78 @@ export class DiffReviewOverlay extends EscOverlay {
 		return out.map((line) => fitLine(line, width));
 	}
 
-	private diffLine(row: DiffRow, selected: boolean): string {
-		const mark = selected ? theme.fg("accent", "›") : " ";
-		const num = (value: number | undefined) =>
-			theme.fg("dim", (value === undefined ? "" : String(value)).padStart(4));
-		switch (row.kind) {
-			case "hunk":
-				return `${mark} ${theme.fg("dim", `     ⋯ hunk ${row.hunk + 1} · line ${row.new ?? row.old ?? 1}`)}${row.text ? theme.fg("dim", ` · ${row.text}`) : ""}`;
-			case "add":
-				return `${mark} ${num(undefined)} ${num(row.new)} ${theme.fg("toolDiffAdded", `+ ${row.text}`)}`;
-			case "del":
-				return `${mark} ${num(row.old)} ${num(undefined)} ${theme.fg("toolDiffRemoved", `− ${row.text}`)}`;
-			case "context":
-				return `${mark} ${num(row.old)} ${num(row.new)} ${theme.fg("toolDiffContext", `  ${row.text}`)}`;
-			case "meta":
-				return `${mark} ${theme.fg("dim", `          ${row.text}`)}`;
-		}
+	/** The file's rows as shown: a hunk's own row where it says something, and long unchanged runs folded (`z`). */
+	private shownRows(file: DiffFile): ShownRow[] {
+		const shown: ShownRow[] = [];
+		let run: number[] = [];
+		const flush = () => {
+			if (!this.unfolded && run.length > FOLD_RUN) {
+				for (const index of run.slice(0, FOLD_KEEP)) shown.push({ kind: "row", index });
+				shown.push({ kind: "fold", index: run[FOLD_KEEP]!, count: run.length - 2 * FOLD_KEEP });
+				for (const index of run.slice(-FOLD_KEEP)) shown.push({ kind: "row", index });
+			} else for (const index of run) shown.push({ kind: "row", index });
+			run = [];
+		};
+		file.rows.forEach((row, index) => {
+			if (row.kind === "context") {
+				run.push(index);
+				return;
+			}
+			flush();
+			shown.push({ kind: "row", index });
+		});
+		flush();
+		return shown;
 	}
 
+	/** The rows j and k stop on: every line shown, never a hunk's own row or a folded one. */
+	private lineRows(file: DiffFile): number[] {
+		return this.shownRows(file).flatMap((shown) =>
+			shown.kind === "row" && file.rows[shown.index]?.kind !== "hunk" ? [shown.index] : [],
+		);
+	}
+
+	/**
+	 * One line of the file: its number, its sign, its text. The change the selection is in is on the selected tint,
+	 * with the words that changed on the add or remove tint (T14); other changes are coloured by their sign.
+	 */
+	private diffLine(
+		row: DiffRow,
+		gutter: number,
+		selected: boolean,
+		changed: { from: number; to: number } | undefined,
+		width: number,
+	): string {
+		const num = theme.fg("muted", String(row.new ?? row.old ?? "").padStart(gutter));
+		if (row.kind === "meta") return `${" ".repeat(gutter + 2)}${theme.fg("muted", row.text)}`;
+		const side = row.kind === "add" ? "added" : row.kind === "del" ? "removed" : undefined;
+		const sign = row.kind === "add" ? "+" : row.kind === "del" ? "−" : " ";
+		const signText = side ? theme.fg(side === "added" ? "toolDiffAdded" : "toolDiffRemoved", sign) : sign;
+		const head = `${num} ${signText}`;
+		if (!side) return `${head}${theme.fg("text", row.text)}`;
+		if (!selected) return `${head}${theme.diffLine(side, row.text)}`;
+		// On the selected tint across the row; the changed words on their own tint, the selected one around them again.
+		const chars = [...row.text];
+		const span = changed ?? { from: chars.length, to: chars.length };
+		const before = `${head}${theme.fg("text", chars.slice(0, span.from).join(""))}`;
+		const middle = chars.slice(span.from, span.to).join("");
+		const after = theme.fg("text", chars.slice(span.to).join(""));
+		const used = visibleWidth(before) + visibleWidth(middle) + visibleWidth(after);
+		return `${theme.bg("selectedBg", before)}${middle ? theme.diffWordTint(side, theme.fg("text", middle)) : ""}${theme.bg("selectedBg", `${after}${" ".repeat(Math.max(0, width - used))}`)}`;
+	}
 	private sideLines(view: TaskView | undefined): string[] {
 		const head = (text: string) => theme.fg("muted", text);
 		const lines = [head("files")];
 		this.files.forEach((file, index) => {
-			const mark = index === this.fileIndex ? theme.fg("accent", "›") : " ";
-			const seen = this.viewed.has(index) && index !== this.fileIndex ? theme.fg("dim", " ✓") : "";
-			const size = `+${file.added}${file.removed ? ` −${file.removed}` : ""}`;
-			lines.push(
-				`${mark} ${theme.fg("text", cut(file.path, SIDE_WIDTH - size.length - 5))} ${theme.fg("dim", size)}${seen}`,
-			);
+			const current = index === this.fileIndex;
+			const seen = this.viewed.has(index) && !current ? theme.fg("dim", " ✓") : "";
+			// A name too long for its column is cut well short of the size (T14 "tests/api/upload.limit…").
+			const name =
+				file.path.length > SIDE_SIZE_COLUMN - 3 ? `${file.path.slice(0, SIDE_SIZE_COLUMN - 8)}…` : file.path;
+			const pad = " ".repeat(Math.max(2, SIDE_SIZE_COLUMN - 2 - visibleWidth(name)));
+			const size = `${theme.fg("success", `+${file.added}`)}${file.removed ? ` ${theme.fg("error", `−${file.removed}`)}` : ""}`;
+			const row = `${current ? "›" : " "} ${theme.fg("text", name)}${pad}${size}${seen}`;
+			lines.push(current ? theme.bg("selectedBg", fitLine(row, SIDE_WIDTH)) : row);
 		});
 		const proof = view?.proof;
 		const proves = (proof?.checks ?? []).filter((check) => check.kind === "requirement" && check.passed === true);
@@ -458,23 +585,29 @@ export class DiffReviewOverlay extends EscOverlay {
 				proves.length > 0
 					? proves.map((check) => check.requirement ?? check.name)
 					: (view?.requirements ?? []).map((r) => r.id);
+			// "R1 R2 R3 R4 via upload.limit.test.ts": the one test file every requirement was proven by, when there is one.
+			const tests = [...new Set(proves.map((check) => check.test?.split(/[\\/]/u).at(-1) ?? ""))];
+			const via = proves.length > 0 && tests.length === 1 && tests[0] ? tests[0] : undefined;
 			lines.push(
-				`  ${theme.fg("text", ids.join(" "))}${proves.length > 0 ? "" : theme.fg("dim", " · not proven yet")}`,
+				`  ${theme.fg("text", ids.join(" "))}${proves.length > 0 ? (via ? theme.fg("muted", " via") : "") : theme.fg("dim", " · not proven yet")}`,
 			);
+			if (via) lines.push(`  ${theme.fg("text", via)}`);
 			if (proof?.testsTouched !== undefined) {
 				lines.push(
-					theme.fg("dim", `  ${proof.testsTouched} existing tests changed,`),
-					theme.fg("dim", "  skipped or deleted"),
+					theme.fg("muted", `  ${proof.testsTouched} existing tests changed,`),
+					theme.fg("muted", "  skipped or deleted"),
 				);
 			}
 		}
 		if (proof?.scope) {
 			lines.push("", head("scope"));
-			lines.push(theme.fg("dim", `  ${proof.scope.files} files${proof.scope.allInPlan ? ", all in the plan" : ""}`));
+			lines.push(
+				theme.fg("text", `  ${proof.scope.files} files${proof.scope.allInPlan ? ", all in the plan" : ""}`),
+			);
 			if (proof.scope.newPackages !== undefined) {
 				lines.push(
 					theme.fg(
-						"dim",
+						"text",
 						`  ${proof.scope.newPackages === 0 ? "no new packages" : `${proof.scope.newPackages} new packages`}`,
 					),
 				);
@@ -482,35 +615,41 @@ export class DiffReviewOverlay extends EscOverlay {
 		}
 		if ((proof?.notVerified.length ?? 0) > 0) {
 			lines.push("", head("not verified"));
-			for (const item of proof!.notVerified) lines.push(theme.fg("dim", `  ${item}`));
+			lines.push(theme.fg("text", `  ${proof!.notVerified.join(" · ")}`));
 		}
 		if (proof?.review) {
+			const line = proof.review.line === undefined ? "" : `line ${proof.review.line} · `;
 			lines.push(
 				"",
 				head("review note"),
 				theme.fg("text", `  "${proof.review.quote}"`),
-				theme.fg("dim", `  ${proof.review.by}`),
+				theme.fg("muted", `  ${line}${proof.review.by}`),
 			);
 		}
-		return lines;
+		return lines.map((line) => fitLine(line, SIDE_WIDTH));
 	}
 
+	/** T14's composer under the hunk: "you on 16  move 60 into config/limits.ts", and what enter does. */
 	private composerLines(width: number): string[] {
 		const where = this.where();
-		const prompt = `${theme.fg("accent", `you on ${where?.line ?? "?"}`)}  `;
 		const view = this.view();
+		const by = view?.proof?.by ?? view?.arms.find((arm) => arm.ended?.picked)?.name;
 		const after =
 			view?.state === "proven" && view.pullRequest
-				? `enter send as a follow-up on ${view.branch} · re-proven before PR #${view.pullRequest.number} updates · esc cancel`
+				? `send as a follow-up${by ? ` to ${by}` : ""} on this branch · re-proven before the PR updates · esc cancel`
 				: view?.state === "stopped"
-					? "enter send · the task runs again with it and is proven again · esc cancel"
-					: "enter send · its agents read it when their turn ends · esc cancel";
+					? "send · the task runs again with it and is proven again · esc cancel"
+					: "send · its agents read it when their turn ends · esc cancel";
+		const text = this.composing!.text;
 		return [
-			this.composing!.render(prompt, "say what to change on this line", width, true),
-			theme.fg("dim", `       ${after}`),
+			fitLine(
+				`${theme.inverse(theme.fg("dim", "you "))}${theme.fg("muted", `on ${where?.line ?? "?"}`)}  ${text ? theme.fg("text", text) : theme.fg("dim", "say what to change on this line")}${theme.inverse(" ")}`,
+				width,
+			),
+			// Under "you on 16" (the canvas indents it 7, which runs it past a 137-column terminal).
+			fitLine(`${theme.fg("text", "enter")} ${theme.fg("muted", after)}`, width),
 		];
 	}
-
 	private keys(width: number): string {
 		const view = this.view();
 		const all: Array<readonly [string, string]> = [
@@ -552,4 +691,71 @@ function stateWord(view: TaskView): string {
 		default:
 			return view.state;
 	}
+}
+
+/** The new-side lines a hunk covers: T14's "lines 1–20". */
+function hunkSpan(file: DiffFile, hunk: number): { from: number; to: number } | undefined {
+	const numbers = file.rows.filter((row) => row.hunk === hunk && row.kind !== "hunk" && row.new !== undefined);
+	const from = numbers[0]?.new;
+	const to = numbers.at(-1)?.new;
+	return from === undefined || to === undefined ? undefined : { from, to };
+}
+
+/**
+ * What a hunk's own row says: the unchanged lines before it ("⋯ 18 unchanged lines · hunk 2 at line 39"), or nothing
+ * for a first hunk that starts the file.
+ */
+function hunkGapWords(file: DiffFile, row: DiffRow): string | undefined {
+	const start = row.new ?? row.old ?? 1;
+	const before = file.rows.filter(
+		(each) => each.hunk === row.hunk - 1 && each.kind !== "hunk" && each.new !== undefined,
+	);
+	const end = before.at(-1)?.new ?? 0;
+	const gap = start - end - 1;
+	const lines = gap > 0 ? `⋯ ${gap} unchanged line${gap === 1 ? "" : "s"}` : "";
+	if (row.hunk === 0) return lines || undefined;
+	return [lines, `hunk ${row.hunk + 1} at line ${start}`].filter(Boolean).join(" · ");
+}
+
+/** The rows of the change the selection is in: its run of removed and added lines, or the selected line alone. */
+function changeBlock(file: DiffFile, selected: number): Set<number> {
+	const changed = (index: number) => {
+		const kind = file.rows[index]?.kind;
+		return kind === "add" || kind === "del";
+	};
+	if (!changed(selected)) return new Set([selected]);
+	let from = selected;
+	let to = selected;
+	while (changed(from - 1)) from--;
+	while (changed(to + 1)) to++;
+	return new Set(Array.from({ length: to - from + 1 }, (_, offset) => from + offset));
+}
+
+/**
+ * Inside a change, each removed line and the added line in its place (the first removed with the first added, and so
+ * on): the words that changed, what is left once the text they share at both ends is taken off (T14 "req.user.id" →
+ * "req.session?.userId ?? …"). Added lines beyond the pairs are new, with no words to mark.
+ */
+function wordSpans(file: DiffFile, block: Set<number>): Map<number, { from: number; to: number }> {
+	const spans = new Map<number, { from: number; to: number }>();
+	const indexes = [...block].sort((left, right) => left - right);
+	const removed = indexes.filter((index) => file.rows[index]?.kind === "del");
+	const added = indexes.filter((index) => file.rows[index]?.kind === "add");
+	removed.slice(0, added.length).forEach((oldIndex, pair) => {
+		const newIndex = added[pair]!;
+		const before = [...file.rows[oldIndex]!.text];
+		const after = [...file.rows[newIndex]!.text];
+		let head = 0;
+		while (head < before.length && head < after.length && before[head] === after[head]) head++;
+		let tail = 0;
+		while (
+			tail < before.length - head &&
+			tail < after.length - head &&
+			before[before.length - 1 - tail] === after[after.length - 1 - tail]
+		)
+			tail++;
+		spans.set(oldIndex, { from: head, to: before.length - tail });
+		spans.set(newIndex, { from: head, to: after.length - tail });
+	});
+	return spans;
 }
