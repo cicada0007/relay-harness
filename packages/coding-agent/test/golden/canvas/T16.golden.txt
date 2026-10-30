@@ -1,0 +1,40 @@
+› /lessons
+
+Proposed  from what happened to Relay's pull requests · nothing applies until you accept
+
+› 1  "Put numeric limits in config/limits.ts, not inline."
+     from your edit to PR #231 · src/middleware/rateLimit.ts:16 · 60 → LIMITS.uploadWindowSec
+
+  2  "Use the Redis client from lib/redis. Never create a client per request."
+     from your revert of PR #226 · reverted 40 minutes after merge · "connection storm"
+
+Active  claude and codex both see these on every task in scriptonia · written to AGENTS.md, CLAUDE.md kept in sync
+
+  ·  "Tests live next to the route: tests/api/<route>.test.ts."          accepted 12 Oct
+  ·  "Prefer zod for request validation; don't hand-roll checks."        accepted 3 Oct
+  ·  "No default exports in src/."                                         imported from CLAUDE.md
+
+Lessons are one sentence each. If one needs a paragraph, it belongs in the repo's docs.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? Accept lesson 1?   Y accept   n reject   e edit the wording   a accept both   x remove an active one   esc later
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+scriptonia main · idle · 0 need you · 3 active lessons · 2 proposed            claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%    ? keys
