@@ -285,7 +285,7 @@ import { BashExecutionComponent } from "./components/bash-execution.js";
 import { BorderedLoader } from "./components/bordered-loader.js";
 import { BranchSummaryMessageComponent } from "./components/branch-summary-message.js";
 import { type FullPaneOverlayOptions, showFullPaneOverlay } from "./components/centered-overlay.js";
-import { ChatHeaderLine, type HeaderAgent, headerText, welcomeKind, whatsNewLines } from "./components/chat-header.js";
+import { ChatHeaderLine, type HeaderAgent, headerText, updateNews, welcomeKind } from "./components/chat-header.js";
 import {
 	type ChatAgentEvent,
 	ChatSurface,
@@ -2557,15 +2557,15 @@ export class InteractiveMode {
 		}
 	}
 
-	/** C01's "What's new": three lines from this version's changelog entry. */
+	/** C01's "What's new": two lines from this version's changelog entry and the ^D tip (`updateNews`). */
 	private whatsNew(): string[] {
 		try {
 			const entry = parseChangelog(getChangelogPath()).find(
 				(each) => `${each.major}.${each.minor}.${each.patch}` === this.version,
 			);
-			return entry ? whatsNewLines(entry.content) : [];
+			return updateNews(entry?.content);
 		} catch {
-			return [];
+			return updateNews(undefined);
 		}
 	}
 

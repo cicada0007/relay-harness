@@ -455,7 +455,7 @@ describe("the learned card on real lesson files", () => {
 		expect(text).toContain("3. No — that edit was a one-off");
 		// The keys are on the status line while it asks (C12).
 		const status = surface
-			.statusSegments("left")
+			.statusSegments("keys")
 			.map((segment) => segment.render({ columns: 137, board: undefined }));
 		expect(status.map((each) => stripAnsi(each ?? ""))).toContain(
 			"↑↓ choose · enter confirm · esc later (it waits in /lessons)",

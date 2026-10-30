@@ -116,10 +116,17 @@ export interface StatusSegmentContext {
 /**
  * A run of words on the status line. Left segments are part of the side that is never cut (M03: repo, branch, counts,
  * mode), so keep them short. Right segments follow the plan meter and are dropped, last first, when they do not fit.
+ *
+ * **Amendment, 31 Oct 2026 (canvas round 2, decision 13).** A third side, `keys`: a menu's key hint ("↑↓ or 1–4
+ * choose · enter answer · esc answer later"). It is drawn where T05 draws one, after the plan meter and before "? keys",
+ * and it is the first thing to give way: its items go, last first, before the meter loses a column (M03 never lists a
+ * hint among what is never cut). A left segment can also speak for the task in focus (T12 "upload-limits ⠧ verifying",
+ * T15 "#214 stopped"): `focus` puts it where "1 running" or "idle" would be, and `zeroNeedYou` says "0 need you"
+ * rather than nothing, as T09 and T16 do (T12 says it on its own while the task runs).
  */
 export interface StatusSegment {
 	id: string;
-	side: "left" | "right";
+	side: "left" | "right" | "keys";
 	/** Reading order on its side, lowest first. The built-in ones use 0–30 on the left and 0 (the meter) on the right. */
 	order: number;
 	/** The segment's text, already coloured, for this width; undefined or "" when it has nothing to say. */
@@ -130,6 +137,8 @@ export interface StatusSegment {
 	 * and queued counts, right after the branch, and the needs-you count follows it.
 	 */
 	focus?: boolean;
+	/** Left only: while the words say anything, the needs-you count shows even at 0 ("0 need you", T09, T16). */
+	zeroNeedYou?: boolean;
 }
 
 export interface KeyContext {

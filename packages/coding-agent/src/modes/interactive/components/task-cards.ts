@@ -211,28 +211,31 @@ export const taskCardsPart: ChatSurfacePart = {
 				return true;
 			},
 		});
-		// The task the last card is about, in place of the counts (T12, T15, T22).
-		const stopFocus = surface.addStatusSegment({
-			id: "task-cards.focus",
-			side: "left",
-			order: 30,
-			focus: true,
-			render: () => {
-				const card = cards.all().at(-1);
-				if (!card || !host.isLatestInChat(card)) return undefined;
-				const view = host.board()?.views.find((each) => each.id === card.taskId());
-				const words = view ? cardFocusWords(view, motionClock.tick) : undefined;
-				return words ? theme.fg("muted", words) : undefined;
-			},
-		});
 		// The asking card's keys, on the status line (C06, C08, C10, P4, P5).
 		const stopHint = surface.addStatusSegment({
 			id: "task-cards.keys",
-			side: "left",
+			side: "keys",
 			order: 40,
 			render: () => {
 				const hint = cards.activeCard()?.menu()?.hint;
 				return hint ? theme.fg("muted", hint) : undefined;
+			},
+		});
+		// The task in focus, in the activity's place (T12 "upload-limits ⠧ verifying", T15 "#214 stopped", T22 "tests
+		// failing on main"): the newest card, while it is the last thing in the chat. The card's own words first; else the
+		// task's, read from the board (canvas round 2: #281's card words and #280's board words, one segment).
+		const stopFocus = surface.addStatusSegment({
+			id: "task-cards.focus",
+			side: "left",
+			order: 10,
+			focus: true,
+			zeroNeedYou: true,
+			render: () => {
+				const card = cards.all().at(-1);
+				if (!card || !host.isLatestInChat(card)) return undefined;
+				const view = host.board()?.views.find((each) => each.id === card.taskId());
+				const words = card.statusWords() ?? (view ? cardFocusWords(view, motionClock.tick) : undefined);
+				return words ? theme.fg("muted", words) : undefined;
 			},
 		});
 		return () => {

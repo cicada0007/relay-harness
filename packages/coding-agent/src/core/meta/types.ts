@@ -280,6 +280,8 @@ export interface VerifierCheck {
 	 */
 	failing?: string[];
 	allowed?: string[];
+	/** Added 31 Oct 2026 (canvas round 2, C08). For a project check: how many tests passed and failed, as its run said. */
+	tests?: { passed: number; failed: number };
 }
 
 /** Added by D-99's amendment of 30 Oct 2026 (E5). One existing test an attempt changed, skipped or deleted. */

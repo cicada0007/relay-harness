@@ -89,6 +89,8 @@ export class LessonsBlock implements Component, Focusable {
 					id: "lessons",
 					side: "left",
 					order: 40,
+					// T16: "idle · 0 need you · 3 active lessons · 2 proposed".
+					zeroNeedYou: true,
 					render: () => (this.isOpen() && this.listed ? dim(countWords(this.listed)) : undefined),
 				}),
 			);

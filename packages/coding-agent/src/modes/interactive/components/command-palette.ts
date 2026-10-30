@@ -488,7 +488,7 @@ export class CommandPalette {
 				}),
 				surface.addStatusSegment({
 					id: "palette-keys",
-					side: "left",
+					side: "keys",
 					order: 90,
 					render: () => theme.fg("muted", "↑↓ choose · tab complete · enter run · each works from your shell"),
 				}),
