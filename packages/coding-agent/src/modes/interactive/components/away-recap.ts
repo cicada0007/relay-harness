@@ -19,7 +19,7 @@
  * - **Rows** are the tasks that need an answer now, and those that were proven or stopped while the person was away,
  *   in M02's order. Nothing new and no plan used means no block: a screen at rest shows only news (T00 rule 6).
  * - **Usage** is what each plan's 5-hour window gained since the person left, from the board's own plan readings
- *   (sampled as the boards arrive); a window that reset meanwhile says so. Never dollars.
+ *   (kept as they change); a window that reset meanwhile says so. Never dollars.
  * - **Choices** each run a slash command the chat already has: answering and merging put the command in the prompt to
  *   send, reading the proof or the stop (`/why`) runs at once. 1–9 or ↑↓ and enter choose; esc dismisses; any other
  *   key clears the choices and goes to the prompt (M03: "it clears on the next key"). The summary stays in the chat.
@@ -37,8 +37,7 @@ import type { ChatSurface, ChatSurfaceHost, ChatSurfacePart } from "./chat-surfa
 
 /** Away this long or more reads "yesterday 17:52 → now" rather than "42m". */
 const LONG_AWAY_MS = 6 * 60 * 60 * 1000;
-/** Plan readings are kept once a minute, for a day, to say what was used while away. */
-const SAMPLE_EVERY_MS = 60_000;
+/** Plan readings are kept as they change, the last this many, to say what was used while away. */
 const SAMPLES_KEPT = 24 * 60;
 const MAX_CHOICES = 9;
 const NAME_COLUMN = 10;
@@ -182,6 +181,14 @@ function padTo(text: string, width: number): string {
 	return text + " ".repeat(Math.max(0, width - visibleWidth(text)));
 }
 
+/** "upload-limits" of "Upload limits": how a title becomes a task's name. */
+function slugOf(title: string): string {
+	return title
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/gu, "-")
+		.replace(/^-+|-+$/gu, "");
+}
+
 function glyphOf(view: TaskView): string {
 	if (view.state === "needs-answer") return theme.inverse("?");
 	if (view.state === "stopped") return theme.fg("error", "✗");
@@ -255,7 +262,12 @@ export class RecapBlock implements Component {
 		for (const view of data.rows) {
 			const row = taskRow(view, this.host.now(), clockOf);
 			const label = view.pullRequest && view.state === "proven" ? `PR #${view.pullRequest.number}` : view.name;
-			const lead = `  ${glyphOf(view)} ${theme.fg("text", padTo(cutTo(label, NAME_COLUMN), NAME_COLUMN))}  ${theme.fg("text", padTo(cutTo(view.title, titleWidth), titleWidth))}  `;
+			// A task named by its own title ("upload-limits") says it once, across both columns, as Home does.
+			const once = label === view.name && slugOf(view.title) === view.name;
+			const names = once
+				? padTo(cutTo(view.name, NAME_COLUMN + 2 + titleWidth), NAME_COLUMN + 2 + titleWidth)
+				: `${padTo(cutTo(label, NAME_COLUMN), NAME_COLUMN)}  ${padTo(cutTo(view.title, titleWidth), titleWidth)}`;
+			const lead = `  ${glyphOf(view)} ${theme.fg("text", names)}  `;
 			const room = width - visibleWidth(lead) - 1;
 			lines.push(`${lead}${theme.fg("muted", cutTo(row.detail, room))}`);
 			if (wide && view.state === "needs-answer" && view.question?.arm) {
@@ -332,10 +344,10 @@ export function recapPart(options: { returns?: () => ReturnSource | undefined } 
 			let open: RecapBlock | undefined;
 			const stopBoard = surface.onBoard((board) => {
 				if (!board?.planUsage?.length) return;
-				const now = host.now();
+				// A new sample only when a reading changed, so the one from before the person left is never written over.
 				const last = samples[samples.length - 1];
-				if (last && now - last.at < SAMPLE_EVERY_MS) last.usage = board.planUsage;
-				else samples.push({ at: now, usage: board.planUsage });
+				if (last && JSON.stringify(last.usage) === JSON.stringify(board.planUsage)) return;
+				samples.push({ at: host.now(), usage: board.planUsage });
 				if (samples.length > SAMPLES_KEPT) samples.splice(0, samples.length - SAMPLES_KEPT);
 			});
 			const source = (options.returns ?? getNotifyHub)();

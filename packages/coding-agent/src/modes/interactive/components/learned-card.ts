@@ -289,11 +289,11 @@ export class LearnedCard implements Component, Focusable {
 			const column = wide ? 40 : 26;
 			lines.push(
 				"",
-				`${theme.fg("text", padTo(`Router · ${cellWords(first.kind, first.difficulty)} · this repo`, column + 2))}${theme.fg("muted", "proven")}`,
+				`${theme.fg("text", padTo(`Router · ${cellWords(first.kind, first.difficulty)} · this repo`, column + 2))}  ${theme.fg("muted", "proven")}`,
 			);
 			for (const row of rows) {
 				const change = `${row.before.proven}/${row.before.of} → ${row.after.proven}/${row.after.of}`;
-				lines.push(`  ${theme.fg("text", padTo(row.agent, column))}${theme.fg("text", change)}`);
+				lines.push(`  ${theme.fg("text", padTo(row.agent, column))}  ${theme.fg("text", change)}`);
 			}
 			if (this.next && this.next.length > 0) {
 				lines.push(
@@ -346,7 +346,7 @@ export class LearnedCard implements Component, Focusable {
 			const kept = this.ports.accept(this.repoDir, lesson.id, text);
 			this.problem = undefined;
 			this.answered.push(
-				`${theme.fg("success", "✓")} ${theme.fg("text", `Kept "${kept.text}"`)}${theme.fg("dim", " · written to AGENTS.md, CLAUDE.md kept in sync · every later task here sees it")}`,
+				`${theme.fg("success", "✓")} ${theme.fg("text", `Kept "${kept.text}"`)}${theme.fg("dim", " · written to AGENTS.md, CLAUDE.md kept in sync")}`,
 			);
 			this.afterAnswer();
 		} catch (error) {

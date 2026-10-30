@@ -210,6 +210,20 @@ describe("the recap block", () => {
 		for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(137);
 	});
 
+	test("a task named by its own title says it once", () => {
+		const { host } = fakeHost(undefined);
+		const named: TaskView = {
+			...issue230,
+			id: "export-timezones",
+			name: "export-timezones",
+			title: "Export timezones",
+		};
+		const block = new RecapBlock(host, recapOf({ board: board([named]), summary: AWAY })!);
+		const text = plain(block.render(137)).join("\n");
+		expect(text).toMatch(/\? export-timezones +needs your answer/u);
+		expect(text).not.toContain("export-ti…");
+	});
+
 	test("at 80 columns nothing wraps and the question's second line goes", () => {
 		const { host } = fakeHost(undefined);
 		const lines = new RecapBlock(host, data()).render(80);
@@ -262,6 +276,12 @@ describe("the recap part", () => {
 		surface.attach(fake.host, [recapPart({ returns: () => returns })]);
 		// A board seen before the person left: the plan reading the recap compares with.
 		fake.setNow(LEFT - MINUTE);
+		surface.publishBoard(fake.host.board());
+		// The same reading again, then a new one while away: the one from before stays the one compared with.
+		fake.setNow(LEFT + MINUTE);
+		surface.publishBoard(fake.host.board());
+		fake.setNow(BACK - MINUTE);
+		fake.setBoard(board([uploadLimitsRacing], [{ provider: "claude", fiveHourPct: 44, weekPct: 54 }]));
 		surface.publishBoard(fake.host.board());
 		fake.setNow(BACK);
 		fake.setBoard(board([pr233, stoppedWhileAway, issue230]));
