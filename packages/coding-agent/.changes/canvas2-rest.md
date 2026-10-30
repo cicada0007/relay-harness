@@ -1,0 +1,8 @@
+- ctrl+r searches your prompt history: the newest earlier prompt with what you typed, again for older ones (T19). ctrl+l clears the screen and keeps the scrollback (T19). The model picker (`/model`) and heartbeats (`/heartbeats`) no longer have a default key; bind one in keys.json if you want it.
+- The status line follows the T pages: the task in front of you in place of the counts ("upload-limits ⠧ verifying", "#214 stopped", "tests failing on main"), "0 need you" while something runs, "1 verifying" for a task Relay is checking, "needs your answer" when main's tests wait on you, and "enter send · ctrl+j newline" while you type.
+- The @ file list sits right above the prompt, so the header and Needs you stay in view while you pick a file (T05).
+- The task card's question, its editing keys (T06, T07) and the /lessons question (T16) stand in the prompt's place, between its rules; the chosen lesson's tint is drawn as wide as the canvas draws it.
+- The task card says what reading the request used of your plan ("under 1% of Claude") when it ran on one, and /why's "What it used" shows it with each agent's share of its 5-hour window, now recorded when each agent ends.
+- A stop because Relay's snapshot lacks a package (no WebKit) shows the honest stop card's rows again, not the "a package your rules don't allow" card.
+- The verifying card shows each attempt's checks as they run (✓, ⠼, ○), from the task's log.
+- `relay plans`, `relay upgrade` and `relay team` draw their status line in the T-pages form ("scriptonia main · enter upgrade · esc close"), also after an upgrade and for a team member.
