@@ -2437,6 +2437,8 @@ export class InteractiveMode {
 			showOverlay: (component, options) => this.ui.showOverlay(component, options),
 			showStatus: (text) => this.showStatus(text),
 			isStreaming: () => this.isAgentStreaming(),
+			planMeter: (columns, room) => this.renderPlanMeter(columns, room),
+			branch: () => this.footerDataProvider.getGitBranch() ?? undefined,
 		};
 		try {
 			const news = this.welcome === "updated" ? this.whatsNew() : [];

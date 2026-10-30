@@ -249,7 +249,18 @@ export class ArmActivity implements ArmReport {
 				if (typeof part.id === "string") {
 					this.pending.set(part.id, { name: part.name, input, ...(said ? { note: said } : {}) });
 					const live = liveToolOf(part.name, input);
-					if (live) this.emit({ type: "arm.tool", verb: live.verb, target: this.relativeText(live.target) });
+					if (live) {
+						const lines =
+							part.name === "Write" && typeof input.content === "string"
+								? splitLines(input.content).length
+								: undefined;
+						this.emit({
+							type: "arm.tool",
+							verb: live.verb,
+							target: this.relativeText(live.target),
+							...(lines === undefined ? {} : { lines }),
+						});
+					}
 				}
 				said = undefined;
 			}
@@ -352,7 +363,7 @@ export class ArmActivity implements ArmReport {
 
 	/** What it says it is thinking: its first sentence or two, as it said them. */
 	private thought(text: string): void {
-		const words = text.replace(/\s+/gu, " ").trim();
+		const words = text.trim();
 		if (words) this.emit({ type: "arm.think", text: words });
 	}
 

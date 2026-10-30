@@ -441,13 +441,16 @@ export type TaskLogLine =
 	| { kind: "read"; path: string; lines?: number }
 	/** Added 30 Oct 2026 (T09): an agent searched: its pattern, where, and how many matches. */
 	| { kind: "search"; pattern: string; paths?: string[]; matches?: number }
-	/** Added 30 Oct 2026 (C04, C05, T09): what an agent said it is thinking, as it said it (cut at `TASK_LOG_TEXT_MAX`). */
+	/**
+	 * Added 30 Oct 2026 (C04, C05, T09): what an agent said it is thinking, as it said it, its own line breaks kept (cut
+	 * at `TASK_LOG_TEXT_MAX`).
+	 */
 	| { kind: "think"; text: string }
 	/**
 	 * Added 30 Oct 2026 (C04, T08, T09): an agent started a tool call that has not finished yet: C04's live row
 	 * "⠙ Bash pnpm test tests/api  Running tests · 38s". Its finished line (a run, an edit, a read) follows.
 	 */
-	| { kind: "tool"; verb: string; target: string }
+	| { kind: "tool"; verb: string; target: string; lines?: number }
 	/** Where an agent is in its own plan: "4/6 running the API tests for R1–R3". */
 	| { kind: "plan"; index: number; of: number; text: string }
 	/** The tokens an agent has used so far (fresh input and output; not prompt-cache reads). */

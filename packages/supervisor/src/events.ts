@@ -355,13 +355,16 @@ function taskLogLinesOf(event: TaskEvent, memory: TaskMemory): TaskLogDraft[] {
 			];
 		}
 		case "arm.think": {
-			const text = textCut(event.text);
+			const text = textCut(event.text, true);
 			return text ? [agent({ kind: "think", text })] : [];
 		}
 		case "arm.tool": {
 			const verb = str(event.verb);
 			const target = str(event.target);
-			return verb && target !== undefined ? [agent({ kind: "tool", verb, target })] : [];
+			const lines = num(event.lines);
+			return verb && target !== undefined
+				? [agent({ kind: "tool", verb, target, ...(lines === undefined ? {} : { lines }) })]
+				: [];
 		}
 		case "arm.plan": {
 			const index = num(event.index);
@@ -800,9 +803,15 @@ function num(value: unknown): number | undefined {
 }
 
 /** A one-line text for the log: whitespace folded, cut at `TASK_LOG_TEXT_MAX` characters. */
-function textCut(value: unknown): string | undefined {
+function textCut(value: unknown, keepLines = false): string | undefined {
 	if (typeof value !== "string") return undefined;
-	const text = value.replace(/\s+/gu, " ").trim();
+	const text = keepLines
+		? value
+				.split("\n")
+				.map((line) => line.replace(/\s+/gu, " ").trim())
+				.filter((line) => line.length > 0)
+				.join("\n")
+		: value.replace(/\s+/gu, " ").trim();
 	if (!text) return undefined;
 	const chars = [...text];
 	return chars.length > TASK_LOG_TEXT_MAX ? `${chars.slice(0, TASK_LOG_TEXT_MAX - 1).join("")}…` : text;

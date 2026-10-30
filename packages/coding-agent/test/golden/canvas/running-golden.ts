@@ -190,6 +190,13 @@ export interface Exception {
  * Asserts that `rendered` (rows with SGR) equals the design's rows `from`…`to` (0-based, inclusive): text exactly
  * (trailing spaces ignored) and every coloured run in its role. `at` is the design row the first rendered row stands at.
  */
+/** The spinner's frames: a moving cell's frame is the instant it was drawn at, so goldens compare it as one glyph. */
+const SPINNER = /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/gu;
+
+function still(text: string): string {
+	return text.replace(SPINNER, "⠿");
+}
+
 export function expectGoldenRows(
 	id: string,
 	rendered: readonly string[],
@@ -202,8 +209,8 @@ export function expectGoldenRows(
 	rendered.forEach((line, index) => {
 		const row = options.at + index;
 		if (skip.has(row)) return;
-		want.push(`${String(row).padStart(2)}│${(rows[row] ?? "").trimEnd()}`);
-		got.push(`${String(row).padStart(2)}│${cellsOf(line).text.trimEnd()}`);
+		want.push(`${String(row).padStart(2)}│${still((rows[row] ?? "").trimEnd())}`);
+		got.push(`${String(row).padStart(2)}│${still(cellsOf(line).text.trimEnd())}`);
 	});
 	expect(got.join("\n")).toBe(want.join("\n"));
 	if (options.colours === false) return;

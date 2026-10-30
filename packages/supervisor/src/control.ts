@@ -21,7 +21,12 @@ export type ControlAction =
 	| { action: "budget"; taskId: string; turns?: number; usd?: number }
 	| { action: "cancel"; taskId: string; note?: string }
 	| { action: "pause"; taskId: string; reason?: string }
-	| { action: "resume"; taskId: string };
+	| { action: "resume"; taskId: string }
+	/**
+	 * Added 30 Oct 2026 (T10): stop one agent of a task, by the name rows show ("claude"): it is interrupted like esc,
+	 * its current tool call finishes, its work is kept on its own branch, and the other agents keep running.
+	 */
+	| { action: "stop-arm"; taskId: string; arm: string };
 
 export type ControlCommand = ControlAction & { id: string; at: number };
 
@@ -31,6 +36,7 @@ const ACTIONS: ReadonlySet<string> = new Set<ControlAction["action"]>([
 	"cancel",
 	"pause",
 	"resume",
+	"stop-arm",
 ]);
 
 /** Appends one command for a live run to `<queueDir>/control.jsonl`. */
@@ -259,6 +265,11 @@ function checkAction(action: ControlAction): ControlAction {
 		}
 		case "resume":
 			return { action: "resume", taskId };
+		case "stop-arm": {
+			const arm = action.arm?.trim();
+			if (!arm) throw new Error("Stopping one agent names the agent.");
+			return { action: "stop-arm", taskId, arm };
+		}
 		default:
 			throw new Error(`Unknown control action: ${String((action as { action?: unknown }).action)}`);
 	}
