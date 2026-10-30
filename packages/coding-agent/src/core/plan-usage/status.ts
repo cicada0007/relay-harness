@@ -20,6 +20,9 @@ export type MeterPaint = (role: MeterRole, text: string) => string;
 
 const plain: MeterPaint = (_role, text) => text;
 
+/** From this many columns the providers are set apart with "  │  ", as the 137-column screens draw it. */
+export const WIDE_SEPARATOR_COLUMNS = 100;
+
 /** M03's width tiers, by the whole status line's width. */
 export function meterTier(columns: number): "full" | "compact" | "minimal" {
 	return columns >= 76 ? "full" : columns >= 52 ? "compact" : "minimal";
@@ -108,7 +111,8 @@ export function formatPlanMeter(
 	if (all.length === 0 || room <= 0) return "";
 	const tier = meterTier(options.columns);
 	const first = tier === "full" ? 0 : tier === "compact" ? 2 : 3;
-	const separator = ` ${paint("dim", "│")} `;
+	// T03, T04, C01 and P3 draw "  │  " on their wide lines; M03 (92 columns) and T23 (80) draw " │ ".
+	const separator = options.columns >= WIDE_SEPARATOR_COLUMNS ? `  ${paint("dim", "│")}  ` : ` ${paint("dim", "│")} `;
 	for (let step = first; step <= 4; step++) {
 		// Step 3: a provider whose values are all under 80% goes.
 		const shown = step >= 3 ? all.filter((values) => highest(values) >= 80) : all;

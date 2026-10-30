@@ -285,14 +285,7 @@ import { BashExecutionComponent } from "./components/bash-execution.js";
 import { BorderedLoader } from "./components/bordered-loader.js";
 import { BranchSummaryMessageComponent } from "./components/branch-summary-message.js";
 import { type FullPaneOverlayOptions, showFullPaneOverlay } from "./components/centered-overlay.js";
-import {
-	ChatHeaderLine,
-	type HeaderAgent,
-	WelcomeBanner,
-	WhatsNewBlock,
-	welcomeKind,
-	whatsNewLines,
-} from "./components/chat-header.js";
+import { ChatHeaderLine, type HeaderAgent, headerText, welcomeKind, whatsNewLines } from "./components/chat-header.js";
 import { ChatSurface, type ChatSurfaceHost, type KeyContext, LiveRegionComponent } from "./components/chat-surface.js";
 import { CHAT_SURFACE_PARTS } from "./components/chat-surface-parts.js";
 import {
@@ -304,7 +297,7 @@ import { ConfigurationMenuComponent, type ConfigurationMenuTab } from "./compone
 import { formatContextTree } from "./components/context-tree-format.js";
 import { isCompactAgentMessageNeighbor } from "./components/conversation-components.js";
 import { CountdownTimer } from "./components/countdown-timer.js";
-import { CustomEditor } from "./components/custom-editor.js";
+import { CustomEditor, promptPlaceholder } from "./components/custom-editor.js";
 import { CustomMessageComponent } from "./components/custom-message.js";
 import { DynamicBorder } from "./components/dynamic-border.js";
 import { type FileChangeSummary, formatTotalChangeSummary, mergeTurnFileChanges } from "./components/edit-summary.js";
@@ -316,6 +309,7 @@ import { FooterComponent } from "./components/footer.js";
 import { formatClockDuration } from "./components/format-duration.js";
 import { HeartbeatManagerComponent } from "./components/heartbeat-manager.js";
 import { homePart } from "./components/home-block.js";
+import { readHomeSuggestions } from "./components/home-suggestions.js";
 import { InjectedPromptMessageComponent, isInjectedPromptMessage } from "./components/injected-prompt-message.js";
 import { formatKeyText, keyHint, keyText, rawKeyHint } from "./components/keybinding-hints.js";
 import { MenuList, MenuPanel, MenuRow } from "./components/menu-panel.js";
@@ -433,6 +427,7 @@ import {
 	getAvailableThemesWithPaths,
 	getEditorTheme,
 	getMarkdownTheme,
+	getPromptEditorTheme,
 	getThemeByName,
 	initTheme,
 	onThemeChange,
@@ -1153,7 +1148,6 @@ export class InteractiveMode {
 	// Stored so the same manager can be injected into custom editors, selectors, and extension UI.
 	private keybindings: KeybindingsManager;
 	private version: string;
-	private readonly startHint = getRandomStartHint();
 	private isInitialized = false;
 	private onInputCallback?: (text: string | undefined) => void;
 	private submittedInputBehavior: "steer" | "followUp" = "steer";
@@ -1433,15 +1427,14 @@ export class InteractiveMode {
 		setKeybindings(this.keybindings);
 		const editorPaddingX = this.settingsManager.getEditorPaddingX();
 		const autocompleteMaxVisible = this.settingsManager.getAutocompleteMaxVisible();
-		this.defaultEditor = new CustomEditor(this.ui, getEditorTheme(), this.keybindings, {
+		this.defaultEditor = new CustomEditor(this.ui, getPromptEditorTheme(), this.keybindings, {
 			paddingX: editorPaddingX,
 			autocompleteMaxVisible,
 			isArgumentCommand: builtinSlashCommandTakesArgument,
-			placeholder: this.startHint,
-			placeholderColor: (text) => theme.fg("dim", text),
-			// The prompt is the one editor that stays on screen, so it is drawn as
-			// an object. Transient dialogs keep their rules.
-			frameStyle: "box",
+			placeholder: promptPlaceholder,
+			placeholderColor: (text) => theme.fg("muted", text),
+			// T00, the bottom three rows: the input between two rules, the status line under it.
+			frameStyle: "rules",
 			promptPrefix: USER_PROMPT_PREFIX,
 		});
 		this.editor = this.defaultEditor;
@@ -1468,7 +1461,7 @@ export class InteractiveMode {
 				this.editor.handleInput(key);
 			},
 			setPlaceholder: (text) => {
-				this.defaultEditor.setPlaceholder(text ?? this.startHint);
+				this.defaultEditor.setPlaceholder(text ?? promptPlaceholder);
 				this.ui.requestRender();
 			},
 			createDriver: (setState, onLinked, reason) => this.createRelaySignInDriver(setState, onLinked, reason),
@@ -1906,9 +1899,9 @@ export class InteractiveMode {
 			processWelcome ??= { kind: welcomeKind(this.settingsManager.getLastWelcomeVersion(), this.version) };
 			this.welcome = processWelcome.kind;
 			const headerData = this.chatHeaderData();
-			const top = this.welcome ? new WelcomeBanner(headerData, this.welcome) : new ChatHeaderLine(headerData);
+			// On a banner start the Home block draws the banner (its right half is Home's Needs you and Running).
 			const header = new Container();
-			header.addChild(top);
+			if (!this.welcome) header.addChild(new ChatHeaderLine(headerData));
 			if (verboseInstructions) header.addChild(new Text(verboseInstructions, 1, 0));
 			this.builtInHeader = header;
 			if (this.welcome) this.settingsManager.setLastWelcomeVersion(this.version);
@@ -2439,9 +2432,23 @@ export class InteractiveMode {
 			isStreaming: () => this.isAgentStreaming(),
 		};
 		try {
-			const news = this.welcome === "updated" ? this.whatsNew() : [];
-			const footer = this.welcome ? new WhatsNewBlock(this.chatHeaderData(), news) : undefined;
-			this.chatSurface.attach(host, [homePart({ footer: () => footer }), ...CHAT_SURFACE_PARTS]);
+			const kind = this.welcome;
+			const news = kind === "updated" ? this.whatsNew() : [];
+			const headerData = this.chatHeaderData();
+			const welcome = kind
+				? () => ({
+						version: this.version,
+						kind,
+						agents: this.headerAgents,
+						cwd: this.getCurrentCwd(),
+						news,
+						nextTop: theme.fg("muted", headerText(headerData, Math.max(20, this.ui.terminal.columns - 2))),
+					})
+				: undefined;
+			this.chatSurface.attach(host, [
+				homePart({ ...(welcome ? { welcome } : {}), suggestions: () => readHomeSuggestions(this.getCurrentCwd()) }),
+				...CHAT_SURFACE_PARTS,
+			]);
 		} catch {
 			return;
 		}
@@ -7842,10 +7849,13 @@ export class InteractiveMode {
 		const depthLabel = formatAgentDepthLabel(this.options.sessionDepth, hasChildren);
 		const shortcutsHint = this.getShortcutsTrayHint();
 		const agentsHint = this.getAgentsViewTrayHint();
-		// Stable order: nav hint, model, thinking level, the spend cap, then context usage on the right.
-		return [agentsHint, depthLabel, modelLabel, this.spendCapLabel, shortcutsHint]
-			.filter((label): label is string => label !== undefined)
-			.join(" · ");
+		void modelLabel;
+		void shortcutsHint;
+		// T00's bottom three rows carry no model name and no shortcuts hint (the status line ends in "? keys"): the tray
+		// says only what is news, the way back to the agents view and the spend cap when one is set.
+		// Decision 4: a cap in dollars only on an API key; on a plan the share is the status line's business.
+		const cap = this.budgetOnPlan() ? undefined : this.spendCapLabel;
+		return [agentsHint, depthLabel, cap].filter((label): label is string => label !== undefined).join(" · ");
 	}
 
 	private getShortcutsTrayHint(): string | undefined {
@@ -7890,8 +7900,9 @@ export class InteractiveMode {
 		const usage = this.getConnectionContextUsage();
 		// How many tokens, not how full: the strip below carries occupancy as a
 		// meter, and the same number twice on adjacent rows is one row wasted.
-		const contextLabel = usage && typeof usage.tokens === "number" ? formatTokenCount(usage.tokens) : undefined;
-		const joined = [goalLabel, heartbeatLabel, contextLabel].filter((label) => label !== undefined).join(" · ");
+		// T00: the bottom rows show plan usage, never a token count; the context tokens stay in /usage.
+		void usage;
+		const joined = [goalLabel, heartbeatLabel].filter((label) => label !== undefined).join(" · ");
 		// The tray wraps this line in its own role; see subagent-summary-line.
 		return joined ? joined : undefined;
 	}
@@ -9157,7 +9168,7 @@ export class InteractiveMode {
 	}
 
 	private updateEditorBorderColor(): void {
-		const editorTheme = getEditorTheme();
+		const editorTheme = this.editor === this.defaultEditor ? getPromptEditorTheme() : getEditorTheme();
 		this.editor.borderColor = editorTheme.borderColor;
 		this.editor.backgroundColor = editorTheme.backgroundColor;
 		this.ui.requestRender();

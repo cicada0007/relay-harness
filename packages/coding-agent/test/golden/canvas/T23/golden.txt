@@ -1,0 +1,24 @@
+relay 0.7 · claude ✓ · codex ✓ · ~/code/scriptonia · main                       
+                                                                                
+Needs you                                                                       
+  ! #214      Login loops on Safa… stopped ✗ 2 failing                          
+  ! PR #231   upload-limits        proven ✓ L1 · codex                          
+                                                                                
+Running                                                                         
+  ⠼ Working on stream-exports · 2 agents · 6m 10s · claude 4% · codex 3%        
+                                                                                
+Queued                                                                          
+  ○ #219      Dark mode flicker                                                 
+                                                                                
+… 4 more proven this week · /status shows all                                   
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+───────────────────────────────────────────────────────────────────────────────────
+›  a task, or /                                         enter send · ctrl+j newline
+───────────────────────────────────────────────────────────────────────────────────
+scriptonia main · 1 running ·  2  need you · claude 34%·52 │ codex 18%·30         ?

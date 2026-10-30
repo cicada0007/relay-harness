@@ -1,0 +1,40 @@
+~/code/scriptonia $ relay                                                                                                                
+                                                                                                                                         
+relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · ~/code/scriptonia · main                                                         
+                                                                                                                                         
+Needs you                                                                                                                                
+  ? #230      Export timezones         needs your answer · claude · "UTC or the viewer's timezone?"     ↵ answer                         
+              parked 12m ago at 4% of Claude · nothing else waited on it · bell + phone sent                                             
+  ✗ #214      Login loops on Safari    stopped · your snapshot has no WebKit                            ↵ see why                        
+  ✓ PR #231   upload-limits            proven · codex · 14 passed · 0 failed · +74 −2 · Codex 8%        o open   d diff                  
+                                                                                                                                         
+Running                                                                                                                                  
+  ⠼ stream-exports                     Working 6m 03s · 2 agents · Claude 8% · Codex 5% of 5h           w watch   s stop                 
+      codex    ⠹ Verifying  said done · not verified yet · Relay running pnpm test on a clean copy                                       
+      claude   ◌ no output for 1m30s  3/7 · writing the test for chunked export                                                          
+                                                                                                                                         
+Queued                                                                                                                                   
+  ○ #219      Dark mode flicker        queued · from GitHub · starts after stream-exports                                                
+                                                                                                                                         
+Since yesterday                                                                                                                          
+  ✓ PR #229   merged without edits     codex +1 on fixes here                                                                            
+  ✗ PR #226   reverted by you          1 lesson proposed · /lessons                                                                      
+                                                                                                                                         
+This week    7 tasks · 5 proven · 2 stopped · Relay used 31% of your Claude week, 12% of ChatGPT                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+›  describe a task, or / for commands · enter send · ctrl+j newline · ctrl+g editor                                                      
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+scriptonia main · 1 running · 1 queued ·  3  need you                          claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%    ? keys
