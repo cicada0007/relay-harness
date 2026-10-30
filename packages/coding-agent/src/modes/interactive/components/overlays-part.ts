@@ -23,6 +23,7 @@ import { matchesKey } from "@relay/tui";
 import { matchTask, type TaskBoard } from "../../../cli/task-verbs.js";
 import { parseSlashCommand, resolveSlashCommand } from "../../../core/slash-commands.js";
 import type { TaskView } from "../../../core/tasks/view.js";
+import { runChatCommand } from "./chat-commands.js";
 import type { ChatSurface, ChatSurfaceHost, ChatSurfacePart } from "./chat-surface.js";
 import { CommandPalette } from "./command-palette.js";
 import { openConfig } from "./config-overlay.js";
@@ -156,6 +157,7 @@ export function overlaysPart(options: OverlaysPartOptions = {}): ChatSurfacePart
 			const run = (text: string) => {
 				const request = overlayRequest(text, host.board());
 				if (request && openTaskOverlay(host, ports, request, surface)) return;
+				if (runChatCommand({ host, surface, ports }, text)) return;
 				host.setEditorText(text);
 				host.typeIntoEditor("\r");
 			};
@@ -171,10 +173,18 @@ export function overlaysPart(options: OverlaysPartOptions = {}): ChatSurfacePart
 						return openTaskOverlay(host, ports, { command: "keys" }, surface);
 					}
 					if (matchesKey(data, "enter")) {
-						const request = overlayRequest(host.editorText(), host.board());
-						if (!request) return false;
-						host.setEditorText("");
-						return openTaskOverlay(host, ports, request, surface);
+						const text = host.editorText();
+						const request = overlayRequest(text, host.board());
+						if (request) {
+							host.setEditorText("");
+							return openTaskOverlay(host, ports, request, surface);
+						}
+						if (runChatCommand({ host, surface, ports }, text)) {
+							// A command that put words back in the prompt keeps them; else the line it ran goes.
+							if (host.editorText() === text) host.setEditorText("");
+							return true;
+						}
+						return false;
 					}
 					return false;
 				},

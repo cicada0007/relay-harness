@@ -195,6 +195,33 @@ const TASK_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	},
 ];
 
+/**
+ * The commands C11's and T18's palette lists that came with matching the canvas (30 Oct 2026). The chat's own parts
+ * run them (`chat-commands.ts`); each is also what the shell verb of the same name does where there is one.
+ */
+const CANVAS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
+	{
+		name: "queue",
+		description: "Hand a task to Relay and keep going",
+		argumentHint: "<what to do>",
+		takesArgument: true,
+	},
+	{
+		name: "undo",
+		description: "Turn: retract last message · files: restore snapshot · effects: what can't be undone",
+		argumentHint: "[turn|files|effects]",
+		takesArgument: true,
+	},
+	{
+		name: "theme",
+		description: "Auto, follows your terminal background · colour-blind safe diffs",
+		argumentHint: "[auto|light|dark|high-contrast|colour-blind|default]",
+		takesArgument: true,
+	},
+	{ name: "open", description: "Open a task's pull request", argumentHint: "[task]", takesArgument: true },
+	{ name: "snapshot", description: "Build or check the snapshot" },
+];
+
 /** The names of the task verbs' slash commands: /status, /watch, … */
 export const TASK_SLASH_COMMAND_NAMES: readonly string[] = TASK_SLASH_COMMANDS.map((command) => command.name);
 
@@ -326,6 +353,7 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	},
 	...(CLIENT_MODEL_ON ? [ME_SLASH_COMMAND] : []),
 	...TASK_SLASH_COMMANDS,
+	...CANVAS_SLASH_COMMANDS,
 ];
 
 /**
@@ -406,6 +434,7 @@ const SLASH_COMMAND_MORE: ReadonlyArray<string> = [
 	"name",
 	...(CLIENT_MODEL_ON ? ["me"] : []),
 	...TASK_SLASH_COMMANDS.map((command) => command.name),
+	...CANVAS_SLASH_COMMANDS.map((command) => command.name),
 ];
 
 function buildBuiltinSlashCommands(): ReadonlyArray<BuiltinSlashCommand> {

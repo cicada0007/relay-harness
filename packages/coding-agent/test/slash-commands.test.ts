@@ -533,8 +533,9 @@ describe("what /help has to answer with", () => {
 				.sort(),
 		);
 		expect(SLASH_COMMAND_SURFACE).toHaveLength(13);
-		// Sixteen, plus /screen and /motion, the ten task verbs of the redesign (V1) and /config (C-f).
-		expect(help.more).toHaveLength(29);
+		// Sixteen, plus /screen and /motion, the ten task verbs of the redesign (V1), /config (C-f) and the five
+		// commands C11's palette brought (/queue, /undo, /theme, /open, /snapshot).
+		expect(help.more).toHaveLength(34);
 		for (const row of [...help.more, ...help.ungrouped, ...help.surfaced.flatMap((group) => group.commands)]) {
 			expect(row.description.length).toBeGreaterThan(0);
 		}
@@ -589,6 +590,11 @@ describe("what /help has to answer with", () => {
 			"retry",
 			"stop",
 			"lessons",
+			"queue",
+			"undo",
+			"theme",
+			"open",
+			"snapshot",
 		]);
 	});
 
