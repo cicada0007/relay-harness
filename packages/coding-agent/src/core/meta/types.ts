@@ -11,7 +11,7 @@
  *
  * Every part is a function of these shapes, so each can be built, tested and switched on alone, and a part that is
  * off is replaced by its plain stand-in (one Relay arm, no checks beyond the queue's own). Nothing here is used by a
- * queue task until the meta-harness is switched on (RELAY_META, D-98).
+ * queue task while the meta-harness is switched off (RELAY_META=0, D-98; on by default since 30 Oct 2026).
  */
 
 /** The harnesses Relay knows by name. Claude Code and Codex run on the person's own install and login; Relay ships neither. */

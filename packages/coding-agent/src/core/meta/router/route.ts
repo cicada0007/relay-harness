@@ -11,9 +11,11 @@
  *   results and its harnesses can be used now (`harnesses.ts`). Amended 25 Oct 2026 (round 3): first among tasks of
  *   that kind and difficulty in repositories of the same main language and size, then the same language, then the same
  *   size, then all of them, as far down as it takes to have results enough (`chooseFromGroups`); the reason says which.
- * - **The starting table, otherwise.** relay.arch's `router.table`: easy and medium tasks one Relay arm; hard ones two,
- *   Relay and Claude Code when Claude Code is installed, signed in and allowed, else two Relay arms that go about it
- *   differently. A row may name the repository's languages and sizes it is for (amended 25 Oct 2026, round 3).
+ * - **The starting table, otherwise.** relay.arch's `router.table`. Since 30 Oct 2026 (decision 10, race by default):
+ *   easy and medium tasks one arm, Codex when it is installed and signed in, else Claude Code; hard ones two, Codex and
+ *   Claude Code, or the one that is signed in twice, going about it differently the second time; Relay's own agent
+ *   takes a place only when neither can be used (two Relay arms that go about it differently on a hard task). Before
+ *   that, every row started Relay's own arm. A row may name the repository's languages and sizes it is for (amended 25 Oct 2026, round 3).
  *   Amended 30 Oct 2026 (E8): hard ones also start Codex as a third arm once it is installed and signed in; an
  *   `optional` arm that cannot be used is left out before the budget is split, and the reason says so.
  * - **The budget.** Never more than the task's own. `router.verifierShare` of it is kept for checking the results, and
@@ -144,16 +146,21 @@ export function planRoute(input: RouteInput): RoutePlan {
 			return false;
 		});
 		const cut = cutToBudget<RelayArchRouterRow["arms"][number]>(rowArms, armsUsd, rules.minArmUsd);
-		arms = sortArms(
-			cut.arms.map((arm) => {
-				if (usable(arm)) return { harness: arm.harness, strategy: arm.strategy };
-				const instead = arm.otherwise && usable(arm.otherwise) ? arm.otherwise : RELAY_DIRECT;
-				replaced.push(
-					`${capital(usabilityOf(input.usability, arm.harness).why)}, so ${harnessName(instead.harness)} ${doingWords(instead.strategy)} takes its place.`,
-				);
-				return instead;
-			}),
-		);
+		const chosen: ArmChoice[] = [];
+		for (const arm of cut.arms) {
+			if (usable(arm)) {
+				chosen.push({ harness: arm.harness, strategy: arm.strategy });
+				continue;
+			}
+			// Amended 30 Oct 2026 (decision 10): with neither of the person's agents here, Relay's own agent takes each
+			// place, a second one going about it another way rather than twice the same.
+			const instead = arm.otherwise && usable(arm.otherwise) ? arm.otherwise : distinctRelay(chosen);
+			replaced.push(
+				`${capital(usabilityOf(input.usability, arm.harness).why)}, so ${harnessName(instead.harness)} ${doingWords(instead.strategy)} takes its place.`,
+			);
+			chosen.push({ harness: instead.harness, strategy: instead.strategy });
+		}
+		arms = sortArms(chosen);
 		why.push(`${rowNamed(named, row, features)}: ${setWords(arms)}.${row?.words ? ` ${row.words}` : ""}`);
 		why.push(...replaced);
 		if (cut.dropped > 0) {
@@ -191,6 +198,13 @@ export function planRoute(input: RouteInput): RoutePlan {
 				: `Each may spend up to ${usd(each)}${reserve > 0 ? `, with ${usd(reserve)} kept for checking the results` : ""}.`,
 	);
 	return { arms: specs(arms, each, input), budgetUsd: total, reason: why.join(" ") };
+}
+
+/** Relay's own arm working straight at it, or, when one already does, the first way of going about it none has taken. */
+function distinctRelay(chosen: readonly ArmChoice[]): ArmChoice {
+	const taken = new Set(chosen.filter((arm) => arm.harness === "relay").map((arm) => arm.strategy));
+	const strategy = (["direct", "plan-first", "reproduce-first"] as const).find((each) => !taken.has(each)) ?? "direct";
+	return { harness: "relay", strategy };
 }
 
 function specs(arms: readonly ArmChoice[], each: number, input: RouteInput): ArmSpec[] {
