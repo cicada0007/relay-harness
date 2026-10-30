@@ -4,6 +4,7 @@
  *
  * Known exceptions, each with the founder's decision:
  * - decision 11 (bell only, until phone exists): "→ bell + desktop + phone" is "→ bell + desktop".
+ * - decision 13 (the T pages' status line everywhere): the foot row reads "scriptonia main · enter save · esc cancel".
  * - the canvas draws the foot row 7 columns wider than its 139-column window (notes.txt: "some drawn rows are 7
  *   columns wider than the stated width"): in 139 columns its gap is 7 narrower; its words and order are checked.
  */
@@ -38,6 +39,8 @@ beforeAll(() => {
 
 /** Decision 11: the phone part of "Tell me" appears once phone push is built. */
 const DECISION_11 = (row: string) => row.replace("→ bell + desktop + phone", "→ bell + desktop");
+/** Decision 13: the status line in the T pages' form, "scriptonia main · …" (the repository bright). */
+const DECISION_13 = (row: string) => row.replace("scriptonia · main · ", "scriptonia main · ");
 const collapse = (row: string) => row.replace(/ {2,}/g, "  ");
 
 describe("P0 · set up once (canvas)", () => {
@@ -48,7 +51,7 @@ describe("P0 · set up once (canvas)", () => {
 		const design = goldenBlock("P0").map(DECISION_11);
 		expect(actual.slice(0, -1)).toEqual(design.slice(0, -1));
 		// The foot row: the canvas draws it 7 columns past its window; same words, same order, right part at the edge.
-		expect(collapse(actual.at(-1) ?? "")).toBe(collapse(design.at(-1) ?? ""));
+		expect(collapse(actual.at(-1) ?? "")).toBe(collapse(DECISION_13(design.at(-1) ?? "")));
 		expect(actual.at(-1)?.length).toBe(139);
 	});
 

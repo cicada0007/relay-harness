@@ -346,6 +346,35 @@ describe("the card in the chat", () => {
 		for (const line of card!.render(110)) expect(visibleWidth(line)).toBeLessThanOrEqual(110);
 	});
 
+	test("P1's box is the bottom of the screen: the prompt gives way while it asks, and comes back after", async () => {
+		const opened = await openCard();
+		let replacement: Component | undefined;
+		opened.host.replacePrompt = (component) => {
+			replacement = component;
+		};
+		opened.host.promptReplacement = () => replacement;
+		opened.card!.render(139);
+		await flush();
+		expect(replacement).toBeDefined();
+		expect(replacement!.render(139)).toEqual([]);
+		// Its keys are the card's: ↓ then Esc goes back, and the prompt comes back.
+		replacement!.handleInput?.("\x1b[B");
+		expect(plain(opened.card!.render(139)).join("\n")).toContain('❯ 2. Change what "done" means');
+		replacement!.handleInput?.("\x1b");
+		opened.card!.render(139);
+		await flush();
+		expect(replacement).toBeUndefined();
+		// Below the hand-off's width (T06's fields) the prompt stays.
+		const narrow = await openCard();
+		let other: Component | undefined;
+		narrow.host.replacePrompt = (component) => {
+			other = component;
+		};
+		narrow.card!.render(110);
+		await flush();
+		expect(other).toBeUndefined();
+	});
+
 	test("a task said first is P1's hand-off; after a question in this chat it is C03's card, at 140 columns", async () => {
 		const first = await openCard();
 		const handoff = plain(first.card!.render(139)).join("\n");

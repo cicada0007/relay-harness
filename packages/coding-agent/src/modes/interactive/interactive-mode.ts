@@ -210,6 +210,7 @@ import {
 	SLASH_COMMAND_SURFACE,
 	TASK_SLASH_COMMAND_NAMES,
 } from "../../core/slash-commands.js";
+import { finishedFile, finishedOf, finishedOffBoard, noteFinished, readFinished } from "../../core/tasks/finished.js";
 import {
 	captureAgentCommandUsed,
 	captureOnboardingCompleted,
@@ -315,6 +316,7 @@ import { FooterComponent } from "./components/footer.js";
 import { formatClockDuration } from "./components/format-duration.js";
 import { HeartbeatManagerComponent } from "./components/heartbeat-manager.js";
 import { homePart } from "./components/home-block.js";
+import { historyOf, rowLabel } from "./components/home-render.js";
 import { readSeen, writeSeen } from "./components/home-seen.js";
 import { readHomeSuggestions } from "./components/home-suggestions.js";
 import { InjectedPromptMessageComponent, isInjectedPromptMessage } from "./components/injected-prompt-message.js";
@@ -2505,6 +2507,9 @@ export class InteractiveMode {
 			this.chatSurface.attach(host, [
 				homePart({
 					...(welcome ? { welcome } : {}),
+					// T04/T23: the week counts the finished tasks this machine kept, not only those still on the board.
+					history: (views, now) =>
+						historyOf(views, now, finishedOffBoard(readFinished(this.finishedFile()), views, now)),
 					// O09: the first task first run ends on is the screen; Home says nothing under first run's steps.
 					quiet: () => this.firstRunKeepsHistory && this.taskBoard?.views.length === 0,
 					suggestions: () => readHomeSuggestions(this.getCurrentCwd()),
@@ -2545,6 +2550,7 @@ export class InteractiveMode {
 			.catch(() => undefined)
 			.then((board) => {
 				this.taskBoard = board;
+				if (board) noteFinished(this.finishedFile(), finishedOf(board.views, rowLabel), Date.now());
 				this.chatSurface.publishBoard(board);
 				this.updateTerminalTitle();
 				return board;
@@ -4447,6 +4453,11 @@ export class InteractiveMode {
 
 	private getCurrentCwd(): string {
 		return this.connectionState?.cwd ?? this.uiServices.getInitialCwd();
+	}
+
+	/** Where this repository's finished tasks are kept on this machine (T04's week, T23's "… 4 more"). */
+	private finishedFile(): string {
+		return finishedFile(getAgentDir(), this.workRepoCwd());
 	}
 
 	/**
