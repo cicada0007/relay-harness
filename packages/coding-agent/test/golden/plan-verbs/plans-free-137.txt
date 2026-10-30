@@ -1,19 +1,19 @@
+
 ● You're on Free · this month so far
+
     queue             1 repository at a time
     unattended runs   needs an open terminal
     a model per task  one model for every task
     sandbox checks    on this laptop
-    AI usage          your own Claude and ChatGPT plans, as % · Relay never charges for it
-                      claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%
 
-                             Free  ← you        Pro          Team                   Enterprise
-  queue                      1 repo at a time   any number   any number             any number
-  unattended runs            —                  ✓            ✓                      ✓
-  a model per task           —                  ✓            ✓                      ✓
-  sandbox checks             —                  5 h/mo       10 h/seat/mo, pooled   25 h/seat/mo, pooled
-  your own runners           —                  —            ✓                      ✓
-  price (yearly · monthly)   $0                 $12 · $15    $20 · $25 per seat     from $20k a year
+                            Free  ← you         Pro           Team                    Enterprise
+  queue                     1 repo at a time    any number    any number              any number
+  unattended runs           —                   ✓             ✓                       ✓
+  a model per task          —                   ✓             ✓                       ✓
+  cloud time                —                   5 h/mo        10 h/seat/mo, pooled    25 h/seat/mo, pooled
+  your own runners          —                   —             ✓                       ✓
+  price (yearly · monthly)  $0                  $12 · $15     $20 · $25 per seat      from $20k a year
 
-  In every plan: the whole agent · sandboxes · Relay runs the proof · 0 tests changed check · honest stops · never buys usage
+  In every plan: sandboxes · Relay runs the proof · 0 tests changed check · honest stops · never buys usage
 
 Upgrade: relay upgrade · checkout opens in your browser

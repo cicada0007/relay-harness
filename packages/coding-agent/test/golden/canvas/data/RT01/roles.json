@@ -1,0 +1,379 @@
+{
+ "id": "RT01",
+ "size": {
+  "cols": 139,
+  "rows": 38
+ },
+ "rows": [
+  {
+   "row": 14,
+   "runs": [
+    {
+     "col": 0,
+     "text": "~/code/scriptonia $",
+     "role": "dim"
+    },
+    {
+     "col": 20,
+     "text": "relay plans",
+     "role": "text"
+    }
+   ]
+  },
+  {
+   "row": 16,
+   "runs": [
+    {
+     "col": 0,
+     "text": "●",
+     "role": "green"
+    },
+    {
+     "col": 2,
+     "text": "You're on",
+     "role": "text"
+    },
+    {
+     "col": 12,
+     "text": "Free",
+     "role": "white bold"
+    },
+    {
+     "col": 17,
+     "text": "· this month so far · resets Nov 1",
+     "role": "dim"
+    }
+   ]
+  },
+  {
+   "row": 18,
+   "runs": [
+    {
+     "col": 4,
+     "text": "tasks at once",
+     "role": "white"
+    },
+    {
+     "col": 22,
+     "text": "1 at a time",
+     "role": "text"
+    }
+   ]
+  },
+  {
+   "row": 19,
+   "runs": [
+    {
+     "col": 4,
+     "text": "agents per task",
+     "role": "white"
+    },
+    {
+     "col": 22,
+     "text": "2",
+     "role": "text"
+    }
+   ]
+  },
+  {
+   "row": 20,
+   "runs": [
+    {
+     "col": 4,
+     "text": "cloud",
+     "role": "white"
+    },
+    {
+     "col": 22,
+     "text": "████████",
+     "role": "dim"
+    },
+    {
+     "col": 30,
+     "text": "░░░░░░",
+     "role": "faint"
+    },
+    {
+     "col": 37,
+     "text": "9 of 15 min used",
+     "role": "text"
+    },
+    {
+     "col": 56,
+     "text": "6 min left · after that, tasks run on this laptop",
+     "role": "dim"
+    }
+   ]
+  },
+  {
+   "row": 22,
+   "runs": [
+    {
+     "col": 28,
+     "text": "Free",
+     "role": "white bold"
+    },
+    {
+     "col": 34,
+     "text": "← you",
+     "role": "green"
+    },
+    {
+     "col": 42,
+     "text": "Pro                       Team                    Enterprise",
+     "role": "white bold"
+    }
+   ]
+  },
+  {
+   "row": 23,
+   "runs": [
+    {
+     "col": 2,
+     "text": "tasks at once",
+     "role": "dim"
+    },
+    {
+     "col": 28,
+     "text": "1             up to 6                   up to 6 per seat        custom",
+     "role": "text"
+    }
+   ]
+  },
+  {
+   "row": 24,
+   "runs": [
+    {
+     "col": 2,
+     "text": "agents per task",
+     "role": "dim"
+    },
+    {
+     "col": 28,
+     "text": "2             up to 4                   up to 4                 custom",
+     "role": "text"
+    }
+   ]
+  },
+  {
+   "row": 25,
+   "runs": [
+    {
+     "col": 2,
+     "text": "cloud time",
+     "role": "dim"
+    },
+    {
+     "col": 28,
+     "text": "15 min/mo     10 h/mo                   20 h/seat/mo, pooled    your own runners",
+     "role": "text"
+    }
+   ]
+  },
+  {
+   "row": 26,
+   "runs": [
+    {
+     "col": 2,
+     "text": "phone pings               —",
+     "role": "dim"
+    },
+    {
+     "col": 42,
+     "text": "✓",
+     "role": "green"
+    },
+    {
+     "col": 44,
+     "text": "answer from phone",
+     "role": "text"
+    },
+    {
+     "col": 68,
+     "text": "✓",
+     "role": "green"
+    },
+    {
+     "col": 70,
+     "text": "+ team inbox",
+     "role": "text"
+    },
+    {
+     "col": 92,
+     "text": "✓",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 27,
+   "runs": [
+    {
+     "col": 2,
+     "text": "GitHub app + CI proof     —",
+     "role": "dim"
+    },
+    {
+     "col": 42,
+     "text": "✓",
+     "role": "green"
+    },
+    {
+     "col": 44,
+     "text": "L2 · @relay on issues",
+     "role": "text"
+    },
+    {
+     "col": 68,
+     "text": "✓",
+     "role": "green"
+    },
+    {
+     "col": 70,
+     "text": "+ L3 approvals",
+     "role": "text"
+    },
+    {
+     "col": 92,
+     "text": "✓",
+     "role": "green"
+    },
+    {
+     "col": 94,
+     "text": "+ custom proof gates",
+     "role": "text"
+    }
+   ]
+  },
+  {
+   "row": 28,
+   "runs": [
+    {
+     "col": 2,
+     "text": "team rules                —             —",
+     "role": "dim"
+    },
+    {
+     "col": 68,
+     "text": "✓",
+     "role": "green"
+    },
+    {
+     "col": 70,
+     "text": "enforced · Slack",
+     "role": "text"
+    },
+    {
+     "col": 92,
+     "text": "✓",
+     "role": "green"
+    },
+    {
+     "col": 94,
+     "text": "+ SSO/SCIM · audit",
+     "role": "text"
+    }
+   ]
+  },
+  {
+   "row": 29,
+   "runs": [
+    {
+     "col": 2,
+     "text": "price (yearly · monthly)",
+     "role": "dim"
+    },
+    {
+     "col": 28,
+     "text": "$0            $12 · $15                 $20 · $25",
+     "role": "white"
+    },
+    {
+     "col": 78,
+     "text": "per seat      custom",
+     "role": "text"
+    }
+   ]
+  },
+  {
+   "row": 31,
+   "runs": [
+    {
+     "col": 2,
+     "text": "In every plan: sandboxes · Relay runs the proof · 0 tests changed check · honest stops · never buys usage",
+     "role": "dim"
+    }
+   ]
+  },
+  {
+   "row": 33,
+   "runs": [
+    {
+     "col": 0,
+     "text": "╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 34,
+   "runs": [
+    {
+     "col": 0,
+     "text": "│ ❯ 1. Upgrade",
+     "role": "green"
+    },
+    {
+     "col": 24,
+     "text": "same as relay upgrade · checkout opens in your browser",
+     "role": "dim"
+    },
+    {
+     "col": 138,
+     "text": "│",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 35,
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "green"
+    },
+    {
+     "col": 4,
+     "text": "2. Stay on Free",
+     "role": "text"
+    },
+    {
+     "col": 138,
+     "text": "│",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 36,
+   "runs": [
+    {
+     "col": 0,
+     "text": "╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 37,
+   "runs": [
+    {
+     "col": 0,
+     "text": "scriptonia · main · enter upgrade · esc close                                           claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%  │  cloud 6m",
+     "role": "dim"
+    }
+   ]
+  }
+ ]
+}

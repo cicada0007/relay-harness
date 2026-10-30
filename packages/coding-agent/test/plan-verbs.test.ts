@@ -149,6 +149,7 @@ async function plans(state: PlanState, columns: number, extra: Parameters<typeof
 		usage: () => USAGE,
 		interactive: false,
 		columns,
+		where: ["scriptonia", "main"],
 		...extra,
 	});
 	return { code, printed };
