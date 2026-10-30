@@ -15,6 +15,7 @@
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { readTaskLog } from "@relay/supervisor";
 import { type FollowUpSent, type FollowUpWhere, followUpQueue, sendFollowUp } from "../../../cli/task-follow-up.js";
 import type { TaskLogLine } from "../../../cli/task-log.js";
 import { localClock, queueTaskPorts } from "../../../cli/task-ports.js";
@@ -23,13 +24,14 @@ import type { Clock } from "../../../cli/task-words.js";
 import type { TaskView } from "../../../core/tasks/view.js";
 import { RELAY_CONFIG_FILE } from "../onboarding-prefs.js";
 import type { ChatSurfaceHost } from "./chat-surface.js";
+import { watchLineOf } from "./watch-overlay.js";
 
 export interface OverlayPorts {
 	clock: Clock;
 	/** This repository's tasks as last read, and a fresh read. */
 	board(): TaskBoard | undefined;
 	refreshBoard(): Promise<TaskBoard | undefined>;
-	/** One task's log, oldest first. */
+	/** One task's log, oldest first: E1's per-task log when it has one, else the queue's run log. */
 	logLines(taskId: string): Promise<TaskLogLine[]>;
 	/** The task's change against its base, or undefined when its branch has nothing yet. */
 	diff(view: TaskView): Promise<TaskDiff | undefined>;
@@ -55,7 +57,12 @@ export function chatOverlayPorts(host: ChatSurfaceHost): OverlayPorts {
 		clock: localClock,
 		board: () => host.board(),
 		refreshBoard: () => host.refreshBoard(),
-		logLines: (taskId) => verbs().logLines(taskId),
+		async logLines(taskId) {
+			// E1's per-task log when the task has one (every agent's runs and edits); else the queue's run log.
+			const queue = await followUpQueue(host.cwd());
+			const entries = queue ? await readTaskLog(queue.dir, taskId).catch(() => []) : [];
+			return entries.length > 0 ? entries.map(watchLineOf) : verbs().logLines(taskId);
+		},
 		diff: (view) => verbs().diff(view),
 		lessons: () => verbs().lessons(),
 		acceptLesson: (id) => verbs().acceptLesson(id),

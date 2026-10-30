@@ -24,6 +24,7 @@
  *   a still ●; nothing else moves.
  */
 
+import type { TaskLogEntry } from "@relay/supervisor";
 import { formatCount, formatElapsed, matchesKey, runningGlyph, visibleWidth } from "@relay/tui";
 import type { TaskLogLine } from "../../../cli/task-log.js";
 import { matchTask } from "../../../cli/task-verbs.js";
@@ -33,6 +34,66 @@ import { theme } from "../theme/theme.js";
 import type { ChatSurfaceHost } from "./chat-surface.js";
 import { bodyRows, EscOverlay, frame, hints, keyChar, LineDraft, overlayHeight, scrollTop } from "./overlay-frame.js";
 import type { OverlayPorts } from "./overlay-ports.js";
+
+/**
+ * One line of the per-task log (E1, `<queue>/tasks/<id>/log.jsonl`) as watch shows it: who, then what, with the exit
+ * code of a command. Every kind has a line, an agent's own runs and edits included (T09 shows them; `relay log` reads
+ * the queue's coarser run log until E1's log is everywhere).
+ */
+export function watchLineOf(entry: TaskLogEntry): TaskLogLine {
+	const base = { at: entry.at, taskId: entry.taskId, ...(entry.actor === "relay" ? {} : { who: entry.actor }) };
+	const about = entry.about ? `${entry.about} · ` : "";
+	switch (entry.kind) {
+		case "state": {
+			const words = entry.phase === "said-done" ? "said done · not verified yet" : (entry.phase ?? entry.state);
+			return { ...base, text: `${words}${entry.reason ? ` · ${entry.reason}` : ""}` };
+		}
+		case "start":
+			return { ...base, text: `started · ${entry.model}${entry.sandbox ? ` · sandbox ${entry.sandbox}` : ""}` };
+		case "run": {
+			const summary = entry.summary ? ` · ${entry.summary}` : "";
+			const clean = entry.clean ? " · on a clean copy" : "";
+			return {
+				...base,
+				text: `${entry.clean ? "Check" : "Bash"}  ${entry.command}${summary}${clean}`,
+				exit: entry.timedOut ? null : entry.exitCode,
+			};
+		}
+		case "edit": {
+			const verb = entry.deleted ? "Delete" : entry.write ? "Write" : "Edit";
+			const size = `${entry.added ? ` +${entry.added}` : ""}${entry.removed ? ` −${entry.removed}` : ""}`;
+			return { ...base, text: `${verb}  ${entry.path}${size}` };
+		}
+		case "plan":
+			return { ...base, text: `plan ${entry.index}/${entry.of} · ${entry.text}` };
+		case "tokens":
+			return { ...base, text: `${formatCount(entry.tokens)} tok` };
+		case "stall":
+			return { ...base, text: `no output for ${Math.round(entry.quietMs / 1000)}s` };
+		case "active":
+			return { ...base, text: "working again" };
+		case "said":
+			return { ...base, text: "said done · not verified yet · Relay checks it on a clean copy" };
+		case "check": {
+			const mark = entry.passed === true ? "✓" : entry.passed === false ? "✗" : "○";
+			return { ...base, text: `${about}${mark} ${entry.name}${entry.detail ? ` · ${entry.detail}` : ""}` };
+		}
+		case "verdict":
+			return {
+				...base,
+				text:
+					entry.verdict === "proven"
+						? `${about}proven ✓${entry.level ? ` ${entry.level}` : ""}${entry.requirements ? ` · ${entry.requirements}` : ""}`
+						: `${about}proof failed ✗${entry.failed?.length ? ` · ${entry.failed.join(", ")}` : ""}`,
+			};
+		case "ended":
+			return { ...base, text: `ended · ${entry.ending}${entry.why ? ` · ${entry.why}` : ""}` };
+		case "question":
+			return { ...base, text: `asks: ${entry.text}` };
+		case "answer":
+			return { ...base, who: "you", text: `answered: ${entry.text}` };
+	}
+}
 
 /** How often the overlay reads the log again while it is open. */
 export const WATCH_REFRESH_MS = 1000;

@@ -31,7 +31,7 @@ import { KeysOverlay, keySections, layoutSections } from "../src/modes/interacti
 import { LessonsOverlay } from "../src/modes/interactive/components/lessons-overlay.js";
 import type { OverlayPorts } from "../src/modes/interactive/components/overlay-ports.js";
 import { overlayRequest, overlaysPart } from "../src/modes/interactive/components/overlays-part.js";
-import { WatchOverlay, watchFilters } from "../src/modes/interactive/components/watch-overlay.js";
+import { WatchOverlay, watchFilters, watchLineOf } from "../src/modes/interactive/components/watch-overlay.js";
 import { WhyOverlay } from "../src/modes/interactive/components/why-overlay.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
 import { issue214, pr231, uploadLimitsRacing } from "./fixtures/task-views.js";
@@ -345,6 +345,26 @@ describe("T09 watch", () => {
 		press("0");
 		expect(plain(overlay.render(137)).join("\n")).toContain("plan 2/7");
 		expect(plain(overlay.render(137)).find((line) => line.startsWith("›"))).toContain("0004");
+	});
+
+	test("reads E1's per-task log, agents' own runs and edits included", () => {
+		const base = { seq: 1, at: NOW, taskId: "t" };
+		expect(watchLineOf({ ...base, actor: "claude", kind: "edit", path: "src/a.ts", added: 22, removed: 1 })).toEqual({
+			at: NOW,
+			taskId: "t",
+			who: "claude",
+			text: "Edit  src/a.ts +22 −1",
+		});
+		expect(
+			watchLineOf({ ...base, actor: "claude", kind: "run", command: "pnpm typecheck", exitCode: 0, claim: true }),
+		).toMatchObject({ who: "claude", text: "Bash  pnpm typecheck", exit: 0 });
+		expect(
+			watchLineOf({ ...base, actor: "relay", kind: "run", command: "pnpm test", exitCode: 0, clean: true }),
+		).toEqual({ at: NOW, taskId: "t", text: "Check  pnpm test · on a clean copy", exit: 0 });
+		expect(watchLineOf({ ...base, actor: "codex", kind: "said", claim: "done" }).text).toContain("not verified yet");
+		expect(
+			watchLineOf({ ...base, actor: "relay", about: "codex", kind: "verdict", verdict: "proven", level: "L1" }).text,
+		).toBe("codex · proven ✓ L1");
 	});
 
 	test("the composer steers through the follow-up path, and Esc keeps an unsent draft", async () => {
