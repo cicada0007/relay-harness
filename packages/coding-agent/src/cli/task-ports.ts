@@ -44,6 +44,7 @@ import {
 import { metaLessonsEnabled } from "../core/meta/lessons/switch.js";
 import { readOutcomes } from "../core/meta/router/store.js";
 import { understandEnabled } from "../core/meta/understand/switch.js";
+import { type ProofLevelRecord, readProofLevel } from "../core/meta/verify/levels.js";
 import { verifierModel } from "../core/meta/verify/switch.js";
 import { ModelHealth } from "../core/model-team.js";
 import { PlanUsageStore } from "../core/plan-usage/store.js";
@@ -368,6 +369,17 @@ async function readBoard({ identity, dir, store }: Here): Promise<TaskBoard> {
 				if (log.length > 0) logs[task.id] = log;
 			}),
 	);
+	// E5 (match the canvas, 30 Oct 2026): a proven task's level is what was last read of its pull request (its CI and
+	// approval, `meta/verify/levels.ts`), so the cards and Home read L2 and L3, not only L1. Read from disk, never GitHub.
+	const levels: Record<string, ProofLevelRecord> = {};
+	await Promise.all(
+		queue.tasks
+			.filter((task) => task.status === "verified" && task.pullRequest)
+			.map(async (task) => {
+				const level = await readProofLevel(dir, task.id).catch(() => undefined);
+				if (level) levels[task.id] = level;
+			}),
+	);
 	return {
 		repo,
 		views: queue.tasks.map((task) =>
@@ -378,6 +390,7 @@ async function readBoard({ identity, dir, store }: Here): Promise<TaskBoard> {
 				outcomes,
 				...withUsage,
 				...(logs[task.id] ? { log: logs[task.id] } : {}),
+				...(levels[task.id] ? { proofLevel: levels[task.id] } : {}),
 			}),
 		),
 		...withUsage,

@@ -1,0 +1,40 @@
+› stream large exports instead of buffering them in memory                                                                               
+                                                                                                                                         
+● Understood    feature · hard · R1–R3                                                                                                   
+✓ Snapshot      snap_9f2c · cached                                                                                                       
+● Route         codex + claude · up to 25% of each 5-hour window, then it pauses                                                         
+● Started       2 agents · each in its own sandbox · 10:02                                                                               
+                                                                                                                                         
+◷ Plan limit reached on claude after 14m · cause: your Claude Max 5-hour window is full, not an error · next: resumes at 21:00           
+                                                                                                                                         
+  claude         ◷ waiting for the 21:00 reset · window at 100% · 3 files changed · checkpointed on relay/stream-exports-claude          
+                 picks up from that commit after the reset · nothing is lost, nothing is redone                                          
+  codex          ⠸ Verifying 1m 04s · said done · not verified yet · Relay runs the tests on a clean copy · used 12% of ChatGPT 5h       
+                                                                                                                                         
+  If codex is proven, claude isn't needed: its checkpoint stays on the branch and it won't resume.                                       
+  If you don't answer, Relay simply waits for 21:00. Other tasks keep running on codex. bell + phone sent                                
+                                                                                                                                         
+  Nothing was bought and nothing was swapped. claude stays on opus-5.5. Relay never buys extra usage                                     
+  or falls back to a weaker model unless you turn it on here, for this task only.                                                        
+                                                                                                                                         
+  Why it ran out: the window was already at 83% when the task started, from your own Claude Code session.                                
+  The task itself used 17%, under its 25% budget. Weekly: claude 64%, still above the 20% you keep.                                      
+  This is recorded, so next time Relay starts claude only when the window has room, or routes to codex.                                  
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? While claude waits   Y wait, resume at 21:00   c let codex finish alone   x stop the task   e opt in: buy extra Claude usage now       
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+scriptonia main · 1 waiting · 1 verifying · 0 need you ·  claude 5h 100% ↻21:00 · wk 64%  │  codex 5h 30% · wk 33%                 ? keys

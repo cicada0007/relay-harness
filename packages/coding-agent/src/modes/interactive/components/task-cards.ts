@@ -12,14 +12,22 @@
  *
  * Each moment shows once (M03: once per transition). What was already so when the chat opened is not shown again:
  * Home's Needs you has it, and every card's choice is also a slash command. The newest card that asks something takes
- * the menu keys (↑↓, digits, Enter, Esc) while the prompt is empty; nothing else changes how the chat types or sends.
+ * the menu keys (↑↓, digits, its letter keys, Enter, Esc) while the prompt is empty, and its key hint goes on the status
+ * line ("↑↓ or 1–4 choose · enter answer · esc answer later", C06); nothing else changes how the chat types or sends.
+ *
+ * Match the canvas (30 Oct 2026): `/merge <task>` on a proven task shows the proof once more first (P4,
+ * `merge-check-card.ts`); its "Fine as is" runs the merge verb itself.
  */
 
+import { matchesKey } from "@relay/tui";
 import type { TaskBoard } from "../../../cli/task-verbs.js";
+import { taskRef } from "../../../cli/task-words.js";
 import type { TaskView } from "../../../core/tasks/view.js";
+import { theme } from "../theme/theme.js";
 import { CapCard } from "./cap-card.js";
 import type { ChatCard } from "./chat-card.js";
 import type { ChatSurface, ChatSurfaceHost, ChatSurfacePart } from "./chat-surface.js";
+import { MergeCheckCard } from "./merge-check-card.js";
 import { withOverlayVerbs } from "./overlays-part.js";
 import { ProvenCard } from "./proven-card.js";
 import { QuestionCard, questionKey } from "./question-card.js";
@@ -115,6 +123,13 @@ export class TaskCards {
 		for (const card of this.cards) if (card.isFrozen()) card.dispose();
 	}
 
+	/** P4: the proof of a proven task once more, with the merge as a choice. */
+	showProofCheck(view: TaskView, board: TaskBoard | undefined): void {
+		const card = new MergeCheckCard(this.host, view, board);
+		this.cards.push(card);
+		this.host.appendToChat(card);
+	}
+
 	/** The newest card still asking, which takes the menu keys. */
 	activeCard(): ChatCard | undefined {
 		for (let index = this.cards.length - 1; index >= 0; index--) {
@@ -145,7 +160,39 @@ export const taskCardsPart: ChatSurfacePart = {
 			id: "task-cards.menu",
 			handle: (data, context) => cards.activeCard()?.handleKey(data, context) ?? false,
 		});
+		// P4: Enter on `/merge <task>` for a proven task with a pull request shows the proof first.
+		const stopMerge = surface.addKeyHandler({
+			id: "task-cards.merge",
+			handle: (data, context) => {
+				if (!context.editorFocused || !matchesKey(data, "enter")) return false;
+				const asked = /^\/merge\s+(\S+)\s*$/u.exec(host.editorText().trim())?.[1];
+				if (!asked) return false;
+				const board = host.board();
+				const view = board?.views.find(
+					(each) =>
+						[each.id, each.name, taskRef(each), each.pullRequest ? String(each.pullRequest.number) : ""].includes(
+							asked.replace(/^#/u, ""),
+						) || each.name === asked,
+				);
+				if (!view || view.state !== "proven" || !view.pullRequest) return false;
+				host.setEditorText("");
+				cards.showProofCheck(view, board);
+				return true;
+			},
+		});
+		// The asking card's keys, on the status line (C06, C08, C10, P4, P5).
+		const stopHint = surface.addStatusSegment({
+			id: "task-cards.keys",
+			side: "left",
+			order: 40,
+			render: () => {
+				const hint = cards.activeCard()?.menu()?.hint;
+				return hint ? theme.fg("muted", hint) : undefined;
+			},
+		});
 		return () => {
+			stopHint();
+			stopMerge();
 			stopKeys();
 			stopBoard();
 			cards.dispose();

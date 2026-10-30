@@ -1,20 +1,25 @@
 /**
- * THE QUESTION CARD (C06; wave 2 of the redesign, C-d, 30 Oct 2026). An agent parked a question (E7, D-108) and
- * nothing waits on it: the other agents keep going, and the question closes itself if another attempt is proven first.
+ * THE QUESTION CARD (C06; wave 2 of the redesign, C-d, 30 Oct 2026; drawn as the canvas draws it, 30 Oct 2026). An agent
+ * parked a question (E7, D-108) and nothing waits on it: the other agents keep going, and the question closes itself if
+ * another attempt is proven first. The card is an amber box:
  *
- *     ? Needs your answer · claude · upload-limits · parked 09:21
- *     claude wants to run this before it goes on:
+ *     ╭─? Needs your answer · claude · upload-limits · parked 09:21 · bell sent──────────────────────╮
+ *     │ claude wants to run this before it writes the limit tests:                                  │
+ *     │                                                                                             │
+ *     │   pnpm add -D ioredis-mock          blocked by your rule  never: add packages                │
+ *     │                                                                                             │
+ *     │ Dev dependency only. Would change package.json and pnpm-lock.yaml. Reason given: "…".       │
+ *     │ codex wrote the same tests against the Redis already in its sandbox, without a new package. │
+ *     │ Nothing waits on you: codex keeps going, and if codex is proven first this question closes … │
+ *     │ Answer now, or whenever you're back                                                         │
+ *     │ ❯ 1. No, use the Redis that's already in the sandbox   recommended · it picks up in ~1 minute │
+ *     │   2. Allow ioredis-mock for this task only                                                  │
+ *     │   3. No, and tell it what to do instead…               or just type below                   │
+ *     │   4. Stop claude and let codex finish alone                                                 │
+ *     ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  *
- *     pnpm add -D ioredis-mock          blocked by your rule  never: add packages
- *
- *     Reason given: "mock Redis in the limit tests".
- *     Nothing waits on you: codex keeps going, and if codex is proven first this question closes itself.
- *     Answer now, or whenever you're back
- *     ❯ 1. No, find another way without it      recommended
- *       2. Allow pnpm add -D ioredis-mock for this task only
- *       3. No, and tell it what to do instead…
- *       4. Stop claude and let codex finish alone
- *     ↑↓ or 1–4 choose · enter answer · esc answer later
+ * "bell sent", not the canvas's "bell + phone sent": the bell is the only notification until phone push exists
+ * (decision 11). The keys ("↑↓ or 1–4 choose · enter answer · esc answer later") are on the status line.
  *
  * Answering goes through the existing `/answer` path (`relay answer <task> <n>`, `core/tasks/answers.ts`), exactly as
  * typing `/answer 230 1` would. A choice that asks for the person's own words ("…") puts `/answer <task> ` in the
@@ -25,12 +30,24 @@ import type { TaskBoard } from "../../../cli/task-verbs.js";
 import { taskRef } from "../../../cli/task-words.js";
 import type { TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
-import { type CardChoice, type CardContext, type CardMenu, ChatCard, clockWords, padCells } from "./chat-card.js";
+import { box, pad } from "./card-frame.js";
+import { type CardChoice, type CardContext, type CardMenu, ChatCard, clockWords } from "./chat-card.js";
 import type { ChatSurfaceHost } from "./chat-surface.js";
 
 /** A choice that wants the person's own words ends in an ellipsis: "No, and tell it what to do instead…". */
 function wantsWords(label: string): boolean {
 	return /(…|\.\.\.)\s*$/u.test(label);
+}
+
+/** The command row's tint reaches this many cells, as drawn (C06, C10). */
+const COMMAND_TINT = 100;
+
+/** File names in a sentence stand out from the quiet words around them: "package.json", "pnpm-lock.yaml". */
+function withFiles(sentence: string): string {
+	return sentence
+		.split(/(\b[\w.-]+\.(?:json|yaml|yml|lock|toml|ts|tsx|js|mjs|md)\b)/u)
+		.map((part, index) => theme.fg(index % 2 === 1 ? "text" : "muted", part))
+		.join("");
 }
 
 export class QuestionCard extends ChatCard {
@@ -62,9 +79,10 @@ export class QuestionCard extends ChatCard {
 		const ref = taskRef(this.view);
 		const choices: CardChoice[] = question.choices.map((choice, index) => {
 			const words = wantsWords(choice.label);
+			const detail = choice.detail ?? (words ? "or just type below" : undefined);
 			return {
 				label: choice.label,
-				...(choice.detail ? { detail: choice.detail } : {}),
+				...(detail ? { detail } : {}),
 				...(question.recommended === index ? { recommended: true } : {}),
 				action: words
 					? { kind: "prefill", text: `/answer ${ref} ` }
@@ -75,46 +93,65 @@ export class QuestionCard extends ChatCard {
 		if (!choices.some((choice) => choice.action.kind === "prefill")) {
 			choices.push({
 				label: "Answer in your own words…",
+				detail: "or just type below",
 				action: { kind: "prefill", text: `/answer ${ref} ` },
 				done: "Type your answer, then enter.",
 			});
 		}
-		return { title: "Answer now, or whenever you're back", choices, enterWord: "answer", escWord: "answer later" };
+		return {
+			style: "inline",
+			title: "Answer now, or whenever you're back",
+			choices,
+			hint: `↑↓ or 1–${choices.length} choose · enter answer · esc answer later`,
+		};
 	}
 
 	protected rows(context: CardContext): string[] {
 		const view = this.view;
 		const question = view.question;
 		if (!question) return [];
+		const width = context.width;
 		const asker = question.arm ?? "An agent";
-		const head = [
-			"Needs your answer",
+		const rest = [
 			question.arm,
 			view.name,
 			question.askedAt === undefined ? undefined : `parked ${clockWords(question.askedAt)}`,
-		]
-			.filter((word): word is string => !!word)
-			.join(" · ");
-		const lines = [` ${theme.inverse("?")} ${theme.bold(theme.fg("text", head))}`];
+			// Decision 11: the bell is the only notification until phone push exists.
+			"bell sent",
+		].filter((word): word is string => !!word);
+		const title = `${theme.bold(theme.fg("warning", "? Needs your answer"))}${theme.fg("muted", ` · ${rest.join(" · ")}`)}`;
+		const rows: string[] = [];
 		if (question.command) {
-			lines.push(` ${theme.fg("text", `${asker} wants to run this before it goes on:`)}`, "");
+			rows.push(
+				theme.bold(theme.fg("text", `${asker} wants to run this before ${question.before ?? "it goes on"}:`)),
+				"",
+			);
 			const rule = question.blockedBy
 				? `${theme.fg("muted", "blocked by your rule")}  ${theme.fg("warning", question.blockedBy)}`
 				: "";
-			const command = theme.fg("accent", question.command);
-			lines.push(rule ? ` ${padCells(command, Math.min(34, context.width - 30))}${rule}` : ` ${command}`);
-			lines.push("");
+			const line = `  ${theme.fg("text", pad(question.command, 34))}${rule}`;
+			rows.push(theme.getSelectionBackgroundColor()(pad(line, Math.min(COMMAND_TINT, width - 4))), "");
 		} else {
-			lines.push(` ${theme.fg("text", question.text)}`);
+			rows.push(theme.bold(theme.fg("text", question.text)));
 			if (question.blockedBy) {
-				lines.push(` ${theme.fg("muted", "blocked by your rule")}  ${theme.fg("warning", question.blockedBy)}`);
+				rows.push(`${theme.fg("muted", "blocked by your rule")}  ${theme.fg("warning", question.blockedBy)}`);
 			}
-			lines.push("");
+			rows.push("");
 		}
-		if (question.reason) lines.push(` ${theme.fg("muted", `Reason given: "${question.reason}".`)}`);
+		const because = [question.effect, question.reason ? `Reason given: "${question.reason}".` : undefined]
+			.filter((word): word is string => !!word)
+			.join(" ");
+		if (because) rows.push(withFiles(because));
+		if (question.meanwhile) rows.push(theme.fg("muted", question.meanwhile));
 		const others = view.arms.filter((arm) => arm.name !== question.arm && !arm.ended).map((arm) => arm.name);
-		lines.push(` ${theme.fg("muted", nothingWaits(others))}`);
-		return lines;
+		rows.push(theme.fg("muted", nothingWaits(others)));
+		const menu = this.menu();
+		const outcome = this.outcomeWords();
+		if (outcome) rows.push("", theme.fg("dim", outcome));
+		else if (menu && this.asking()) {
+			rows.push(theme.bold(theme.fg("text", menu.title ?? "")), ...this.choiceRows(menu, width - 4));
+		}
+		return box(width, "ask", title, rows);
 	}
 }
 
