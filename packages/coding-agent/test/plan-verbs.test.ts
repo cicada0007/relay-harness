@@ -382,8 +382,8 @@ describe("relay upgrade at a terminal (RT03)", () => {
 	it("the limits diff names only what changed", () => {
 		expect(limitsDiff(proPlan, { ...proPlan })).toEqual([]);
 		expect(limitsDiff(proPlan, { ...teamPlan })).toEqual([
-			"    sandbox checks     5h → 100h  41h 40m left · resets Nov 1",
-			"    your own runners   —  → ✓",
+			"    cloud this month   100 h       41h 40m left · resets Nov 1",
+			"    your own runners   on          checks on the runners your blueprint names",
 		]);
 		expect(planChanged(FREE_PLAN, { ...FREE_PLAN })).toBe(false);
 		expect(planChanged(proPlan, trial.plan)).toBe(true);
