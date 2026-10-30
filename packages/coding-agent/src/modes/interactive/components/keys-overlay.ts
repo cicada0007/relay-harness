@@ -134,9 +134,12 @@ export function allBindings(): KeyRow[] {
 /** Lays sections out in `columns` columns, each `width` wide, row by row; nothing wraps. */
 export function layoutSections(sections: readonly KeySection[], columns: number, width: number): string[] {
 	const colWidth = Math.max(16, Math.floor(width / columns));
-	// The key column is as wide as the widest key, up to two fifths of the column; a longer key is cut.
-	const widest = Math.max(...sections.flatMap((section) => section.rows.map((row) => visibleWidth(row.key))));
-	const keyWidth = Math.min(widest + 1, Math.max(6, Math.floor(colWidth * 0.4)));
+	// Each section's key column is as wide as its widest key, up to two fifths of the column; a longer key is cut.
+	const keyWidthOf = (section: KeySection) =>
+		Math.min(
+			Math.max(...section.rows.map((row) => visibleWidth(row.key))) + 1,
+			Math.max(6, Math.floor(colWidth * 0.4)),
+		);
 	const lines: string[] = [];
 	for (let start = 0; start < sections.length; start += columns) {
 		const band = sections.slice(start, start + columns);
@@ -148,9 +151,10 @@ export function layoutSections(sections: readonly KeySection[], columns: number,
 					row === 0
 						? theme.fg("muted", section.title)
 						: section.rows[row - 1]
-							? `${theme.fg("text", padCells(truncateToWidth(section.rows[row - 1]!.key, keyWidth - 1, "…"), keyWidth - 1))} ${theme.fg("dim", section.rows[row - 1]!.does)}`
+							? `${theme.fg("text", padCells(truncateToWidth(section.rows[row - 1]!.key, keyWidthOf(section) - 1, "…"), keyWidthOf(section) - 1))} ${theme.fg("dim", section.rows[row - 1]!.does)}`
 							: "";
-				line += fitLine(cell, colWidth);
+				// One cell of air between columns, so a cut cell never runs into the next.
+				line += `${fitLine(cell, colWidth - 1)} `;
 			}
 			lines.push(line.trimEnd());
 		}
