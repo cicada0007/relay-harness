@@ -1,0 +1,38 @@
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+● PR #231 is waiting on @api-team. Relay will merge it when they approve and CI is green.                                                  
+                                                                                                                                           
+✗ #224 CSV export drops unicode stopped · 21:24 · cause: needs a package your rules don't allow · not an agent or Relay error              
+                                                                                                                                           
+  The bug is real: Relay's new test shows an export with "Zoë" comes out as "Zo?" on main.                                                 
+  The clean fix needs iconv-lite, a new package. Rather than hand-write a decoder or                                                       
+  weaken the test, it stopped and didn't open a PR.                                                                                        
+                                                                                                                                           
+  Kept       failing test + fix on relay/224 · every command in relay log 224                                                              
+  Used       9% of your Claude 5-hour window (under the 25% task budget)                                                                   
+  Package    iconv-lite · [license · size · weekly downloads, read from the registry]                                                      
+                                                                                                                                           
+╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ❯ 1. Allow iconv-lite for this task and finish it   ~6 min · ~4% of Claude · same proof, then your CI                                   │
+│   2. Try without a new package                                                                                                          │
+│   3. Leave it — I'll take it from relay/224                                                                                             │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+scriptonia · main · enter choose · esc decide later                                                claude 5h 9% · wk 61%  │  codex 5h 0% · wk 34%
