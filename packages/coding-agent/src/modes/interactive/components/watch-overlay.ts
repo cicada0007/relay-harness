@@ -92,6 +92,9 @@ export function watchLineOf(entry: TaskLogEntry): TaskLogLine {
 			return { ...base, text: `asks: ${entry.text}` };
 		case "answer":
 			return { ...base, who: "you", text: `answered: ${entry.text}` };
+		case "closed":
+			// E7 (D-108): the question closed unanswered (another attempt proven first, or nobody answered in time).
+			return { ...base, text: `question closed · ${entry.reason}` };
 	}
 }
 

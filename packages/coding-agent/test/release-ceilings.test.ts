@@ -142,7 +142,8 @@ describe("the manifest's new field", () => {
 
 	it("is not a difference the first time a release carries it, and its loss always is", () => {
 		const withCeilingsField = manifest("0.6.131", { ceilings: shipped() });
-		expect(MANIFEST_ADDITIONS).toEqual(["ceilings"]);
+		// "binaries" is the native builds' list (I2), allowed the same way.
+		expect(MANIFEST_ADDITIONS).toEqual(["ceilings", "binaries"]);
 		expect(
 			compareManifestShape("latest.json", manifest("0.6.130"), withCeilingsField, { mayAdd: MANIFEST_ADDITIONS }),
 		).toBe(undefined);

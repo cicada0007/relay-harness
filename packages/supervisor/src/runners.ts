@@ -208,7 +208,7 @@ export class SshCheckRunner implements CheckRunner {
 						return { where, place, failedStage: stage, report, files: [], runner: use() };
 					}
 				}
-				const report = await runInOrder(commands.gates, runHere);
+				const report = await runInOrder(commands.gates, runHere, commands.allowedFailures);
 				const files = signal?.aborted ? [] : await this.collect(request, workDir, scratch, report);
 				return { where, place, report, files: capFiles(files), runner: use() };
 			}

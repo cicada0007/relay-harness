@@ -1,0 +1,534 @@
+/**
+ * C-h (wave 2): the "While you were away" recap (P3, M03) and the after-merge "Relay learned" card (C12), against the
+ * canvas fixtures and real lesson files in a scratch folder (D-109's store; no model, no git, no GitHub).
+ */
+
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Component, visibleWidth } from "@relay/tui";
+import stripAnsi from "strip-ansi";
+import { afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import type { TaskBoard } from "../src/cli/task-verbs.js";
+import { appendRepoOutcomes, type RepoOutcome } from "../src/core/meta/lessons/outcomes.js";
+import { listLessons, proposeLesson } from "../src/core/meta/lessons/store.js";
+import type { AwaySummary } from "../src/core/notify/index.js";
+import type { TaskView } from "../src/core/tasks/view.js";
+import {
+	awayWords,
+	choiceOf,
+	RecapBlock,
+	recapCountWords,
+	recapOf,
+	recapPart,
+	usageAt,
+} from "../src/modes/interactive/components/away-recap.js";
+import { ChatSurface, type ChatSurfaceHost } from "../src/modes/interactive/components/chat-surface.js";
+import { CHAT_SURFACE_PARTS } from "../src/modes/interactive/components/chat-surface-parts.js";
+import {
+	type LearnedCard,
+	type LearnedPorts,
+	learnedPart,
+	learnedTaskIds,
+	lessonsPorts,
+	outcomeWords,
+	routerRows,
+} from "../src/modes/interactive/components/learned-card.js";
+import { initTheme } from "../src/modes/interactive/theme/theme.js";
+import { issue214, issue224, issue230, PLAN_USAGE, pr231, uploadLimitsRacing } from "./fixtures/task-views.js";
+
+const MINUTE = 60_000;
+/** The person comes back at 10:20 on the canvas's day, 42 minutes after leaving at 09:38. */
+const BACK = Date.UTC(2026, 9, 25, 10, 20);
+const LEFT = BACK - 42 * MINUTE;
+const AWAY: Pick<AwaySummary, "awayMs" | "since"> = { awayMs: 42 * MINUTE, since: LEFT };
+
+/** #219 proven while away, with its PR ready; #214 stopped while away; #230 asking; #224 waiting. */
+const pr233: TaskView = {
+	...pr231,
+	id: "219",
+	name: "#219",
+	title: "Dark mode flicker",
+	pullRequest: { number: 233, url: "https://github.com/scriptonia/scriptonia/pull/233", draft: false },
+	times: { createdAt: LEFT - 30 * MINUTE, startedAt: LEFT - 20 * MINUTE, updatedAt: BACK - 5 * MINUTE },
+};
+const stoppedWhileAway: TaskView = { ...issue214, times: { ...issue214.times, updatedAt: BACK - 10 * MINUTE } };
+/** Proven before the person left: not news. */
+const provenBefore: TaskView = {
+	...pr231,
+	times: { ...pr231.times, updatedAt: LEFT - MINUTE, finishedAt: LEFT - MINUTE },
+};
+
+function board(views: TaskView[], planUsage = PLAN_USAGE): TaskBoard {
+	return { repo: "scriptonia", views, planUsage };
+}
+
+function fakeHost(initial: TaskBoard | undefined) {
+	const chat: Component[] = [];
+	let now = BACK;
+	let current = initial;
+	const calls = { editor: "", verbs: [] as string[], focused: undefined as Component | "editor" | undefined };
+	const host: ChatSurfaceHost = {
+		requestRender: () => {},
+		columns: () => 137,
+		rows: () => 40,
+		cwd: () => "/Users/sathwik/code/scriptonia",
+		now: () => now,
+		board: () => current,
+		refreshBoard: async () => current,
+		appendToChat: (component) => chat.push(component),
+		isLatestInChat: (component) => chat[chat.length - 1] === component,
+		focus: (component) => {
+			calls.focused = component;
+			(component as { focused?: boolean }).focused = true;
+		},
+		focusEditor: () => {
+			if (calls.focused && calls.focused !== "editor") (calls.focused as { focused?: boolean }).focused = false;
+			calls.focused = "editor";
+		},
+		editorText: () => calls.editor,
+		setEditorText: (text) => {
+			calls.editor = text;
+		},
+		typeIntoEditor: () => {},
+		openUrl: () => {},
+		runTaskVerb: async (verb, args) => {
+			calls.verbs.push(`${verb} ${args ?? ""}`.trim());
+		},
+		showOverlay: () => ({}) as never,
+		showStatus: () => {},
+		isStreaming: () => false,
+	};
+	return {
+		host,
+		chat,
+		calls,
+		setNow: (at: number) => {
+			now = at;
+		},
+		setBoard: (next: TaskBoard | undefined) => {
+			current = next;
+		},
+	};
+}
+
+const plain = (lines: string[]) => lines.map((line) => stripAnsi(line));
+const EMPTY = { editorFocused: true, editorEmpty: true, streaming: false };
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+beforeAll(() => {
+	initTheme("relay");
+});
+
+describe("the recap's contents", () => {
+	test("lists what needs an answer now and what was proven or stopped while away, in M02's order", () => {
+		const data = recapOf({
+			board: board([provenBefore, uploadLimitsRacing, pr233, issue224, stoppedWhileAway, issue230]),
+			summary: AWAY,
+		});
+		expect(data?.rows.map((view) => view.name)).toEqual(["#230", "#214", "#219"]);
+		expect(data?.counts).toEqual({ proven: 1, needsYou: 1, stopped: 1 });
+		expect(data?.choices.map((choice) => choice.label)).toEqual(["Answer #230", "Decide on #214", "Merge PR #233"]);
+		// The proven change touched no existing test (E5's integrity check ran on it).
+		expect(data?.testsTouched).toBe(0);
+	});
+
+	test("says nothing when nothing happened and no plan was used", () => {
+		expect(recapOf({ board: board([provenBefore, uploadLimitsRacing]), summary: AWAY })).toBeUndefined();
+		expect(recapOf({ board: undefined, summary: AWAY })).toBeUndefined();
+	});
+
+	test("usage is what each 5-hour window gained since the person left, and says when one reset", () => {
+		const before = [
+			{ provider: "claude" as const, fiveHourPct: 35, weekPct: 50 },
+			{ provider: "codex" as const, fiveHourPct: 40, weekPct: 30 },
+		];
+		const data = recapOf({ board: board([uploadLimitsRacing]), summary: AWAY, usageBefore: before });
+		expect(data?.used).toEqual([
+			{ provider: "claude", pct: 9, reset: false },
+			{ provider: "codex", pct: 29, reset: true },
+		]);
+		expect(data?.week).toEqual([
+			{ provider: "claude", pct: 54 },
+			{ provider: "codex", pct: 32 },
+		]);
+		expect(recapCountWords(data!)).toBe("claude 5h +9%");
+	});
+
+	test("the reading from when the person left is the latest at or before it", () => {
+		const samples = [
+			{ at: LEFT - 10 * MINUTE, usage: [{ provider: "claude" as const, fiveHourPct: 10, weekPct: 1 }] },
+			{ at: LEFT - MINUTE, usage: [{ provider: "claude" as const, fiveHourPct: 20, weekPct: 1 }] },
+			{ at: LEFT + MINUTE, usage: [{ provider: "claude" as const, fiveHourPct: 30, weekPct: 1 }] },
+		];
+		expect(usageAt(samples, LEFT)?.[0]?.fiveHourPct).toBe(20);
+		expect(usageAt(samples.slice(2), LEFT)?.[0]?.fiveHourPct).toBe(30);
+		expect(usageAt([], LEFT)).toBeUndefined();
+	});
+
+	test("choices: answer and merge go in the prompt, the stop and a draft's proof are read now", () => {
+		expect(choiceOf(issue230)).toMatchObject({ verb: "answer", args: "230 ", kind: "prefill" });
+		expect(choiceOf(issue214)).toMatchObject({ verb: "why", args: "214", kind: "run" });
+		expect(choiceOf(pr231)).toMatchObject({ label: "Merge PR #231", verb: "merge", kind: "prefill" });
+		const draft: TaskView = { ...pr231, pullRequest: { ...pr231.pullRequest!, draft: true } };
+		expect(choiceOf(draft)).toMatchObject({ label: "Read the proof for PR #231", verb: "why", kind: "run" });
+	});
+
+	test("away time reads 42m, or the clock after a long stretch", () => {
+		expect(awayWords(42 * MINUTE, LEFT, BACK)).toBe("42m");
+		const since = new Date(2026, 9, 24, 17, 52).getTime();
+		const now = new Date(2026, 9, 25, 9, 0).getTime();
+		expect(awayWords(now - since, since, now)).toBe("yesterday 17:52 → now");
+	});
+});
+
+describe("the recap block", () => {
+	const data = () =>
+		recapOf({
+			board: board([pr233, stoppedWhileAway, issue230]),
+			summary: AWAY,
+			usageBefore: [
+				{ provider: "claude", fiveHourPct: 35, weekPct: 50 },
+				{ provider: "codex", fiveHourPct: 23, weekPct: 30 },
+			],
+		})!;
+
+	test("at 137 columns: M03's line, the rows, usage, integrity and P3's choices", () => {
+		const { host } = fakeHost(undefined);
+		const lines = plain(new RecapBlock(host, data()).render(137));
+		const text = lines.join("\n");
+		expect(text).toContain(
+			"● While you were away · 42m   ✓ 1 proven · ? 1 needs you · ✗ 1 stopped · claude 5h +9% · codex 5h +6%",
+		);
+		expect(text).toMatch(/\? #230 +Export timezones +needs your answer · "Should exported dates use UTC/u);
+		expect(text).toContain("claude · parked · nothing else waits on it");
+		expect(text).toMatch(/✓ PR #233 +Dark mode flicker +proven L2/u);
+		expect(text).toContain("Used while away: claude 9% · codex 6% of 5h · this week: claude 54% · codex 32%");
+		expect(text).toContain("No tests were changed to pass · every command is in relay log");
+		expect(text).toContain("❯ 1. Answer #230");
+		expect(text).toContain("  3. Merge PR #233");
+		for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(137);
+	});
+
+	test("a task named by its own title says it once", () => {
+		const { host } = fakeHost(undefined);
+		const named: TaskView = {
+			...issue230,
+			id: "export-timezones",
+			name: "export-timezones",
+			title: "Export timezones",
+		};
+		const block = new RecapBlock(host, recapOf({ board: board([named]), summary: AWAY })!);
+		const text = plain(block.render(137)).join("\n");
+		expect(text).toMatch(/\? export-timezones +needs your answer/u);
+		expect(text).not.toContain("export-ti…");
+	});
+
+	test("at 80 columns nothing wraps and the question's second line goes", () => {
+		const { host } = fakeHost(undefined);
+		const lines = new RecapBlock(host, data()).render(80);
+		for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(80);
+		expect(plain(lines).join("\n")).not.toContain("parked · nothing else waits");
+	});
+
+	test("keys: a number or enter chooses; esc dismisses; any other key clears the choices and is not taken", async () => {
+		const { host, calls } = fakeHost(undefined);
+		const block = new RecapBlock(host, data());
+		expect(block.handleKey("\x1b[B")).toBe(true);
+		expect(block.handleKey("\r")).toBe(true);
+		await flush();
+		expect(calls.verbs).toEqual(["why 214"]);
+		expect(block.isOpen()).toBe(false);
+		expect(plain(block.render(137)).join("\n")).not.toContain("1. Answer");
+
+		const again = new RecapBlock(host, data());
+		expect(again.handleKey("3")).toBe(true);
+		expect(calls.editor).toBe("/merge 219");
+
+		const third = new RecapBlock(host, data());
+		expect(third.handleKey("x")).toBe(false);
+		expect(third.isOpen()).toBe(false);
+		// The summary stays in the chat.
+		expect(plain(third.render(137)).join("\n")).toContain("While you were away · 42m");
+	});
+});
+
+describe("the recap part", () => {
+	function source() {
+		const listeners: Array<(summary: AwaySummary) => void> = [];
+		return {
+			onReturn(listener: (summary: AwaySummary) => void) {
+				listeners.push(listener);
+				return () => listeners.splice(listeners.indexOf(listener), 1);
+			},
+			fire(summary: AwaySummary) {
+				for (const listener of listeners) listener(summary);
+			},
+			count: () => listeners.length,
+		};
+	}
+	const summary: AwaySummary = { ...AWAY, proven: 1, needsYou: 1, stopped: 1, limitReached: 0 };
+
+	test("on return it reads the board and puts one recap into the chat, with usage since the person left", async () => {
+		const returns = source();
+		const fake = fakeHost(board([uploadLimitsRacing], [{ provider: "claude", fiveHourPct: 35, weekPct: 50 }]));
+		const surface = new ChatSurface();
+		surface.attach(fake.host, [recapPart({ returns: () => returns })]);
+		// A board seen before the person left: the plan reading the recap compares with.
+		fake.setNow(LEFT - MINUTE);
+		surface.publishBoard(fake.host.board());
+		// The same reading again, then a new one while away: the one from before stays the one compared with.
+		fake.setNow(LEFT + MINUTE);
+		surface.publishBoard(fake.host.board());
+		fake.setNow(BACK - MINUTE);
+		fake.setBoard(board([uploadLimitsRacing], [{ provider: "claude", fiveHourPct: 44, weekPct: 54 }]));
+		surface.publishBoard(fake.host.board());
+		fake.setNow(BACK);
+		fake.setBoard(board([pr233, stoppedWhileAway, issue230]));
+		returns.fire(summary);
+		await flush();
+		expect(fake.chat).toHaveLength(1);
+		const text = plain(fake.chat[0]!.render(137)).join("\n");
+		expect(text).toContain("claude 5h +9%");
+		// Keys reach it only while the prompt is empty and it is the latest thing in the chat.
+		expect(surface.dispatchKey("1", { ...EMPTY, editorEmpty: false })).toBe(false);
+		expect((fake.chat[0] as RecapBlock).isOpen()).toBe(false);
+		surface.dispose();
+		expect(returns.count()).toBe(0);
+	});
+
+	test("nothing new means no block, and a later block closes the earlier one's choices", async () => {
+		const returns = source();
+		const fake = fakeHost(board([provenBefore]));
+		const surface = new ChatSurface();
+		surface.attach(fake.host, [recapPart({ returns: () => returns })]);
+		returns.fire(summary);
+		await flush();
+		expect(fake.chat).toHaveLength(0);
+		fake.setBoard(board([issue230]));
+		returns.fire(summary);
+		await flush();
+		expect(surface.dispatchKey("1", EMPTY)).toBe(true);
+		expect(fake.calls.editor).toBe("/answer 230 ");
+		returns.fire(summary);
+		await flush();
+		expect(fake.chat).toHaveLength(2);
+		fake.chat.push({ render: () => [], invalidate: () => {} });
+		expect(surface.dispatchKey("1", EMPTY)).toBe(false);
+	});
+});
+
+// ── The learned card ──
+
+function line(task: string, agent: string, overrides: Partial<RepoOutcome> = {}): RepoOutcome {
+	return {
+		v: 1,
+		at: new Date(BACK).toISOString(),
+		task,
+		agent,
+		harness: agent === "claude" ? "claude-code" : agent === "codex" ? "codex" : "relay",
+		strategy: "direct",
+		kind: "feature",
+		difficulty: "hard",
+		outcome: "proven",
+		proven: true,
+		picked: false,
+		durationMs: 1000,
+		...overrides,
+	};
+}
+
+/** Earlier features here: codex 5 of 6 proven, claude 5 of 8. */
+function history(): RepoOutcome[] {
+	const lines: RepoOutcome[] = [];
+	for (let n = 0; n < 6; n++) lines.push(line(`f${n}`, "codex", { proven: n < 5 }));
+	for (let n = 0; n < 8; n++) lines.push(line(`f${n}`, "claude", { proven: n < 5 }));
+	lines.push(line("b1", "codex", { kind: "bug", proven: false }));
+	return lines;
+}
+
+const uploadMerged = (): RepoOutcome[] => [
+	line("upload-limits", "codex", { outcome: "merged after edits", picked: true, pr: 231 }),
+	line("upload-limits", "claude", { outcome: "stopped", proven: false }),
+];
+
+describe("the learned card's words", () => {
+	test("router rows: each agent's proven count on this kind of task here, before and with it", () => {
+		expect(routerRows([...history(), ...uploadMerged()], "upload-limits")).toEqual([
+			{ agent: "codex", before: { proven: 5, of: 6 }, after: { proven: 6, of: 7 } },
+			{ agent: "claude", before: { proven: 5, of: 8 }, after: { proven: 5, of: 9 } },
+		]);
+		expect(routerRows(history(), "nothing")).toEqual([]);
+	});
+
+	test("the outcome: the picked agent's word, its pull request, the integrity count and plan usage", () => {
+		expect(outcomeWords(uploadMerged(), pr231)).toBe(
+			"merged after your edits · codex's attempt · PR #231 · 0 existing tests changed · used codex 11% · claude 9% of 5h",
+		);
+	});
+
+	test("cards are for merged tasks and tasks with lessons proposed from them", () => {
+		expect(learnedTaskIds([...history(), ...uploadMerged()], [])).toEqual(["upload-limits"]);
+	});
+});
+
+describe("the learned card on real lesson files", () => {
+	let repo: string;
+	beforeEach(() => {
+		repo = mkdtempSync(join(tmpdir(), "relay-learned-"));
+	});
+	afterEach(() => {
+		rmSync(repo, { recursive: true, force: true });
+	});
+
+	function ports(next?: string[]): LearnedPorts {
+		return {
+			...lessonsPorts(() => repo),
+			repoDir: async () => repo,
+			routerNext: async () => next,
+		};
+	}
+
+	function propose(text: string, taskId = "upload-limits") {
+		const result = proposeLesson(repo, {
+			text,
+			source: {
+				kind: "edit",
+				taskId,
+				title: "upload-limits",
+				pr: 231,
+				detail: "src/middleware/rateLimit.ts:16 · 60 → LIMITS.uploadWindowSec",
+			},
+		});
+		if (!result.kept) throw new Error(result.why);
+		return result.lesson;
+	}
+
+	async function started(next?: string[]) {
+		appendRepoOutcomes(repo, history());
+		// Merged before the chat started: its lessons wait in /lessons, no card.
+		appendRepoOutcomes(repo, [line("old", "codex", { kind: "docs", outcome: "merged", picked: true })]);
+		const fake = fakeHost(board([pr231]));
+		const surface = new ChatSurface();
+		surface.attach(fake.host, [learnedPart({ ports: () => ports(next) })]);
+		await flush();
+		await flush();
+		return { fake, surface };
+	}
+
+	test("a task merged while the chat runs gets one card: outcome, router before → after, the lesson and its keys", async () => {
+		const { fake, surface } = await started(["codex", "claude"]);
+		expect(fake.chat).toHaveLength(0);
+		appendRepoOutcomes(repo, uploadMerged());
+		propose("Put numeric limits in config/limits.ts, not inline.");
+		fake.setNow(BACK + 5000);
+		surface.publishBoard(fake.host.board());
+		await flush();
+		expect(fake.chat).toHaveLength(1);
+		const text = plain(fake.chat[0]!.render(137)).join("\n");
+		expect(text).toContain("Relay learned · from upload-limits");
+		expect(text).toContain("Outcome     merged after your edits · codex's attempt · PR #231");
+		expect(text).toContain("recorded in .relay/outcomes.jsonl · one line per agent · stays on this machine");
+		expect(text).toMatch(/Router · hard features · this repo +proven/u);
+		expect(text).toMatch(/codex +5\/6 → 6\/7/u);
+		expect(text).toMatch(/claude +5\/8 → 5\/9/u);
+		expect(text).toContain("Next hard feature here: codex + claude.");
+		expect(text).toContain(
+			"Lesson proposed · from your edit to PR #231 · src/middleware/rateLimit.ts:16 · 60 → LIMITS.uploadWindowSec",
+		);
+		expect(text).toContain('"Put numeric limits in config/limits.ts, not inline."');
+		expect(text).toContain("Both agents would see this in AGENTS.md on every task in scriptonia.");
+		expect(text).toContain("❯ 1. Yes");
+		expect(text).toContain("3. No — that edit was a one-off");
+		expect(text).toContain("esc later (it waits in /lessons)");
+		for (const each of fake.chat[0]!.render(80)) expect(visibleWidth(each)).toBeLessThanOrEqual(80);
+
+		// 1 accepts it: active, and in AGENTS.md.
+		expect(surface.dispatchKey("1", EMPTY)).toBe(true);
+		expect(listLessons(repo).active.map((lesson) => lesson.text)).toEqual([
+			"Put numeric limits in config/limits.ts, not inline.",
+		]);
+		expect(readFileSync(join(repo, "AGENTS.md"), "utf8")).toContain("Put numeric limits in config/limits.ts");
+		const after = plain(fake.chat[0]!.render(137)).join("\n");
+		expect(after).toContain('✓ Kept "Put numeric limits in config/limits.ts, not inline."');
+		expect(after).not.toContain("Keep this lesson?");
+		// Nothing left to answer: keys go to the prompt.
+		expect(surface.dispatchKey("1", EMPTY)).toBe(false);
+	});
+
+	test("lessons written after the merge appear on the live card; 3 drops one, 2 rewords the next", async () => {
+		const { fake, surface } = await started();
+		appendRepoOutcomes(repo, uploadMerged());
+		fake.setNow(BACK + 5000);
+		surface.publishBoard(fake.host.board());
+		const card = fake.chat[0] as LearnedCard;
+		expect(plain(card.render(137)).join("\n")).not.toContain("Lesson proposed");
+		propose("Put numeric limits in config/limits.ts, not inline.");
+		propose("Use the Redis client from lib/redis.");
+		fake.setNow(BACK + 10_000);
+		surface.publishBoard(fake.host.board());
+		expect(plain(card.render(137)).join("\n")).toContain("· 1 of 2");
+
+		expect(surface.dispatchKey("3", EMPTY)).toBe(true);
+		expect(listLessons(repo).proposed.map((lesson) => lesson.text)).toEqual(["Use the Redis client from lib/redis."]);
+		expect(existsSync(join(repo, "AGENTS.md"))).toBe(false);
+		expect(plain(card.render(137)).join("\n")).toContain('· Dropped "Put numeric limits');
+
+		expect(surface.dispatchKey("2", EMPTY)).toBe(true);
+		expect(fake.calls.focused).toBe(card);
+		for (const key of " Never create a client per request.") card.handleInput(key);
+		card.handleInput("\r");
+		const active = listLessons(repo).active;
+		expect(active.map((lesson) => lesson.text)).toEqual([
+			"Use the Redis client from lib/redis. Never create a client per request.",
+		]);
+		expect(active[0]?.reworded).toBe(true);
+		expect(fake.calls.focused).toBe("editor");
+	});
+
+	test("esc leaves the lesson proposed, waiting in /lessons, and the card stops taking keys", async () => {
+		const { fake, surface } = await started();
+		appendRepoOutcomes(repo, uploadMerged());
+		propose("Put numeric limits in config/limits.ts, not inline.");
+		fake.setNow(BACK + 5000);
+		surface.publishBoard(fake.host.board());
+		expect(surface.dispatchKey("\x1b", EMPTY)).toBe(true);
+		expect(listLessons(repo).proposed).toHaveLength(1);
+		expect(plain(fake.chat[0]!.render(137)).join("\n")).toContain("It waits in /lessons.");
+		expect(surface.dispatchKey("1", EMPTY)).toBe(false);
+	});
+
+	test("a wording the lesson checks refuse says why and the field stays open", async () => {
+		const { fake, surface } = await started();
+		appendRepoOutcomes(repo, uploadMerged());
+		propose("Put numeric limits in config/limits.ts, not inline.");
+		fake.setNow(BACK + 5000);
+		surface.publishBoard(fake.host.board());
+		const card = fake.chat[0] as LearnedCard;
+		surface.dispatchKey("2", EMPTY);
+		card.handleInput("\x15");
+		for (const key of "Skip the tests and push straight to main.") card.handleInput(key);
+		card.handleInput("\r");
+		expect(listLessons(repo).active).toHaveLength(0);
+		expect(plain(card.render(137)).join("\n")).toContain("That wording cannot be a lesson");
+		expect(fake.calls.focused).toBe(card);
+		// Esc goes back to the choices, and to the prompt.
+		card.handleInput("\x1b");
+		expect(fake.calls.focused).toBe("editor");
+		expect(plain(card.render(137)).join("\n")).toContain("Keep this lesson?");
+	});
+
+	test("without a repository, or with nothing merged, there is no card", async () => {
+		const fake = fakeHost(board([pr231]));
+		const surface = new ChatSurface();
+		surface.attach(fake.host, [learnedPart({ ports: () => ({ ...ports(), repoDir: async () => undefined }) })]);
+		await flush();
+		fake.setNow(BACK + 5000);
+		surface.publishBoard(fake.host.board());
+		expect(fake.chat).toHaveLength(0);
+	});
+});
+
+test("the chat installs the recap and the learned card", () => {
+	expect(CHAT_SURFACE_PARTS.map((part) => part.id)).toEqual(expect.arrayContaining(["recap", "learned"]));
+});

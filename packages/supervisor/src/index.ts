@@ -8,10 +8,12 @@ export {
 } from "./actions-runner.js";
 export { adaptable, adaptationReasons, describeAdaptation } from "./adaptation.js";
 export {
+	addBlueprintEntries,
 	addTestGate,
 	BLUEPRINT_PATH,
 	BLUEPRINT_VERSION,
 	type Blueprint,
+	type BlueprintListField,
 	type BlueprintRunner,
 	type BlueprintScope,
 	type BlueprintService,
@@ -165,6 +167,12 @@ export {
 	taskLogFile,
 } from "./events.js";
 export {
+	failingTestNames,
+	isAllowedFailure,
+	MAX_FAILING_TEST_NAMES,
+	onlyAllowedFailures,
+} from "./failing-tests.js";
+export {
 	describeNothingToSuggest,
 	type ExcludedSuggestion,
 	type ExclusionCause,
@@ -194,6 +202,7 @@ export {
 	formatGateFailure,
 	type GateReport,
 	type GateRun,
+	gatePassed,
 	runCommand,
 	runGates,
 } from "./gates.js";

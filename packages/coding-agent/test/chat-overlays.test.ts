@@ -365,6 +365,10 @@ describe("T09 watch", () => {
 		expect(
 			watchLineOf({ ...base, actor: "relay", about: "codex", kind: "verdict", verdict: "proven", level: "L1" }).text,
 		).toBe("codex · proven ✓ L1");
+		// E7's closed line (a question that closed unanswered) has its line too.
+		expect(watchLineOf({ ...base, actor: "relay", kind: "closed", reason: "codex was proven first" }).text).toBe(
+			"question closed · codex was proven first",
+		);
 	});
 
 	test("the composer steers through the follow-up path, and Esc keeps an unsent draft", async () => {
