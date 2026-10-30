@@ -259,36 +259,38 @@ export async function fetchPlan(
 export function parsePlan(value: unknown): RelayPlan | undefined {
 	if (typeof value !== "object" || value === null) return undefined;
 	const answer = value as Record<string, unknown>;
-	const name = answer.plan;
+	const name = answer["plan"];
 	if (name !== "free" && name !== "pro" && name !== "team" && name !== "enterprise") return undefined;
-	const source = answer.source;
+	const source = answer["source"];
 	const fallback = PLAN_LIMITS[name];
 	const limits =
-		typeof answer.limits === "object" && answer.limits !== null ? (answer.limits as Record<string, unknown>) : {};
+		typeof answer["limits"] === "object" && answer["limits"] !== null
+			? (answer["limits"] as Record<string, unknown>)
+			: {};
 	return {
 		plan: name,
 		source: source === "trial" || source === "personal" || source === "team" ? source : "none",
-		team: teamOf(answer.team),
-		seats: seatsOf(answer.seats),
-		trialEndsAt: text(answer.trial_ends_at),
-		renewsAt: text(answer.renews_at),
+		team: teamOf(answer["team"]),
+		seats: seatsOf(answer["seats"]),
+		trialEndsAt: text(answer["trial_ends_at"]),
+		renewsAt: text(answer["renews_at"]),
 		limits: {
-			queueRepositories: repositories(limits.queue_repositories, fallback.queueRepositories),
-			unattended: flag(limits.unattended, fallback.unattended),
-			router: flag(limits.router, fallback.router),
-			sandboxChecks: flag(limits.sandbox_checks, fallback.sandboxChecks),
+			queueRepositories: repositories(limits["queue_repositories"], fallback.queueRepositories),
+			unattended: flag(limits["unattended"], fallback.unattended),
+			router: flag(limits["router"], fallback.router),
+			sandboxChecks: flag(limits["sandbox_checks"], fallback.sandboxChecks),
 			// Unlike the others, absent is Free's answer whatever the plan: it gates where checks run (D-69).
-			runners: flag(limits.runners, false),
+			runners: flag(limits["runners"], false),
 		},
-		sandbox: sandboxOf(answer.sandbox),
+		sandbox: sandboxOf(answer["sandbox"]),
 	};
 }
 
 function teamOf(value: unknown): { slug: string; name: string } | null {
 	if (typeof value !== "object" || value === null) return null;
 	const team = value as Record<string, unknown>;
-	const slug = text(team.slug);
-	const name = text(team.name);
+	const slug = text(team["slug"]);
+	const name = text(team["name"]);
 	return slug === null || name === null ? null : { slug, name };
 }
 
@@ -296,12 +298,12 @@ function sandboxOf(value: unknown): PlanSandbox | null {
 	if (typeof value !== "object" || value === null) return null;
 	const sandbox = value as Record<string, unknown>;
 	return {
-		periodStart: text(sandbox.period_start) ?? "",
-		usedMinutes: count(sandbox.used_minutes),
-		allowanceMinutes: count(sandbox.allowance_minutes),
-		packMinutes: count(sandbox.pack_minutes),
-		overageCapMinutes: count(sandbox.overage_cap_minutes),
-		availableMinutes: count(sandbox.available_minutes),
+		periodStart: text(sandbox["period_start"]) ?? "",
+		usedMinutes: count(sandbox["used_minutes"]),
+		allowanceMinutes: count(sandbox["allowance_minutes"]),
+		packMinutes: count(sandbox["pack_minutes"]),
+		overageCapMinutes: count(sandbox["overage_cap_minutes"]),
+		availableMinutes: count(sandbox["available_minutes"]),
 	};
 }
 
