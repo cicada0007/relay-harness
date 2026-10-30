@@ -134,6 +134,11 @@ export interface TaskVerbPorts {
 	openUrl(url: string): void;
 	/** Merges the task's pull request; says into which branch and with which commit. */
 	merge(view: TaskView): Promise<{ base: string; sha?: string }>;
+	/**
+	 * Added 30 Oct 2026 (C12, match the canvas). Merges a proven task that has no pull request on this machine: its
+	 * branch, squashed, into the base branch checked out here. Unset where Relay can only merge through GitHub.
+	 */
+	mergeLocal?(view: TaskView): Promise<{ base: string; sha?: string }>;
 	/** The task's change against the base, or undefined when its branch has nothing yet. */
 	diff(view: TaskView): Promise<TaskDiff | undefined>;
 	/** Puts a stopped task back in the queue; says which try it gets. */
@@ -240,9 +245,23 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 				);
 			}
 			if (!view.pullRequest) {
-				throw new Error(
-					`${view.name} is proven but has no pull request to merge. Its work is on ${view.branch}: ${APP_NAME} diff ${ref}.`,
+				if (!ports.mergeLocal) {
+					throw new Error(
+						`${view.name} is proven but has no pull request to merge. Its work is on ${view.branch}: ${APP_NAME} diff ${ref}.`,
+					);
+				}
+				// No GitHub here (C12): its branch, squashed, into the base branch on this machine.
+				const merged = await ports.mergeLocal(view);
+				const learned = (await ports.afterMerge?.(view, merged).catch(() => undefined)) ?? [];
+				if (json) {
+					printJson({ task: view.id, branch: view.branch, merged: true, local: true, ...merged });
+					return 0;
+				}
+				ports.print(
+					`Merged ${view.branch} into ${merged.base} on this machine (squash)${merged.sha ? ` · ${merged.sha.slice(0, 7)}` : ""}`,
 				);
+				for (const line of learned) ports.print(line);
+				return 0;
 			}
 			const merged = await ports.merge(view);
 			// D-109: what Relay learned from it, while lessons are on: the outcome recorded, and any lesson proposed.

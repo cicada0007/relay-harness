@@ -1,56 +1,99 @@
 /**
- * T16 · LESSONS (`/lessons`; wave 2 of the redesign, C-f, 30 Oct 2026). An Esc overlay with what Relay proposes to
- * learn and what it already uses, read and changed through `relay lessons`' own port:
+ * T16 · LESSONS (`/lessons`; wave 2 of the redesign, C-f; drawn as the canvas draws it, 30 Oct 2026). What Relay
+ * proposes to learn and what it already uses, printed into the chat under the command, read and changed through
+ * `relay lessons`' own port, with its question in the prompt's place:
  *
- *     lessons  2 proposed · 3 active
- *     ──────────────────────────────────────────────────────────────────────────────
- *     Proposed  nothing applies until you accept it
+ *     › /lessons
+ *
+ *     Proposed  from what happened to Relay's pull requests · nothing applies until you accept
+ *
  *     › 1  "Put numeric limits in config/limits.ts, not inline."
- *          from your edit to PR #231 · src/middleware/rateLimit.ts:16
- *     Active
- *       3  "Tests live next to the route: tests/api/<route>.test.ts."
- *     Lessons are one sentence each. If one needs a paragraph, it belongs in the repo's docs.
- *     ──────────────────────────────────────────────────────────────────────────────
- *     ? Accept lesson 1?   Y accept   n reject   e edit the wording   a accept all   esc later
+ *          from your edit to PR #231 · src/middleware/rateLimit.ts:16 · 60 → LIMITS.uploadWindowSec
  *
- * - Y (the default, as every question's) accepts the selected proposal, n rejects it, a accepts every proposal, x
- *   removes the selected active lesson. Each says what it did in the row under the list, and the list is read again.
- * - e rewords a proposal before accepting it, where the port can (lessons for arms, E9); until then it says so.
+ *       2  "Use the Redis client from lib/redis. Never create a client per request."
+ *          from your revert of PR #226 · reverted 40 minutes after merge · "connection storm"
+ *
+ *     Active  claude and codex both see these on every task in scriptonia · written to AGENTS.md, CLAUDE.md kept in sync
+ *
+ *       ·  "Tests live next to the route: tests/api/<route>.test.ts."          accepted 12 Oct
+ *       ·  "No default exports in src/."                                       imported from CLAUDE.md
+ *
+ *     Lessons are one sentence each. If one needs a paragraph, it belongs in the repo's docs.
+ *
+ *     ? Accept lesson 1?   Y accept   n reject   e edit the wording   a accept both   x remove an active one   esc later
+ *
+ * and, while it asks, the status line says "3 active lessons · 2 proposed".
+ *
+ * - It is a block in the chat, not an overlay: it stays in the scrollback as it was once answered or left.
+ * - While it is the last thing in the chat it takes keys on an empty prompt (through the surface's key handler, or the
+ *   keyboard when there is no surface): ↑↓ choose a row, Y (the default, as every question's) accepts the chosen
+ *   proposal, n rejects it, a accepts every proposal ("both" when there are two), x removes the chosen active lesson,
+ *   e rewords a proposal before accepting it where the port can (lessons for arms, E9). Each says what it did on the row
+ *   above the question, and the list is read again. Esc leaves everything as it is ("later"): proposals keep waiting.
  * - Nothing here applies a lesson the person did not accept.
  */
 
-import { matchesKey } from "@relay/tui";
+import { type Component, type Focusable, matchesKey, truncateToWidth, visibleWidth } from "@relay/tui";
 import type { TaskLessons } from "../../../cli/task-verbs.js";
 import type { LessonRow } from "../../../cli/task-words.js";
 import { theme } from "../theme/theme.js";
-import type { ChatSurfaceHost } from "./chat-surface.js";
-import {
-	bodyRows,
-	EscOverlay,
-	frame,
-	hint,
-	hints,
-	keyChar,
-	LineDraft,
-	overlayHeight,
-	scrollTop,
-} from "./overlay-frame.js";
+import type { ChatSurface, ChatSurfaceHost } from "./chat-surface.js";
+import { keyChar, LineDraft } from "./overlay-frame.js";
 import type { ChatViewContext, OverlayPorts } from "./overlay-ports.js";
 
-export class LessonsOverlay extends EscOverlay {
+/** The column an active lesson's "accepted 12 Oct" starts at (T16). */
+export const ACTIVE_SOURCE_COLUMN = 73;
+
+type Row = { lesson: LessonRow; proposed: boolean; number: number };
+
+const white = (text: string) => theme.bold(theme.fg("text", text));
+const dim = (text: string) => theme.fg("muted", text);
+const key = (letter: string, verb: string) => `${white(letter)} ${dim(verb)}`;
+
+/** The block. `openLessons` puts one in the chat; tests make their own. */
+export class LessonsBlock implements Component, Focusable {
+	focused = false;
 	private listed: TaskLessons | undefined;
 	private failure: string | undefined;
 	private selected = 0;
-	private top = 0;
 	private notice: string | undefined;
 	private rewording: LineDraft | undefined;
 	private busy = false;
+	private open = true;
+	private readonly disposers: Array<() => void> = [];
 
 	constructor(
-		host: ChatSurfaceHost,
+		private readonly host: ChatSurfaceHost,
 		private readonly ports: OverlayPorts,
-	) {
-		super(host);
+		private readonly surface?: ChatSurface,
+	) {}
+
+	/** Puts it in the chat, reads the lessons, and starts asking. */
+	start(): this {
+		this.host.appendToChat(this);
+		if (this.surface) {
+			this.disposers.push(
+				this.surface.addKeyHandler({
+					id: "lessons",
+					handle: (data, context) => {
+						if (!this.isOpen()) return false;
+						if (this.rewording) return context.editorFocused && this.handleKey(data);
+						if (!context.editorEmpty) return false;
+						return this.handleKey(data);
+					},
+				}),
+				this.surface.addStatusSegment({
+					id: "lessons",
+					side: "left",
+					order: 40,
+					render: () => (this.isOpen() && this.listed ? dim(countWords(this.listed)) : undefined),
+				}),
+			);
+		} else {
+			this.host.focus(this);
+		}
+		void this.load();
+		return this;
 	}
 
 	async load(): Promise<void> {
@@ -64,11 +107,32 @@ export class LessonsOverlay extends EscOverlay {
 		this.host.requestRender();
 	}
 
-	protected override onOpen(): void {
-		void this.load();
+	/** Asking while it is the last thing in the chat and nobody said "later". */
+	isOpen(): boolean {
+		if (this.open && !this.host.isLatestInChat(this)) this.close();
+		return this.open;
 	}
 
-	private rows(): Array<{ lesson: LessonRow; proposed: boolean; number: number }> {
+	/** Stops asking; what it shows stays in the chat. */
+	close(): void {
+		if (!this.open) return;
+		this.open = false;
+		this.rewording = undefined;
+		for (const dispose of this.disposers.splice(0)) dispose();
+		// Without a surface it had the keyboard: give it back to the prompt.
+		if (this.focused || !this.surface) this.host.focusEditor();
+		this.host.requestRender();
+	}
+
+	handleInput(data: string): void {
+		if (!this.isOpen()) {
+			this.host.focusEditor();
+			return;
+		}
+		this.handleKey(data);
+	}
+
+	private rows(): Row[] {
 		const proposed = this.listed?.proposed ?? [];
 		const active = this.listed?.active ?? [];
 		return [
@@ -77,30 +141,45 @@ export class LessonsOverlay extends EscOverlay {
 		];
 	}
 
-	protected handleKey(data: string): boolean {
+	/** One key while it asks. True when it took the key. */
+	handleKey(data: string): boolean {
 		if (this.rewording) return this.rewordKey(data);
+		if (matchesKey(data, "escape")) {
+			this.close();
+			return true;
+		}
 		const rows = this.rows();
-		const row = rows[this.selected];
 		if (matchesKey(data, "up")) {
 			this.selected = Math.max(0, this.selected - 1);
+			this.host.requestRender();
 			return true;
 		}
 		if (matchesKey(data, "down")) {
 			this.selected = Math.min(Math.max(0, rows.length - 1), this.selected + 1);
+			this.host.requestRender();
 			return true;
 		}
+		const row = rows[this.selected];
 		const char = keyChar(data);
 		if (this.busy || !row) return char !== undefined || matchesKey(data, "enter");
 		if ((char === "Y" || char === "y" || matchesKey(data, "enter")) && row.proposed) {
 			void this.act(() => this.ports.acceptLesson(row.lesson.id));
 			return true;
 		}
-		if (char === "n" && row.proposed) {
+		if ((char === "n" || char === "N") && row.proposed) {
 			void this.act(() => this.ports.removeLesson(row.lesson.id));
 			return true;
 		}
-		if (char === "x" && !row.proposed) {
-			void this.act(() => this.ports.removeLesson(row.lesson.id));
+		if (char === "x") {
+			const active = row.proposed ? rows.find((each) => !each.proposed) : row;
+			if (!active) return true;
+			if (active !== row) {
+				// x on a proposal points at the first active one; x again removes it.
+				this.selected = rows.indexOf(active);
+				this.host.requestRender();
+				return true;
+			}
+			void this.act(() => this.ports.removeLesson(active.lesson.id));
 			return true;
 		}
 		if (char === "a" && (this.listed?.proposed.length ?? 0) > 0) {
@@ -116,13 +195,14 @@ export class LessonsOverlay extends EscOverlay {
 		}
 		if (char === "e" && row.proposed) {
 			if (!this.ports.canReword) {
-				this.notice = theme.fg(
-					"dim",
+				this.notice = dim(
 					"Rewording comes with lessons for arms. For now, accept it as it is, or reject it and say it yourself.",
 				);
+				this.host.requestRender();
 				return true;
 			}
 			this.rewording = new LineDraft(row.lesson.text.replace(/^"|"$/gu, ""));
+			this.host.requestRender();
 			return true;
 		}
 		return char !== undefined;
@@ -133,6 +213,7 @@ export class LessonsOverlay extends EscOverlay {
 		const row = this.rows()[this.selected];
 		if (matchesKey(data, "escape")) {
 			this.rewording = undefined;
+			this.host.requestRender();
 			return true;
 		}
 		if (matchesKey(data, "enter") && row && draft.text.trim()) {
@@ -141,6 +222,7 @@ export class LessonsOverlay extends EscOverlay {
 			return true;
 		}
 		draft.handle(data);
+		this.host.requestRender();
 		return true;
 	}
 
@@ -148,7 +230,7 @@ export class LessonsOverlay extends EscOverlay {
 	private async act(run: () => Promise<string>): Promise<void> {
 		this.busy = true;
 		try {
-			this.notice = theme.fg("muted", await run());
+			this.notice = dim((await run()).split("\n").join(" · "));
 		} catch (error) {
 			this.notice = theme.fg("warning", error instanceof Error ? error.message : String(error));
 		} finally {
@@ -157,82 +239,112 @@ export class LessonsOverlay extends EscOverlay {
 		}
 	}
 
+	invalidate(): void {}
+
 	render(width: number): string[] {
+		const open = this.isOpen();
 		const rows = this.rows();
-		const body: string[] = [];
-		let selectedLine = 0;
-		if (this.failure) body.push(theme.fg("warning", `  ${this.failure}`));
-		else if (!this.listed) body.push(theme.fg("dim", "  Reading the lessons…"));
+		const lines: string[] = [white("› /lessons"), ""];
+		if (this.failure) lines.push(theme.fg("warning", this.failure));
+		else if (!this.listed) lines.push(dim("Reading the lessons…"));
 		else {
+			const here = this.listed.here;
 			const proposed = rows.filter((row) => row.proposed);
 			const active = rows.filter((row) => !row.proposed);
-			body.push(
-				proposed.length > 0
-					? `${theme.bold("Proposed")}  ${theme.fg("dim", "nothing applies until you accept it")}`
-					: `${theme.bold("Proposed")}  ${theme.fg("dim", "none waiting for you")}`,
+			lines.push(
+				`${white("Proposed")}  ${dim(
+					proposed.length === 0
+						? "none waiting for you"
+						: here
+							? "from what happened to Relay's pull requests · nothing applies until you accept"
+							: "nothing applies until you accept it",
+				)}`,
 			);
-			const add = (row: (typeof rows)[number]) => {
-				const index = rows.indexOf(row);
-				const selected = index === this.selected;
-				if (selected) selectedLine = body.length;
-				const mark = selected ? theme.fg("accent", "›") : " ";
-				const number = row.proposed ? String(row.number).padStart(2) : " ·";
-				body.push(`${mark} ${theme.fg("dim", number)}  ${theme.fg("text", row.lesson.text)}`);
-				if (row.lesson.source) body.push(`      ${theme.fg("dim", row.lesson.source)}`);
-			};
-			for (const row of proposed) add(row);
-			body.push(
+			for (const row of proposed) {
+				const selected = open && rows.indexOf(row) === this.selected;
+				const text = `${selected ? "›" : " "} ${row.number}  ${row.lesson.text}`;
+				lines.push(
+					"",
+					selected ? theme.bg("selectedBg", theme.fg("text", padTo(text, width))) : theme.fg("text", text),
+				);
+				if (row.lesson.source) lines.push(`     ${dim(row.lesson.source)}`);
+			}
+			lines.push(
 				"",
-				active.length > 0
-					? `${theme.bold("Active")}  ${theme.fg("dim", "every new session sees these")}`
-					: `${theme.bold("Active")}  ${theme.fg("dim", "none yet")}`,
+				`${white("Active")}  ${dim(
+					active.length === 0
+						? "none yet"
+						: here
+							? `claude and codex both see these on every task in ${here.repo} · written to AGENTS.md, CLAUDE.md kept in sync`
+							: "every new session sees these",
+				)}`,
 			);
-			for (const row of active) add(row);
-			body.push(
-				"",
-				theme.fg("dim", "Lessons are one sentence each. If one needs a paragraph, it belongs in the repo's docs."),
-			);
+			if (active.length > 0) lines.push("");
+			for (const row of active) {
+				const selected = open && rows.indexOf(row) === this.selected;
+				const text = `${selected ? "›" : " "} ·  ${row.lesson.text}`;
+				const gap = Math.max(2, ACTIVE_SOURCE_COLUMN - visibleWidth(text));
+				const body = row.lesson.source ? `${text}${" ".repeat(gap)}` : text;
+				lines.push(
+					selected
+						? theme.bg(
+								"selectedBg",
+								`${theme.fg("text", body)}${row.lesson.source ? dim(row.lesson.source) : ""}`,
+							)
+						: `${theme.fg("text", body)}${row.lesson.source ? dim(row.lesson.source) : ""}`,
+				);
+			}
+			lines.push("", dim("Lessons are one sentence each. If one needs a paragraph, it belongs in the repo's docs."));
 		}
-		const height = overlayHeight(this.host, body.length + 6);
-		const room = bodyRows(height, 2);
-		this.top = scrollTop(this.top, selectedLine, room, body.length);
-		const shown = body.slice(this.top, this.top + room);
-		const listed = this.listed;
-		const title = `${theme.bold("lessons")}  ${theme.fg("dim", listed ? `${listed.proposed.length} proposed · ${listed.active.length} active` : "")}`;
-		return frame({
-			width,
-			title,
-			body: shown,
-			footer: [this.question(rows), this.notice ? `  ${this.notice}` : ""],
-			keys: hints([
-				["↑↓", "choose"],
-				["esc", "later"],
-			]),
-		}).slice(0, height);
+		if (open) {
+			if (this.notice) lines.push("", this.notice);
+			lines.push("", this.question(rows));
+		} else if (this.notice) {
+			lines.push("", this.notice);
+		}
+		return lines.map((line) => (visibleWidth(line) > width ? truncateToWidth(line, width, "…") : line));
 	}
 
-	private question(rows: ReturnType<LessonsOverlay["rows"]>): string {
+	/** The question in the prompt's place (T16 row 38). */
+	private question(rows: readonly Row[]): string {
 		const row = rows[this.selected];
 		if (this.rewording) {
-			return (
-				this.rewording.render(`${theme.fg("accent", "?")} In your words:  `, "one sentence", 200, true) +
-				`   ${hint("enter", "accept")}   ${hint("esc", "cancel")}`
-			);
+			return `${this.rewording.render(`${white("?")} ${white("In your words:")}  `, "one sentence", 200, true)}   ${key("enter", "accept")}   ${key("esc", "cancel")}`;
 		}
-		if (!row) return theme.fg("dim", "Nothing to accept or remove.");
+		const later = key("esc", "later");
+		if (!row) return `${dim("Nothing to accept or remove.")}   ${later}`;
+		const proposals = this.listed?.proposed.length ?? 0;
+		const hasActive = rows.some((each) => !each.proposed);
 		if (row.proposed) {
-			return `${theme.fg("accent", "?")} ${theme.fg("text", `Accept lesson ${row.number}?`)}   ${hints([
-				["Y", "accept"],
-				["n", "reject"],
-				["e", "edit the wording"],
-				["a", "accept all"],
-			])}`;
+			return [
+				`${white(`? Accept lesson ${row.number}?`)}`,
+				key("Y", "accept"),
+				key("n", "reject"),
+				key("e", "edit the wording"),
+				...(proposals > 1 ? [key("a", proposals === 2 ? "accept both" : "accept all")] : []),
+				...(hasActive ? [key("x", "remove an active one")] : []),
+				later,
+			].join("   ");
 		}
-		return `${theme.fg("accent", "?")} ${theme.fg("text", `Lesson ${row.number} is active.`)}   ${hint("x", "remove it")}`;
+		return [`${white(`? Lesson ${row.number} is active.`)}`, key("x", "remove it"), later].join("   ");
 	}
 }
 
+/** "3 active lessons · 2 proposed": the status line's words while the question is asked (T16 row 40). */
+export function countWords(listed: TaskLessons): string {
+	const active = listed.active.length;
+	return `${active} active ${active === 1 ? "lesson" : "lessons"} · ${listed.proposed.length} proposed`;
+}
+
+function padTo(text: string, width: number): string {
+	return text + " ".repeat(Math.max(0, width - visibleWidth(text)));
+}
+
+let current: LessonsBlock | undefined;
+
 /** Opens it in the chat (`/lessons`), for the overlays part and any other part that offers it. */
-export function openLessons(context: ChatViewContext): void {
-	new LessonsOverlay(context.host, context.ports).open(false);
+export function openLessons(context: ChatViewContext): LessonsBlock {
+	current?.close();
+	current = new LessonsBlock(context.host, context.ports, context.surface).start();
+	return current;
 }

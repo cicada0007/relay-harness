@@ -355,15 +355,28 @@ const uploadMerged = (): RepoOutcome[] => [
 describe("the learned card's words", () => {
 	test("router rows: each agent's proven count on this kind of task here, before and with it", () => {
 		expect(routerRows([...history(), ...uploadMerged()], "upload-limits")).toEqual([
-			{ agent: "codex", before: { proven: 5, of: 6 }, after: { proven: 6, of: 7 } },
-			{ agent: "claude", before: { proven: 5, of: 8 }, after: { proven: 5, of: 9 } },
+			{ agent: "codex", before: { proven: 5, of: 6 }, after: { proven: 6, of: 7 }, picked: true },
+			{ agent: "claude", before: { proven: 5, of: 8 }, after: { proven: 5, of: 9 }, stopped: true },
 		]);
 		expect(routerRows(history(), "nothing")).toEqual([]);
 	});
 
-	test("the outcome: the picked agent's word, its pull request, the integrity count and plan usage", () => {
+	test("the outcome: the picked agent's word, the integrity count and plan usage (C12)", () => {
 		expect(outcomeWords(uploadMerged(), pr231)).toBe(
-			"merged after your edits · codex's attempt · PR #231 · 0 existing tests changed · used codex 11% · claude 9% of 5h",
+			"merged after your edits · 0 existing tests changed · used codex 11% · Claude 9%",
+		);
+		// Changes the person asked for, with the change a lesson came from.
+		const proposed = [
+			{
+				id: "l-1",
+				text: "Put numeric limits in config/limits.ts, not inline.",
+				state: "proposed" as const,
+				proposedAt: "",
+				source: { kind: "edit" as const, detail: "src/middleware/rateLimit.ts:16 · 60 → LIMITS.uploadWindowSec" },
+			},
+		];
+		expect(outcomeWords(uploadMerged(), pr231, { asked: 1, proposed })).toBe(
+			"merged after 1 edit you asked for (60 → LIMITS.uploadWindowSec) · 0 existing tests changed · used codex 11% · Claude 9%",
 		);
 	});
 
@@ -427,20 +440,27 @@ describe("the learned card on real lesson files", () => {
 		expect(fake.chat).toHaveLength(1);
 		const text = plain(fake.chat[0]!.render(137)).join("\n");
 		expect(text).toContain("Relay learned · from upload-limits");
-		expect(text).toContain("Outcome     merged after your edits · codex's attempt · PR #231");
+		expect(text).toContain("Outcome     merged after your edits · 0 existing tests changed");
 		expect(text).toContain("recorded in .relay/outcomes.jsonl · one line per agent · stays on this machine");
-		expect(text).toMatch(/Router · hard features · this repo +proven/u);
-		expect(text).toMatch(/codex +5\/6 → 6\/7/u);
-		expect(text).toMatch(/claude +5\/8 → 5\/9/u);
-		expect(text).toContain("Next hard feature here: codex + claude.");
-		expect(text).toContain(
-			"Lesson proposed · from your edit to PR #231 · src/middleware/rateLimit.ts:16 · 60 → LIMITS.uploadWindowSec",
-		);
-		expect(text).toContain('"Put numeric limits in config/limits.ts, not inline."');
-		expect(text).toContain("Both agents would see this in AGENTS.md on every task in scriptonia.");
+		expect(text).toContain("Router · features · this repo");
+		expect(text).toMatch(/proven +usage per proven/u);
+		expect(text).toMatch(/codex +█+░* +5\/6 → 6\/7/u);
+		expect(text).toMatch(/claude +█+░* +5\/8 → 5\/9 .*✗ stopped/u);
+		expect(text).toContain("Next hard feature here: still codex + claude, on your plans.");
+		expect(text).toContain("Lesson proposed · from your edit");
+		expect(text).toContain('"Put numeric limits in config/limits.ts,');
+		expect(text).toContain(' not inline."');
+		expect(text).toContain("Both agents would see this in AGENTS.md on every");
+		expect(text).toContain("task in scriptonia. Remove it any time with /lessons.");
 		expect(text).toContain("❯ 1. Yes");
 		expect(text).toContain("3. No — that edit was a one-off");
-		expect(text).toContain("esc later (it waits in /lessons)");
+		// The keys are on the status line while it asks (C12).
+		const status = surface
+			.statusSegments("left")
+			.map((segment) => segment.render({ columns: 137, board: undefined }));
+		expect(status.map((each) => stripAnsi(each ?? ""))).toContain(
+			"↑↓ choose · enter confirm · esc later (it waits in /lessons)",
+		);
 		for (const each of fake.chat[0]!.render(80)) expect(visibleWidth(each)).toBeLessThanOrEqual(80);
 
 		// 1 accepts it: active, and in AGENTS.md.

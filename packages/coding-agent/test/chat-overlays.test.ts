@@ -28,7 +28,7 @@ import {
 } from "../src/modes/interactive/components/config-overlay.js";
 import { DiffReviewOverlay, parsePatch } from "../src/modes/interactive/components/diff-review-overlay.js";
 import { KeysOverlay, keySections, layoutSections } from "../src/modes/interactive/components/keys-overlay.js";
-import { LessonsOverlay } from "../src/modes/interactive/components/lessons-overlay.js";
+import { LessonsBlock } from "../src/modes/interactive/components/lessons-overlay.js";
 import { chatOverlayPorts, type OverlayPorts } from "../src/modes/interactive/components/overlay-ports.js";
 import { overlayRequest, overlaysPart, withOverlayVerbs } from "../src/modes/interactive/components/overlays-part.js";
 import { WatchOverlay, watchFilters, watchLineOf } from "../src/modes/interactive/components/watch-overlay.js";
@@ -323,7 +323,6 @@ describe("every overlay closes with Esc and gives the prompt back", () => {
 	const makers: Array<[string, (host: ChatSurfaceHost, ports: OverlayPorts) => { open(tall: boolean): unknown }]> = [
 		["watch", (host, ports) => new WatchOverlay({ host, ports, taskId: "upload-limits", refreshMs: 0 })],
 		["diff", (host, ports) => new DiffReviewOverlay({ host, ports, taskId: proven.id })],
-		["lessons", (host, ports) => new LessonsOverlay(host, ports)],
 		["palette", (host) => new CommandPalette({ host, run: () => {} })],
 		["keys", (host) => new KeysOverlay(host)],
 	];
@@ -351,7 +350,6 @@ describe("nothing wraps: every line fits 80×24 and 137×40", () => {
 			const overlays: Array<{ render(width: number): string[]; open(tall: boolean): unknown }> = [
 				new WatchOverlay({ host, ports, taskId: "upload-limits", refreshMs: 0 }),
 				new DiffReviewOverlay({ host, ports, taskId: proven.id }),
-				new LessonsOverlay(host, ports),
 				new CommandPalette({ host, run: () => {} }),
 				new KeysOverlay(host),
 			];
@@ -514,32 +512,48 @@ describe("T14 / C09 diff review", () => {
 });
 
 describe("T16 lessons", () => {
-	test("Y accepts, x removes an active one, e says when rewording is not here yet", async () => {
-		const { host, press } = fakeHost();
+	/** The lessons block goes into the chat and asks while it is the last thing there. */
+	function chatHost(columns = 137) {
+		const made = fakeHost(columns);
+		let last: Component | undefined;
+		made.host.appendToChat = (component) => {
+			last = component;
+		};
+		made.host.isLatestInChat = (component) => component === last;
+		return made;
+	}
+
+	test("Y accepts, x removes an active one, e says when rewording is not here yet, esc leaves it", async () => {
+		const { host, calls } = chatHost();
 		const fake = fakePorts();
-		const overlay = new LessonsOverlay(host, fake.ports);
-		overlay.open(false);
+		const block = new LessonsBlock(host, fake.ports).start();
+		const press = (...keys: string[]) => {
+			for (const key of keys) block.handleInput(key);
+		};
 		await flush();
-		let text = plain(overlay.render(137)).join("\n");
+		let text = plain(block.render(137)).join("\n");
 		expect(text).toContain("? Accept lesson 1?");
 		expect(text).toContain("Put numeric limits");
 		press("e");
-		expect(plain(overlay.render(137)).join("\n")).toContain("Rewording comes with lessons for arms");
+		expect(plain(block.render(137)).join("\n")).toContain("Rewording comes with lessons for arms");
 		press("Y");
 		await flush();
 		await flush();
 		expect(fake.accepted).toEqual(["p1"]);
-		text = plain(overlay.render(137)).join("\n");
+		text = plain(block.render(137)).join("\n");
 		expect(text).toContain("Accepted p1.");
 		expect(text).toContain("Lesson 1 is active.");
 		press("x");
 		await flush();
 		await flush();
 		expect(fake.removed).toEqual(["prompt:a1"]);
+		press(ESC);
+		expect(calls.focused).toBe("editor");
+		expect(plain(block.render(137)).join("\n")).not.toContain("?");
 	});
 
 	test("rewords where the port can", async () => {
-		const { host, press } = fakeHost();
+		const { host } = chatHost();
 		const accepted: Array<[string, string | undefined]> = [];
 		const fake = fakePorts({
 			canReword: true,
@@ -548,12 +562,20 @@ describe("T16 lessons", () => {
 				return "ok";
 			},
 		});
-		const overlay = new LessonsOverlay(host, fake.ports);
-		overlay.open(false);
+		const block = new LessonsBlock(host, fake.ports).start();
 		await flush();
-		press("e", "\x15", ..."Limits live in config/limits.ts.", ENTER);
+		for (const key of ["e", "\x15", ..."Limits live in config/limits.ts.", ENTER]) block.handleInput(key);
 		await flush();
 		expect(accepted).toEqual([["p1", "Limits live in config/limits.ts."]]);
+	});
+
+	test("nothing wraps at 80 or 137 columns", async () => {
+		for (const columns of [80, 137]) {
+			const { host } = chatHost(columns);
+			const block = new LessonsBlock(host, fakePorts().ports).start();
+			await flush();
+			for (const line of block.render(columns)) expect(visibleWidth(line)).toBeLessThanOrEqual(columns);
+		}
 	});
 });
 
