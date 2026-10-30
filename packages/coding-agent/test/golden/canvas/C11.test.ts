@@ -74,3 +74,17 @@ describe("C11 · upload-limits in focus", () => {
 		expect(items.find((item) => item.name === "lessons")?.text).toBe("accept or remove what Relay learned");
 	});
 });
+
+describe("C11 at 80 columns", () => {
+	test("the shell forms go so what each command does keeps its room; nothing is wider than the line", () => {
+		const view = new PaletteView(
+			() => c11Items({ task: pr231, board: BOARD }),
+			"c11",
+			() => BOARD,
+		);
+		const rows = plainRows(view.renderC11(80, 20));
+		expect(rows[1]).toBe("  /merge               merge PR #231 · proven ✓ L2, CI passed");
+		for (const row of rows) expect(row.length).toBeLessThanOrEqual(80);
+		expect(rows.some((row) => row.includes("relay "))).toBe(false);
+	});
+});

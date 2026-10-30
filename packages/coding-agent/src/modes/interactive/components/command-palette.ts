@@ -375,7 +375,8 @@ export class PaletteView {
 		const items = this.matches();
 		this.selected = Math.min(this.selected, Math.max(0, items.length - 1));
 		const filtered = this.draft.text.trim() !== "";
-		const shellAt = Math.max(C11.name + 2 + 20, width - C11.shellFromRight);
+		// Under 100 columns the shell forms go, so what each command does keeps its room.
+		const shellAt = width < 100 ? width + 1 : Math.max(C11.name + 2 + 20, width - C11.shellFromRight);
 		const rows: Array<{ text: string; index?: number }> = [];
 		let group = "";
 		items.forEach((item, index) => {
