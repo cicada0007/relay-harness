@@ -1,8 +1,12 @@
 /**
  * THE PERSON'S ANSWERS TO PARKED QUESTIONS (D-104, amended 30 Oct 2026). `relay answer <task> <text>` and `/answer`
- * write one JSON line per answer to `<queue>/answers.jsonl`, beside the repository's queue. Nothing reads it to an agent
- * yet: lane E7 (parked questions) gives the asking agent the latest answer for its task and turns it into the
- * `task.answered` event. Until then an answer is kept, never lost, and never sent anywhere.
+ * write one JSON line per answer to `<queue>/answers.jsonl`, beside the repository's queue. An answer is kept, never
+ * lost, and never sent anywhere.
+ *
+ * Amended 30 Oct 2026 (E7, D-108): the meta-harness's question desk (`core/meta/arms/question-desk.ts`) reads it while
+ * an agent's question is parked: the first answer for the task and that agent given since the question was shown (or
+ * one given with no question waiting, kept for the next), which it turns into the `task.answered` event, and the agent
+ * goes on with it.
  */
 
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";

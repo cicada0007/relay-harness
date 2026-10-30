@@ -62,6 +62,28 @@ export interface GitHubTaskRecord {
 	reason?: string;
 	/** relayevals.com told this machine to stop it; its queue task, if it has one under way, is still to be cancelled. */
 	cancel?: true;
+	/**
+	 * The revision of the requirements the issue was told (30 Oct 2026): 1 for Understand's first list, one more for
+	 * each correction a reply on the issue asked for and Understand wrote. Unset is 1.
+	 */
+	revision?: number;
+	/**
+	 * A reply on the issue that corrects the requirements (`github.requirements`, 30 Oct 2026), until Understand has
+	 * written them again with it: the comment's id and who wrote it (never its text: that is read from GitHub into the
+	 * queue task's brief), when it was asked, whether the brief has it yet, and how often the attempt was paused for it.
+	 */
+	correction?: GitHubCorrection;
+}
+
+export interface GitHubCorrection {
+	comment: number;
+	by: string;
+	/** When it was asked, epoch ms: a list written after this is the corrected one. */
+	at: number;
+	/** The comment was read and added to the queue task's brief, and the attempt under way was paused. */
+	applied?: true;
+	/** How many times an attempt under way was paused so Understand writes the list again. */
+	pauses?: number;
 }
 
 export const GITHUB_TASKS_FILE = "github-tasks.json";

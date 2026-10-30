@@ -137,6 +137,7 @@ export async function runArmOnPlan(
 		ended: stream.ended,
 		model: stream.model,
 		turns: stream.turns === undefined && turns === undefined ? undefined : (turns ?? 0) + (stream.turns ?? 0),
+		question: stream.question,
 		add: () => undefined,
 	});
 	for (;;) {
@@ -313,6 +314,8 @@ async function runRound(
 		env,
 		onLine: (line) => {
 			stream.add(line);
+			// E7 (D-108): a question for the person stops the harness there; the arm runner parks it.
+			if (stream.question) halted();
 			const entry = parseJsonLine(line);
 			if (!entry) return;
 			if (provider === "claude") {

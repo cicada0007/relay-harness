@@ -111,6 +111,8 @@ export function compareSemver(a, b) {
  */
 export function objectMetadata(name) {
 	if (name.endsWith(".tgz")) return { contentType: "application/gzip", cacheControl: IMMUTABLE };
+	/* The native builds (I2): relay-<version>-<platform>.tar.gz, immutable like the tarballs beside them. */
+	if (isBinaryArchive(name)) return { contentType: "application/gzip", cacheControl: IMMUTABLE };
 	switch (name) {
 		case "SHA256SUMS":
 		/* The release keys' signatures over SHA256SUMS (D-78). Not in the workflow: a CI runner cannot touch a
@@ -238,11 +240,25 @@ export function versionless(name, version) {
  * the root (latest.json, beta.json), not beside it.
  */
 export function releaseObjectNames(sums) {
-	return [...sums.keys()].filter((name) => name.endsWith(".tgz"));
+	return [...sums.keys()].filter((name) => name.endsWith(".tgz") || isBinaryArchive(name));
 }
 
-/** What a release may carry that the release before it did not: its signatures, the first time it is signed. */
-export const RELEASE_ADDITIONS = ["SHA256SUMS.sig"];
+/** The platforms a release carries a native build for (I2), in scripts/pack-relay-release.mjs's order. */
+export const BINARY_PLATFORMS = ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"];
+
+/** Whether a release file is one of its native builds: relay-<version>-<platform>.tar.gz. */
+export function isBinaryArchive(name) {
+	return BINARY_PLATFORMS.some((platform) => name.endsWith(`-${platform}.tar.gz`)) && /^relay-[0-9A-Za-z.-]+\.tar\.gz$/u.test(name);
+}
+
+/**
+ * What a release may carry that the release before it did not: its signatures, the first time it is signed, and its
+ * native builds, the first time it has them (I2). Names are versionless, as compareRelease compares them.
+ */
+export const RELEASE_ADDITIONS = [
+	"SHA256SUMS.sig",
+	...BINARY_PLATFORMS.map((platform) => `relay-<version>-${platform}.tar.gz`),
+];
 
 /**
  * Same names (modulo version) and the same content types as a release that the
@@ -276,7 +292,7 @@ export function compareRelease(label, live, planned, { mayAdd = [] } = {}) {
 }
 
 /** Manifest fields a release may add that the release before it did not have (D-80). */
-export const MANIFEST_ADDITIONS = ["ceilings"];
+export const MANIFEST_ADDITIONS = ["ceilings", "binaries"];
 
 /**
  * The difference between a live manifest's shape and this run's, or undefined when they match. A top-level key in

@@ -83,6 +83,22 @@
  *   and once every arm still working waits, `task.waiting` says the task waits. Another attempt proven meanwhile stops
  *   the wait, as it stops any arm.
  * - **Kept awake.** While a task works or waits, the machine is kept awake (`keepAwake`), and let go when it ends.
+ *
+ * AMENDED 30 Oct 2026 (E7, D-108): **parked questions.** Each attempt has a question desk (`arms/question-desk.ts`):
+ * an arm that asks the person (its `QUESTION.md`, a permission Claude Code was refused, an approval Codex asked for)
+ * parks its question on the task (`Task.question`, `task.question` in the logs, the person told once) while the other
+ * arms keep going; `relay answer` gives it back and the arm goes on; another attempt proven first closes it. Arms are
+ * told the person's rules from the repository's `.relay/config.toml`.
+ * AMENDED 30 Oct 2026 (D-98, the redesign's E6, honest stop v2):
+ * - **Main is red: stop before any arm.** When the snapshot's baseline (`Runnable.baseline`) has tests failing on main
+ *   that the blueprint does not allow (`allowed_failures`), the attempt ends before any arm starts, with a structured
+ *   stop on the repository's side (`stop.ts` `redMainStop`) and `stopNow`, so the queue parks it at once: no plan
+ *   usage is spent, and another try would meet the same main.
+ * - **A structured stop, every branch kept.** With nothing handed over, every attempt with work is kept on its own local
+ *   branch `relay/<task>-<agent>` (`keepArmBranches`) besides the closest one's best-attempt branch and patch, and the
+ *   attempt's `RunResult.stop` says the cause, whose side it is on (Relay's snapshot, the agents, the provider, the
+ *   repository), the one command that gets it going (`relay snapshot --add webkit && relay retry 214`) and every
+ *   branch (`stopOfPick`). The supervisor keeps it on the task when it parks it, and writes it on the task's log.
  */
 
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -91,6 +107,8 @@ import {
 	type CheckRunner,
 	type ControlCommand,
 	ControlFollower,
+	failingTestNames,
+	gatePassed,
 	hasAttemptsTable,
 	LocalCheckRunner,
 	type QueueCommands,
@@ -107,6 +125,7 @@ import {
 	withoutAttemptsTable,
 } from "@relay/supervisor";
 import type { Slots } from "../../utils/slot-pool.js";
+import { getNotifyHub } from "../notify/index.js";
 import type { KeepAwake } from "../plan-usage/keep-awake.js";
 import type { PlanArmOptions } from "../plan-usage/plan-arm.js";
 import { TaskWaiting } from "../plan-usage/waiting.js";
@@ -118,9 +137,11 @@ import { type CliArmOptions, cliArmDriver, type OpenArmSandbox } from "./arms/cl
 import { ArmSteering } from "./arms/control.js";
 import { type DeclaredHarness, declaredArmDrivers } from "./arms/declared.js";
 import { CLAUDE_CODE, type CliHarness, CODEX } from "./arms/harnesses.js";
-import { keepBestAttempt } from "./arms/kept.js";
+import { keepArmBranches, keepBestAttempt } from "./arms/kept.js";
 import type { ArmPortPool } from "./arms/ports.js";
 import type { PricedProvider } from "./arms/pricing.js";
+import { QuestionDesk, type QuestionNotify } from "./arms/question-desk.js";
+import { readNeverRules } from "./arms/questions.js";
 import { RelayArmDriver } from "./arms/relay-arm.js";
 import { ArmResumeStore, removeTaskArms, tasksWithArms } from "./arms/resume.js";
 import { type ArmDriver, type ArmWatch, armTaskDir, createRunArms, describeArm, repairArm } from "./arms/run-arms.js";
@@ -135,7 +156,9 @@ import {
 	untrackedPaths,
 } from "./arms/worktrees.js";
 import { hasEntries, withCommandEnv } from "./check-env.js";
+import { lessonsForArms } from "./lessons/arms.js";
 import { type MetaContext, metaParts, type RealMetaParts, writesBlockedNote } from "./parts.js";
+import { redMainStop, stopOfPick, taskWord } from "./stop.js";
 import type {
 	ArmEnding,
 	ArmSpec,
@@ -249,6 +272,12 @@ export interface MetaTaskRunnerOptions {
 	plan?: Omit<PlanArmOptions, "onWait">;
 	/** Added 30 Oct 2026 (D-107). Held while a task works or waits, so the machine does not sleep. */
 	keepAwake?: Pick<KeepAwake, "acquire">;
+	/**
+	 * Added 30 Oct 2026 (E7, D-108). How an arm's parked question waits: how often answers are looked for, how long it
+	 * waits once shown, and who tells the person (default: the chat's notification hub, when this process has one;
+	 * `false` for nobody).
+	 */
+	questions?: { pollMs?: number; waitMs?: number; notify?: QuestionNotify | false };
 }
 
 /** What a task's last meta attempt picked, for its pull request. */
@@ -396,6 +425,9 @@ export class MetaTaskRunner implements TaskRunner {
 			baseCommit,
 			budgetUsd: queueTask.budgets.usd ?? options.ceilingUsd?.() ?? Number.POSITIVE_INFINITY,
 		};
+		// D-109: the lessons the person accepted here, which every arm is told.
+		const lessons = lessonsForArms(options.repo);
+		if (lessons.length > 0) task.lessons = lessons;
 		const commands: QueueCommands = { ...options.commands, gates: request.gates };
 		// Round 3: where the arms start, once the profile is known: the runnable snapshot when it is current.
 		let start: ArmStart | undefined;
@@ -482,6 +514,28 @@ export class MetaTaskRunner implements TaskRunner {
 				onArmEnded?.(attempt);
 			},
 		};
+		// E7: an arm's question for the person waits here while the other arms keep going. A question an earlier run
+		// left on the task (it stopped while one waited) is not this attempt's: its arm asks again if it still needs to.
+		if (queueTask.question) {
+			await new QueueStore(options.queueDir)
+				.update(queueTask.id, (current) => {
+					delete current.question;
+				})
+				.catch(() => undefined);
+		}
+		const notify = questionNotify(options.questions?.notify);
+		const questions = new QuestionDesk({
+			queueDir: options.queueDir,
+			taskId: queueTask.id,
+			taskName: queueTask.source.kind === "issue" ? `#${queueTask.source.number}` : queueTask.slug,
+			emit: onEvent,
+			never: readNeverRules(options.repo),
+			...(options.env ? { env: options.env } : {}),
+			...(options.questions?.pollMs === undefined ? {} : { pollMs: options.questions.pollMs }),
+			...(options.questions?.waitMs === undefined ? {} : { waitMs: options.questions.waitMs }),
+			...(notify ? { notify } : {}),
+			...(log ? { log } : {}),
+		});
 		const runArms = createRunArms({
 			dir: this.armsDir,
 			drivers,
@@ -492,12 +546,17 @@ export class MetaTaskRunner implements TaskRunner {
 			onEvent,
 			watch,
 			...(options.ports ? { ports: options.ports } : {}),
+			questions,
 		});
 		// The profile and the budget the arms were given, for the one repair try, which the verifier asks for later.
 		let worked: { task: MetaTask; profile: TaskProfile } | undefined;
 		const machine = this.verifierMachine();
 		const context: MetaContext = {
 			checks: [...request.gates],
+			// D-109: a lesson written from the attempt is the attempt's spend.
+			onLearningCost: (usd) => {
+				spend.usd += finite(usd);
+			},
 			...(difficultyOf(queueTask) ? { difficulty: difficultyOf(queueTask) } : {}),
 			...(options.singleArm?.(queueTask)
 				? { attempts: 1, oneAtATime: true }
@@ -574,6 +633,17 @@ export class MetaTaskRunner implements TaskRunner {
 			await resume.savePlan(task, { profile, plan, budgetUsd: budgeted.budgetUsd }).catch((error: unknown) => {
 				log?.(`${task.id} could not keep its attempts' plan for a later run: ${messageOf(error)}`);
 			});
+		}
+		// E6: tests that fail on main before any agent ran, and the blueprint does not allow, stop the task here: no arm
+		// starts and no plan usage is spent (T22). Another try would meet the same main, so it is parked now.
+		const red = redMainStop({
+			word: taskWord(queueTask),
+			baseline: profile.runnable.baseline,
+			allowed: commands.allowedFailures,
+		});
+		if (red) {
+			log?.(`${task.id} stops before any agent starts: ${red.cause}`);
+			return { error: `main is red: ${red.cause}`, stop: red, stopNow: true };
 		}
 		// Round 3: every arm and every check starts from the repository's runnable snapshot while it is current.
 		start = await armStartFor({ profile, queueDir: options.queueDir, repo: options.repo, baseCommit });
@@ -717,6 +787,24 @@ export class MetaTaskRunner implements TaskRunner {
 					...(log ? { log } : {}),
 				});
 		if (kept) log?.(`${task.id} ${kept.sentence}`);
+		// E6: every attempt with work on its own local branch too, and the structured stop: cause, whose, next, branches.
+		const branches = kept
+			? await keepArmBranches({ repo: options.repo, task, attempts: final, ...(log ? { log } : {}) })
+			: [];
+		const stop = kept
+			? stopOfPick({
+					word: taskWord(queueTask),
+					attempts: final,
+					pick,
+					sentence: kept.sentence,
+					branches,
+					...(kept.armId ? { closest: kept.armId } : {}),
+					...(profile.runnable.baseline ? { baseline: profile.runnable.baseline } : {}),
+					...(commands.allowedFailures ? { allowed: commands.allowedFailures } : {}),
+				})
+			: undefined;
+		if (stop)
+			log?.(`${task.id} stopped: ${stop.cause} (${stop.whose}'s side)${stop.next ? `; next: ${stop.next}` : ""}`);
 		// E1: every check the verifier ran on each attempt, for the task's log, before the verdict they decided.
 		if (Object.keys(pick.checks).length > 0) request.onEvent?.({ type: "meta.checks", checks: pick.checks });
 		// D-98's amendment: a row for every arm, in words, which the task's report shows as a table (`arms/table.ts`).
@@ -772,6 +860,7 @@ export class MetaTaskRunner implements TaskRunner {
 		}
 		return {
 			error: `no attempt was good enough to hand over: ${pick.reason}${kept ? ` ${kept.sentence}` : ""}`,
+			...(stop ? { stop } : {}),
 			...turns,
 		};
 	}
@@ -971,12 +1060,19 @@ export class MetaTaskRunner implements TaskRunner {
 			];
 		}
 		const where = result.fallback ? `${result.where} (${result.fallback})` : result.where;
-		return ran.map((run) => ({
-			name: run.command,
-			kind: "project" as const,
-			passed: run.exitCode === 0 && !run.timedOut,
-			detail: `${run.timedOut ? "timed out" : `exit ${run.exitCode ?? "without a code"}`} in ${where}${run.exitCode === 0 ? "" : `: ${tail(run.output)}`}`,
-		}));
+		return ran.map((run) => {
+			// E6: a run whose every failed test the blueprint allows passes; a failed one names the tests it failed.
+			const passed = gatePassed(run);
+			const failing = passed ? undefined : failingTestNames(run.output);
+			return {
+				name: run.command,
+				kind: "project" as const,
+				passed,
+				detail: `${run.timedOut ? "timed out" : `exit ${run.exitCode ?? "without a code"}`} in ${where}${run.exitCode === 0 ? "" : `: ${tail(run.output)}`}`,
+				...(run.allowed && run.allowed.length > 0 ? { allowed: [...run.allowed] } : {}),
+				...(failing ? { failing } : {}),
+			};
+		});
 	}
 
 	/**
@@ -1196,4 +1292,17 @@ function tail(text: string): string {
 
 function messageOf(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * E7: who tells the person a question waits: the one given, nobody for `false`, else the chat's notification hub when
+ * this process has one (a queue run inside the chat). Read when told, so a hub installed later is used.
+ */
+function questionNotify(given: QuestionNotify | false | undefined): QuestionNotify | undefined {
+	if (given === false) return undefined;
+	if (given) return given;
+	return {
+		notify: (transition) => getNotifyHub()?.notify(transition),
+		observe: (task, state) => getNotifyHub()?.observe(task, state),
+	};
 }

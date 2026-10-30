@@ -24,14 +24,32 @@ import {
 	tryWord,
 } from "@relay/supervisor";
 import { APP_NAME, getAgentDir } from "../config.js";
+import { gitHubPullReader, type PullFile } from "../core/client/pulls.js";
 import { forgetProposal, keepProposal } from "../core/learning/proposals.js";
 import { lessonLines } from "../core/learning/view.js";
+import { lessonSourceWords } from "../core/meta/lessons/index.js";
+import { type LessonWriter, modelLessonWriter, writePendingLessons } from "../core/meta/lessons/propose.js";
+import { afterMerge } from "../core/meta/lessons/record.js";
+import {
+	acceptLesson as acceptRepoLesson,
+	dropLesson as dropRepoLesson,
+	listLessons,
+	type RepoLesson,
+	type SyncResult,
+	syncLessons,
+} from "../core/meta/lessons/store.js";
+import { metaLessonsEnabled } from "../core/meta/lessons/switch.js";
 import { readOutcomes } from "../core/meta/router/store.js";
 import { understandEnabled } from "../core/meta/understand/switch.js";
+import { verifierModel } from "../core/meta/verify/switch.js";
+import { ModelHealth } from "../core/model-team.js";
 import { PlanUsageStore } from "../core/plan-usage/store.js";
 import { toPlanUsage } from "../core/plan-usage/types.js";
+import { resolveModel } from "../core/queue/models.js";
+import { loadRouting } from "../core/queue/router.js";
 import { forgetLearningEntry, listLearning } from "../core/refinement/learning-store.js";
 import { getGlobalHarnessStateDir } from "../core/refinement/refinement.js";
+import { createAgentSessionServices } from "../core/sdk.js";
 import { storeAnswer } from "../core/tasks/answers.js";
 import { type LoggedTaskEvent, taskViewFromRecords } from "../core/tasks/from-records.js";
 import type { PlanUsage } from "../core/tasks/view.js";
@@ -148,6 +166,9 @@ export function queueTaskPorts(
 			return "end-of-turn";
 		},
 		async snapshot(args) {
+			// E6: `--add <pkg>` and `--allow-failing` change the blueprint the snapshot is made from.
+			const { isSnapshotEdit, runSnapshotEdit } = await import("./snapshot-edit.js");
+			if (isSnapshotEdit(args)) return runSnapshotEdit(args, cwd, { print });
 			if (!understandEnabled()) {
 				print(
 					`The snapshot comes with Understand, which is off on this machine. Try it once with RELAY_META_UNDERSTAND=1 ${APP_NAME} snapshot.`,
@@ -158,13 +179,35 @@ export function queueTaskPorts(
 			return runQueueRunnable(args, cwd, { print });
 		},
 		async lessons() {
-			return readLessons(harnessDir());
+			const machine = await readLessons(harnessDir());
+			const repo = await repoLessonsHere();
+			if (!repo) return machine;
+			return {
+				proposed: [...repo.proposed, ...machine.proposed],
+				active: [...repo.active, ...machine.active],
+				here: { repo: repo.name },
+			};
 		},
-		async acceptLesson(id) {
+		async acceptLesson(id, text) {
+			if (id.startsWith(REPO_LESSON)) {
+				const { identity } = await needRepo();
+				const { lesson, sync } = acceptRepoLesson(identity.path, id.slice(REPO_LESSON.length), {
+					...(text ? { text } : {}),
+				});
+				return `Accepted "${lesson.text}"\n${filesWords(sync)} · every agent here sees it.`;
+			}
+			if (text) throw new Error("Only a lesson about this repository can be accepted in new words.");
 			const kept = keepProposal(harnessDir(), id);
 			return `Accepted "${kept.title}". Every session that starts from now on sees it.`;
 		},
 		async removeLesson(id) {
+			if (id.startsWith(REPO_LESSON)) {
+				const { identity } = await needRepo();
+				const { lesson, was, sync } = dropRepoLesson(identity.path, id.slice(REPO_LESSON.length));
+				return was === "active"
+					? `Dropped "${lesson.text}"\nTaken out of ${filesWords(sync, "out")} · no agent here is told it any more.`
+					: `Dropped "${lesson.text}"\nIt was never applied, so nothing changes.`;
+			}
 			const [kind, entry] = splitKey(id);
 			if (kind && entry) {
 				await forgetLearningEntry(kind, entry);
@@ -173,8 +216,113 @@ export function queueTaskPorts(
 			const forgotten = forgetProposal(harnessDir(), id);
 			return `Removed "${forgotten.title}". It changes nothing.`;
 		},
+		async afterMerge(view) {
+			if (!metaLessonsEnabled()) return [];
+			const { identity, dir, store } = await needRepo();
+			const task = (await store.read()).tasks.find((each) => each.id === view.id);
+			const number = view.pullRequest?.number;
+			if (!task || number === undefined) return [];
+			const edit = identity.github ? await personsEdit(identity.github, number, task.commit) : undefined;
+			const messages = readRunEvents(dir)
+				.filter(
+					(event) =>
+						event.taskId === view.id &&
+						event.type === "control.applied" &&
+						(event as { action?: unknown }).action === "message",
+				)
+				.flatMap((event) => {
+					const text = (event as { text?: unknown }).text;
+					return typeof text === "string" ? [text] : [];
+				});
+			const { evidence, recorded } = afterMerge({
+				repoDir: identity.path,
+				taskId: view.id,
+				title: task.title,
+				request: task.brief,
+				pr: number,
+				outcomes: readOutcomes(dir),
+				...(edit ? { edit } : {}),
+				messages,
+			});
+			const lines =
+				recorded > 0 ? ["Recorded in .relay/outcomes.jsonl · one line per agent · stays on this machine"] : [];
+			if (evidence.length === 0) return lines;
+			const writer = await lessonWriterHere(identity.path).catch(() => undefined);
+			if (!writer) return lines;
+			const written = await writePendingLessons(identity.path, writer, { taskId: view.id });
+			for (const lesson of written.proposed) {
+				lines.push(
+					`Lesson proposed · ${lessonSourceWords(lesson)}: "${lesson.text}" · ${APP_NAME} lessons accept, or drop it`,
+				);
+			}
+			return lines;
+		},
 		sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 	};
+
+	/** D-109: this repository's lessons, as rows, while lessons for arms are on. A hand edit to the files is read first. */
+	async function repoLessonsHere(): Promise<(TaskLessons & { name: string }) | undefined> {
+		if (!metaLessonsEnabled()) return undefined;
+		const found = await repoHere();
+		if (!found) return undefined;
+		const repoDir = found.identity.path;
+		syncLessons(repoDir);
+		const listed = listLessons(repoDir);
+		const row = (lesson: RepoLesson) => ({
+			id: `${REPO_LESSON}${lesson.id}`,
+			text: `"${lesson.text}"`,
+			source: lessonSourceWords(lesson),
+		});
+		return {
+			name: found.identity.github ? found.identity.name : basename(repoDir),
+			proposed: listed.proposed.map(row),
+			active: listed.active.map(row),
+		};
+	}
+}
+
+/** What `relay lessons` takes for a lesson about this repository (D-109): its id after this mark. */
+const REPO_LESSON = "repo:";
+
+/** "written to AGENTS.md, CLAUDE.md kept in sync", or for a drop "AGENTS.md and CLAUDE.md". */
+function filesWords(sync: SyncResult, how: "in" | "out" = "in"): string {
+	const files = [...sync.written, ...sync.removed];
+	if (how === "out") return files.length > 0 ? files.join(" and ") : "AGENTS.md";
+	if (files.length === 0) return "AGENTS.md already says it";
+	const [first, ...rest] = files;
+	return `Written to ${first}${rest.length > 0 ? `, ${rest.join(", ")} kept in sync` : sync.claudeSkipped ? ` (${sync.claudeSkipped})` : ""}`;
+}
+
+/**
+ * The person's edit on top of Relay's commit (D-109): the files GitHub shows from Relay's commit to the pull request's
+ * head, when the head moved on from it. Undefined when it did not, or GitHub could not be read.
+ */
+async function personsEdit(
+	fullName: string,
+	number: number,
+	commit: string | undefined,
+): Promise<PullFile[] | undefined> {
+	if (!commit) return undefined;
+	const reader = await gitHubPullReader({}).catch(() => undefined);
+	if (!reader) return undefined;
+	const pull = await reader.pull(fullName, number).catch(() => undefined);
+	if (!pull?.headSha || pull.headSha === commit) return undefined;
+	const compared = await reader.compare(fullName, commit, pull.headSha).catch(() => undefined);
+	return compared && compared.files.length > 0 ? compared.files : undefined;
+}
+
+/** The verifier's model, as `relay queue run` gives it, to write lessons after a merge (D-109). */
+async function lessonWriterHere(repoDir: string): Promise<LessonWriter> {
+	const services = await createAgentSessionServices({ cwd: repoDir, agentDir: getAgentDir() });
+	const routing = await loadRouting({
+		settings: services.settingsManager,
+		registry: services.modelRegistry,
+		health: ModelHealth.create(getAgentDir()),
+	});
+	return modelLessonWriter({
+		model: resolveModel(routing.registry, verifierModel(routing.policy.tiers)),
+		registry: routing.registry,
+	});
 }
 
 /** The time of day on this machine: "09:14", or "09:14:05". */
