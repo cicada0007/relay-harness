@@ -1,12 +1,18 @@
-Scriptonia · Team · October
-  Seats         10, paid for by Scriptonia · $20/seat yearly, $25 monthly
-  Sandbox pool  100h this month · 58h 20m used · resets Nov 1 · ████████████░░░░░░░░ 58% · 10h per seat, pooled
-  Team limits   at most 40 turns a task · autonomy deliver · on an API key: $5 a task · version 4 · members can't loosen these
+relay 0.6 · org scriptonia · Team · you are @maya, admin · claude ✓ Claude Max · codex ✓ ChatGPT
 
-  person  proven   sandbox used / cap   plan usage, % of their own plan
-  @maya       24   14h of 30h           claude wk 40% · codex wk 22%
-  @arjun      41   32h of 40h  80%      claude wk 66% · codex wk 38%
-  @sam         2   0m of 20h            claude wk 4%
+Scriptonia · Team · October
+
+  Seats         8 active of 10 · billed for active seats only · $20/seat yearly
+  Cloud pool    100h this month · 58h 20m used · resets Nov 1   ████████████░░░░░░░░ 58%   10h per active seat, pooled
+
+  person      proven   cloud used / cap       plan usage, % of their own Claude / ChatGPT window
+  @maya           24   14h of 30h             claude wk 40% · codex wk 22%
+  @arjun          41   32h of 40h  80%        claude wk 66% · codex wk 38%     ▲ alert sent to you and #relay · 10:14
+  @sam             2    0h of 20h             claude wk 4%                     joined Oct 22
   proven = tasks proven this month · usage is never shown in dollars · each person uses their own plan
 
-  Change sandbox caps, the team's limits or invite someone: https://relayevals.com/control/team
+  Policy floor  at most 40 turns a task · autonomy deliver · on an API key: $5 a task   members can't loosen these
+  Approvers     payments/** needs @maya   Relay routes the PR to you before it can merge
+  Slack         #relay   proven, stopped, questions, requests to you, 80% cloud alerts
+
+  Cloud caps, the policy and invites are on the Team page: https://relayevals.com/control/team

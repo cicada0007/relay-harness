@@ -1,23 +1,22 @@
-● You're on Pro, paid through 2027-03-03 · this month so far · resets Nov 1
-    queue             any number of repositories at once
-    unattended runs   on · runs keep going after the terminal closes
-    a model per task  on · one model plans and reviews, another works
-    sandbox checks    48m of 5h used · 4h 12m left
-                      after that, checks run on this laptop
-    AI usage          your own Claude and ChatGPT plans, as %
-                      Relay never charges for it
-                      claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%
 
-                             Free               Pro  ← you
-  queue                      1 repo at a time   any number
-  unattended runs            —                  ✓
-  a model per task           —                  ✓
-  sandbox checks             —                  5 h/mo
-  your own runners           —                  —
-  price (yearly · monthly)   $0                 $12 · $15
+● You're on Pro · this month so far · resets Nov 1
+
+    queue             any number of repositories at once
+    unattended runs   on   runs keep going after the terminal closes
+    a model per task  on   one model plans and reviews, another works
+    cloud             ██░░░░░░░░░░░░ 48m of 5h used
+                      4h 12m left · after that, checks run on this laptop
+
+                            Free                Pro  ← you
+  queue                     1 repo at a time    any number
+  unattended runs           —                   ✓
+  a model per task          —                   ✓
+  cloud time                —                   5 h/mo
+  your own runners          —                   —
+  price (yearly · monthly)  $0                  $12 · $15
   Team and Enterprise: a wider terminal shows them, or relayevals.com/pricing
 
-  In every plan: the whole agent · sandboxes · Relay runs the proof
-                 0 tests changed check · honest stops · never buys usage
+  In every plan: sandboxes · Relay runs the proof · 0 tests changed check
+                 honest stops · never buys usage
 
 Billing: relay downgrade · a team: relay upgrade team

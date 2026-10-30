@@ -243,7 +243,7 @@ A token sees what its own account sees: that account's machines, and for a team 
 
 ## Being offered sync
 
-Sync is off until you turn it on, and Relay asks about it at most once in a machine's life: when you run `relay upgrade`, or when `relay plan` finds your Pro trial has begun. The question says what is sent and what is not, and either answer is remembered, so you are not asked again.
+Sync is off until you turn it on, and Relay asks about it at most once in a machine's life: when `relay plan` finds your Pro trial has begun. (`relay upgrade` asked too until 30 Oct 2026; it now ends at what changed, as the design draws it.) The question says what is sent and what is not, and either answer is remembered, so you are not asked again.
 
 - **Yes** turns sync on, as `relay remote on` does. Control stays off.
 - **No** leaves everything off and says how to turn it on later. Nothing about your plan changes.

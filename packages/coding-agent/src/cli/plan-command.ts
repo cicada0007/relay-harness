@@ -26,12 +26,13 @@
  * run nobody is watching cannot approve a code, and is refused with the command
  * to run in a terminal.
  *
- * SYNC IS OFFERED ONCE, AND ONLY HERE AND AT THE TRIAL (PRO-08, D-64). A plan
- * comes with a control room on the web, and `relay upgrade` is one of the two
- * moments D-64 allows the machine to ask whether to sync with it; `relay plan`
- * is the other, when it finds the trial has begun. The question itself, what a
- * no leaves behind and why nobody at a terminal is never asked are all in
- * `core/fleet/sync-offer.ts`. Sync stays off until somebody says yes.
+ * SYNC IS OFFERED ONCE, AT THE TRIAL (PRO-08, D-64). A plan comes with a
+ * control room on the web, and `relay plan` asks whether to sync with it when
+ * it finds the trial has begun. `relay upgrade` asked too until 30 Oct 2026,
+ * when RT03 (the canvas) took the question out: the upgrade ends at what
+ * changed, and `relay remote on` turns sync on at any time. The question
+ * itself, what a no leaves behind and why nobody at a terminal is never asked
+ * are all in `core/fleet/sync-offer.ts`. Sync stays off until somebody says yes.
  */
 
 import { parseArgs } from "node:util";
@@ -55,17 +56,13 @@ import { signInFirstEnabled } from "../core/relay-account/sign-in-first.js";
 import { isRelayAccountLinked } from "../core/relay-account/store.js";
 import { detectNoBrowser } from "../utils/headless.js";
 import { openUrl } from "../utils/open-url.js";
+import { cliPaint, type Paint, paintLine, whereWords } from "./plan-screens/paint.js";
+import { checkoutLines, pickerLines } from "./plan-screens/upgrade-sheet.js";
 import { personAtTerminal, signInHere } from "./relay-sign-in-here.js";
 import { stdinKeys, type TerminalKeys, type TerminalSignInOutcome } from "./relay-sign-in-terminal.js";
-import { chooseInTerminal, fold } from "./terminal-choice.js";
+import { chooseInTerminal } from "./terminal-choice.js";
 import { askInTerminal } from "./terminal-question.js";
-import {
-	planOnLines,
-	UPGRADE_PICKER_HINT,
-	type UpgradePick,
-	upgradeChoices,
-	waitForPlanChange,
-} from "./upgrade-wait.js";
+import { planOnLines, type UpgradePick, upgradePicker, waitForPlanChange } from "./upgrade-wait.js";
 
 /** Runs `relay plan [--json] [--refresh]`. Returns the process exit code. */
 export async function runPlanCommand(args: string[], options: PlanCommandOptions = {}): Promise<number> {
@@ -268,6 +265,10 @@ export interface UpgradeCommandOptions extends SyncOfferOptions {
 	timeoutMs?: number;
 	/** The terminal's width, for the picker. */
 	columns?: number;
+	/** Colour; the theme's at a terminal, none for a pipe or NO_COLOR. */
+	paint?: Paint;
+	/** The repository and branch for the picker's status line; read from git when absent. */
+	where?: readonly string[];
 }
 
 /**
@@ -313,15 +314,23 @@ export async function runUpgradeCommand(args: string[], options: UpgradeCommandO
 	const write = options.write ?? ((text: string) => process.stdout.write(text));
 
 	/* RT03's picker: only for a bare `relay upgrade` with a person there. Every flag or word picks for them. */
+	const columns = options.columns ?? (process.stdout.isTTY ? process.stdout.columns : undefined) ?? 137;
+	const paint = options.paint ?? (wait ? await cliPaint(env) : undefined);
+	const painted = (lines: Parameters<typeof paintLine>[0][]) =>
+		lines.map((line) => paintLine(line, paint ?? ((_, t) => t)));
 	let pick: UpgradePick | undefined;
 	const explicit = positionals.length > 0 || values.yearly === true || values.monthly === true || values.pack === true;
 	if (wait && !explicit) {
-		const { choices, picks } = upgradeChoices();
+		const { choices, picks } = upgradePicker();
+		const where = options.where ?? whereWords();
 		const picked = await chooseInTerminal(choices, {
 			keys,
 			write,
-			hint: UPGRADE_PICKER_HINT,
-			width: options.columns ?? (process.stdout.isTTY ? process.stdout.columns : undefined),
+			width: columns,
+			// The box, and the keys on the status line under it while choosing.
+			render: (selected) => painted(pickerLines(choices, selected, columns, { where })),
+			// Once picked the box stays with "✓ chosen" on that line, and the status line's row is left blank.
+			done: (chosen, selected) => painted(pickerLines(choices, selected, columns, { chosen: chosen ?? -1 })),
 		});
 		pick = picked === undefined ? undefined : picks[picked];
 		if (pick === undefined) {
@@ -331,7 +340,6 @@ export async function runUpgradeCommand(args: string[], options: UpgradeCommandO
 		}
 		what = pick.what;
 		interval = pick.interval;
-		log("");
 	} else if (what !== "pack") {
 		pick = { what: what as "pro" | "team", interval };
 	}
@@ -380,10 +388,7 @@ export async function runUpgradeCommand(args: string[], options: UpgradeCommandO
 		log(`This machine is already on ${describePlan(state)}.`);
 	}
 	if (wait) {
-		log("● Opening checkout in your browser · relay never sees your card");
-		const columns = options.columns ?? (process.stdout.isTTY ? process.stdout.columns : undefined) ?? 137;
-		// The link is never cut: a person copies it whole. Its note moves under it when both don't fit.
-		for (const line of fold("  ", [url, "didn't open? copy this link"], columns, "   ")) log(line);
+		for (const line of painted(checkoutLines(url, columns))) log(line);
 	} else {
 		log(what === "pack" ? "Buying 500 sandbox minutes:" : `Starting ${PLAN_LABELS[what as "pro" | "team"]}:`);
 		log(`  ${url}`);
@@ -403,13 +408,13 @@ export async function runUpgradeCommand(args: string[], options: UpgradeCommandO
 			env,
 			sleep: options.sleep ?? abortableSleep,
 			now: options.now ?? Date.now,
+			...(paint ? { paint } : {}),
 			...(options.pollMs !== undefined ? { pollMs: options.pollMs } : {}),
 			...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
 		});
 		log("");
 		if (outcome.kind === "changed") {
-			const columns = options.columns ?? (process.stdout.isTTY ? process.stdout.columns : undefined);
-			for (const line of planOnLines(state, outcome.state, pick, columns)) log(line);
+			for (const line of planOnLines(state, outcome.state, pick, columns, paint)) log(line);
 		} else if (outcome.kind === "cancelled") {
 			log(
 				`Stopped waiting. Nothing has changed on this machine yet; once checkout is done, ${APP_NAME} plans shows the new plan within a minute.`,
@@ -423,11 +428,9 @@ export async function runUpgradeCommand(args: string[], options: UpgradeCommandO
 		(options.refreshPlan ?? (() => refreshPlanInBackground({ agentDir, refresh: true })))();
 	}
 
-	/* D-64's first moment: a plan comes with a control room, so ask once whether to sync with it.
-	   The page is already open and the exit code is already 0 — whatever comes of this, the
-	   upgrade itself is done, and a machine that cannot answer is simply not asked. */
-	log("");
-	await offerRemoteSync("upgrade", syncOffer(options, log));
+	/* RT03 ends at what changed (amended 30 Oct 2026, D-64): the upgrade no longer asks about remote sync, because the
+	   design has no such question. `relay plan` still asks once when the trial begins, and `relay remote on` turns sync
+	   on at any time. */
 	return 0;
 }
 

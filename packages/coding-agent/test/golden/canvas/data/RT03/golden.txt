@@ -1,0 +1,38 @@
+
+
+
+
+
+
+
+
+
+
+~/code/scriptonia $ relay upgrade
+
+╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ❯ 1. Pro · $12/month billed yearly ($144)   ✓ chosen   6 tasks at once · 4 agents · 10 h cloud · phone · GitHub app                     │
+│   2. Pro · $15 month to month                                                                                                           │
+│   3. Team · from $20/seat                              shared rules · pooled cloud · Slack                                              │
+│   4. Not now                                                                                                                            │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+● Opening checkout in your browser · relay never sees your card
+  relay.dev/checkout/[code]   didn't open? copy this link
+  ⠼ Waiting for checkout… · 48s · esc cancel
+
+✓ Pro is on · $144 billed yearly · manage it in relay plans
+
+    tasks at once      1 → 6
+    agents per task    2 → 4
+    cloud this month   10 h        10h 0m left · resets Nov 1
+    phone pings        on          relay phone to pair
+    GitHub app         ready       relay github to install · proof as a PR check · @relay on issues
+
+● #219 starts now · it was queued behind upload-limits · Pro runs them side by side
+  ⠹ running   upload-limits           Working · 2 agents · 21m 40s · esc to interrupt
+  ⠙ running   #219 dark mode flicker  Working · 2 agents · 0m 04s · esc to interrupt
+╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ›  add another task, or ask something                                                                                                   │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+scriptonia · main · enter send · ctrl+j newline · ^D leave, relay keeps working     claude 5h 44% · wk 54%  │  codex 5h 25% · wk 31%  │  cloud 10h 0m

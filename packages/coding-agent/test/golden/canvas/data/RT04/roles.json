@@ -1,0 +1,314 @@
+{
+ "id": "RT04",
+ "size": {
+  "cols": 139,
+  "rows": 38
+ },
+ "rows": [
+  {
+   "row": 14,
+   "runs": [
+    {
+     "col": 0,
+     "text": "›",
+     "role": "dim on selected"
+    },
+    {
+     "col": 1,
+     "text": " #224 from GitHub: CSV export drops unicode                                                                                                ",
+     "role": "text on selected"
+    }
+   ]
+  },
+  {
+   "row": 16,
+   "runs": [
+    {
+     "col": 0,
+     "text": "●",
+     "role": "green"
+    },
+    {
+     "col": 2,
+     "text": "Done means all three pass in tests that Relay runs itself, on a clean copy:",
+     "role": "text"
+    }
+   ]
+  },
+  {
+   "row": 18,
+   "runs": [
+    {
+     "col": 4,
+     "text": "R1",
+     "role": "white"
+    },
+    {
+     "col": 8,
+     "text": "exporting a row with \"Zoë\" gives \"Zoë\" in the CSV, not \"Zo?\"",
+     "role": "text"
+    }
+   ]
+  },
+  {
+   "row": 19,
+   "runs": [
+    {
+     "col": 4,
+     "text": "R2",
+     "role": "white"
+    },
+    {
+     "col": 8,
+     "text": "the file opens in Excel with accents intact (UTF-8 with BOM)",
+     "role": "text"
+    },
+    {
+     "col": 73,
+     "text": "inferred from the issue's screenshot",
+     "role": "dim"
+    }
+   ]
+  },
+  {
+   "row": 20,
+   "runs": [
+    {
+     "col": 4,
+     "text": "R3",
+     "role": "white"
+    },
+    {
+     "col": 8,
+     "text": "plain ASCII exports stay byte-for-byte the same",
+     "role": "text"
+    }
+   ]
+  },
+  {
+   "row": 22,
+   "runs": [
+    {
+     "col": 2,
+     "text": "2 agents try it separately · about 10 minutes · the better proven result wins",
+     "role": "dim"
+    }
+   ]
+  },
+  {
+   "row": 24,
+   "runs": [
+    {
+     "col": 2,
+     "text": "Same rules as always: own sandboxed copy · branch and draft PR · never main, secrets, packages, internet.",
+     "role": "dim"
+    }
+   ]
+  },
+  {
+   "row": 25,
+   "runs": [
+    {
+     "col": 2,
+     "text": "If it has a question, it parks it and tells you. It won't guess, and it won't wait on you.",
+     "role": "dim"
+    }
+   ]
+  },
+  {
+   "row": 27,
+   "runs": [
+    {
+     "col": 0,
+     "text": "╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 28,
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "green"
+    },
+    {
+     "col": 2,
+     "text": "Where should it run?",
+     "role": "white bold"
+    },
+    {
+     "col": 138,
+     "text": "│",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 29,
+   "runs": [
+    {
+     "col": 0,
+     "text": "│                                                                                                                                         │",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 30,
+   "runs": [
+    {
+     "col": 0,
+     "text": "│ ❯ 1. Cloud · ~24 min of your 10h 0m · laptop can close",
+     "role": "green"
+    },
+    {
+     "col": 59,
+     "text": "2 agents × ~10 min + ~4 for Relay's proof run",
+     "role": "dim"
+    },
+    {
+     "col": 138,
+     "text": "│",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 31,
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "green"
+    },
+    {
+     "col": 4,
+     "text": "2. This laptop · free · keep it plugged in",
+     "role": "text"
+    },
+    {
+     "col": 59,
+     "text": "on your Claude Max and ChatGPT Pro · ~12% and ~8% of 5h",
+     "role": "dim"
+    },
+    {
+     "col": 138,
+     "text": "│",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 32,
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "green"
+    },
+    {
+     "col": 4,
+     "text": "3. Ask me each time",
+     "role": "text"
+    },
+    {
+     "col": 138,
+     "text": "│",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 33,
+   "runs": [
+    {
+     "col": 0,
+     "text": "│                                                                                                                                         │",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 34,
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "green"
+    },
+    {
+     "col": 2,
+     "text": "Cloud runs use your API keys (Anthropic, OpenAI), billed by them, not Relay · Claude Max and ChatGPT Pro run on this laptop",
+     "role": "dim"
+    },
+    {
+     "col": 138,
+     "text": "│",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 35,
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "green"
+    },
+    {
+     "col": 2,
+     "text": "ANTHROPIC_API_KEY",
+     "role": "text"
+    },
+    {
+     "col": 20,
+     "text": "✓",
+     "role": "green"
+    },
+    {
+     "col": 22,
+     "text": "· OPENAI_API_KEY",
+     "role": "text"
+    },
+    {
+     "col": 39,
+     "text": "✓",
+     "role": "green"
+    },
+    {
+     "col": 41,
+     "text": "· read from your keychain, never stored by Relay",
+     "role": "dim"
+    },
+    {
+     "col": 138,
+     "text": "│",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 36,
+   "runs": [
+    {
+     "col": 0,
+     "text": "╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 37,
+   "runs": [
+    {
+     "col": 0,
+     "text": "scriptonia · main · enter go · esc cancel                                           claude 5h 44% · wk 54%  │  codex 5h 25% · wk 31%  │  cloud 10h 0m",
+     "role": "dim"
+    }
+   ]
+  }
+ ]
+}

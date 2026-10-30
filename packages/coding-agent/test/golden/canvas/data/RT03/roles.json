@@ -1,0 +1,409 @@
+{
+ "id": "RT03",
+ "size": {
+  "cols": 139,
+  "rows": 38
+ },
+ "rows": [
+  {
+   "row": 10,
+   "runs": [
+    {
+     "col": 0,
+     "text": "~/code/scriptonia $",
+     "role": "dim"
+    },
+    {
+     "col": 20,
+     "text": "relay upgrade",
+     "role": "text"
+    }
+   ]
+  },
+  {
+   "row": 12,
+   "runs": [
+    {
+     "col": 0,
+     "text": "╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 13,
+   "runs": [
+    {
+     "col": 0,
+     "text": "│ ❯ 1. Pro · $12/month billed yearly ($144)   ✓ chosen",
+     "role": "green"
+    },
+    {
+     "col": 57,
+     "text": "6 tasks at once · 4 agents · 10 h cloud · phone · GitHub app",
+     "role": "dim"
+    },
+    {
+     "col": 138,
+     "text": "│",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 14,
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "green"
+    },
+    {
+     "col": 4,
+     "text": "2. Pro · $15 month to month",
+     "role": "text"
+    },
+    {
+     "col": 138,
+     "text": "│",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 15,
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "green"
+    },
+    {
+     "col": 4,
+     "text": "3. Team · from $20/seat",
+     "role": "text"
+    },
+    {
+     "col": 57,
+     "text": "shared rules · pooled cloud · Slack",
+     "role": "dim"
+    },
+    {
+     "col": 138,
+     "text": "│",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 16,
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "green"
+    },
+    {
+     "col": 4,
+     "text": "4. Not now",
+     "role": "text"
+    },
+    {
+     "col": 138,
+     "text": "│",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 17,
+   "runs": [
+    {
+     "col": 0,
+     "text": "╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 19,
+   "runs": [
+    {
+     "col": 0,
+     "text": "●",
+     "role": "green"
+    },
+    {
+     "col": 2,
+     "text": "Opening checkout in your browser ·",
+     "role": "text"
+    },
+    {
+     "col": 37,
+     "text": "relay never sees your card",
+     "role": "white"
+    }
+   ]
+  },
+  {
+   "row": 20,
+   "runs": [
+    {
+     "col": 2,
+     "text": "relay.dev/checkout/[code]   didn't open? copy this link",
+     "role": "dim"
+    }
+   ]
+  },
+  {
+   "row": 21,
+   "runs": [
+    {
+     "col": 2,
+     "text": "⠼",
+     "role": "green"
+    },
+    {
+     "col": 4,
+     "text": "Waiting for checkout…",
+     "role": "text"
+    },
+    {
+     "col": 26,
+     "text": "· 48s · esc cancel",
+     "role": "dim"
+    }
+   ]
+  },
+  {
+   "row": 23,
+   "runs": [
+    {
+     "col": 0,
+     "text": "✓",
+     "role": "green"
+    },
+    {
+     "col": 2,
+     "text": "Pro is on",
+     "role": "white bold"
+    },
+    {
+     "col": 12,
+     "text": "· $144 billed yearly · manage it in relay plans",
+     "role": "dim"
+    }
+   ]
+  },
+  {
+   "row": 25,
+   "runs": [
+    {
+     "col": 4,
+     "text": "tasks at once",
+     "role": "white"
+    },
+    {
+     "col": 23,
+     "text": "1 → 6",
+     "role": "text"
+    }
+   ]
+  },
+  {
+   "row": 26,
+   "runs": [
+    {
+     "col": 4,
+     "text": "agents per task",
+     "role": "white"
+    },
+    {
+     "col": 23,
+     "text": "2 → 4",
+     "role": "text"
+    }
+   ]
+  },
+  {
+   "row": 27,
+   "runs": [
+    {
+     "col": 4,
+     "text": "cloud this month",
+     "role": "white"
+    },
+    {
+     "col": 23,
+     "text": "10 h",
+     "role": "text"
+    },
+    {
+     "col": 35,
+     "text": "10h 0m left · resets Nov 1",
+     "role": "dim"
+    }
+   ]
+  },
+  {
+   "row": 28,
+   "runs": [
+    {
+     "col": 4,
+     "text": "phone pings",
+     "role": "white"
+    },
+    {
+     "col": 23,
+     "text": "on",
+     "role": "text"
+    },
+    {
+     "col": 35,
+     "text": "relay phone to pair",
+     "role": "dim"
+    }
+   ]
+  },
+  {
+   "row": 29,
+   "runs": [
+    {
+     "col": 4,
+     "text": "GitHub app",
+     "role": "white"
+    },
+    {
+     "col": 23,
+     "text": "ready",
+     "role": "text"
+    },
+    {
+     "col": 35,
+     "text": "relay github to install · proof as a PR check · @relay on issues",
+     "role": "dim"
+    }
+   ]
+  },
+  {
+   "row": 31,
+   "runs": [
+    {
+     "col": 0,
+     "text": "●",
+     "role": "green"
+    },
+    {
+     "col": 2,
+     "text": "#219 starts now",
+     "role": "white"
+    },
+    {
+     "col": 18,
+     "text": "· it was queued behind upload-limits · Pro runs them side by side",
+     "role": "dim"
+    }
+   ]
+  },
+  {
+   "row": 32,
+   "runs": [
+    {
+     "col": 2,
+     "text": "⠹",
+     "role": "green"
+    },
+    {
+     "col": 4,
+     "text": "running   upload-limits           Working · 2 agents",
+     "role": "text"
+    },
+    {
+     "col": 57,
+     "text": "· 21m 40s · esc to interrupt",
+     "role": "dim"
+    }
+   ]
+  },
+  {
+   "row": 33,
+   "runs": [
+    {
+     "col": 2,
+     "text": "⠙",
+     "role": "green"
+    },
+    {
+     "col": 4,
+     "text": "running   #219 dark mode flicker  Working · 2 agents",
+     "role": "text"
+    },
+    {
+     "col": 57,
+     "text": "· 0m 04s · esc to interrupt",
+     "role": "dim"
+    }
+   ]
+  },
+  {
+   "row": 34,
+   "runs": [
+    {
+     "col": 0,
+     "text": "╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮",
+     "role": "faint"
+    }
+   ]
+  },
+  {
+   "row": 35,
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "faint"
+    },
+    {
+     "col": 2,
+     "text": "›",
+     "role": "dim"
+    },
+    {
+     "col": 4,
+     "text": " ",
+     "role": "text on inverse"
+    },
+    {
+     "col": 5,
+     "text": "add another task, or ask something",
+     "role": "dim"
+    },
+    {
+     "col": 138,
+     "text": "│",
+     "role": "faint"
+    }
+   ]
+  },
+  {
+   "row": 36,
+   "runs": [
+    {
+     "col": 0,
+     "text": "╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯",
+     "role": "faint"
+    }
+   ]
+  },
+  {
+   "row": 37,
+   "runs": [
+    {
+     "col": 0,
+     "text": "scriptonia · main · enter send · ctrl+j newline · ^D leave, relay keeps working     claude 5h 44% · wk 54%  │  codex 5h 25% · wk 31%  │  cloud 10h 0m",
+     "role": "dim"
+    }
+   ]
+  }
+ ]
+}
