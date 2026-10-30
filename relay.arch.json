@@ -1,8 +1,8 @@
 {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 21,
-	"hash": "cf5dcc831163275a90effbab9c87677a4398de72e7882564fa33e7470b4a76a3",
+	"version": 22,
+	"hash": "c734313ae806a54f4d88add6bbeca89a69840b1251740f7ed92510dd3606b9c1",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -931,6 +931,18 @@
 				"file": "packages/coding-agent/src/core/meta/arms/run-arms.ts"
 			},
 			{
+				"id": "plan-budget",
+				"decision": "D-107",
+				"words": "Holds every attempt on the person's Claude or ChatGPT plan to its share: 25% of each 5-hour window a task, never into the last 20% of the week, paused at a plan limit and resumed at its reset; a dollar cap only where an API key pays.",
+				"file": "packages/coding-agent/src/core/plan-usage/plan-arm.ts"
+			},
+			{
+				"id": "questions",
+				"decision": "D-108",
+				"words": "Lets an agent ask the person when only they can decide, parks the question on the task and tells them once, while the other attempts keep working; the answer, an allowed command or a stop goes back to that agent.",
+				"file": "packages/coding-agent/src/core/meta/arms/question-desk.ts"
+			},
+			{
 				"id": "verify",
 				"decision": "D-99",
 				"switch": "RELAY_META_VERIFY",
@@ -943,6 +955,13 @@
 				"switch": "RELAY_META_ROUTER",
 				"words": "Writes down what every attempt did, picked or not, and later what became of the pull request, for the router to learn from.",
 				"file": "packages/coding-agent/src/core/meta/router/store.ts"
+			},
+			{
+				"id": "lessons",
+				"decision": "D-109",
+				"switch": "RELAY_META_LESSONS",
+				"words": "Proposes one-sentence lessons from what happened to a task; the ones the person accepts are written to AGENTS.md, with CLAUDE.md kept in sync, and given to every agent of every later task here.",
+				"file": "packages/coding-agent/src/core/meta/lessons/record.ts"
 			}
 		]
 	},

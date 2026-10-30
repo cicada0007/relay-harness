@@ -8,7 +8,8 @@
  * part's own variable then turns on only what it turned on before (its own command, background job or note).
  *
  * The rule is `metaPartEnabled`, and every part's switch (`understand/switch.ts`, `router/switch.ts`,
- * `verify/switch.ts`) is it. Run arms has no switch of its own: it is the meta-harness.
+ * `verify/switch.ts`, `lessons/switch.ts`) is it. Run arms has no switch of its own: it is the meta-harness; nor do
+ * the plan budget and the questions, which are on whenever it is.
  */
 
 /** What the switch is when RELAY_META does not say. Off until the founders turn it on. */
@@ -40,7 +41,8 @@ export function metaPartEnabled(partEnv: string, partDefault: boolean, env: Node
 
 /** One part of the meta-harness, as relay.arch and `relay arch` list it. */
 export interface MetaPartEntry {
-	id: "understand" | "route" | "run-arms" | "verify" | "record";
+	/** Amended 30 Oct 2026 (the audit's fixes): `plan-budget` (D-107), `questions` (D-108) and `lessons` (D-109). */
+	id: "understand" | "route" | "run-arms" | "plan-budget" | "questions" | "verify" | "record" | "lessons";
 	decision: string;
 	/** The part's own variable, which can turn it off while RELAY_META is on. Absent: on whenever the meta-harness is. */
 	switch?: string;
@@ -73,6 +75,18 @@ export const META_PARTS: readonly MetaPartEntry[] = [
 		file: "packages/coding-agent/src/core/meta/arms/run-arms.ts",
 	},
 	{
+		id: "plan-budget",
+		decision: "D-107",
+		words: "Holds every attempt on the person's Claude or ChatGPT plan to its share: 25% of each 5-hour window a task, never into the last 20% of the week, paused at a plan limit and resumed at its reset; a dollar cap only where an API key pays.",
+		file: "packages/coding-agent/src/core/plan-usage/plan-arm.ts",
+	},
+	{
+		id: "questions",
+		decision: "D-108",
+		words: "Lets an agent ask the person when only they can decide, parks the question on the task and tells them once, while the other attempts keep working; the answer, an allowed command or a stop goes back to that agent.",
+		file: "packages/coding-agent/src/core/meta/arms/question-desk.ts",
+	},
+	{
 		id: "verify",
 		decision: "D-99",
 		switch: "RELAY_META_VERIFY",
@@ -85,6 +99,13 @@ export const META_PARTS: readonly MetaPartEntry[] = [
 		switch: "RELAY_META_ROUTER",
 		words: "Writes down what every attempt did, picked or not, and later what became of the pull request, for the router to learn from.",
 		file: "packages/coding-agent/src/core/meta/router/store.ts",
+	},
+	{
+		id: "lessons",
+		decision: "D-109",
+		switch: "RELAY_META_LESSONS",
+		words: "Proposes one-sentence lessons from what happened to a task; the ones the person accepts are written to AGENTS.md, with CLAUDE.md kept in sync, and given to every agent of every later task here.",
+		file: "packages/coding-agent/src/core/meta/lessons/record.ts",
 	},
 ];
 
@@ -105,7 +126,8 @@ export function metaRunNote(env: NodeJS.ProcessEnv = process.env): string {
 		on.understand ? undefined : "sizing up each task first (RELAY_META_UNDERSTAND)",
 		on.route ? undefined : "choosing its attempts by what won here before (RELAY_META_ROUTER)",
 		on.verify ? undefined : "checking every attempt and keeping only a proven one (RELAY_META_VERIFY)",
+		on.lessons ? undefined : "proposing lessons from each task for every agent (RELAY_META_LESSONS)",
 	].filter((part): part is string => part !== undefined);
-	const what = `the meta-harness is on (${META_ENV}): each task is ${on.understand ? "sized up first, then " : ""}worked by ${on.route ? "the attempts that suit it" : "its attempts"} at once, each in its own copy of the repository, and ${on.verify ? "only the attempt its checks prove is kept, with the proof on its pull request" : "the first whose change passes the checks is kept"}`;
+	const what = `the meta-harness is on (${META_ENV}): each task is ${on.understand ? "sized up first, then " : ""}worked by ${on.route ? "the attempts that suit it" : "its attempts"} at once, each in its own copy of the repository, and ${on.verify ? "only the attempt its checks prove is kept, with the proof on its pull request" : "the first whose change passes the checks is kept"}${on.lessons ? "; the lessons the person accepts from each task go to every agent" : ""}`;
 	return off.length > 0 ? `${what}; off here: ${off.join("; ")}` : what;
 }

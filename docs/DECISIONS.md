@@ -2792,6 +2792,8 @@ Decided 24 Oct 2026, the integration of the meta-harness's parts (D-98 to D-102)
 
 **Amendment, 29 Oct 2026 (the end-to-end run).** The queue runner returns the picked arm's turns as the attempt's (`RunResult.turns`), and with none picked every arm's together, so the report counts them, and brings the picked change to the task's worktree without a lockfile an install made (D-98's amendment of today). The regressions are held on the real path in `test/meta-e2e-regressions.test.ts`: a real supervisor, the meta queue runner with the real parts, a scripted worker and the faux model answering as the run's model server did.
 
+**Amendment, 30 Oct 2026 (the audit's fixes).** `META_PARTS` lists every part a task goes through, not only D-98 to D-101's: `plan-budget` (D-107, on whenever the meta-harness is), `questions` (D-108, the same) and `lessons` (D-109, off with `RELAY_META_LESSONS=0`), in a task's order. The run's note says the lessons go to every agent while they are on, and names `RELAY_META_LESSONS` when they are off. The honest stop (E6) is the verifier's and stays under `verify`. relay.arch is version 22.
+
 ### D-104 The task view: one shape every redesigned screen reads
 
 Decided 30 Oct 2026, slice S0 of the harness redesign (redesign SPEC §5, Wave 0), at the founder's direction to build the terminal to the design canvas. Types and fixtures only: nothing a person sees changes.
@@ -2834,6 +2836,8 @@ Decided 30 Oct 2026, slice S0 of the harness redesign (redesign SPEC §5, Wave 0
 **Amendment, 30 Oct 2026 (C-a, wave 2 of the redesign).** `PlanUsage` and `PlanProvider` have one definition, here: `core/plan-usage/types.ts` re-exports them and keeps only the meter's own `PlanReading` and `PlanLimit`. A window the plan has not said yet is `undefined` (`fiveHourPct`, `weekPct: number | undefined`), as the meter always kept it, and screens leave it out; `planUsageLine` does. `TaskRecords.planUsage` is fed: `task-ports.ts` `readPlanUsage` gives every view, and `TaskBoard.planUsage`, the meter's latest reading per provider (`plan-usage.json`), so `relay status` prints the usage line and a waiting task with no reset of its own resumes at its plan's. The chat's Home block and status line read tasks only through `queueTaskPorts(cwd).board()`, the same board `relay status` prints (D-106's amendment).
 
 **Amendment, 30 Oct 2026 (C-c, wave 2 of the redesign).** `readBoard` (`cli/task-ports.ts`) reads the per-task log of every task being worked (running, or with a parked question) and passes it as `TaskRecords.log`, so real records give each agent its step, tokens, phase and change rather than only "Working"; tasks at rest are not read. `TaskBoard` gains the optional `logs` (task id to its log entries) for the chat's live arm blocks (C04, T08) and C05's transcript (`components/arm-blocks.ts`, `arm-transcript.ts`), which take the latest attempt's lines and fold each agent's own `edit` and `run` lines. When a view has no agents yet (no `meta.route`), the blocks take them from the log's `start` lines, and the queue's own worker's lines show as the "relay" agent (decision 5). `s` and `w` act only on an empty prompt and ask before acting (y / ↵), and any other key after them is typed into the prompt with the letter, so a sentence that starts with s or w is never lost. Stopping one agent of a task still has no verb: `s` stops the task (`/stop`).
+
+**Amendment, 30 Oct 2026 (the audit's fixes).** `taskViewFromRecords` reads the verifier's verdicts from the run's log (`meta.checks`, then `meta.pick`, `pickOfEvents`, moved here from the GitHub replies) whenever no runner holds the pick, so a board read from disk (the chat, `relay status`) shows each requirement met or not rather than "not checked"; `meta.pick` now carries `notVerified` too. An arm's model is the one its start named when the route said "default": Relay's own arm names the queue's default model from its start (`ArmDriver.modelFor`, `MetaRunOptions.relayModel`), and a Claude Code arm's start waits for its stream's first line, which names the model Claude Code chose. A model nothing resolved is left out of a row rather than shown as "default". `branchDiff` (`/diff`, `relay diff`) leaves out the task's run report under `.relay/reports/`, which D-35 makes its own commit on the branch, as the supervisor's review diff already did. In the chat, `/retry` starts the queue's run attached to the chat after putting the task back (`TaskVerbPorts.startRun`), as the task card's Y does; `relay retry` in a shell is unchanged.
 
 ### D-105 The terminal's colour, title, notifications and control keys
 
@@ -2938,6 +2942,8 @@ Decided 30 Oct 2026, the founder's decision 4 for the harness redesign (slices E
 - The router still learns in dollars; T21's "start claude only when the window has room, or route to codex" is not built.
 - Tasks of a queue run one after another in a run, so a waiting task holds its run until the reset; other queues and the chat go on.
 
+**Amendment, 30 Oct 2026 (the audit's fixes).** The session strip (`session-strip.ts`) was never drawn and is removed; the meter is on the status line (`status.ts`). Not done, and more than a day, so left for its own slice: a Relay arm on the Claude plan held to the plan share, and the router recording and learning in plan %. The router's sets are compared against the task's dollar budget (`learn.ts`, `route.ts`), and one set can mix an arm on a plan with one on an API key, so it needs a decision on how a plan share and dollars compare in one set before the units can change.
+
 ### D-108 Parked questions: an agent asks the person, and nothing waits on the answer
 
 Decided 30 Oct 2026, slice E7 of the harness redesign (redesign SPEC §5, Wave 2; the canvas's C06 and T04). Inside the meta-harness, so off with it (`RELAY_META`). Engine only: the chat's question card is C-d's.
@@ -2970,6 +2976,8 @@ A person's steering messages and an arm's questions take turns: a round that ask
 - The person's `never` rules are told to the agents, not enforced on Claude Code or Codex (no `--disallowedTools` patterns for them).
 - C06's insight lines ("codex wrote the same tests … without a new package", "it picks up in ~1 minute") are not produced.
 - The repair try (D-103) does not ask; its arm is told nobody will answer, as before.
+
+**Amendment, 30 Oct 2026 (the audit's fixes).** A queue run by the background service has no hub, so the chat tells its questions: a chat part (`components/question-notify.ts`) watches the board the chat reads, and a task that turns to `needs-answer` while the chat is open is told once through the chat's hub, in M03's words. The hub tells each transition once per task, so a question the run in this chat told already is not told again; one waiting when the chat opens is Home's. With no chat open nothing rings; the phone stays M03's.
 
 ### D-109 Lessons for arms: proposed from what happened to a task, accepted by the person, written to AGENTS.md and CLAUDE.md, and given to every agent
 

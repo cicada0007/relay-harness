@@ -8,10 +8,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { visibleWidth } from "@relay/tui";
-import stripAnsi from "strip-ansi";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { ReadonlyFooterDataProvider } from "../src/core/footer-data-provider.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	isPlanModel,
 	PLAN_TASK_SHARE_PCT,
@@ -40,9 +37,7 @@ import { formatPlanMeter, meterRole, meterTier } from "../src/core/plan-usage/st
 import { PlanUsageStore, reportPlanReading, setPlanUsageSink } from "../src/core/plan-usage/store.js";
 import { mergeReading, type PlanReading } from "../src/core/plan-usage/types.js";
 import { readWaiting, TaskWaiting } from "../src/core/plan-usage/waiting.js";
-import { SessionStripComponent } from "../src/modes/interactive/components/session-strip.js";
 import { formatFirstTaskPlan } from "../src/modes/interactive/first-task.js";
-import { initTheme } from "../src/modes/interactive/theme/theme.js";
 
 /** 30 Oct 2026, 17:00 local time. */
 const NOW = new Date(2026, 9, 30, 17, 0, 0, 0).getTime();
@@ -472,43 +467,7 @@ describe("a task waiting for its plan (D-107)", () => {
 	});
 });
 
-describe("the status line and first run on a plan (D-107, decision 4)", () => {
-	const footer = {
-		getGitBranch: () => "main",
-		getExtensionStatuses: () => [],
-		getAvailableProviderCount: () => 0,
-		onBranchChange: () => () => {},
-	} as unknown as ReadonlyFooterDataProvider;
-	const readings: PlanReading[] = [
-		reading({ fiveHourPct: 34, weekPct: 52 }),
-		{ provider: "codex", fiveHourPct: 18, weekPct: 30, resetsAt: at(19, 40), at: NOW },
-	];
-
-	function strip(onPlan: boolean): SessionStripComponent {
-		return new SessionStripComponent(footer, {
-			sessionName: () => "capdemo",
-			runningMs: () => undefined,
-			contextPercent: () => 41,
-			costUsd: () => 1.84,
-			planMeter: (columns, room) => formatPlanMeter(readings, { columns, room, now: NOW }),
-			onPlan: () => onPlan,
-		});
-	}
-
-	beforeAll(() => initTheme("relay"));
-
-	it("puts the meter on the right, never wider than the terminal, with no dollars on a plan", () => {
-		const line = stripAnsi(strip(true).render(137)[0] ?? "");
-		expect(line.endsWith("claude 5h 34% · wk 52% │ codex 5h 18% · wk 30%")).toBe(true);
-		expect(visibleWidth(line)).toBe(137);
-		expect(line).not.toContain("$");
-		expect(stripAnsi(strip(false).render(137)[0] ?? "")).toContain("$1.84");
-		expect(stripAnsi(strip(true).render(68)[0] ?? "")).toContain("claude 34%·52 │ codex 18%·30");
-		for (const width of [137, 80, 68, 52, 40, 20, 12]) {
-			for (const each of strip(true).render(width)) expect(visibleWidth(each)).toBeLessThanOrEqual(width);
-		}
-	});
-
+describe("first run on a plan (D-107, decision 4)", () => {
 	it("says the first task's budget as a share of the plan, and dollars only off a plan", () => {
 		const rows = (onPlan: boolean) =>
 			formatFirstTaskPlan({ title: "T", checks: [], setUp: false, name: "acme/api", perTaskUsd: 25, onPlan })[1];

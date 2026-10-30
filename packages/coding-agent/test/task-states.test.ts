@@ -733,7 +733,8 @@ describe("the meta-harness's arms write the task's log as they work (E1)", () =>
 		const of = (actor: string) =>
 			formatTaskLog(entries.filter((entry) => entry.actor === actor)).map((line) => line.slice(13).trimEnd());
 		expect(of("claude").filter((line) => !line.includes("tokens") && !line.startsWith("claude  ended"))).toEqual([
-			"claude  start  default                         sandbox a",
+			// The model Claude Code chose, from its stream's first line, in place of the route's "default".
+			"claude  start  claude-sonnet-5-5               sandbox a",
 			"claude  plan   2/3                             Writing claude.txt",
 			"claude  write  claude.txt                      +2",
 			"claude  edit   README.md                       +1",
@@ -840,6 +841,8 @@ describe("the meta runner and the queue's own runner write the task's log under 
 				queueDir: stateDir,
 				commands,
 				relayRunner: (spec: ArmSpec) => workers[spec.id],
+				// The queue's default model: a "default" Relay arm's start names it (the audit's fixes).
+				relayModel: "anthropic/claude-opus-5-5",
 				worktreesDir: join(stateDir, "worktrees"),
 				e2b: false,
 				attempts: 2,
@@ -864,8 +867,8 @@ describe("the meta runner and the queue's own runner write the task's log under 
 		expect(lines[0]).toBe("relay   state  running");
 		const rest = lines.slice(1);
 		for (const line of [
-			"relay   start  default                         sandbox a",
-			"relay   start  default                         sandbox b",
+			"relay   start  claude-opus-5-5                 sandbox a",
+			"relay   start  claude-opus-5-5                 sandbox b",
 		]) {
 			expect(rest.filter((each) => each === line)).toHaveLength(1);
 		}

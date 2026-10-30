@@ -370,6 +370,19 @@ describe("C10, T15, P5 the honest stop card", () => {
 		expect(text).toContain("2. See the closest branch's change (relay/214-codex)");
 	});
 
+	test("Level none never says an attempt became a pull request, with one, two or no attempts", () => {
+		const level = (arms: TaskView["arms"]) => {
+			const view: TaskView = { ...stopped214, arms };
+			const { card } = shown((host) => new StopCard(host, view, undefined));
+			return plain(card).find((line) => line.includes("Level")) ?? "";
+		};
+		const [codex, claude] = stopped214.arms;
+		expect(level([codex!])).toContain("nothing reached L1, so no pull request was opened");
+		expect(level([codex!, claude!])).toContain("nothing reached L1, so neither attempt became a pull request");
+		expect(level([])).toContain("nothing reached L1, so no attempt became a pull request");
+		expect(level([codex!, claude!, { ...codex!, name: "relay" }])).toContain("so no attempt became a pull request");
+	});
+
 	test("What now: retry runs the stop's own command; the closest branch and why run now", async () => {
 		const retry = shown((host) => new StopCard(host, stopped214, undefined));
 		retry.card.handleKey("\r", EMPTY);

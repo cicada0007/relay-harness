@@ -12173,6 +12173,11 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 					chat: true,
 					print: (line) => lines.push(line),
 					width: this.ui.terminal.columns,
+					// A retry in the chat starts the queue's run, attached here, as the task card's Y does.
+					startRun: async () => {
+						const { queueStartPorts } = await import("./components/task-card-ports.js");
+						return queueStartPorts(this.getCurrentCwd()).run();
+					},
 				}),
 			);
 		} catch (error) {

@@ -95,6 +95,12 @@ export interface ArmActivityOptions {
 	/** Its copy of the repository, so a changed file is named from the repository's root. */
 	worktree: string;
 	emit: (event: ArmEvent) => void;
+	/**
+	 * Added 30 Oct 2026 (the audit's fixes). The model a "default" arm will run on, when its driver knows it before the
+	 * harness starts (`ArmDriver.modelFor`). Without it, a Claude Code arm's start waits for the stream's first line,
+	 * which names the model Claude Code chose; any other arm's start says "default".
+	 */
+	model?: string;
 	/** Whether its harness's lines come through `line`, so its silence means something. Relay's worker reports itself. */
 	watchSilence: boolean;
 	now?: () => number;
@@ -117,6 +123,8 @@ export class ArmActivity implements ArmReport {
 	private plan: string | undefined;
 	private readonly stall: StallWatch | undefined;
 	private readonly roots: string[];
+	/** A Claude Code arm's start, held until its stream says the model it runs on. */
+	private startHeld = false;
 
 	constructor(private readonly options: ArmActivityOptions) {
 		this.actor = harnessActor(options.arm.harness);
@@ -136,13 +144,22 @@ export class ArmActivity implements ArmReport {
 
 	/** The arm started on its copy. A later round (a person's message, the repair try) does not start it again. */
 	started(): void {
+		const model = this.options.model ?? this.options.arm.model;
+		// Claude Code says the model it chose on its stream's first line (`system` `init`), a moment after it starts.
+		if (model === "default" && this.options.arm.harness === "claude-code" && this.options.watchSilence) {
+			this.startHeld = true;
+		} else this.sayStarted(model);
+		this.stall?.start();
+	}
+
+	private sayStarted(model: string): void {
+		this.startHeld = false;
 		this.emit({
 			type: "arm.started",
-			model: modelOf(this.options.arm.model),
+			model: modelOf(model),
 			sandbox: this.options.sandbox,
 			harness: this.options.arm.harness,
 		});
-		this.stall?.start();
 	}
 
 	/** Watching for silence again, for a later round. */
@@ -158,6 +175,11 @@ export class ArmActivity implements ArmReport {
 		this.stall?.output();
 		const entry = parseJsonLine(line);
 		if (!entry) return;
+		if (this.startHeld) {
+			const message = isRecord(entry.message) ? entry.message : undefined;
+			const said = typeof entry.model === "string" ? entry.model : message?.model;
+			if (typeof said === "string" && said) this.sayStarted(said);
+		}
 		if (this.options.arm.harness === "codex") this.codexLine(entry);
 		else this.claudeLine(entry);
 	}
@@ -181,8 +203,9 @@ export class ArmActivity implements ArmReport {
 		});
 	}
 
-	/** Stops watching for silence, without saying anything more. */
+	/** Stops watching for silence, without saying anything more than a start still held. */
 	stop(): void {
+		if (this.startHeld) this.sayStarted(this.options.arm.model);
 		this.stall?.stop();
 	}
 
@@ -194,6 +217,8 @@ export class ArmActivity implements ArmReport {
 	}
 
 	private emit(event: { type: string; [key: string]: unknown }): void {
+		// Anything else it did comes after its start: a start still held says the model it was given.
+		if (this.startHeld && event.type !== "arm.started") this.sayStarted(this.options.arm.model);
 		this.options.emit({ ...event, arm: this.options.arm.id, actor: this.actor, at: this.now() });
 	}
 
