@@ -1,1 +1,0 @@
-- Changed the license: Relay is closed source, under the Relay Terms; the notices for the third-party code it includes now ship in THIRD_PARTY_NOTICES.

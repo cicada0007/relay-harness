@@ -1,8 +1,0 @@
-- Fixed the first task after onboarding: it now runs on the model the chat is connected to, waits for Python with a line that says the size and the step, and, if its run ends early, says why in the chat.
-- Changed Claude Pro/Max sign-in to ask before it downloads Claude's runtime (about 95 MB) or opens the browser.
-- Changed the budget shown on a plan to "task 25% of 5h · 20% wk kept"; dollars only with an API key.
-- Fixed first-run screens cutting lines with "..." and wrapping keys mid-phrase, the repo count, and "1 tests passed".
-- Fixed the first task's receipt: the repo's own test command, no setup lockfile in the change, and "1 proven" instead of "1 need you".
-- Fixed a second HOME reaching the first HOME's background service; a service that doesn't answer is now one line, not a stack trace.
-- Changed "Don't share" to also stop your account's session cost reports; the ripgrep notice is one quiet line; the welcome only promises racing claude and codex when RELAY_META is on.
-- Workers are told the rules in `.relay/config.toml` from your working tree, even before you commit it.

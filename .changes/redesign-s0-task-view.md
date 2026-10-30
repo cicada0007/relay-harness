@@ -1,1 +1,0 @@
-- Added the task view (D-104), the one shape the redesigned chat, board, status line and shell verbs read a task through, with a mapping from today's queue and meta-harness records and fixtures for every canvas sample. Nothing a person sees changes yet.
