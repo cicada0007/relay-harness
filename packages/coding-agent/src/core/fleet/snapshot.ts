@@ -331,6 +331,8 @@ export const FLEET_ACTIONS = [
 	// D-102, 25 Oct 2026: a follow-up on a pull request Relay opened, and "stop: another machine has it". Site only too.
 	"github.pull_request",
 	"github.stop",
+	// 30 Oct 2026: a reply on the issue corrects the requirements of a task this machine works. Site only too.
+	"github.requirements",
 ] as const;
 
 export type FleetAction = (typeof FLEET_ACTIONS)[number];
@@ -442,7 +444,8 @@ export async function buildFleetSnapshot(input: FleetSnapshotInput): Promise<Fle
 	const connections = await fleetConnections(services, agentDir, input.machine.controlEnabled, now);
 	if (connections) snapshot.connections = connections;
 	// D-102: only while this machine takes GitHub tasks; with the switch off the snapshot is as it was.
-	if (githubTasksEnabled(services.env ?? process.env)) snapshot.github = await readFleetGitHub(agentDir, sanitizeLine);
+	if (githubTasksEnabled(services.env ?? process.env))
+		snapshot.github = await readFleetGitHub(agentDir, sanitizeLine, input.home);
 	return fitSnapshot(fitScheduleFires(snapshot, MAX_SNAPSHOT_BYTES), MAX_SNAPSHOT_BYTES);
 }
 

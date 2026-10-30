@@ -28,15 +28,27 @@
  * again in the person's own account once their E2B key is set here, so attempts can start from it. A repository keeps
  * at most one older snapshot: the one before goes, deleted in the person's E2B account (Relay's sandbox service manages
  * its own). Trouble with the sandboxes themselves is never kept, so the next task tries again.
+ *
+ * Amended 30 Oct 2026 (E6, the red-main baseline): each check that failed in the clean machine keeps the tests its
+ * output says failed (`baseline`), on the commit tried, which the meta-harness reads before any arm starts (T22); a
+ * check that failed only tests the blueprint allows (`allowed_failures`) passes, and the record says which.
  */
 
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { addDetachedWorktree, BLUEPRINT_PATH, guardProposal, narrowingReason, removeWorktree } from "@relay/supervisor";
+import {
+	addDetachedWorktree,
+	BLUEPRINT_PATH,
+	failingTestNames,
+	guardProposal,
+	narrowingReason,
+	onlyAllowedFailures,
+	removeWorktree,
+} from "@relay/supervisor";
 import { writeFileAtomicSync } from "../../../utils/atomic-write.js";
-import type { Runnable } from "../types.js";
+import type { BaselineFailure, Runnable } from "../types.js";
 import type { HereChecks, HereRun } from "./here.js";
 import {
 	type CleanMachines,
@@ -153,6 +165,14 @@ export interface SnapshotRecord {
 	envNames?: string[];
 	/** The one older snapshot of this repository still kept. */
 	older?: OlderSnapshot;
+	/**
+	 * E6 (D-100's amendment of 30 Oct 2026): the red-main baseline. Each check that failed on `commit` in the clean
+	 * machine, with the tests its output says failed (allowed ones left out). Absent when none did, or none named its
+	 * failed tests.
+	 */
+	baseline?: BaselineFailure[];
+	/** E6: the checks that passed only because every test they failed is one the blueprint allows, with those tests. */
+	allowedFailures?: { command: string; tests: string[] }[];
 }
 
 /**
@@ -169,6 +189,9 @@ export function runnableOf(record: SnapshotRecord): Runnable {
 		...(record.why ? { why: record.why } : {}),
 		...(record.ok ? { setup: [...record.setup] } : {}),
 		...(record.workingDirectory ? { workingDirectory: record.workingDirectory } : {}),
+		...(record.baseline && record.baseline.length > 0
+			? { baseline: record.baseline.map((each) => ({ ...each, failing: [...each.failing] })) }
+			: {}),
 	};
 }
 
@@ -301,7 +324,10 @@ export async function makeSnapshot(input: MakeSnapshotInput, deps: MakeSnapshotD
 		if (tried.estimated) used.estimated = true;
 	};
 	let modelUsd = 0;
-	const first = await deps.machines.tryRecipe({ commit: input.commit, recipe, ...(signal ? { signal } : {}) });
+	const first = markAllowed(
+		await deps.machines.tryRecipe({ commit: input.commit, recipe, ...(signal ? { signal } : {}) }),
+		recipe,
+	);
 	count(first);
 	if (first.state === "trouble") return { trouble: first.why, costUsd: roundUsd(used.usd) };
 	const hereCache = new Map<string, HereRun>();
@@ -323,11 +349,14 @@ export async function makeSnapshot(input: MakeSnapshotInput, deps: MakeSnapshotD
 		modelUsd += repaired.costUsd;
 		if (repaired.recipe) {
 			log?.(`trying the repaired setup in a fresh clean machine: ${describeRecipe(repaired.recipe)}`);
-			const second = await deps.machines.tryRecipe({
-				commit: input.commit,
-				recipe: repaired.recipe,
-				...(signal ? { signal } : {}),
-			});
+			const second = markAllowed(
+				await deps.machines.tryRecipe({
+					commit: input.commit,
+					recipe: repaired.recipe,
+					...(signal ? { signal } : {}),
+				}),
+				repaired.recipe,
+			);
 			count(second);
 			if (second.state === "trouble") {
 				log?.(`the repaired setup could not be tried: ${second.why}`);
@@ -356,6 +385,14 @@ export async function makeSnapshot(input: MakeSnapshotInput, deps: MakeSnapshotD
 		.map((run) => ({ command: run.command, gives: here.get(run.command)?.gives ?? "" }));
 	const ok = !result.setupFailed && passed.length > 0;
 	const envNames = deps.here && here.size > 0 ? deps.here.envNames : [];
+	// E6: the red-main baseline, the tests each failed check failed on this commit, and what allowed ones let pass.
+	const baseline: BaselineFailure[] = failed.flatMap((run) => {
+		const failing = failingTestNames(run.output);
+		return failing ? [{ command: run.command, commit: input.commit, failing }] : [];
+	});
+	const allowedPassed = order
+		.filter((run) => run.allowed && run.allowed.length > 0)
+		.map((run) => ({ command: run.command, tests: [...(run.allowed ?? [])] }));
 	const record: SnapshotRecord = {
 		...base,
 		at: new Date(now()).toISOString(),
@@ -372,6 +409,8 @@ export async function makeSnapshot(input: MakeSnapshotInput, deps: MakeSnapshotD
 		machines: { ...used, usd: roundUsd(used.usd) },
 		...(ranHere.length > 0 ? { ranHere } : {}),
 		...(envNames.length > 0 ? { envNames: [...envNames] } : {}),
+		...(baseline.length > 0 ? { baseline } : {}),
+		...(allowedPassed.length > 0 ? { allowedFailures: allowedPassed } : {}),
 	};
 	const onlyHere = ranHere.length > 0 ? `, ${ranHere.length} of them only on this machine` : "";
 	log?.(
@@ -733,7 +772,19 @@ function triedOf(run: MachineRun | HereRun): TriedCommand {
 }
 
 function passedRun(run: MachineRun): boolean {
-	return run.exitCode === 0 && !run.timedOut;
+	return (run.exitCode === 0 && !run.timedOut) || (run.allowed !== undefined && run.allowed.length > 0);
+}
+
+/** E6: a try's checks, each that failed only tests the recipe allows marked so (`MachineRun.allowed`). */
+function markAllowed(tried: MachineTry, recipe: Recipe): MachineTry {
+	if (tried.state !== "tried" || !recipe.allowedFailures || recipe.allowedFailures.length === 0) return tried;
+	return {
+		...tried,
+		checks: tried.checks.map((run) => {
+			const only = onlyAllowedFailures(run, recipe.allowedFailures);
+			return only ? { ...run, allowed: only } : run;
+		}),
+	};
 }
 
 function passedHere(tried: Tried, command: string): boolean {

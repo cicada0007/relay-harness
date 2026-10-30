@@ -8,12 +8,13 @@ Relay is built around one model-facing tool: a persistent Python REPL kernel. Th
 
 <p align="center"><img src="images/interactive-mode.png" alt="Interactive Mode" width="600"></p>
 
-The interface has five main areas:
+The interface has six main areas:
 
 - **The top** - one line: `relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · ~/code/scriptonia · main`. On the first run and the first start after an update it is a short banner instead (the version, your agents and their plans, how much of a plan a task may use, and after an update three lines of what is new); the next start is one line again. `--verbose` also lists the keyboard shortcuts.
 - **Home** - this repository's tasks, inline in the chat by what they need: **Needs you** (a question, a stop, a proven pull request to merge), **Running** (each agent on its own row from 100 columns), **Waiting** (at a plan limit) and **Queued**. Press ↓ on an empty prompt to move into it, ↑↓ to choose, and the row's keys: ↵ answer or see why, `o` open, `d` diff, `m` merge, `w` watch, `s` stop, `r` retry. Keys that change something put the command (`/answer 230 `, `/merge 231`) in the prompt for you to send; the others run at once. Esc goes back to the prompt. Home follows the tasks until you say something, then stays as it was in the scrollback; `/status` shows the board again.
 - **Agents at work** - while a task of this repository runs, its agents show just above the prompt and the chat stays open: ask anything meanwhile and it is answered above them. From 100 columns each agent has a block (its model, whose plan, its sandbox, its last few edits and commands, and a live line with its plan step, time and tokens); narrower, one row each. An agent's own test count is its claim; Relay re-runs the proof itself. On an empty prompt, `s` asks to stop the task (`y` stops it, each agent at the end of its turn, branches kept) and `w` asks to watch it (↵); any other key after them is typed as written. `ctrl+o` opens one agent's transcript over the chat (tab for the next agent or Relay's proof, ↑↓ to scroll, Esc to close). `ctrl+d` leaves the chat as before, and the agents keep running.
 - **Messages** - user messages, assistant responses, tool calls, tool results, notifications, errors, and extension UI
+- **The task card** - when a message reads as a task ("add rate limiting to @src/api/upload.ts, 10 req/min per user"), ↵ shows how Relay will test it instead of sending it to the chat: the kind and difficulty, the requirements R1..Rn (any Relay inferred from the code marked with the file and line), what it assumed, the lessons and similar tasks here, and which agents would work it with their likely share of your plan's 5-hour window. Nothing starts until you answer: `Y` adds it to the queue and starts it, `q` only queues it, `e` edits the requirements in place (type, ↑↓, ⌫ on an empty line removes it, ↵ saves and starts, Esc keeps your edits), `r` says how the agents are chosen, `n` sends your message to the chat as you typed it, and Esc puts it back in the prompt. Relay's own checks are held to exactly the list you said yes to.
 - **Editor** - where you type
 - **Status line** - under the editor: the repository, the branch and this repository's task counts on the left (`scriptonia · main · 1 working ·  2  need you`, never cut), and your Claude and ChatGPT plans' usage on the right (`claude 5h 34% · wk 52% │ codex 5h 18% · wk 30%`), narrowed as the terminal narrows. Dollars show there only when the chat runs on an API key. `/usage` has token, cost and context details.
 
@@ -264,6 +265,8 @@ relay merge <task>           # Squash-merge a proven task's pull request, with y
 relay retry <task>           # Run a stopped task again
 relay stop <task>            # Stop it at the end of its agents' turns; its branch is kept
 relay snapshot [--rebuild]   # The clean machine its checks run in (relay queue runnable)
+relay snapshot --add webkit  # Put a package in it (apt-get, or webkit/chromium/firefox), in .relay/blueprint.yaml
+relay snapshot --allow-failing [test ...]  # Let the tests that fail on main fail (or the ones named)
 relay lessons [accept|remove <n>]  # What Relay learned: proposed lessons first, then the active ones
 ```
 

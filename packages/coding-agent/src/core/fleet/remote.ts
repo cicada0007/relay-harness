@@ -624,6 +624,7 @@ async function syncOnce(input: {
 			},
 			github: {
 				agentDir,
+				home: input.home,
 				...(services.env ? { env: services.env } : {}),
 				now,
 				nudge: () => nudgeRemoteSync("github", agentDir),

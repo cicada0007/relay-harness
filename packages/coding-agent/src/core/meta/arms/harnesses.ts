@@ -28,6 +28,9 @@
  * `sandbox_workspace_write.network_access` is `false` and its web search tool off (`web_search="disabled"`) unless the
  * person's `meta.armNetwork` says otherwise (`HarnessRun.network`).
  *
+ * Amended 30 Oct 2026 (E7, D-108): each stream also reads a question for the person out of the harness's output: a
+ * permission Claude Code was refused, or an approval Codex asked for (`HarnessStream.question`, `questions.ts`).
+ *
  * In E2B (`cli-arm.ts`), each is installed from npm at the version installed here and runs behind the model proxy with
  * a stand-in key; the sandbox is the run's isolation, so there it asks for no permission (`bypassPermissions`, and
  * `--dangerously-bypass-approvals-and-sandbox` with a model provider of Relay's for Codex).
@@ -42,6 +45,7 @@ import type { ArmStep, HarnessId } from "../types.js";
 import { runCliOnce } from "./cli-process.js";
 import { PROXY_ADDRESS, PROXY_PLACEHOLDER_KEY, type ProxyUpstream } from "./model-proxy.js";
 import { anthropicUsage, openaiUsage, type PricedProvider, type TokenUsage, usageCostUsd } from "./pricing.js";
+import { type ArmQuestion, ClaudeQuestionReader, codexApprovalQuestion } from "./questions.js";
 import { CLAUDE_DENIED_TOOLS, claudeSandboxSettings } from "./sandbox.js";
 import { ClaudeStepReader, codexStep, isRecord, parseJsonLine } from "./steps.js";
 
@@ -61,6 +65,11 @@ export interface HarnessStream {
 	readonly model?: string | undefined;
 	/** Added 29 Oct 2026. The turns it took, as its output says them; undefined when it does not. */
 	readonly turns?: number | undefined;
+	/**
+	 * Added 30 Oct 2026 (E7, D-108). A question its output asked the person: a permission Claude Code was refused, or an
+	 * approval Codex asked for (`questions.ts`). The arm is stopped there and the question parked.
+	 */
+	readonly question?: ArmQuestion | undefined;
 }
 
 export interface HarnessRun {
@@ -307,6 +316,8 @@ export const CLI_HARNESSES: Readonly<Record<CliHarness["id"], CliHarness>> = {
 /** Claude Code's stream-json: steps from its tool calls, cost from its messages and then its result. */
 export class ClaudeStream implements HarnessStream {
 	private readonly reader = new ClaudeStepReader();
+	/** E7: a permission it was refused, as a question. */
+	private readonly asks = new ClaudeQuestionReader();
 	private readonly messageCosts = new Map<string, number>();
 	private reported: number | undefined;
 	private ranOn: string | undefined;
@@ -317,6 +328,10 @@ export class ClaudeStream implements HarnessStream {
 
 	get steps(): ArmStep[] {
 		return this.reader.steps;
+	}
+
+	get question(): ArmQuestion | undefined {
+		return this.asks.question;
 	}
 
 	/** The model its replies came from, else the one its start named. */
@@ -335,6 +350,7 @@ export class ClaudeStream implements HarnessStream {
 		const entry = parseJsonLine(line);
 		if (!entry) return;
 		this.reader.add(entry);
+		this.asks.add(entry);
 		const message = entry.message;
 		if (entry.type === "system" && typeof entry.model === "string" && entry.model && !this.ranOn) {
 			this.ranOn = entry.model;
@@ -379,6 +395,8 @@ export class CodexStream implements HarnessStream {
 	private lastError: string | undefined;
 	private said: string | undefined;
 	turns: number | undefined;
+	/** E7: an approval it asked for, as a question. */
+	question: ArmQuestion | undefined;
 
 	constructor(private readonly configured: string | undefined) {}
 
@@ -398,6 +416,7 @@ export class CodexStream implements HarnessStream {
 		if (!entry) return;
 		const step = codexStep(entry);
 		if (step) this.steps.push(step);
+		this.question ??= codexApprovalQuestion(entry);
 		if (typeof entry.model === "string" && entry.model) this.said = entry.model;
 		if (entry.type === "turn.completed") {
 			this.ended = true;

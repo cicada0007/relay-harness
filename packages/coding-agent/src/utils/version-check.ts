@@ -18,6 +18,13 @@ export interface ReleaseTarball {
 	sha256: string;
 }
 
+/** One native build a release carries (I2): its platform, archive file under releases/v<version>/, and SHA-256. */
+export interface ReleaseBinary {
+	platform: string;
+	file: string;
+	sha256: string;
+}
+
 export interface LatestPiRelease {
 	version: string;
 	packageName?: string;
@@ -25,6 +32,8 @@ export interface LatestPiRelease {
 	tarballUrl?: string;
 	/** Per-file checksums from the manifest's `tarballs` list. */
 	tarballs?: ReleaseTarball[];
+	/** The native builds from the manifest's `binaries` list, when it has one. */
+	binaries?: ReleaseBinary[];
 }
 
 interface ParsedVersion {
@@ -148,6 +157,32 @@ function parseReleaseTarballs(value: unknown): ReleaseTarball[] | undefined {
 	return tarballs;
 }
 
+function parseReleaseBinaries(value: unknown): ReleaseBinary[] | undefined {
+	if (!Array.isArray(value)) return undefined;
+	const binaries: ReleaseBinary[] = [];
+	for (const entry of value) {
+		if (!entry || typeof entry !== "object") continue;
+		const { platform, file, sha256 } = entry as { platform?: unknown; file?: unknown; sha256?: unknown };
+		if (typeof platform !== "string" || typeof file !== "string" || typeof sha256 !== "string") continue;
+		if (!platform.trim() || !file.trim() || !sha256.trim()) continue;
+		binaries.push({ platform: platform.trim(), file: file.trim(), sha256: sha256.trim().toLowerCase() });
+	}
+	return binaries;
+}
+
+/**
+ * The native build this machine runs, as release manifests name it: darwin-arm64, darwin-x64, linux-x64 or
+ * linux-arm64, the platforms install.sh installs into ~/.relay/bin. Undefined anywhere else.
+ */
+export function currentBinaryPlatform(
+	platform: NodeJS.Platform = process.platform,
+	arch: string = process.arch,
+): string | undefined {
+	const os = platform === "darwin" ? "darwin" : platform === "linux" ? "linux" : undefined;
+	const cpu = arch === "arm64" ? "arm64" : arch === "x64" ? "x64" : undefined;
+	return os && cpu ? `${os}-${cpu}` : undefined;
+}
+
 /**
  * Fetch and parse the channel's release manifest. Throws with a short reason on
  * any failure: no answer, a non-2xx status, or a body that is not a manifest.
@@ -175,6 +210,7 @@ async function fetchReleaseManifest(
 		packageName?: unknown;
 		tarball?: unknown;
 		tarballs?: unknown;
+		binaries?: unknown;
 		version?: unknown;
 	};
 	let bytes: Buffer;
@@ -204,6 +240,10 @@ async function fetchReleaseManifest(
 	}
 	if (tarballs) {
 		release.tarballs = tarballs;
+	}
+	const binaries = parseReleaseBinaries(data.binaries);
+	if (binaries) {
+		release.binaries = binaries;
 	}
 	const manifestBytesSha256 = createHash("sha256").update(bytes).digest("hex");
 	return { manifestUrl, manifestFile, manifestBytesSha256, release };
@@ -240,6 +280,11 @@ export interface SelfUpdateRelease {
 	/** The channel manifest's file name and the SHA-256 of its bytes, which a signed SHA256SUMS lists (D-78). */
 	manifestFile?: string;
 	manifestBytesSha256?: string;
+	/**
+	 * This machine's native build in the release, when the manifest lists one (I2): what `relay update` installs over
+	 * a binary install, verified exactly as the tarball is.
+	 */
+	binary?: { platform: string; url: string; file: string; sha256: string };
 }
 
 export type SelfUpdateReleaseResult =
@@ -251,6 +296,7 @@ export type SelfUpdateReleaseResult =
 	  };
 
 const SAFE_TARBALL_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.tgz$/;
+const SAFE_BINARY_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.tar\.gz$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const SAFE_RELEASE_VERSION = /^[0-9A-Za-z][0-9A-Za-z.-]*$/;
 
@@ -265,7 +311,7 @@ function isLoopbackHost(hostname: string): boolean {
  */
 export async function resolveSelfUpdateRelease(
 	currentVersion: string,
-	options: { timeoutMs?: number } = {},
+	options: { timeoutMs?: number; binaryPlatform?: string } = {},
 ): Promise<SelfUpdateReleaseResult> {
 	const baseUrl = getRelayDownloadBaseUrl();
 	if (baseUrl === "") {
@@ -330,6 +376,16 @@ export async function resolveSelfUpdateRelease(
 	};
 	if (release.packageName) {
 		selfUpdateRelease.packageName = release.packageName;
+	}
+	const binaryPlatform = options.binaryPlatform ?? currentBinaryPlatform();
+	const binary = binaryPlatform ? release.binaries?.find((entry) => entry.platform === binaryPlatform) : undefined;
+	if (binary && SAFE_BINARY_FILE.test(binary.file) && SHA256_HEX.test(binary.sha256)) {
+		selfUpdateRelease.binary = {
+			platform: binary.platform,
+			url: `${baseUrl}/releases/v${release.version}/${binary.file}`,
+			file: binary.file,
+			sha256: binary.sha256,
+		};
 	}
 	return { ok: true, release: selfUpdateRelease };
 }

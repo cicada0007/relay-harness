@@ -10,14 +10,18 @@
  * failed, then the most checks passed, then the fewest failed in all, then one that finished over one stopped at its
  * budget or that failed, then the smallest change. An attempt that changed nothing, only wrote a BLOCKED.md, or was
  * stopped (by a person, or because another was proven) is never the closest.
+ *
+ * Amended 30 Oct 2026 (E6): every attempt with work is kept too, each on its own local branch `relay/<task>-<agent>`
+ * (`keepArmBranches`), so a stop deletes nothing an agent did; the structured stop (`../stop.ts`) names them all.
  */
 
 import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { andList } from "@relay/supervisor";
+import { andList, harnessActor } from "@relay/supervisor";
 import { harnessLabel } from "../harness-ids.js";
 import { diffPaths, writesBlockedNote } from "../parts.js";
+import type { KeptBranch } from "../stop.js";
 import type { FinishedAttempt, MetaTask, PickResult, VerifierCheck } from "../types.js";
 import { attemptCommit, attemptPatch, keepBranch } from "./worktrees.js";
 
@@ -126,6 +130,49 @@ export async function keepBestAttempt(input: {
 		...(branch ? { branch } : {}),
 		...(patch ? { patch } : {}),
 	};
+}
+
+/**
+ * E6 (D-98's amendment of 30 Oct 2026): the local branch one agent's attempt is kept on when the task stops,
+ * `relay/<task>-<agent>` ("relay/t0007-codex"), with the arm's id after it when two arms of one harness worked the
+ * task ("relay/t0007-claude-a2").
+ */
+export function armBranch(taskId: string, arm: string, armId: string, shared: boolean): string {
+	return `relay/${taskId}-${shared ? `${arm}-${armId}` : arm}`;
+}
+
+/**
+ * E6: every attempt with work, kept on its own local branch from the task's base (never pushed), so nothing an agent
+ * did is lost when nothing is handed over: C10's "codex … relay/214-codex · claude … relay/214-claude". The copies are
+ * removed as before; the commits stay on the branches. Never throws: an attempt whose work could not be kept is left
+ * out, and the log says why. In start order.
+ */
+export async function keepArmBranches(input: {
+	repo: string;
+	task: MetaTask;
+	attempts: readonly FinishedAttempt[];
+	log?: (line: string) => void;
+}): Promise<KeptBranch[]> {
+	const { task, log } = input;
+	const withWork = input.attempts.filter(hasWork);
+	const names = withWork.map((attempt) => harnessActor(attempt.arm.harness));
+	const kept: KeptBranch[] = [];
+	for (const [index, attempt] of withWork.entries()) {
+		const arm = names[index] ?? attempt.arm.id;
+		const name = armBranch(task.id, arm, attempt.arm.id, names.filter((each) => each === arm).length > 1);
+		try {
+			const commit = await attemptCommit(
+				attempt.worktree,
+				task.baseCommit,
+				`relay: ${attempt.arm.id}'s attempt at ${task.id}, kept when nothing was handed over`,
+			);
+			await keepBranch(input.repo, name, commit);
+			kept.push({ arm, armId: attempt.arm.id, branch: name });
+		} catch (error) {
+			log?.(`${task.id} could not keep ${attempt.arm.id}'s work on the local branch ${name}: ${messageOf(error)}`);
+		}
+	}
+	return kept;
 }
 
 /** "Relay made 2 attempts at once (Relay and Claude Code) and gave a1 one more try". */

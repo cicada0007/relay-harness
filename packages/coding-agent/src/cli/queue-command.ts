@@ -99,6 +99,7 @@ import { clientModelEnabled } from "../core/client/switch.js";
 import { aboutThePerson, budgetHabitUsd, runClientWords } from "../core/client/view.js";
 import { environmentFor } from "../core/connections/environment.js";
 import { countBlocked, countQueueRunStart } from "../core/counts/sender.js";
+import { countTaskMoment } from "../core/counts/task-moments.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
 import { readDeclaredHarnesses } from "../core/meta/arms/declared.js";
 import { ARM_PORTS_DIR, ArmPortBlocks } from "../core/meta/arms/ports.js";
@@ -1797,6 +1798,11 @@ async function runForeground(
 			// test commands with them, when Docker is not here.
 			services: blueprint.services,
 			...(blueprint.workingDirectory ? { workingDirectory: blueprint.workingDirectory } : {}),
+			// E6: the tests the blueprint allows to fail on main (`relay snapshot --allow-failing`), while the meta-harness is
+			// on: a gate whose every failed test is one of them passes, and its proof lists them.
+			...(metaEnabled() && blueprint.allowedFailures && blueprint.allowedFailures.length > 0
+				? { allowedFailures: blueprint.allowedFailures }
+				: {}),
 		};
 		// D-98, round 3: while the meta-harness is on, every E2B machine of every task on this machine takes a slot of one
 		// pool, and every model call of an arm in E2B one of its provider's (limits across tasks). Off, none is made.
@@ -2145,6 +2151,14 @@ async function runForeground(
 			onTaskEvent: (task, event) => {
 				// D-72: a task the queue had to park.
 				if (event.type === "task.parked") countBlocked("TASK_PARKED");
+				// The proof events (30 Oct 2026): started, proven and stopped, with where the task came from.
+				void countTaskMoment({
+					task,
+					event,
+					queueDir: dir,
+					agentDir: getAgentDir(),
+					attached: attachedTo !== undefined,
+				});
 				runner.recordTaskEvent(task, event);
 			},
 			readLearning: async (task) => readTaskLearning(task.sessionFile, startedAt),

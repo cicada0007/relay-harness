@@ -81,6 +81,7 @@ import {
 	betaDeploymentRequest,
 	parseDeployments,
 	R2_BUCKET,
+	isBinaryArchive,
 	RELEASE_ADDITIONS,
 	RELEASE_BASE_URL,
 	redact,
@@ -614,6 +615,10 @@ const betaOut = "packages/coding-agent/release/beta";
 step("Install dependencies", "npm", ["ci"]);
 step("Build", "npm", ["run", "build"]);
 step("Check", "npm", ["run", "check:release"]);
+/* The native builds (I2, decision 8): one bun-compiled relay per platform, from the dist/ just built and checked,
+   with every platform's native bindings so each binary carries its own. Both packs below take them. */
+const binariesOut = "packages/coding-agent/binaries";
+step("Build native binaries", "bash", ["scripts/build-binaries.sh", "--skip-install", "--skip-build"]);
 step(
 	"Pack production release",
 	"npm",
@@ -629,13 +634,29 @@ step(
 		RELEASE_BASE_URL,
 		"--out-dir",
 		productionOut,
+		"--binaries-dir",
+		binariesOut,
 	],
 	{ RELAY_DOWNLOAD_BASE_URL: RELEASE_BASE_URL },
 );
 step(
 	"Pack beta release",
 	"npm",
-	["run", "release:pack", "--", "--channel", "beta", "--version", beta, "--base-url", RELEASE_BASE_URL, "--out-dir", betaOut],
+	[
+		"run",
+		"release:pack",
+		"--",
+		"--channel",
+		"beta",
+		"--version",
+		beta,
+		"--base-url",
+		RELEASE_BASE_URL,
+		"--out-dir",
+		betaOut,
+		"--binaries-dir",
+		binariesOut,
+	],
 	{ RELAY_DOWNLOAD_BASE_URL: RELEASE_BASE_URL },
 );
 
@@ -676,7 +697,9 @@ writeFileSync(notesFile, soakReleaseNotes(extractReleaseNotes(changelog, version
 const betaNotesFile = path.join(local, "beta-release-notes.md");
 writeFileSync(betaNotesFile, betaReleaseNotes(head));
 
-const tarballsIn = (dir) => readdirSync(dir).filter((name) => name.endsWith(".tgz"));
+/* What goes up under releases/v<version>/: the npm tarballs and the native builds (I2). The package guard below reads
+   only the npm tarballs; a native build is checked by its SHA256SUMS line and signatures like everything else. */
+const tarballsIn = (dir) => readdirSync(dir).filter((name) => name.endsWith(".tgz") || isBinaryArchive(name));
 const filesIn = (dir) =>
 	readdirSync(dir)
 		.sort()
@@ -789,7 +812,7 @@ async function liveChannel(channel, manifestName) {
 	}
 	const contentTypes = new Map();
 	for (const name of names) {
-		const method = name.endsWith(".tgz") ? "HEAD" : "GET";
+		const method = name.endsWith(".tgz") || isBinaryArchive(name) ? "HEAD" : "GET";
 		contentTypes.set(name, (await get(`${RELEASE_BASE_URL}/releases/${channelTag}/${name}`, method)).contentType);
 	}
 	const manifest = JSON.parse(await getText(`${RELEASE_BASE_URL}/${manifestName}`));

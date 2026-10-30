@@ -16,10 +16,71 @@ Five things are part of a paid plan, and all five are about doing more at once, 
 Prices, seats and what a team adds on the web are on [relayevals.com/pricing](https://relayevals.com/pricing).
 
 ```bash
-relay plan          # the plan this machine is on, and what it allows
-relay upgrade       # sign this machine in if it is not, then open the page that starts Pro or a team
+relay plans         # the plan you're on this month, and every plan side by side
+relay plan          # the plan this machine is on, and what it allows, at length
+relay upgrade       # pick a plan, open checkout in your browser, and wait for it to start
 relay downgrade     # open your Billing page: invoices, and cancelling
+relay team          # your team: seats, the sandbox pool this month, the team's limits
+relay agents list   # the agent CLIs Relay can race here: claude, codex and your own
+relay agents add    # install one after asking, then run its own login in this terminal
 ```
+
+## `relay plans`
+
+`relay plans` answers when asked, and nothing else in Relay brings plans up:
+
+```
+● You're on Free · this month so far
+    queue             1 repository at a time
+    unattended runs   needs an open terminal
+    a model per task  one model for every task
+    sandbox checks    on this laptop
+    AI usage          your own Claude and ChatGPT plans, as % · Relay never charges for it
+                      claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%
+
+                             Free  ← you        Pro          Team                   Enterprise
+  queue                      1 repo at a time   any number   any number             any number
+  unattended runs            —                  ✓            ✓                      ✓
+  a model per task           —                  ✓            ✓                      ✓
+  sandbox checks             —                  5 h/mo       10 h/seat/mo, pooled   25 h/seat/mo, pooled
+  your own runners           —                  —            ✓                      ✓
+  price (yearly · monthly)   $0                 $12 · $15    $20 · $25 per seat     from $20k a year
+
+  In every plan: the whole agent · sandboxes · Relay runs the proof · 0 tests changed check · honest stops · never buys usage
+
+❯ 1. Upgrade        same as relay upgrade · checkout opens in your browser
+  2. Stay on Free
+```
+
+- **This month** is the server's answer for your account, with the sandbox minutes used and left on a paid plan. **AI usage** is your own Claude and ChatGPT plans as the plan meter last read them, as %; Relay never prices it.
+- **The comparison** is the limits the agent enforces and Relay's own prices; the only dollars are Relay's. In a narrow terminal the columns drop from the right, never the plan you're on, and a line says which.
+- **The choice** shows only at a terminal on Free or the trial. A script gets `Upgrade: relay upgrade` instead, and `--json` the numbers alone.
+
+## `relay upgrade` at a terminal
+
+A bare `relay upgrade` lists Pro yearly ($12 a month, $144 billed yearly), Pro monthly ($15) and Team (from $20 a seat). Your pick opens checkout in your browser, and the command waits for the plan to change:
+
+```
+● Opening checkout in your browser · relay never sees your card
+  https://relayevals.com/upgrade?plan=pro&interval=year   didn't open? copy this link
+  ⠼ Waiting for checkout… · 48s · esc cancel
+
+✓ Pro is on · $144 billed yearly · manage it in relay plans
+    queue              1 repository at a time → any number
+    unattended runs    —                      → ✓  runs keep going after the terminal closes
+    a model per task   —                      → ✓  one model plans and reviews, another works
+    sandbox checks     —                      → 5h  5h left · resets Nov 1
+```
+
+It asks relayevals.com for the plan every 5 seconds, for at most 15 minutes. Esc stops waiting and loses nothing: for two hours every Relay process on the machine keeps asking, so the plan arrives within a minute of paying. An account that never had the trial gets 14 days of Pro first, with no card. `relay upgrade pro --yearly`, `relay upgrade team` and `--pack` skip the picker; `--no-wait` opens the page and ends, as a script or CI always does; `--json` prints the link and never waits.
+
+## `relay team`
+
+Read-only. It prints what the machine already asks relayevals.com for: the team's name and seats, the sandbox pool this month as a bar, and the team's limits, which no member can loosen. The roster, caps, the policy and invites are changed on relayevals.com/control/team, which it links. `--json` prints the same.
+
+## `relay agents list` and `relay agents add`
+
+`relay agents list` shows claude and codex, installed or not and signed in or not, with each plan's usage as %, and every CLI you declared in `meta.harnesses` or `~/.relay/agent/meta/harnesses.json`. `relay agents add` (or `add codex`) installs a missing one with npm after asking, then runs that agent's own login in your terminal; Relay only waits for it to finish and never sees the login. With nobody at the terminal it prints the commands to run and changes nothing. A bare `relay agents` still opens the sessions view.
 
 ## Sign in first
 

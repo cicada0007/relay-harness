@@ -15,6 +15,7 @@ import {
 import { homedir } from "os";
 import { basename, dirname, isAbsolute, join, resolve, sep, win32 } from "path";
 import { fileURLToPath } from "url";
+import { type BinaryInstall, detectBinaryInstall } from "./utils/binary-install.js";
 import { shouldUseWindowsShell } from "./utils/child-process.js";
 import { normalizeSocketPath } from "./utils/daemon-socket-path.js";
 
@@ -382,9 +383,17 @@ export function getSelfUpdateUnavailableInstruction(packageName: string, npmComm
 	return `Update ${APP_NAME} using the package manager, wrapper, or source checkout that provides this installation, or reinstall with: ${getReinstallCommand()}`;
 }
 
+/**
+ * The native build install.sh put in ~/.relay (I2), when this is one: `relay update` replaces it in place. Undefined
+ * for npm, a source checkout, or a compiled binary that was put somewhere by hand.
+ */
+export function getBinaryInstall(): BinaryInstall | undefined {
+	return isBunBinary ? detectBinaryInstall(process.execPath, APP_NAME) : undefined;
+}
+
 export function getUpdateInstruction(packageName: string): string {
 	const method = detectInstallMethod();
-	if (isPackageManagerInstallMethod(method)) {
+	if (isPackageManagerInstallMethod(method) || (method === "bun-binary" && getBinaryInstall())) {
 		return `Run: ${APP_NAME} update`;
 	}
 	return getSelfUpdateUnavailableInstruction(packageName);

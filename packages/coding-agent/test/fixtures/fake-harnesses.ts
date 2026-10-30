@@ -23,6 +23,17 @@
  * climbs from 10% by 10 points every FAKE_CLAUDE_STEP_MS until it is stopped. "switch" answers from opus, then sonnet.
  * Codex's "limit" mode, on its first call, writes a session file under $CODEX_HOME/sessions whose last token_count says
  * the 5-hour window is full, and fails with Codex's own words; later calls work and say 7%.
+ *
+ * E7 (D-108), parked questions; every prompt is appended to `$HOME/<name>-ask-prompts.jsonl`:
+ * - Claude's "ask" mode, on a first round, writes `half.txt`, tries `pnpm add -D ioredis-mock` and is refused it in
+ *   Claude Code's own words, then would go on for 10 minutes (the arm stops it); a round told the answer ("You asked
+ *   the person") writes `claude.txt` with the prompt's answer line and finishes. "ask-denials" says the refusal only in
+ *   its result's `permission_denials`, as Claude Code does at the end of a run.
+ * - Claude's "ask-file" mode, on a first round, writes QUESTION.md as the prompt asks and finishes; told the answer, it
+ *   writes `claude.txt`.
+ * - Codex's "approval" mode, on a first round, asks for an approval in the protocol's `exec_approval_request` shape
+ *   and hangs; told the answer, it writes `codex.txt`. With FAKE_CODEX_DELAY_MS, its normal "work" waits that long
+ *   first, so another arm can ask while it works.
  */
 
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
@@ -70,6 +81,34 @@ ${COMMON}
 		}
 	}
 	if (mode === "hang") {
+		await sleep(600000);
+		return;
+	}
+	if (mode === "ask" || mode === "ask-denials" || mode === "ask-file") {
+		const prompt = args[args.indexOf("-p") + 1] || "";
+		fs.appendFileSync(path.join(process.env.HOME, "claude-ask-prompts.jsonl"), JSON.stringify({ prompt, cwd: process.cwd() }) + "\n");
+		if (prompt.includes("You asked the person")) {
+			const answer = prompt.split("\n").find((line) => line.startsWith("Their answer:") || line.startsWith("They allowed")) || "";
+			fs.writeFileSync(path.join(process.cwd(), "claude.txt"), "after the answer: " + answer + "\n");
+			print({ type: "assistant", message: { id: "msg_9", model: "claude-sonnet-5-5", content: [{ type: "tool_use", id: "toolu_9", name: "Write", input: { file_path: "claude.txt", content: "x" } }], usage: { input_tokens: 100, output_tokens: 10 } } });
+			print({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_9", content: "File created successfully" }] } });
+			print({ type: "result", subtype: "success", is_error: false, result: "Done.", num_turns: 1, total_cost_usd: 0.05 });
+			return;
+		}
+		fs.writeFileSync(path.join(process.cwd(), "half.txt"), "half done\n");
+		if (mode === "ask-file") {
+			fs.writeFileSync(path.join(process.cwd(), "QUESTION.md"), "Question: UTC or the viewer's timezone?\n1. UTC (recommended)\n2. The viewer's timezone\nWhy: the export has no timezone column\n");
+			print({ type: "result", subtype: "success", is_error: false, result: "I asked.", num_turns: 1, total_cost_usd: 0.05 });
+			return;
+		}
+		const command = "pnpm add -D ioredis-mock";
+		print({ type: "assistant", message: { id: "msg_1", model: "claude-sonnet-5-5", content: [{ type: "tool_use", id: "toolu_1", name: "Bash", input: { command, description: "mock Redis in the limit tests" } }], usage: { input_tokens: 100, output_tokens: 10 } } });
+		if (mode === "ask-denials") {
+			print({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "Exit code 1\nnot found", is_error: true }] } });
+			print({ type: "result", subtype: "success", is_error: false, result: "Done.", num_turns: 1, total_cost_usd: 0.05, permission_denials: [{ tool_name: "Bash", tool_use_id: "toolu_1", tool_input: { command } }] });
+			return;
+		}
+		print({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "Permission to use Bash with command " + command + " has been denied.", is_error: true }] } });
 		await sleep(600000);
 		return;
 	}
@@ -188,6 +227,22 @@ ${COMMON}
 	record("codex");
 	const mode = process.env.FAKE_CODEX_MODE || "work";
 	const cd = args[args.indexOf("--cd") + 1] || ".";
+	if (mode === "approval") {
+		const prompt = args[args.length - 1] || "";
+		fs.appendFileSync(path.join(process.env.HOME, "codex-ask-prompts.jsonl"), JSON.stringify({ prompt }) + "\n");
+		print({ type: "thread.started", thread_id: "thread-ask" });
+		print({ type: "turn.started" });
+		if (prompt.includes("You asked the person")) {
+			fs.writeFileSync(path.join(path.resolve(cd), "codex.txt"), "after the approval\n");
+			print({ type: "item.completed", item: { id: "item_2", type: "file_change", changes: [{ path: "codex.txt", kind: "add" }], status: "completed" } });
+			print({ type: "turn.completed", usage: { input_tokens: 100, cached_input_tokens: 0, output_tokens: 30 } });
+			return;
+		}
+		print({ id: "1", msg: { type: "exec_approval_request", call_id: "c1", command: ["bash", "-lc", process.env.FAKE_CODEX_COMMAND || "printf ok > allowed.txt"], cwd: path.resolve(cd), reason: "it needs a file only you can allow" } });
+		await sleep(600000);
+		return;
+	}
+	if (mode === "work" && process.env.FAKE_CODEX_DELAY_MS) await sleep(Number(process.env.FAKE_CODEX_DELAY_MS));
 	if (mode !== "limit") {
 		print({ type: "thread.started", thread_id: "thread-1" });
 		print({ type: "turn.started" });
