@@ -491,7 +491,10 @@ describe("first run in the terminal: sign in first, Connect AI, the cap without 
 			await expect(first.run).resolves.toBe(true);
 			expect(first.statuses.at(-1)).toBe(firstRunPutOffLine(false));
 			expect(first.settings.getOnboardingShown()).toBe(true);
-			expect(policy()).toMatchObject({ maxUsdPerTask: 5, maxUsdPerDay: 100 });
+			// claude is connected with Claude Max, so a task's budget is a plan share (decision 4): the cap somebody set is
+			// kept as it is, and no dollar cap is added (first-run fixes, 30 Oct 2026).
+			expect(policy()).toMatchObject({ maxUsdPerTask: 5 });
+			expect(policy()).not.toHaveProperty("maxUsdPerDay");
 			expect((await start(false)).run).toBeUndefined();
 		});
 
