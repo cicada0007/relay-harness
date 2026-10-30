@@ -21,7 +21,7 @@ import { bestAttemptBranch } from "../meta/arms/kept.js";
 import type { ArmEnding, ArmOutcome, ArmSpec, HarnessId, PickResult, VerifierCheck } from "../meta/types.js";
 import type { StoredUnderstanding } from "../meta/understand/understanding.js";
 import { levelGaps, type ProofLevelRecord } from "../meta/verify/levels.js";
-import { taskEventsOfLog } from "./log.js";
+import { stopViewOf, taskEventsOfLog } from "./log.js";
 import { reduceTaskEvents } from "./reduce.js";
 import type {
 	ArmView,
@@ -228,7 +228,14 @@ export function taskViewFromRecords(records: TaskRecords): TaskView {
 	const proof = proofOf(task, state, records.pick, picked, requirements, specs, level);
 	if (proof) view.proof = proof;
 	const stop = stopOf(task, kept);
-	if (stop) view.stop = stop;
+	if (stop) {
+		view.stop = stop;
+		// E6: every agent's kept branch on its row.
+		for (const each of stop.branches ?? []) {
+			const arm = view.arms.find((row) => row.name === each.arm);
+			if (arm) arm.branch = each.branch;
+		}
+	}
 	if (task.pullRequest) view.pullRequest = { number: task.pullRequest.number, url: task.pullRequest.url };
 	// E1: the question E7 parks on the task, and when a waiting task resumes: the provider's word, else its plan's reset.
 	if (state === "needs-answer" && task.question) {
@@ -403,15 +410,16 @@ function proofCheck(check: VerifierCheck, requirements: readonly TaskRequirement
 }
 
 /**
- * Why the task stopped: the parked reason (or the last failure), and the branch the closest attempt is kept on when the
- * meta-harness kept one; a removed task was taken off the queue by its person.
- * TODO(E6): `whose` for parked tasks, and `next`, the one command that gets it proven.
+ * Why the task stopped. E6: the structured stop the meta-harness kept on the task (`Task.stop`: cause, whose, kind,
+ * next, every agent's branch). Without one, the parked reason (or the last failure), and the branch the closest attempt
+ * is kept on when the meta-harness kept one; a removed task was taken off the queue by its person.
  */
 function stopOf(task: Task, kept: boolean): StopView | undefined {
 	if (task.status === "removed") {
 		return { cause: task.removedReason ?? "taken off the queue by hand", whose: "you" };
 	}
 	if (task.status !== "parked") return undefined;
+	if (task.stop) return stopViewOf(task.stop);
 	return {
 		cause: task.parkedReason ?? task.lastFailure ?? "stopped",
 		...(kept ? { branch: bestAttemptBranch(task.id) } : {}),

@@ -89,6 +89,16 @@
  * parks its question on the task (`Task.question`, `task.question` in the logs, the person told once) while the other
  * arms keep going; `relay answer` gives it back and the arm goes on; another attempt proven first closes it. Arms are
  * told the person's rules from the repository's `.relay/config.toml`.
+ * AMENDED 30 Oct 2026 (D-98, the redesign's E6, honest stop v2):
+ * - **Main is red: stop before any arm.** When the snapshot's baseline (`Runnable.baseline`) has tests failing on main
+ *   that the blueprint does not allow (`allowed_failures`), the attempt ends before any arm starts, with a structured
+ *   stop on the repository's side (`stop.ts` `redMainStop`) and `stopNow`, so the queue parks it at once: no plan
+ *   usage is spent, and another try would meet the same main.
+ * - **A structured stop, every branch kept.** With nothing handed over, every attempt with work is kept on its own local
+ *   branch `relay/<task>-<agent>` (`keepArmBranches`) besides the closest one's best-attempt branch and patch, and the
+ *   attempt's `RunResult.stop` says the cause, whose side it is on (Relay's snapshot, the agents, the provider, the
+ *   repository), the one command that gets it going (`relay snapshot --add webkit && relay retry 214`) and every
+ *   branch (`stopOfPick`). The supervisor keeps it on the task when it parks it, and writes it on the task's log.
  */
 
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -97,6 +107,8 @@ import {
 	type CheckRunner,
 	type ControlCommand,
 	ControlFollower,
+	failingTestNames,
+	gatePassed,
 	hasAttemptsTable,
 	LocalCheckRunner,
 	type QueueCommands,
@@ -125,7 +137,7 @@ import { type CliArmOptions, cliArmDriver, type OpenArmSandbox } from "./arms/cl
 import { ArmSteering } from "./arms/control.js";
 import { type DeclaredHarness, declaredArmDrivers } from "./arms/declared.js";
 import { CLAUDE_CODE, type CliHarness, CODEX } from "./arms/harnesses.js";
-import { keepBestAttempt } from "./arms/kept.js";
+import { keepArmBranches, keepBestAttempt } from "./arms/kept.js";
 import type { ArmPortPool } from "./arms/ports.js";
 import type { PricedProvider } from "./arms/pricing.js";
 import { QuestionDesk, type QuestionNotify } from "./arms/question-desk.js";
@@ -145,6 +157,7 @@ import {
 } from "./arms/worktrees.js";
 import { hasEntries, withCommandEnv } from "./check-env.js";
 import { type MetaContext, metaParts, type RealMetaParts, writesBlockedNote } from "./parts.js";
+import { redMainStop, stopOfPick, taskWord } from "./stop.js";
 import type {
 	ArmEnding,
 	ArmSpec,
@@ -613,6 +626,17 @@ export class MetaTaskRunner implements TaskRunner {
 				log?.(`${task.id} could not keep its attempts' plan for a later run: ${messageOf(error)}`);
 			});
 		}
+		// E6: tests that fail on main before any agent ran, and the blueprint does not allow, stop the task here: no arm
+		// starts and no plan usage is spent (T22). Another try would meet the same main, so it is parked now.
+		const red = redMainStop({
+			word: taskWord(queueTask),
+			baseline: profile.runnable.baseline,
+			allowed: commands.allowedFailures,
+		});
+		if (red) {
+			log?.(`${task.id} stops before any agent starts: ${red.cause}`);
+			return { error: `main is red: ${red.cause}`, stop: red, stopNow: true };
+		}
 		// Round 3: every arm and every check starts from the repository's runnable snapshot while it is current.
 		start = await armStartFor({ profile, queueDir: options.queueDir, repo: options.repo, baseCommit });
 		log?.(armStartLine(task.id, start));
@@ -755,6 +779,24 @@ export class MetaTaskRunner implements TaskRunner {
 					...(log ? { log } : {}),
 				});
 		if (kept) log?.(`${task.id} ${kept.sentence}`);
+		// E6: every attempt with work on its own local branch too, and the structured stop: cause, whose, next, branches.
+		const branches = kept
+			? await keepArmBranches({ repo: options.repo, task, attempts: final, ...(log ? { log } : {}) })
+			: [];
+		const stop = kept
+			? stopOfPick({
+					word: taskWord(queueTask),
+					attempts: final,
+					pick,
+					sentence: kept.sentence,
+					branches,
+					...(kept.armId ? { closest: kept.armId } : {}),
+					...(profile.runnable.baseline ? { baseline: profile.runnable.baseline } : {}),
+					...(commands.allowedFailures ? { allowed: commands.allowedFailures } : {}),
+				})
+			: undefined;
+		if (stop)
+			log?.(`${task.id} stopped: ${stop.cause} (${stop.whose}'s side)${stop.next ? `; next: ${stop.next}` : ""}`);
 		// E1: every check the verifier ran on each attempt, for the task's log, before the verdict they decided.
 		if (Object.keys(pick.checks).length > 0) request.onEvent?.({ type: "meta.checks", checks: pick.checks });
 		// D-98's amendment: a row for every arm, in words, which the task's report shows as a table (`arms/table.ts`).
@@ -810,6 +852,7 @@ export class MetaTaskRunner implements TaskRunner {
 		}
 		return {
 			error: `no attempt was good enough to hand over: ${pick.reason}${kept ? ` ${kept.sentence}` : ""}`,
+			...(stop ? { stop } : {}),
 			...turns,
 		};
 	}
@@ -1009,12 +1052,19 @@ export class MetaTaskRunner implements TaskRunner {
 			];
 		}
 		const where = result.fallback ? `${result.where} (${result.fallback})` : result.where;
-		return ran.map((run) => ({
-			name: run.command,
-			kind: "project" as const,
-			passed: run.exitCode === 0 && !run.timedOut,
-			detail: `${run.timedOut ? "timed out" : `exit ${run.exitCode ?? "without a code"}`} in ${where}${run.exitCode === 0 ? "" : `: ${tail(run.output)}`}`,
-		}));
+		return ran.map((run) => {
+			// E6: a run whose every failed test the blueprint allows passes; a failed one names the tests it failed.
+			const passed = gatePassed(run);
+			const failing = passed ? undefined : failingTestNames(run.output);
+			return {
+				name: run.command,
+				kind: "project" as const,
+				passed,
+				detail: `${run.timedOut ? "timed out" : `exit ${run.exitCode ?? "without a code"}`} in ${where}${run.exitCode === 0 ? "" : `: ${tail(run.output)}`}`,
+				...(run.allowed && run.allowed.length > 0 ? { allowed: [...run.allowed] } : {}),
+				...(failing ? { failing } : {}),
+			};
+		});
 	}
 
 	/**

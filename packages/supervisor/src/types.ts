@@ -240,6 +240,12 @@ export interface Task {
 	 * set and the task is queued or running, the redesign shows the task as `needs-answer`. Absent from every other task.
 	 */
 	question?: TaskQuestion;
+	/**
+	 * E6 (D-98's amendment of 30 Oct 2026): why the task stopped and what gets it going again, set when it is parked
+	 * after a meta-harness attempt that said so (`RunResult.stop`). Cleared when a person retries it. Absent from every
+	 * other task, and from queue files written before it existed: `parkedReason` still says why in one sentence.
+	 */
+	stop?: TaskStop;
 	createdAt: number;
 	updatedAt: number;
 	startedAt?: number;
@@ -282,6 +288,48 @@ export interface TaskQuestion {
 	why?: string;
 	/** Added 30 Oct 2026 (D-108). The person's rule it ran into: "never: add packages". */
 	blockedBy?: string;
+}
+
+/**
+ * Whose side a stop is on (E6, the canvas's C10 "Relay's setup, not the agents' code or a provider"):
+ * - `relay`: Relay's own setup, its sandbox or snapshot lacked something (WebKit, a system package);
+ * - `agents`: the agents' changes did not pass Relay's checks;
+ * - `provider`: a model provider refused or failed every attempt (an outage, a limit);
+ * - `repo`: the repository itself, its main failing tests before any agent ran (T22);
+ * - `you`: a person's rule or choice, a package their rules do not allow (P5), or they stopped it.
+ */
+export type TaskStopWhose = "relay" | "agents" | "provider" | "repo" | "you";
+
+/**
+ * What kind of stop it is, so a screen can choose its card (C10, T15, T22, P5):
+ * - `red-main`: tests fail on the repository's main before any agent ran, and the blueprint does not allow them;
+ * - `not-reproduced`: no failing test could show the bug, so no fix could be shown to work;
+ * - `needs-package`: Relay's snapshot lacks a package the checks need (`missing` names it);
+ * - `proof-failed`: the agents' attempts failed Relay's checks after the one repair;
+ * - `provider`: the model provider refused or failed every attempt;
+ * - `no-work`: no attempt changed anything that could be checked.
+ */
+export type TaskStopKind = "red-main" | "not-reproduced" | "needs-package" | "proof-failed" | "provider" | "no-work";
+
+/**
+ * AN HONEST STOP, STRUCTURED (E6, D-98's amendment of 30 Oct 2026): why a task stopped, whose side that is on, the one
+ * command that gets it going again, and where its work is. Every agent's work is kept, each on its own local branch.
+ */
+export interface TaskStop {
+	/** One plain sentence: "Relay's sandbox has no webkit, so R1 couldn't be reproduced". */
+	cause: string;
+	whose: TaskStopWhose;
+	kind?: TaskStopKind;
+	/** The one command that gets it proven: "relay snapshot --add webkit && relay retry 214". Absent when none can. */
+	next?: string;
+	/** The closest attempt's branch: "relay/214-codex". Absent when no attempt changed anything. */
+	branch?: string;
+	/** Every agent's branch, in start order: each attempt with work is kept, nothing is deleted. */
+	branches?: { arm: string; branch: string }[];
+	/** The package Relay's snapshot lacks, for `needs-package` (`relay snapshot --add <it>`). */
+	missing?: string;
+	/** For `red-main`: the test command, the commit it failed on, and the tests that failed there. */
+	mainRed?: { command: string; commit?: string; failing: string[] };
 }
 
 /**
@@ -338,6 +386,8 @@ export type TaskLogLine =
 			resumesAt?: number;
 			/** Whose plan a waiting task waits for. */
 			provider?: string;
+			/** E6: on `stopped`, the structured stop: whose side it is on, what gets it going, every agent's branch. */
+			stop?: TaskStop;
 	  }
 	/** An agent started on its own copy. */
 	| { kind: "start"; model: string; sandbox?: string; harness?: string }
@@ -778,6 +828,16 @@ export interface RunResult {
 	 * Markdown section the task's pull request carries after its report.
 	 */
 	proof?: string;
+	/**
+	 * E6 (D-98's amendment of 30 Oct 2026): a meta-harness attempt that handed nothing over says why, whose side that is
+	 * on, what gets it going again, and where every agent's work is. Kept on the task when the attempt parks it.
+	 */
+	stop?: TaskStop;
+	/**
+	 * E6: another try cannot change what stopped this attempt (tests fail on main before any agent ran), so the task is
+	 * parked now rather than tried again.
+	 */
+	stopNow?: boolean;
 }
 
 export interface TaskRunner {

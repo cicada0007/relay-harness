@@ -3,7 +3,16 @@ import { createReadStream } from "node:fs";
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import type { TaskEvent, TaskLogBase, TaskLogChange, TaskLogEntry, TaskLogLine, TaskLogState } from "./types.js";
+import type {
+	TaskEvent,
+	TaskLogBase,
+	TaskLogChange,
+	TaskLogEntry,
+	TaskLogLine,
+	TaskLogState,
+	TaskStop,
+	TaskStopWhose,
+} from "./types.js";
 
 /** Sortable and unique enough for one machine: the start time, then four random hex digits. */
 export function newRunId(now = Date.now()): string {
@@ -515,8 +524,16 @@ function taskLogLinesOf(event: TaskEvent, memory: TaskMemory): TaskLogDraft[] {
 			);
 			return lines;
 		}
-		case "task.parked":
-			return [state("stopped", str(event.reason) ? { reason: firstLine(str(event.reason) as string) } : {})];
+		case "task.parked": {
+			// E6: the structured stop, when the attempt's runner gave one, goes on the line as it is.
+			const stop = taskStopOf(event.stop);
+			return [
+				state("stopped", {
+					...(str(event.reason) ? { reason: firstLine(str(event.reason) as string) } : {}),
+					...(stop ? { stop } : {}),
+				}),
+			];
+		}
 		case "task.retry":
 			return [state("queued", { reason: `another attempt after ${str(event.outcome) ?? "a failed one"}` })];
 		case "task.requeued": {
@@ -734,6 +751,15 @@ function num(value: unknown): number | undefined {
 
 function exitCodeOf(value: unknown): number | null {
 	return typeof value === "number" && Number.isInteger(value) ? value : null;
+}
+
+const STOP_WHOSE: ReadonlySet<string> = new Set<TaskStopWhose>(["relay", "agents", "provider", "repo", "you"]);
+
+/** A `task.parked` event's structured stop (E6), when it is well formed. */
+function taskStopOf(value: unknown): TaskStop | undefined {
+	if (!isRecord(value) || typeof value.cause !== "string" || typeof value.whose !== "string") return undefined;
+	if (!STOP_WHOSE.has(value.whose)) return undefined;
+	return structuredClone(value) as unknown as TaskStop;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

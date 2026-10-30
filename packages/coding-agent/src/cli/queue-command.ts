@@ -1797,6 +1797,11 @@ async function runForeground(
 			// test commands with them, when Docker is not here.
 			services: blueprint.services,
 			...(blueprint.workingDirectory ? { workingDirectory: blueprint.workingDirectory } : {}),
+			// E6: the tests the blueprint allows to fail on main (`relay snapshot --allow-failing`), while the meta-harness is
+			// on: a gate whose every failed test is one of them passes, and its proof lists them.
+			...(metaEnabled() && blueprint.allowedFailures && blueprint.allowedFailures.length > 0
+				? { allowedFailures: blueprint.allowedFailures }
+				: {}),
 		};
 		// D-98, round 3: while the meta-harness is on, every E2B machine of every task on this machine takes a slot of one
 		// pool, and every model call of an arm in E2B one of its provider's (limits across tasks). Off, none is made.

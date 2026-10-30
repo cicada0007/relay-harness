@@ -232,8 +232,23 @@ export interface QuestionView {
 	reason?: string;
 }
 
-/** Whose side a stop is on (E6). C10 "Relay's setup, not the agents' code or a provider". */
+/**
+ * Whose side a stop is on (E6). C10 "Relay's setup, not the agents' code or a provider", T22 "not the agents' or
+ * Relay's", P5 "not an agent or Relay error":
+ * - `relay`: Relay's own setup (its snapshot or sandbox lacked something);
+ * - `agents`: the agents' changes did not pass Relay's checks;
+ * - `provider`: a model provider refused or failed every attempt;
+ * - `repo`: the repository itself (tests fail on its main before any agent ran);
+ * - `you`: a person's rule or choice (a package their rules do not allow), or they stopped it.
+ */
 export type StopWhose = "relay" | "agents" | "provider" | "repo" | "you";
+
+/**
+ * What kind of stop it is, so a screen picks its card (E6): `red-main` T22's "Main is red"; `not-reproduced` and
+ * `needs-package` C10 and T15 ("no WebKit, so R1 couldn't be reproduced"); `proof-failed` the agents' attempts failed
+ * Relay's checks; `provider` every attempt failed at the provider; `no-work` nothing changed that could be checked.
+ */
+export type StopKind = "red-main" | "not-reproduced" | "needs-package" | "proof-failed" | "provider" | "no-work";
 
 /** Why a task stopped, and what gets it going again. C10's stop card, the board's ✗ row, C01's Needs you row. */
 export interface StopView {
@@ -241,10 +256,24 @@ export interface StopView {
 	cause: string;
 	/** Whose side it is on (E6). Unset when the record does not say. */
 	whose?: StopWhose;
-	/** The one command that gets it proven (E6): "relay sandbox --add webkit && relay retry 214". */
+	/** Which card shows it (E6). Unset when the record does not say. */
+	kind?: StopKind;
+	/** The one command that gets it proven (E6): "relay snapshot --add webkit && relay retry 214". */
 	next?: string;
 	/** Where the closest work is kept: "relay/214-codex". */
 	branch?: string;
+	/**
+	 * Every agent's branch (E6), in start order: each attempt with work is kept on its own, nothing is deleted. C10's
+	 * "What each agent tried" rows and T15's "kept on relay/214-claude". The task's arms carry the same in `branch`.
+	 */
+	branches?: { arm: string; branch: string }[];
+	/** The package the snapshot lacks, for `needs-package`: C10's "Add WebKit to the sandbox". */
+	missing?: string;
+	/**
+	 * For `red-main` (T22): the test command, the commit main was at, and the tests that fail there before any agent ran.
+	 * C-d lists them and asks "Allow these 3 … and continue?".
+	 */
+	mainRed?: { command: string; commit?: string; failing: string[] };
 }
 
 /** A task as every screen shows it. */
