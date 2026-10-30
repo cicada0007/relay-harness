@@ -28,7 +28,7 @@ import { matchesKey, visibleWidth } from "@relay/tui";
 import type { FollowUpWhere } from "../../../cli/task-follow-up.js";
 import type { TaskDiff } from "../../../cli/task-verbs.js";
 import { matchTask } from "../../../cli/task-verbs.js";
-import { boardOrder, cut, taskRef } from "../../../cli/task-words.js";
+import { boardOrder, cut } from "../../../cli/task-words.js";
 import type { TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
 import type { ChatSurfaceHost } from "./chat-surface.js";
@@ -259,7 +259,7 @@ export class DiffReviewOverlay extends EscOverlay {
 			const view = this.view();
 			if (!view) return true;
 			this.close();
-			void this.host.runTaskVerb("merge", taskRef(view));
+			void this.host.runTaskVerb("merge", view.id);
 			return true;
 		}
 		if (char === "e") {

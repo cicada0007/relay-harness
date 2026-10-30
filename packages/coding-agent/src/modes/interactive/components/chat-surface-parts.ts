@@ -8,6 +8,10 @@
  */
 
 import type { ChatSurfacePart } from "./chat-surface.js";
+import { overlaysPart } from "./overlays-part.js";
 
 /** The chat installs these, in this order, after the Home block. */
-export const CHAT_SURFACE_PARTS: readonly ChatSurfacePart[] = [];
+export const CHAT_SURFACE_PARTS: readonly ChatSurfacePart[] = [
+	// C-f: the Esc overlays: / palette, ? keys, /watch, /diff, /why, /lessons, /keys, /config.
+	overlaysPart(),
+];
