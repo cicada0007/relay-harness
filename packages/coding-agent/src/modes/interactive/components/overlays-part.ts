@@ -78,12 +78,12 @@ export interface OverlaysPartOptions {
 /** Opens one overlay over the chat. Returns false when it has nothing to show (no such task). */
 export function openTaskOverlay(host: ChatSurfaceHost, ports: OverlayPorts, request: OverlayRequest): boolean {
 	const openLog = (taskId: string) => {
-		new WatchOverlay({ host, ports, taskId }).open(true);
+		new WatchOverlay({ host, ports, taskId }).open();
 	};
 	switch (request.command) {
 		case "watch":
 			if (!request.taskId) return false;
-			new WatchOverlay({ host, ports, taskId: request.taskId }).open(true);
+			new WatchOverlay({ host, ports, taskId: request.taskId }).open();
 			return true;
 		case "diff":
 			if (!request.taskId) return false;

@@ -69,6 +69,19 @@ export interface ChatSurfaceHost {
 	showStatus(text: string): void;
 	/** True while the chat's own agent is answering. */
 	isStreaming(): boolean;
+	/**
+	 * Added 30 Oct 2026 (the canvas match, lane "while it runs"). The plan meter of the status line's right side (M03),
+	 * at most `room` columns on a line `columns` wide, so a full-screen view (T09, C05, T14) keeps the status line as
+	 * drawn. Unset where there is no meter (tests that do not need one).
+	 */
+	planMeter?(columns: number, room: number): string | undefined;
+	/** Added 30 Oct 2026 (same): the branch the chat's folder is on, for a view's status line ("⎇ main"). */
+	branch?(): string | undefined;
+	/**
+	 * Added 30 Oct 2026 (same, M06): stops drawing the chat and hands the terminal to `run` (an agent's own screen in a
+	 * PTY), then draws the chat again exactly as it was.
+	 */
+	handOver?<T>(run: () => Promise<T>): Promise<T>;
 }
 
 /** A block in the live region just above the prompt. Blocks draw in `order`, lowest first. */

@@ -175,6 +175,13 @@ export function queueTaskPorts(
 			await sendControl(dir, { action: "cancel", taskId: view.id });
 			return "end-of-turn";
 		},
+		async stopArm(view, arm) {
+			const { dir } = await needRepo();
+			if (!(await runningSupervisor(dir))) {
+				throw new Error(`${view.name} is marked running, but no run is working the queue.`);
+			}
+			await sendControl(dir, { action: "stop-arm", taskId: view.id, arm });
+		},
 		async snapshot(args) {
 			// E6: `--add <pkg>` and `--allow-failing` change the blueprint the snapshot is made from.
 			const { isSnapshotEdit, runSnapshotEdit } = await import("./snapshot-edit.js");

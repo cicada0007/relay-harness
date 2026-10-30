@@ -1179,6 +1179,8 @@ export async function controlView(
 	}
 	return {
 		commands: commands
+			// T10's stop of one agent is the terminal's; the panel lists what it can send itself.
+			.filter((command): command is Exclude<typeof command, { action: "stop-arm" }> => command.action !== "stop-arm")
 			.map((command) => {
 				const appliedAt = applied.get(command.id);
 				return {

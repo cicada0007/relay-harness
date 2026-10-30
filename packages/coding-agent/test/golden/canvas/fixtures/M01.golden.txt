@@ -1,0 +1,23 @@
+## snippet 1 · window "1 needs you · 2 working — scriptonia — relay"
+relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · ~/code/scriptonia · main
+
+Needs you
+  ? #230  export-tz       claude  needs your answer  "UTC or the viewer's timezone?"
+                                  bell + phone sent · static, never animated
+Working
+  ⠸ #231  upload-limits   codex   Working  5m 12s ·  43.2k tok · esc to interrupt
+  ⠧ #227  search-index    claude  Running tests  2m 48s ·  18.4k tok · esc to interrupt
+──────────────────────────────────────────────────────────────────────────────────────────
+scriptonia · main · 1 needs you · auto      claude 5h 34% · wk 52% │ codex 5h 18% · wk 30%
+
+## snippet 2 · off
+motion = full
+
+## snippet 3 · SAME SESSION, NOT A TTY · TERM=dumb · CI=true · piped to a file
+17:52:04 upload-limits codex running 4m12s
+17:52:04 search-index claude running 1m48s
+17:52:04 export-tz claude needs-answer "UTC or the viewer's timezone?"
+17:53:04 upload-limits codex running 5m12s
+17:53:04 search-index claude running 2m48s
+17:53:31 search-index claude said-done not-verified
+

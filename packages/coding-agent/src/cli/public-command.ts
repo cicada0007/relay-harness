@@ -114,6 +114,14 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return runInternalAgentCommand("list", args.slice(1));
 		case "attach": {
 			const rest = args.slice(1);
+			// T11, M06: `attach <task>` follows the task; `attach <task> <agent>` opens the agent's own screen.
+			if (rest[0] && !rest[0].startsWith("-") && (await namesTaskHere(rest[0]))) {
+				if (rest.length === 1) return runTaskCommand("watch", rest);
+				const { attachTaskAgent } = await import("./attach-agent.js");
+				const attached = await attachTaskAgent(rest[0], rest[1]!, process.cwd());
+				if ("refused" in attached) return fail(attached.refused);
+				return HANDLED;
+			}
 			const agent = rest[0];
 			const options = rest.slice(1);
 			if (!agent || agent.startsWith("-") || hasPositionalArguments(options)) {
@@ -363,9 +371,19 @@ async function runNestedAgentCommand(
 	return HANDLED;
 }
 
+/** A task's text rather than a queue command: words with spaces, or an issue (`#219`). */
+export function isQueuedTaskText(word: string): boolean {
+	return /\s/u.test(word.trim()) || /^#\d+$/u.test(word.trim());
+}
+
 async function runQueue(args: string[]): Promise<PublicCommandResult> {
 	const subcommand = args[0];
 	const children = getChildCommandSpecs(["queue"]).map((spec) => spec.path.at(-1)!);
+	// T11: `relay queue "remove the 4 dependencies knip reports as unused"` and `relay queue "#219"` add a task. A
+	// sentence or an issue is a task; one unknown word is still a mistyped command.
+	if (subcommand && !children.includes(subcommand) && isQueuedTaskText(subcommand)) {
+		return runQueue(["add", ...args]);
+	}
 	if (!subcommand || !children.includes(subcommand)) {
 		const suggestion = subcommand ? findCommandSuggestion(subcommand, children) : undefined;
 		return fail(

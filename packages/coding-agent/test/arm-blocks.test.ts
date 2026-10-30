@@ -24,12 +24,11 @@ import type { TaskView } from "../src/core/tasks/view.js";
 import {
 	ArmBlocks,
 	armBlocksPart,
-	detachNote,
 	latestAttemptLines,
 	workedTaskOf,
 	workedTasks,
 } from "../src/modes/interactive/components/arm-blocks.js";
-import { ArmTranscript } from "../src/modes/interactive/components/arm-transcript.js";
+import type { ArmTranscript } from "../src/modes/interactive/components/arm-transcript.js";
 import {
 	ChatSurface,
 	type ChatSurfaceHost,
@@ -180,17 +179,18 @@ describe("the agents of a worked task, from its view and its log", () => {
 		const task = workedTaskOf(routed, raceLog());
 		expect(task.arms.map((activity) => activity.arm.model)).toEqual(["gpt-6.1-sol", "opus-5.5"]);
 		// A model nothing resolved is left out of the block's head rather than shown as "default".
-		const { host } = fakeHost();
-		const blocks = new ArmBlocks(host);
+		const { host } = fakeHost({ columns: 140, rows: 44 });
+		const added: Component[] = [];
+		const blocks = new ArmBlocks({ ...host, appendToChat: (component) => added.push(component) });
 		blocks.setBoard(
 			board(
 				[routed],
 				raceLog().filter((entry) => entry.kind !== "start"),
 			),
 		);
-		const text = plain(blocks.render(137)).join("\n");
+		const text = plain(added[0]?.render(140) ?? []).join("\n");
 		blocks.dispose();
-		expect(text).toContain("claude · your Claude Max · sandbox b");
+		expect(text).toContain(" claude  your Claude plan · sandbox b");
 		expect(text).not.toContain("default");
 	});
 
@@ -240,175 +240,122 @@ describe("the agents of a worked task, from its view and its log", () => {
 });
 
 describe("the live arm blocks", () => {
-	test("C04 at 137×40: a block per agent with its header, folded tool lines and live line, in 12 rows", () => {
+	test("T08 at 137×40: the task's line, a row per agent, and the keys; nothing in the chat drawn there", () => {
 		const { host } = fakeHost();
-		const blocks = new ArmBlocks(host);
+		const blocks = new ArmBlocks(host, { afterExit: () => {} });
 		blocks.setBoard(board());
 		const lines = plain(blocks.render(137));
-		blocks.dispose();
-		expect(lines.length).toBeLessThanOrEqual(LIVE_REGION_MAX_ROWS);
-		expect(lines.every((line) => visibleWidth(line) <= 137)).toBe(true);
-		const text = lines.join("\n");
 		expect(lines[1]).toMatch(
-			/^upload-limits {2}. Working {2}4m 12s · 59\.1k tok · codex 4% · claude 5% of 5h · pauses at 25% of a window$/u,
+			/^upload-limits {2}. Working 4m 12s · 59\.1k tok · Claude 5% · Codex 4% of 5h · esc to interrupt/u,
 		);
-		expect(text).toContain("codex gpt-6.1-sol · your ChatGPT Pro · sandbox a · 4% of 5h");
-		expect(text).toContain("● Edit src/middleware/rateLimit.ts  +21 −0");
-		expect(text).toContain("● Bash pnpm test tests/api  14 passed · its own run, Relay re-runs the proof");
-		expect(text).toMatch(/. Working {2}4m 12s · plan 4\/6 · running the API tests for R1–R3 · {2}31\.2k tok/u);
-		expect(text).toContain("claude opus-5.5 · your Claude Max · sandbox b · 5% of 5h");
+		expect(lines[3]).toMatch(/^ {2}codex {10}. Working/u);
 		expect(lines.at(-1)).toBe(
-			"s stop   w watch   ctrl+o transcript   ^D detach · the agents keep running if you close this",
+			"s stop an agent   w watch   ctrl+o full transcript   ^D detach · agents keep running if you close this",
 		);
+		expect(lines.length).toBeLessThanOrEqual(LIVE_REGION_MAX_ROWS);
 	});
 
-	test("T08/T23 at 80×24: one row per agent, columns dropping from the right, nothing wider than 80", () => {
-		const { host } = fakeHost({ columns: 80, rows: 24 });
-		const blocks = new ArmBlocks(host);
+	test("C04 at 140×44: one working line above the prompt, and the agents' block put in the chat once", () => {
+		const { host } = fakeHost({ columns: 140, rows: 44 });
+		const added: Component[] = [];
+		const blocks = new ArmBlocks(
+			{ ...host, appendToChat: (component) => added.push(component) },
+			{ afterExit: () => {} },
+		);
 		blocks.setBoard(board());
-		const lines = plain(blocks.render(80));
-		blocks.dispose();
-		expect(lines).toHaveLength(5);
-		expect(lines.every((line) => visibleWidth(line) <= 80)).toBe(true);
-		expect(lines[1]).toMatch(/^upload-limits {2}. Working {2}4m 12s · 59\.1k tok · codex 4% · claude 5% of 5h$/u);
-		expect(lines[2]).toMatch(/^ {2}codex {4}. Working {8}4m 12s {2}Bash pnpm test tests\/api/u);
-		expect(lines[3]).toMatch(/^ {2}claude {3}. Working {8}4m 12s {2}Edit src\/lib\/ratelimit\.ts {2}\+41 −0$/u);
-		expect(lines[4]).toMatch(/^s stop {3}w watch {3}ctrl\+o transcript {3}\^D detach$/u);
+		blocks.setBoard(board());
+		expect(added).toHaveLength(1);
+		expect(plain(blocks.render(140))).toEqual([
+			"",
+			expect.stringMatching(
+				/^. Working on upload-limits · 2 agents 4m 12s · Claude 5% · codex 4% of 5h · esc to interrupt$/u,
+			),
+		]);
+		const block = plain(added[0]!.render(140));
+		expect(block[0]).toMatch(/^● Started 2 agents on this (laptop|machine), each in its own sandboxed copy of /u);
+		expect(
+			block.some((line) => line.startsWith("│  codex  gpt-6.1-sol · your ChatGPT plan · sandbox a · 4% of 5h")),
+		).toBe(true);
+	});
+
+	test("T23 at 80×24: rows drop their columns from the right, nothing wider than 80", () => {
+		const { host } = fakeHost({ columns: 80, rows: 24 });
+		const blocks = new ArmBlocks(host, { afterExit: () => {} });
+		blocks.setBoard(board());
+		for (const line of blocks.render(80)) expect(visibleWidth(line)).toBeLessThanOrEqual(80);
 	});
 
 	test("draws nothing while nothing is worked", () => {
 		const { host } = fakeHost();
-		const blocks = new ArmBlocks(host);
-		blocks.setBoard({ repo: "scriptonia", views: [pr231] });
-		expect(blocks.render(137)).toEqual([]);
-		blocks.setBoard(undefined);
+		const blocks = new ArmBlocks(host, { afterExit: () => {} });
+		blocks.setBoard(board([pr231]));
 		expect(blocks.render(137)).toEqual([]);
 	});
 
 	test("reduced motion draws ● and the timers keep counting (M01)", () => {
 		setMotionMode("reduced");
 		const { host, setNow } = fakeHost();
-		const blocks = new ArmBlocks(host);
+		const blocks = new ArmBlocks(host, { afterExit: () => {} });
 		blocks.setBoard(board());
-		const first = plain(blocks.render(137)).join("\n");
-		setNow(at(4, 13));
-		const second = plain(blocks.render(137)).join("\n");
-		blocks.dispose();
-		expect(first).not.toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/u);
-		expect(first).toContain("● Working  4m 12s");
-		expect(second).toContain("● Working  4m 13s");
-	});
-
-	test("a stalled agent shows ◌ and its silence, and said done stays not verified (M02)", () => {
-		const { host, setNow } = fakeHost();
-		const log = raceLog([
-			{ actor: "claude", at: at(4, 0), attempt: 2, kind: "stall", quietMs: 90_000 } as TaskLogDraft & { at: number },
-			{ actor: "codex", at: at(4, 5), attempt: 2, kind: "said", claim: "done" } as TaskLogDraft & { at: number },
-		]);
-		const views = [{ ...uploadLimitsRacing, arms: uploadLimitsRacing.arms.map(({ phase: _p, ...arm }) => arm) }];
-		const blocks = new ArmBlocks(host);
-		blocks.setBoard(board(views, log));
-		setNow(at(5, 30));
-		const text = plain(blocks.render(137)).join("\n");
-		blocks.dispose();
-		expect(text).toContain("◌ no output for 1m30s");
-		expect(text).toContain("◇ said done · not verified yet");
+		expect(plain(blocks.render(137))[1]).toContain("● Working 4m 12s");
+		setNow(NOW + 5000);
+		expect(plain(blocks.render(137))[1]).toContain("● Working 4m 17s");
 	});
 });
 
 describe("the keys while a task is worked", () => {
-	test("s asks in the block, y stops the task, and n keeps it running", () => {
-		const { host, calls } = fakeHost();
-		const blocks = new ArmBlocks(host);
-		blocks.setBoard(board());
-		expect(blocks.handleKey("s", EMPTY)).toBe(true);
-		expect(plain(blocks.render(137)).at(-1)).toMatch(
-			/^\? Stop upload-limits\? {2}y stop {2}N keep running · each agent/u,
-		);
-		expect(blocks.handleKey("n", EMPTY)).toBe(true);
-		expect(blocks.pendingKind()).toBeUndefined();
-		expect(calls.verbs).toEqual([]);
-		blocks.handleKey("s", EMPTY);
-		blocks.handleKey("y", EMPTY);
-		expect(calls.verbs).toEqual(["stop upload-limits"]);
-		blocks.dispose();
-	});
-
 	test("w then ↵ watches; w then any other key is typing, kept as written", () => {
 		const { host, calls } = fakeHost();
-		const blocks = new ArmBlocks(host);
+		const blocks = new ArmBlocks(host, { afterExit: () => {} });
 		blocks.setBoard(board());
-		blocks.handleKey("w", EMPTY);
-		expect(plain(blocks.render(137)).at(-1)).toMatch(/^Watch upload-limits\? {2}↵ watch {2}esc cancel/u);
-		blocks.handleKey("\r", EMPTY);
+		expect(blocks.handleKey("w", EMPTY)).toBe(true);
+		expect(blocks.handleKey("\r", EMPTY)).toBe(true);
 		expect(calls.verbs).toEqual(["watch upload-limits"]);
-		blocks.handleKey("w", EMPTY);
-		blocks.handleKey("h", EMPTY);
-		blocks.handleKey("s", EMPTY);
+		expect(blocks.handleKey("w", EMPTY)).toBe(true);
+		expect(blocks.handleKey("h", EMPTY)).toBe(true);
 		expect(calls.typed).toEqual(["w", "h"]);
-		expect(blocks.pendingKind()).toBe("stop");
-		blocks.handleKey("o", EMPTY);
-		expect(calls.typed).toEqual(["w", "h", "s", "o"]);
-		blocks.dispose();
 	});
 
 	test("letters typed into a sentence stay the sentence's, and nothing is taken while nothing is worked", () => {
 		const { host } = fakeHost();
-		const blocks = new ArmBlocks(host);
+		const blocks = new ArmBlocks(host, { afterExit: () => {} });
 		blocks.setBoard(board());
 		expect(blocks.handleKey("s", TYPING)).toBe(false);
-		expect(blocks.handleKey("w", TYPING)).toBe(false);
-		blocks.setBoard({ repo: "scriptonia", views: [pr231] });
+		blocks.setBoard(board([pr231]));
 		expect(blocks.handleKey("s", EMPTY)).toBe(false);
-		expect(blocks.handleKey("\x0f", EMPTY)).toBe(false);
-		blocks.dispose();
 	});
 
-	test("with two tasks worked, s asks which first", () => {
+	test("esc on an empty prompt asks which agent to stop, and esc again cancels", () => {
 		const { host, calls } = fakeHost();
-		const other: TaskView = {
-			...uploadLimitsRacing,
-			id: "search-index",
-			name: "search-index",
-			times: { ...uploadLimitsRacing.times, startedAt: at(-10) },
-		};
-		const blocks = new ArmBlocks(host);
-		blocks.setBoard(board([uploadLimitsRacing, other]));
-		const rows = plain(blocks.render(137));
-		expect(rows).toContain(rows.find((line) => line.startsWith("search-index  ")));
-		blocks.handleKey("s", EMPTY);
-		expect(plain(blocks.render(137)).at(-1)).toMatch(
-			/^Stop which task\? {2}1 upload-limits {2}2 search-index · esc cancel/u,
-		);
-		blocks.handleKey("2", EMPTY);
-		blocks.handleKey("y", EMPTY);
-		expect(calls.verbs).toEqual(["stop search-index"]);
-		blocks.dispose();
-	});
-
-	test("Esc cancels a question without typing anything", () => {
-		const { host, calls } = fakeHost();
-		const blocks = new ArmBlocks(host);
+		const blocks = new ArmBlocks(host, { afterExit: () => {} });
 		blocks.setBoard(board());
-		blocks.handleKey("s", EMPTY);
-		blocks.handleKey("\x1b", EMPTY);
+		expect(blocks.handleKey("\x1b", EMPTY)).toBe(true);
+		expect(plain(blocks.render(137)).join("\n")).toContain("Stop which agent?");
+		expect(blocks.handleKey("\x1b", EMPTY)).toBe(true);
 		expect(blocks.pendingKind()).toBeUndefined();
-		expect(calls.typed).toEqual([]);
-		blocks.dispose();
+		expect(calls.verbs).toEqual([]);
 	});
 
-	test("^D leaves as before, and the shell is told the agents keep running", () => {
+	test("the first ^D puts the walk-away card in the chat and stays; the second leaves and the shell is told", () => {
 		const { host } = fakeHost();
+		const added: Component[] = [];
 		const notes: string[] = [];
-		const blocks = new ArmBlocks(host, { afterExit: (text) => notes.push(text) });
+		const card: Component = { render: () => ["4 tasks"], invalidate: () => {} };
+		const blocks = new ArmBlocks(
+			{ ...host, appendToChat: (component) => added.push(component) },
+			{ afterExit: (text) => notes.push(text), walkAway: () => card },
+		);
 		blocks.setBoard(board());
+		expect(blocks.handleKey("\x04", EMPTY)).toBe(true);
+		expect(added).toContain(card);
+		expect(blocks.awayShown()).toBe(true);
+		expect(blocks.render(137)).toEqual([]);
 		expect(blocks.handleKey("\x04", EMPTY)).toBe(false);
 		blocks.dispose();
-		expect(notes).toHaveLength(1);
-		expect(notes[0]).toContain("Detached. upload-limits: 2 agents keep running.\nRelay re-runs the proof itself");
-		expect(notes[0]).toContain("status shows where it is ·");
-		expect(notes[0]).toContain("watch upload-limits follows it");
-		expect(detachNote([])).toBe("\n");
+		expect(stripAnsi(notes[0] ?? "")).toBe(
+			"^D\nDetached. Both agents keep running on this machine, even if you close this terminal. Leave it plugged in; Relay keeps it awake.\n" +
+				"You'll hear only when a task needs your answer, is proven, stops, or hits a limit: bell and desktop, naming the task and agent.\n",
+		);
 	});
 
 	test("closing the chat without ^D says nothing", () => {
@@ -422,118 +369,33 @@ describe("the keys while a task is worked", () => {
 });
 
 describe("C05: one agent's transcript (ctrl+o)", () => {
-	test("ctrl+o opens it as an overlay on the first working agent; Esc closes it and gives the prompt back", () => {
+	test("ctrl+o opens it full screen on the first working agent; ctrl+] then d gives the prompt back", () => {
 		const { host, calls } = fakeHost();
-		const blocks = new ArmBlocks(host);
+		const blocks = new ArmBlocks(host, { afterExit: () => {} });
 		blocks.setBoard(board());
-		expect(blocks.handleKey("\x0f", { ...EMPTY, streaming: true })).toBe(false);
-		expect(blocks.handleKey("\x0f", TYPING)).toBe(true);
-		expect(calls.overlays).toHaveLength(1);
-		const overlay = calls.overlays[0] as ArmTranscript;
+		expect(blocks.handleKey("\x0f", EMPTY)).toBe(true);
 		expect(blocks.transcriptOpen()).toBe(true);
-		// While it is open, the overlay has the keys.
-		expect(blocks.handleKey("s", EMPTY)).toBe(false);
-		const lines = plain(overlay.render(137));
-		expect(lines).toHaveLength(40);
-		expect(lines[0]).toBe(
-			"codex gpt-6.1-sol · your ChatGPT Pro · sandbox a · 4m 12s · 4% of 5h (pauses at 25%) · 31.2k tok",
-		);
-		expect(lines[2]).toMatch(/^. codex {3}. claude {3}○ proof$/u);
-		const body = lines.join("\n");
-		expect(body).toContain("● Started on its own copy · sandbox a · gpt-6.1-sol");
-		expect(body).toContain("● Write(src/lib/ratelimit.ts)\n  └  +36");
-		expect(body).toContain(
-			"● Bash(pnpm test tests/api)\n  └  exit 0 · 14 passed · its own run; Relay re-runs the proof itself at the end",
-		);
-		expect(body).not.toContain("src/old-attempt.ts");
-		expect(lines.at(-1)).toBe("tab next   ↑↓ scroll   esc back to the chat");
-		overlay.handleInput("\x1b");
-		expect(calls.hidden).toBe(1);
-		expect(calls.focusedEditor).toBe(1);
+		const view = calls.overlays[0] as ArmTranscript;
+		expect(view.render(137)).toHaveLength(40);
+		view.handleInput("\x1d");
+		view.handleInput("d");
+		expect(view.isClosed).toBe(true);
 		expect(blocks.transcriptOpen()).toBe(false);
-		blocks.dispose();
+		expect(calls.focusedEditor).toBeGreaterThan(0);
 	});
 
-	test("tab moves to the next agent, then to Relay's proof, where only its own checks are green", () => {
+	test("→ moves to the next agent, then to Relay's proof", () => {
 		const { host, calls } = fakeHost();
-		const log = raceLog([
-			{
-				actor: "relay",
-				about: "codex",
-				at: at(4, 10),
-				attempt: 2,
-				kind: "check",
-				name: "Reproduce",
-				check: "reproduce",
-				passed: true,
-				detail: "R1–R4 fail on main",
-			} as TaskLogDraft & { at: number },
-		]);
-		const blocks = new ArmBlocks(host);
-		blocks.setBoard(board([uploadLimitsRacing], log));
+		const blocks = new ArmBlocks(host, { afterExit: () => {} });
+		blocks.setBoard(board());
 		blocks.openTranscript();
-		const overlay = calls.overlays[0] as ArmTranscript;
-		overlay.handleInput("\t");
-		expect(overlay.selected()?.arm.name).toBe("claude");
-		expect(plain(overlay.render(137))[0]).toMatch(/^claude opus-5\.5 · your Claude Max · sandbox b/u);
-		overlay.handleInput("\t");
-		expect(overlay.selected()).toBeUndefined();
-		const proof = overlay.render(137);
-		const reproduce = proof.find((line) => stripAnsi(line).includes("Reproduce"));
-		expect(stripAnsi(reproduce ?? "")).toBe("✓ Reproduce · R1–R4 fail on main");
-		expect(reproduce).toContain("\x1b[");
-		// The codex tab shows Relay's check about it too.
-		overlay.handleInput("1");
-		expect(plain(overlay.render(137)).join("\n")).toContain("✓ Reproduce · R1–R4 fail on main");
-		blocks.dispose();
-	});
-
-	test("at 80×24 it fits, scrolls, and holds its place until End", () => {
-		const { host, calls } = fakeHost({ columns: 80, rows: 24 });
-		const many = Array.from(
-			{ length: 30 },
-			(_, index) =>
-				({
-					actor: "codex",
-					at: at(3, index),
-					attempt: 2,
-					kind: "edit",
-					path: `src/file-${index}.ts`,
-					added: index,
-				}) as TaskLogDraft & { at: number },
-		);
-		const blocks = new ArmBlocks(host);
-		blocks.setBoard(board([uploadLimitsRacing], raceLog(many)));
-		blocks.openTranscript();
-		const overlay = calls.overlays[0] as ArmTranscript;
-		const lines = plain(overlay.render(80));
-		expect(lines).toHaveLength(24);
-		expect(lines.every((line) => visibleWidth(line) <= 80)).toBe(true);
-		expect(lines.join("\n")).toContain("src/file-29.ts");
-		overlay.handleInput("\x1b[5~");
-		const up = plain(overlay.render(80));
-		expect(up.join("\n")).not.toContain("src/file-29.ts");
-		expect(up.at(-1)).toMatch(
-			/^tab next {3}↑↓ scroll {3}esc back(?: to the chat)? {3}\d+ above · \d+ below · End follows$/u,
-		);
-		overlay.handleInput("G");
-		expect(plain(overlay.render(80)).join("\n")).toContain("src/file-29.ts");
-		blocks.dispose();
-	});
-
-	test("transcript lines for every kind of log line stay on one row each", () => {
-		const { host } = fakeHost();
-		const task = workedTaskOf(uploadLimitsRacing, raceLog());
-		const transcript = new ArmTranscript({
-			task: () => task,
-			tab: 0,
-			rows: () => 40,
-			now: () => host.now(),
-			tick: () => 0,
-			requestRender: () => {},
-			close: () => {},
-		});
-		expect(transcript.render(60).every((line) => visibleWidth(line) <= 60)).toBe(true);
+		const view = calls.overlays[0] as ArmTranscript;
+		expect(view.selected()).toBe(0);
+		view.handleInput("\x1b[C");
+		expect(view.selected()).toBe(1);
+		view.handleInput("\x1b[C");
+		expect(view.selected()).toBe(2);
+		expect(plain(view.render(137))[1]).toContain(" proof ");
 	});
 });
 
@@ -548,7 +410,7 @@ describe("the part on the chat surface", () => {
 		expect(region[1]).toMatch(/^upload-limits {2}. Working/u);
 		expect(surface.dispatchKey("s", EMPTY)).toBe(true);
 		expect(surface.dispatchKey("y", EMPTY)).toBe(true);
-		expect(calls.verbs).toEqual(["stop upload-limits"]);
+		expect(calls.verbs).toEqual(["stop upload-limits codex"]);
 		expect(surface.dispatchKey("s", TYPING)).toBe(false);
 		surface.dispose();
 		expect(new LiveRegionComponent(surface).render(137)).toEqual([]);

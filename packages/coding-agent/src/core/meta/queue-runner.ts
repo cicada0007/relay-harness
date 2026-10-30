@@ -1105,6 +1105,7 @@ export class MetaTaskRunner implements TaskRunner {
 			for (const command of commands) {
 				if (command.action === "message") steering.message(command.text);
 				else if (command.action === "budget" && command.usd !== undefined) steering.budget(command.usd);
+				else if (command.action === "stop-arm") steering.stopArm(command.arm);
 			}
 			seen = commands.find((command) => command.action === "cancel" || command.action === "pause");
 			if (seen) stop();

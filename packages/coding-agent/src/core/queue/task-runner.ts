@@ -738,6 +738,9 @@ export class QueueTaskRunner implements TaskRunner {
 					details = pausing ? { cleared: true } : {};
 					pausing = undefined;
 					break;
+				case "stop-arm":
+					// T10: one agent of a meta-harness task; the queue's own worker is one agent and does not take it.
+					return;
 			}
 			applied(command, details);
 		};

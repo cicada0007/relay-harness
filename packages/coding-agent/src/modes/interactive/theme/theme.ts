@@ -62,6 +62,8 @@ const ThemeJsonSchema = Type.Object({
 		toolStderr: Type.Optional(ColorValueSchema),
 		successDim: Type.Optional(ColorValueSchema),
 		prompt: Type.Optional(ColorValueSchema),
+		/* Added 30 Oct 2026 (the canvas match, C04/C05): the blue of an agent's own colour (codex), as the canvas draws it. */
+		info: Type.Optional(ColorValueSchema),
 		// Backgrounds & Content Text (12 colors)
 		selectedBg: ColorValueSchema,
 		userMessageBg: ColorValueSchema,
@@ -156,6 +158,7 @@ export type ThemeColor =
 	| "toolStderr"
 	| "successDim"
 	| "prompt"
+	| "info"
 	| "userMessageText"
 	| "customMessageText"
 	| "customMessageLabel"
@@ -388,6 +391,7 @@ const FALLBACK_ROLES: Readonly<Record<string, string>> = {
 	toolStderr: "muted",
 	successDim: "success",
 	prompt: "accent",
+	info: "mdLink",
 };
 
 function resolveThemeColors<T extends Record<string, ColorValue>>(

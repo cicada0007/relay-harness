@@ -2449,6 +2449,9 @@ export class InteractiveMode {
 			showOverlay: (component, options) => this.ui.showOverlay(component, options),
 			showStatus: (text) => this.showStatus(text),
 			isStreaming: () => this.isAgentStreaming(),
+			planMeter: (columns, room) => this.renderPlanMeter(columns, room),
+			branch: () => this.footerDataProvider.getGitBranch() ?? undefined,
+			handOver: (run) => this.runWithTerminalHandedOver(run),
 		};
 		try {
 			const kind = this.welcome;

@@ -1,36 +1,34 @@
 /**
- * THE LIVE ARM BLOCKS (C04, T08; wave 2 C-c, 30 Oct 2026). While a task of this repository is worked, the chat shows
- * its agents just above the prompt, and the chat stays open: anything asked meanwhile is answered as usual, above them.
+ * THE AGENTS WHILE THEY WORK, ABOVE THE PROMPT (C04, T08, T10, T11, P2; wave 2 C-c, rebuilt to match the canvas on
+ * 30 Oct 2026). While a task of this repository is worked, the chat stays open and shows its agents:
  *
- * Wide (100 columns and 30 rows or more), one block per agent, as C04:
+ * - **C04, tall terminals** (`raceBlocksAt`: 100 columns and 42 rows or more): each agent is a block in the chat
+ *   (`race-block.ts`), and above the prompt one line per task:
  *
- *     upload-limits  ⠹ Working  4m 12s · 59.1k tok · claude 5% · codex 4% of 5h · pauses at 25% of a window
- *     codex gpt-6.1-sol · your ChatGPT plan · sandbox a · 4% of 5h
- *     ● Write src/lib/ratelimit.ts  +36
- *     ● Bash pnpm test tests/api  419 passing · its own run, Relay re-runs the proof
- *     ⠙ Working  4m 12s · plan 4/6 · running the API tests for R1–R3 ·  31.2k tok
- *     …
- *     s stop   w watch   ctrl+o transcript   ^D detach · the agents keep running if you close this
+ *       ⠹ Working on upload-limits · 2 agents 4m 12s · Claude 5% · codex 4% of 5h · esc to interrupt
  *
- * Narrow (T08, T23 at 80×24), one row per agent, columns dropping from the right (tokens, then the plan step):
+ * - **T08, shorter ones**: the task's line, one row per agent (its status word, the tool it is on, its plan step, its
+ *   tokens), and the keys:
  *
- *     upload-limits  ⠹ Working  4m 12s · 59.1k tok · claude 5% · codex 4% of 5h
- *       codex    ⠙ Working       4m 12s  Edit src/middleware/rateLimit.ts +21   4/6 · running the API tests
+ *       upload-limits  ⠹ Working 4m 12s · 79.4k tok · Claude 9% · Codex 6% of 5h · esc to interrupt · pauses at 25% of a window
+ *         codex          ⠙ Editing         Edit src/middleware/rateLimit.ts  +57 −2    3/6 · adding the limiter middleware      38.4k tok
+ *       s stop an agent   w watch   ctrl+o full transcript   ^D detach · agents keep running if you close this
  *
- * - **Where the lines come from.** The task's `TaskView` (D-104) and its own log (E1, `TaskBoard.logs`, read by
- *   `queueTaskPorts`), latest attempt only. Folded tool lines are each agent's own edits and commands from the log; an
- *   agent's test count is its claim, never Relay's proof, and says so. Green is only ever Relay's own checks.
- * - **Motion (M01).** One shared clock (`motionClock`); one moving cell per working agent and one for the task, frames
- *   offset per row; timers in 7-cell slots, counters in 6-cell slots. Reduced or off motion draws ● and still counts.
- *   A stalled agent (M02, no output for 90 s) shows ◌ and its silence, in the attention colour, and never moves.
+ *   Once an agent says it is done (T10, T11), the rows compare the agents' work instead: detail, change, files, usage.
+ *
+ * - **Where the lines come from.** The task's `TaskView` (D-104) and its own log (E1, `TaskBoard.logs`), latest attempt
+ *   only, folded by `race-rows.ts`. An agent's own test count is its claim, never Relay's proof, and says so.
+ * - **Motion (M01).** One shared clock (`motionClock`); one moving cell per working agent and one per task. Reduced or
+ *   off motion draws ● and still counts. A stalled agent (M02) shows ◌ and never moves.
  * - **Keys, on an empty prompt only** (letters typed into a sentence stay the sentence's):
- *   - `s` asks "Stop upload-limits?" in the block: y stops it (each agent at the end of its turn, branches kept),
- *     n or ↵ keeps it running. With two tasks running, 1–9 picks the task first.
- *   - `w` asks to watch: ↵ runs `/watch` on it. Both keep typing safe: any other key goes into the prompt after the
- *     letter, so "so what…" and "why…" are typed as written.
- *   - `ctrl+o` opens one agent's transcript (C05, `arm-transcript.ts`) as an overlay that Esc closes.
- *   - `^D` leaves the chat as it always has; while agents work, the shell is told they keep running and how to follow.
- * - It fits the live region (`LIVE_REGION_MAX_ROWS`): the folded tool lines shrink first, then it goes narrow.
+ *   - `s` or esc asks T10's question, "Stop which agent?": ↑↓ choose, y stops it (interrupted like esc, its current
+ *     tool call finishes, its work committed to `relay/<task>-<agent>`; the others keep running), N or ↵ keeps it,
+ *     esc cancels. Any other key after `s` was typing, and goes into the prompt as written ("so what…").
+ *   - `w` then ↵ opens the task's log, full screen (T09). Any other key after `w` was typing ("what does…").
+ *   - `ctrl+o` opens one agent's transcript, full screen (C05, `arm-transcript.ts`).
+ *   - `^D` (P2): the first puts the walk-away card in the chat (`walk-away.ts`) and the chat stays open; the second
+ *     leaves, and the shell is told the agents keep running and how you will hear (T11, decision 11: bell for now).
+ * - It fits the live region (`LIVE_REGION_MAX_ROWS`).
  *
  * It reads only the chat surface's board; it never reads the queue itself.
  */
@@ -38,9 +36,8 @@
 import type { TaskLogEntry } from "@relay/supervisor";
 import {
 	type Component,
-	counterSlot,
-	elapsedSlot,
 	formatCount,
+	formatElapsed,
 	formatSilence,
 	matchesKey,
 	motionClock,
@@ -59,14 +56,11 @@ import { theme } from "../theme/theme.js";
 import { ArmTranscript } from "./arm-transcript.js";
 import { type ChatSurface, type ChatSurfaceHost, type ChatSurfacePart, LIVE_REGION_MAX_ROWS } from "./chat-surface.js";
 import { withOverlayVerbs } from "./overlays-part.js";
+import { baseBranchOf, machineKind, RaceBlock, raceBlocksAt } from "./race-block.js";
+import { type AgentItem, agentRows, editSize, isTestFile, liveWord, pathList, providerWord } from "./race-rows.js";
+import { WalkAwayCard } from "./walk-away.js";
 
-/** At this width and height and above, each agent gets its own block (C04); below, one row each (T08). */
-export const ARM_BLOCKS_WIDE_COLUMNS = 100;
-export const ARM_BLOCKS_WIDE_ROWS = 30;
-/** At most this many folded tool lines per agent, when the live region has room. */
-export const ARM_TOOL_LINES = 3;
-/** Decision 4: a task may use this much of a 5-hour window, then it pauses. */
-const TASK_WINDOW_PCT = 25;
+export const TASK_WINDOW_PCT = 25;
 
 /** One of an agent's own edits or commands, folded to a line. */
 export interface ArmToolLine {
@@ -214,7 +208,6 @@ export function workedTasks(board: TaskBoard | undefined): WorkedTask[] {
 }
 
 const PLAN_WORDS: Record<PlanProvider, string> = { claude: "your Claude plan", codex: "your ChatGPT plan" };
-const PROVIDER_WORDS: Record<PlanProvider, string> = { claude: "claude", codex: "codex" };
 
 /** "your ChatGPT plan", or the plan's own name once the meter knows it: "your Claude Max". */
 export function planWords(arm: ArmView): string | undefined {
@@ -250,26 +243,6 @@ export function armState(
 	return { word: "Working", glyph: "spinner", moving: true };
 }
 
-function glyphOf(state: ReturnType<typeof armState>, tick: number, offset: number): string {
-	switch (state.glyph) {
-		case "spinner":
-			return theme.fg("working", runningGlyph(tick, { offset }));
-		case "stalled":
-			return theme.fg("warning", STALLED_GLYPH);
-		case "said":
-			return theme.fg("dim", "◇");
-		case "proven":
-			return theme.fg("success", "✓");
-		case "ended":
-			return theme.fg("dim", "·");
-	}
-}
-
-function armElapsed(activity: ArmActivity, now: number): number | undefined {
-	if (activity.arm.ended?.durationMs !== undefined) return activity.arm.ended.durationMs;
-	return activity.startedAt === undefined ? undefined : now - activity.startedAt;
-}
-
 function cutTo(text: string, width: number): string {
 	if (width <= 0) return "";
 	return visibleWidth(text) <= width ? text : truncateToWidth(text, width, "…");
@@ -280,35 +253,93 @@ function padTo(text: string, width: number): string {
 	return cut + " ".repeat(Math.max(0, width - visibleWidth(cut)));
 }
 
-/** Joins parts with " · ", dropping the last ones until the line fits `width`; the first part always stays. */
-function fitParts(parts: readonly string[], width: number, separator = " · "): string {
-	const kept = parts.filter((part) => visibleWidth(part) > 0);
-	while (kept.length > 1 && visibleWidth(kept.join(separator)) > width) kept.pop();
-	return cutTo(kept.join(separator), width);
-}
-
-function toolText(tool: ArmToolLine): string {
-	return `${tool.verb} ${tool.target}${tool.detail ? `  ${tool.detail}` : ""}`;
-}
-
-/** The task's usage words: "claude 5% · codex 4% of 5h", from each agent's share. */
-function usageWords(task: WorkedTask): string | undefined {
+/** Each provider's share of its 5-hour window this task used, Claude first as the canvas writes it: [["claude", 5], ["codex", 4]]. */
+function providerShares(task: WorkedTask): Array<[PlanProvider, number]> {
 	const byProvider = new Map<PlanProvider, number>();
 	for (const { arm } of task.arms) {
 		if (arm.plan && arm.usage5hPct !== undefined) {
 			byProvider.set(arm.plan.provider, (byProvider.get(arm.plan.provider) ?? 0) + arm.usage5hPct);
 		}
 	}
-	if (byProvider.size === 0) return undefined;
-	return `${[...byProvider].map(([provider, pct]) => `${PROVIDER_WORDS[provider]} ${Math.round(pct)}%`).join(" · ")} of 5h`;
+	const order: PlanProvider[] = ["claude", "codex"];
+	return [...byProvider].sort((left, right) => order.indexOf(left[0]) - order.indexOf(right[0]));
 }
 
-/** What `s` or `w` is waiting on, shown as the block's last row. */
-type Pending = { kind: "stop"; letter: string; taskId?: string } | { kind: "watch"; letter: string; taskId?: string };
+/** An agent has said it is done, is being verified, or ended: the rows compare the agents' work (T10, T11). */
+export function racing(task: WorkedTask): boolean {
+	return task.arms.some(
+		({ arm }) => arm.ended !== undefined || arm.phase === "said-done" || arm.phase === "verifying",
+	);
+}
+
+/** T08's column widths: the agent's name, its state word, its tool and its plan step. */
+const NAME_COLUMN = 15;
+const WORD_COLUMN = 16;
+const TOOL_COLUMN = 44;
+const PLAN_COLUMN = 41;
+/** T10's: the state word, the detail (with the rule in `detailWidth`), the change and the files. */
+const RACE_WORD_COLUMN = 11;
+const DETAIL_COLUMN = 70;
+const CHANGE_COLUMN = 9;
+const FILES_COLUMN = 10;
+
+/** T10: the detail column is 70 wide, or a detail that comes within four of it keeps two spaces after it. */
+function detailWidth(length: number): number {
+	return DETAIL_COLUMN - length >= 4 ? DETAIL_COLUMN : length + 2;
+}
+
+/** What an agent is doing, as T08 and T10 word it, with whether its cell moves. */
+export function rowState(activity: ArmActivity, now: number): { word: string; moving: boolean; stalled: boolean } {
+	const { arm } = activity;
+	const state = armState(activity, now);
+	if (state.glyph === "stalled") return { word: state.word, moving: false, stalled: true };
+	if (arm.ended || arm.phase === "said-done") return { word: state.word, moving: false, stalled: false };
+	if (arm.phase === "verifying") return { word: "Verifying", moving: true, stalled: false };
+	const { live } = agentRows(activity.entries, arm.name);
+	return { word: liveWord(live), moving: true, stalled: false };
+}
+
+/** The tool an agent is on (or last finished), with its size: "Edit src/middleware/rateLimit.ts  +57 −2". */
+function toolColumn(activity: ArmActivity): { tool: string; size: string } | undefined {
+	const { items, live } = agentRows(activity.entries, activity.arm.name);
+	const edits = items.filter((item): item is Extract<AgentItem, { kind: "edit" }> => item.kind === "edit");
+	const sized = (path: string) => {
+		const edit = edits.filter((each) => each.path === path).at(-1);
+		if (!edit) return "";
+		const size = editSize(edit);
+		return [size.added, size.removed].filter(Boolean).join(" ");
+	};
+	if (live?.kind === "tool") return { tool: `${live.verb} ${live.target}`, size: sized(live.target) };
+	const last = items.filter((item) => item.kind !== "think" && item.kind !== "plan").at(-1);
+	if (!last) return undefined;
+	if (last.kind === "edit") return { tool: `${last.verb} ${last.path}`, size: sized(last.path) };
+	if (last.kind === "run") return { tool: `Bash ${last.command}`, size: "" };
+	if (last.kind === "read") return { tool: `Read ${pathList(last.paths).shown}`, size: "" };
+	if (last.kind === "search") return { tool: `Grep "${last.pattern}"`, size: "" };
+	return undefined;
+}
+
+/** T10's stop picker: which agent, and the question under it. */
+interface Picking {
+	taskId: string;
+	/** The agents it offers, working ones first; `selected` indexes it. */
+	arms: string[];
+	selected: number;
+}
+
+/** What `s` or `w` is waiting on. */
+type Pending = { kind: "stop"; letter: string } | { kind: "watch"; letter: string; taskId?: string };
 
 export interface ArmBlocksOptions {
 	/** Where the detach note goes once the chat has closed. By default the shell, after the chat's own last words. */
 	afterExit?: (text: string) => void;
+	/** Opens the C05 transcript; by default `ArmTranscript` over the whole terminal. */
+	openTranscript?: (task: WorkedTask, arm: string | undefined) => void;
+	/** Puts P2's walk-away card in the chat on the first ^D; by default `WalkAwayCard`. */
+	walkAway?: () => Component;
+	/** The branch the agents' copies come from, and the kind of machine, for C04's started line. */
+	base?: () => string | undefined;
+	machine?: () => string;
 }
 
 /** The live arm blocks. One per chat; `armBlocksPart` puts it in the live region and gives it its keys. */
@@ -317,8 +348,13 @@ export class ArmBlocks implements Component {
 	private tick = 0;
 	private stopClock: (() => void) | undefined;
 	private pending: Pending | undefined;
-	private transcript: { component: ArmTranscript; hide: () => void } | undefined;
+	private picking: Picking | undefined;
+	private transcriptShown = false;
+	/** P2: the first ^D put the walk-away card in the chat; the next one leaves. */
+	private walkedAway = false;
 	private detaching = false;
+	/** The race blocks put in the chat (C04), by task id. */
+	private readonly raced = new Set<string>();
 
 	constructor(
 		private readonly host: ChatSurfaceHost,
@@ -327,9 +363,12 @@ export class ArmBlocks implements Component {
 
 	setBoard(board: TaskBoard | undefined): void {
 		this.tasks = workedTasks(board);
-		if (this.pending?.taskId && !this.tasks.some((task) => task.view.id === this.pending?.taskId))
+		if (this.picking && !this.tasks.some((task) => task.view.id === this.picking?.taskId)) this.picking = undefined;
+		if (this.tasks.length === 0) {
 			this.pending = undefined;
-		if (this.tasks.length === 0) this.pending = undefined;
+			this.picking = undefined;
+		}
+		for (const task of this.tasks) this.raceBlockFor(task);
 		this.syncClock();
 		this.host.requestRender();
 	}
@@ -338,66 +377,65 @@ export class ArmBlocks implements Component {
 		return this.tasks;
 	}
 
-	pendingKind(): Pending["kind"] | undefined {
-		return this.pending?.kind;
+	pendingKind(): "stop" | "watch" | undefined {
+		return this.picking ? "stop" : this.pending?.kind;
 	}
 
 	transcriptOpen(): boolean {
-		return this.transcript !== undefined;
+		return this.transcriptShown;
+	}
+
+	/** True after the first ^D: the walk-away card is in the chat and the next ^D leaves (P2). */
+	awayShown(): boolean {
+		return this.walkedAway;
 	}
 
 	render(width: number): string[] {
 		const tasks = this.tasks;
-		if (tasks.length === 0) return [];
+		if (tasks.length === 0 || this.walkedAway) return [];
 		const now = this.host.now();
-		const budget = LIVE_REGION_MAX_ROWS;
-		const others = tasks.slice(1);
-		const first = tasks[0]!;
-		const fixed = 3 + others.length; // the blank row, the task line, the keys row, one row per other task
-		const armCount = first.arms.length;
-		const roomy = width >= ARM_BLOCKS_WIDE_COLUMNS && this.host.rows() >= ARM_BLOCKS_WIDE_ROWS;
-		const toolRows = armCount > 0 ? Math.floor((budget - fixed - armCount * 2) / armCount) : 0;
-		const wide = roomy && armCount > 0 && toolRows >= 0;
-		const lines: string[] = [""];
-		lines.push(this.taskLine(first, width, now, 0, !wide));
-		if (wide) {
-			const shown = Math.min(ARM_TOOL_LINES, toolRows);
-			first.arms.forEach((activity, index) => {
-				lines.push(...this.armBlock(activity, width, now, index + 1, shown));
+		// The blank row above is dropped while T10's question needs the room.
+		const lines: string[] = this.picking ? [] : [""];
+		if (raceBlocksAt(this.host.columns(), this.host.rows())) {
+			// C04: the agents are in the chat; above the prompt, one line per task.
+			tasks.forEach((task, index) => {
+				lines.push(this.workingLine(task, width, now, index * 7 + 1));
 			});
 		} else {
-			const room = budget - fixed;
-			const shownArms = first.arms.length > room ? first.arms.slice(0, Math.max(0, room - 1)) : first.arms;
-			shownArms.forEach((activity, index) => {
-				lines.push(this.armRow(activity, width, now, index + 1));
+			// T08, T10: the task's line, then one row per agent.
+			tasks.forEach((task, index) => {
+				if (index > 0) lines.push("");
+				lines.push(this.taskLine(task, width, now, index * 7 + 1), "");
+				task.arms.forEach((activity, armIndex) => {
+					lines.push(this.armRow(task, activity, width, now, armIndex * 3));
+				});
 			});
-			if (shownArms.length < first.arms.length) {
-				lines.push(
-					cutTo(
-						`  ${theme.fg("dim", `… ${first.arms.length - shownArms.length} more agents · ctrl+o shows each`)}`,
-						width,
-					),
-				);
-			}
 		}
-		others.forEach((task, index) => {
-			lines.push(this.taskLine(task, width, now, (index + 1) * 7, true));
-		});
-		lines.push(this.keysLine(width));
-		return lines.slice(0, budget).map((line) => truncateToWidth(line, width, ""));
+		const picker = this.pickerRows(width, now);
+		if (picker.length > 0) lines.push("", ...picker);
+		else if (!raceBlocksAt(this.host.columns(), this.host.rows())) lines.push("", this.keysLine(width));
+		return lines.slice(0, LIVE_REGION_MAX_ROWS).map((line) => truncateToWidth(line, width, ""));
 	}
 
-	invalidate(): void {
-		this.transcript?.component.invalidate();
-	}
+	invalidate(): void {}
 
 	/** Told each key before the prompt is (`ChatKeyHandler`). True when it took the key. */
 	handleKey(data: string, context: { editorFocused: boolean; editorEmpty: boolean; streaming: boolean }): boolean {
-		if (this.tasks.length === 0 || this.transcript) return false;
+		if (this.tasks.length === 0 || this.transcriptShown) return false;
+		if (this.picking) return this.pickingKey(data);
 		if (this.pending) return this.pendingKey(data);
 		if (matchesKey(data, "ctrl+d")) {
-			// ^D leaves the chat as it always has; the shell is told the agents keep going.
-			if (context.editorEmpty) this.detaching = true;
+			if (!context.editorEmpty) return false;
+			if (!this.walkedAway) {
+				// P2: the first ^D says what happens if you leave; the chat stays open.
+				this.walkedAway = true;
+				const card = this.options.walkAway?.();
+				if (card) this.host.appendToChat(card);
+				this.host.requestRender();
+				return true;
+			}
+			// T11: the second leaves; the shell is told the agents keep going.
+			this.detaching = true;
 			return false;
 		}
 		if (matchesKey(data, "ctrl+o")) {
@@ -406,53 +444,127 @@ export class ArmBlocks implements Component {
 			return true;
 		}
 		if (!context.editorEmpty) return false;
-		if (data === "s" || data === "w") {
+		if (matchesKey(data, "escape") && !context.streaming) {
+			// C04, T08 "esc to interrupt": Relay interrupts an agent only as T10 says, after asking which.
+			return this.startPicking();
+		}
+		if (data === "s") {
+			this.pending = { kind: "stop", letter: data };
+			if (this.startPicking()) return true;
+			this.pending = undefined;
+			return false;
+		}
+		if (data === "w") {
 			const only = this.tasks.length === 1 ? this.tasks[0]?.view.id : undefined;
-			this.pending = { kind: data === "s" ? "stop" : "watch", letter: data, ...(only ? { taskId: only } : {}) };
+			this.pending = { kind: "watch", letter: data, ...(only ? { taskId: only } : {}) };
 			this.host.requestRender();
 			return true;
 		}
 		return false;
 	}
 
-	/** Opens one agent's transcript (C05) over the chat; Esc closes it. */
+	/** Opens one agent's transcript (C05) over the whole terminal; Esc closes it. */
 	openTranscript(taskId?: string, armName?: string): void {
 		const task = this.tasks.find((each) => each.view.id === (taskId ?? this.tasks[0]?.view.id));
 		if (!task) return;
+		if (this.options.openTranscript) {
+			this.options.openTranscript(task, armName);
+			return;
+		}
 		const working = task.arms.findIndex((activity) => !activity.arm.ended);
 		const named = armName ? task.arms.findIndex((activity) => activity.arm.name === armName) : -1;
 		const id = task.view.id;
-		let handle: { hide(): void } | undefined;
-		const component = new ArmTranscript({
+		const view = new ArmTranscript({
+			host: this.host,
 			task: () => this.tasks.find((each) => each.view.id === id) ?? task,
 			tab: named >= 0 ? named : Math.max(0, working),
-			rows: () => this.host.rows(),
-			now: () => this.host.now(),
 			tick: () => this.tick,
-			requestRender: () => this.host.requestRender(),
-			close: () => {
-				handle?.hide();
-				this.transcript = undefined;
-				this.host.focusEditor();
-				this.host.requestRender();
+			onClose: () => {
+				this.transcriptShown = false;
 			},
 		});
-		handle = this.host.showOverlay(component, { width: "100%", maxHeight: "100%", row: 0, col: 0 });
-		this.transcript = { component, hide: () => handle?.hide() };
+		view.open();
+		this.transcriptShown = true;
 		this.host.requestRender();
 	}
 
 	dispose(): void {
 		this.stopClock?.();
 		this.stopClock = undefined;
-		this.transcript?.hide();
-		this.transcript = undefined;
 		if (this.detaching && this.tasks.length > 0) {
 			const note = detachNote(this.tasks);
 			const write =
 				this.options.afterExit ?? ((text: string) => process.once("exit", () => process.stdout.write(text)));
 			write(note);
 		}
+	}
+
+	/** C04: the race's block, put in the chat once per task while it is worked. */
+	private raceBlockFor(task: WorkedTask): void {
+		if (this.raced.has(task.view.id)) return;
+		this.raced.add(task.view.id);
+		const id = task.view.id;
+		const block = new RaceBlock({
+			task: () => this.tasks.find((each) => each.view.id === id),
+			now: () => this.host.now(),
+			tick: () => this.tick,
+			columns: () => this.host.columns(),
+			rows: () => this.host.rows(),
+			base: () => this.options.base?.(),
+			machine: () => this.options.machine?.() ?? "machine",
+		});
+		this.host.appendToChat(block);
+	}
+
+	/** `s` or esc: T10's question, which agent to stop. False when nothing could be stopped. */
+	private startPicking(): boolean {
+		const task = this.tasks[0];
+		if (!task) return false;
+		const arms = task.arms.filter((activity) => !activity.arm.ended);
+		if (arms.length === 0) return false;
+		// Working agents first: the one a person most likely means.
+		const ordered = [...arms].sort((left, right) => Number(saidDone(left)) - Number(saidDone(right)));
+		this.picking = { taskId: task.view.id, arms: ordered.map((activity) => activity.arm.name), selected: 0 };
+		this.host.requestRender();
+		return true;
+	}
+
+	private pickingKey(data: string): boolean {
+		const picking = this.picking!;
+		const close = () => {
+			this.picking = undefined;
+			this.pending = undefined;
+			this.host.requestRender();
+			return true;
+		};
+		if (matchesKey(data, "escape")) return close();
+		if (matchesKey(data, "up")) {
+			picking.selected = (picking.selected + picking.arms.length - 1) % picking.arms.length;
+			this.host.requestRender();
+			return true;
+		}
+		if (matchesKey(data, "down") || matchesKey(data, "tab")) {
+			picking.selected = (picking.selected + 1) % picking.arms.length;
+			this.host.requestRender();
+			return true;
+		}
+		const task = this.tasks.find((each) => each.view.id === picking.taskId);
+		const arm = picking.arms[picking.selected];
+		if ((data === "y" || data === "Y") && task && arm) {
+			close();
+			void this.host.runTaskVerb("stop", `${taskRef(task.view)} ${arm}`);
+			return true;
+		}
+		if (data === "n" || data === "N" || matchesKey(data, "enter")) return close();
+		// Anything else was typing ("so what…"): the letter that opened it and this key go into the prompt.
+		const letter = this.pending?.letter;
+		close();
+		if (letter) {
+			this.host.typeIntoEditor(letter);
+			this.host.typeIntoEditor(data);
+			return true;
+		}
+		return false;
 	}
 
 	private pendingKey(data: string): boolean {
@@ -462,25 +574,15 @@ export class ArmBlocks implements Component {
 			this.host.requestRender();
 			return true;
 		}
-		if (!pending.taskId && /^[1-9]$/u.test(data)) {
+		if (pending.kind === "watch" && !pending.taskId && /^[1-9]$/u.test(data)) {
 			const task = this.tasks[Number(data) - 1];
-			if (task) {
-				pending.taskId = task.view.id;
-				if (pending.kind === "watch") return this.act(pending.kind, task.view);
-				this.host.requestRender();
-				return true;
-			}
+			if (task) return this.watch(task.view);
 		}
-		const task = pending.taskId ? this.tasks.find((each) => each.view.id === pending.taskId) : undefined;
-		if (task && pending.kind === "stop") {
-			if (data === "y" || data === "Y") return this.act("stop", task.view);
-			if (data === "n" || data === "N" || matchesKey(data, "enter")) {
-				this.pending = undefined;
-				this.host.requestRender();
-				return true;
-			}
-		}
-		if (task && pending.kind === "watch" && matchesKey(data, "enter")) return this.act("watch", task.view);
+		const task =
+			pending.kind === "watch" && pending.taskId
+				? this.tasks.find((each) => each.view.id === pending.taskId)
+				: undefined;
+		if (task && matchesKey(data, "enter")) return this.watch(task.view);
 		// Anything else was typing: the letter and this key go into the prompt, as written.
 		this.pending = undefined;
 		this.host.typeIntoEditor(pending.letter);
@@ -489,138 +591,178 @@ export class ArmBlocks implements Component {
 		return true;
 	}
 
-	private act(verb: "stop" | "watch", view: TaskView): boolean {
+	private watch(view: TaskView): boolean {
 		this.pending = undefined;
 		this.host.requestRender();
-		void this.host.runTaskVerb(verb, taskRef(view));
+		void this.host.runTaskVerb("watch", taskRef(view));
 		return true;
 	}
 
-	private taskLine(task: WorkedTask, width: number, now: number, offset: number, narrow: boolean): string {
+	/** C04's line above the prompt: "⠹ Working on upload-limits · 2 agents 4m 12s · Claude 5% · codex 4% of 5h · esc to interrupt". */
+	private workingLine(task: WorkedTask, width: number, now: number, offset: number): string {
 		const { view } = task;
-		const moving = task.arms.some((activity) => armState(activity, now).moving);
+		const count = task.arms.filter((activity) => !activity.arm.ended).length || task.arms.length;
+		const glyph = runningGlyph(this.tick, { offset });
+		const elapsed = view.times.startedAt === undefined ? "" : formatElapsed(now - view.times.startedAt);
+		const shares = providerShares(task);
+		const usage =
+			shares.length === 0
+				? ""
+				: `${shares.map(([provider, pct]) => `${provider === "claude" ? "Claude" : "codex"} ${Math.round(pct)}%`).join(" · ")} of 5h`;
+		const head = theme.fg("working", `${glyph} Working on ${view.name} · ${count} agent${count === 1 ? "" : "s"}`);
+		const tail = [elapsed, usage, "esc to interrupt"].filter(Boolean).join(" · ");
+		return cutTo(`${head} ${theme.fg("muted", tail)}`, width);
+	}
+
+	/** T08's and T10's task line: "upload-limits  ⠹ Working 4m 12s · 79.4k tok · Claude 9% · Codex 6% of 5h · …". */
+	private taskLine(task: WorkedTask, width: number, now: number, offset: number): string {
+		const { view } = task;
 		const stalled =
 			task.arms.length > 0 && task.arms.every((activity) => armState(activity, now).glyph === "stalled");
 		const glyph = stalled
 			? theme.fg("warning", STALLED_GLYPH)
-			: moving
-				? theme.fg("working", runningGlyph(this.tick, { offset }))
-				: theme.fg("dim", "◇");
-		const word =
-			view.state === "needs-answer"
-				? "Working · a question waits"
-				: view.phase === "verifying"
-					? "Verifying"
-					: "Working";
-		const elapsed = view.times.startedAt === undefined ? "" : elapsedSlot(now - view.times.startedAt).trimStart();
-		const tokens = task.arms.reduce((sum, { arm }) => sum + (arm.tokens ?? 0), 0);
-		const onPlan = task.arms.some(({ arm }) => arm.plan);
-		const parts = [
-			`${theme.bold(theme.fg("text", view.name))}  ${glyph} ${theme.fg("text", `${word}${elapsed ? `  ${elapsed}` : ""}`)}`,
-			tokens > 0 ? theme.fg("muted", `${formatCount(tokens)} tok`) : "",
-			theme.fg("muted", usageWords(task) ?? ""),
-			!narrow && onPlan ? theme.fg("dim", `pauses at ${TASK_WINDOW_PCT}% of a window`) : "",
-			narrow && task.arms.length > 0 && task !== this.tasks[0] ? theme.fg("dim", `${task.arms.length} agents`) : "",
-		];
-		return fitParts(parts, width);
+			: theme.fg("text", runningGlyph(this.tick, { offset }));
+		const elapsed = view.times.startedAt === undefined ? "" : ` ${formatElapsed(now - view.times.startedAt)}`;
+		const word = view.state === "needs-answer" ? "Working · a question waits" : "Working";
+		const shares = providerShares(task).map(([provider, pct]) => `${providerWord(provider)} ${Math.round(pct)}%`);
+		const parts: string[] = [];
+		if (racing(task)) {
+			parts.push(`${task.arms.length} agent${task.arms.length === 1 ? "" : "s"}`);
+			if (shares.length > 0) parts.push(shares.join(" · "));
+		} else {
+			const tokens = task.arms.reduce((sum, { arm }) => sum + (arm.tokens ?? 0), 0);
+			if (tokens > 0) parts.push(`${formatCount(tokens)} tok`);
+			if (shares.length > 0) parts.push(`${shares.join(" · ")} of 5h`);
+			parts.push("esc to interrupt");
+			if (task.arms.some(({ arm }) => arm.plan)) parts.push(`pauses at ${TASK_WINDOW_PCT}% of a window`);
+		}
+		const head = `${theme.bold(theme.fg("text", view.name))}  ${glyph} ${theme.fg("text", `${word}${elapsed}`)}`;
+		let tail = parts;
+		while (tail.length > 0 && visibleWidth(`${head} · ${tail.join(" · ")}`) > width) tail = tail.slice(0, -1);
+		return cutTo(tail.length > 0 ? `${head} ${theme.fg("muted", `· ${tail.join(" · ")}`)}` : head, width);
 	}
 
-	private armBlock(activity: ArmActivity, width: number, now: number, offset: number, toolRows: number): string[] {
+	/** One agent's row: T08 (what it does, its plan step, its tokens) or T10 (its detail, change, files and usage). */
+	private armRow(task: WorkedTask, activity: ArmActivity, width: number, now: number, offset: number): string {
 		const { arm } = activity;
-		const tools = toolRows > 0 ? activity.tools.slice(-toolRows) : [];
-		const earlier = activity.tools.length - tools.length;
-		const header = fitParts(
-			[
-				`${theme.bold(theme.fg("text", arm.name))}${arm.model && arm.model !== "default" ? ` ${theme.fg("text", arm.model)}` : ""}`,
-				theme.fg("muted", planWords(arm) ?? (arm.name === "relay" ? "Relay's own agent" : "")),
-				theme.fg("muted", `sandbox ${arm.sandbox}`),
-				arm.usage5hPct === undefined ? "" : theme.fg("muted", `${Math.round(arm.usage5hPct)}% of 5h`),
-				earlier > 0 ? theme.fg("dim", `${earlier} earlier step${earlier === 1 ? "" : "s"} folded`) : "",
-			],
-			width,
-		);
-		const toolLines = tools.map((tool) =>
-			cutTo(`${theme.fg("dim", "●")} ${theme.fg("text", toolText(tool))}`, width),
-		);
-		return [header, ...toolLines, this.liveLine(activity, width, now, offset)];
-	}
-
-	private liveLine(activity: ArmActivity, width: number, now: number, offset: number): string {
-		const { arm } = activity;
-		const state = armState(activity, now);
-		const elapsed = armElapsed(activity, now);
-		const colour = state.glyph === "stalled" ? "warning" : state.glyph === "proven" ? "success" : "text";
-		const parts = [
-			`${glyphOf(state, this.tick, offset)} ${theme.fg(colour, state.word)}${elapsed === undefined ? "" : ` ${theme.fg("muted", elapsedSlot(elapsed))}`}`,
-			arm.step ? theme.fg("muted", `plan ${arm.step.index}/${arm.step.of} · ${arm.step.text}`) : "",
-			arm.tokens === undefined ? "" : theme.fg("muted", `${counterSlot(arm.tokens)} tok`),
-		];
-		return fitParts(parts, width);
-	}
-
-	private armRow(activity: ArmActivity, width: number, now: number, offset: number): string {
-		const { arm } = activity;
-		const state = armState(activity, now);
-		const elapsed = armElapsed(activity, now);
-		const colour = state.glyph === "stalled" ? "warning" : state.glyph === "proven" ? "success" : "text";
-		const head = `  ${theme.fg("muted", padTo(arm.name, 8))} ${glyphOf(state, this.tick, offset)} ${theme.fg(colour, padTo(state.word, 14))}${elapsed === undefined ? "" : theme.fg("muted", elapsedSlot(elapsed))}`;
-		const last = activity.tools.at(-1);
-		// Columns, each with its width; the last one shown is not padded, so a row never ends in spaces.
-		const columns: Array<{ text: string; width: number; colour: "text" | "muted" }> = [];
-		if (last) columns.push({ text: toolText(last), width: 36, colour: "text" });
-		if (arm.step)
-			columns.push({ text: `${arm.step.index}/${arm.step.of} · ${arm.step.text}`, width: 30, colour: "muted" });
-		if (arm.tokens !== undefined)
-			columns.push({ text: `${counterSlot(arm.tokens)} tok`, width: 10, colour: "muted" });
-		const draw = (shown: typeof columns) =>
-			[
-				head,
-				...shown.map((column, index) =>
-					theme.fg(column.colour, index === shown.length - 1 ? column.text : padTo(column.text, column.width)),
-				),
-			].join("  ");
-		// Columns drop from the right; the last one left takes the room there is and is cut there.
-		while (columns.length > 1 && visibleWidth(draw(columns)) > width) columns.pop();
-		return cutTo(draw(columns), width);
-	}
-
-	private keysLine(width: number): string {
-		const pending = this.pending;
-		const key = (label: string, verb: string) => `${theme.fg("muted", label)} ${theme.fg("dim", verb)}`;
-		if (pending) {
-			const task = pending.taskId ? this.tasks.find((each) => each.view.id === pending.taskId) : undefined;
-			if (!task) {
-				const choices = this.tasks.slice(0, 9).map((each, index) => key(String(index + 1), each.view.name));
-				const ask = pending.kind === "stop" ? "Stop which task?" : "Watch which task?";
-				return fitParts(
-					[
-						`${theme.fg("text", ask)}  ${choices.join("  ")}`,
-						key("esc", "cancel"),
-						theme.fg("dim", "or keep typing"),
-					],
-					width,
-				);
-			}
-			if (pending.kind === "stop") {
-				return fitParts(
-					[
-						`${theme.fg("text", `? Stop ${task.view.name}?`)}  ${key("y", "stop")}  ${key("N", "keep running")}`,
-						theme.fg("dim", "each agent stops at the end of its turn and its branch is kept"),
-						theme.fg("dim", "or keep typing"),
-					],
-					width,
-				);
-			}
-			return fitParts(
-				[
-					`${theme.fg("text", `Watch ${task.view.name}?`)}  ${key("↵", "watch")}  ${key("esc", "cancel")}`,
-					theme.fg("dim", "or keep typing"),
-				],
+		const state = rowState(activity, now);
+		const glyph = state.stalled
+			? theme.fg("warning", STALLED_GLYPH)
+			: state.moving
+				? runningGlyph(this.tick, { offset })
+				: arm.ended?.proven
+					? theme.fg("success", "✓")
+					: "◇";
+		const name = `  ${padTo(arm.name, NAME_COLUMN)}`;
+		if (racing(task)) {
+			const doneish = arm.phase === "said-done" || arm.phase === "verifying";
+			const tool = toolColumn(activity);
+			const step = arm.step ? `${arm.step.index}/${arm.step.of} · ${arm.step.text}` : "";
+			const detailText = doneish
+				? "said done · not verified yet · Relay checking a clean copy"
+				: [step, tool?.tool].filter(Boolean).join(" · ");
+			const detail = doneish
+				? theme.fg("muted", detailText)
+				: `${theme.fg("text", step)}${tool ? theme.fg("muted", `${step ? " · " : ""}${tool.tool}`) : ""}`;
+			const change = arm.change
+				? [`+${arm.change.added}`, arm.change.removed ? `−${arm.change.removed}` : ""].filter(Boolean).join(" ")
+				: "";
+			const files = arm.change ? `${arm.change.files} file${arm.change.files === 1 ? "" : "s"}` : "";
+			const usage = arm.usage5hPct === undefined ? "" : `${providerWord(arm.name)} ${Math.round(arm.usage5hPct)}%`;
+			const pad = " ".repeat(Math.max(0, detailWidth(visibleWidth(detailText)) - visibleWidth(detailText)));
+			const tail = [padTo(change, CHANGE_COLUMN), padTo(files, FILES_COLUMN), usage].join("");
+			return cutTo(
+				`${theme.fg("text", `${name}${glyph} ${padTo(state.word, RACE_WORD_COLUMN)}`)}${detail}${pad}${theme.fg("text", tail.trimEnd())}`,
 				width,
 			);
 		}
-		const keys = [key("s", "stop"), key("w", "watch"), key("ctrl+o", "transcript"), key("^D", "detach")].join("   ");
-		return fitParts([keys, theme.fg("dim", "the agents keep running if you close this")], width);
+		const tool = toolColumn(activity);
+		const toolText = tool ? `${tool.tool}${tool.size ? `  ${tool.size}` : ""}` : "";
+		const step = arm.step ? `${arm.step.index}/${arm.step.of} · ${arm.step.text}` : "";
+		const tokens = arm.tokens === undefined ? "" : `${formatCount(arm.tokens)} tok`;
+		const head = `${name}${glyph} ${padTo(state.word, WORD_COLUMN)}`;
+		// Columns drop from the right as the row narrows: tokens, then the plan step (T23).
+		const columns = [
+			{ text: toolText, width: TOOL_COLUMN, colour: "text" as const },
+			{ text: step, width: PLAN_COLUMN, colour: "muted" as const },
+			{ text: tokens, width: 0, colour: "muted" as const },
+		].filter((column) => column.text);
+		const draw = (shown: typeof columns) =>
+			`${theme.fg("text", head)}${shown
+				.map((column, index) =>
+					theme.fg(
+						column.colour,
+						index === shown.length - 1 || column.width === 0 ? column.text : padTo(column.text, column.width),
+					),
+				)
+				.join("")}`;
+		let shown = columns;
+		while (shown.length > 1 && visibleWidth(draw(shown)) > width) shown = shown.slice(0, -1);
+		return cutTo(draw(shown), width);
+	}
+
+	/** T10's rows while `s` asks which agent to stop. */
+	private pickerRows(width: number, now: number): string[] {
+		const picking = this.picking;
+		if (picking) {
+			const task = this.tasks.find((each) => each.view.id === picking.taskId);
+			if (!task) return [];
+			const options = picking.arms.map((name) => task.arms.find((activity) => activity.arm.name === name)!);
+			const rows = options.map((activity) => `${padTo(activity.arm.name, NAME_COLUMN)}${stopWords(activity)}`);
+			const wide = Math.max(...rows.map((row) => visibleWidth(row))) + 9;
+			const lines = [theme.bold(theme.fg("text", "Stop which agent?"))];
+			rows.forEach((row, index) => {
+				lines.push(
+					index === picking.selected
+						? theme.bg("selectedBg", theme.fg("text", padTo(`› ${row}`, Math.min(width, wide))))
+						: theme.fg("text", `  ${row}`),
+				);
+			});
+			const chosen = options[picking.selected];
+			if (chosen) {
+				const name = chosen.arm.name;
+				const others = task.arms.filter((activity) => activity.arm.name !== name && !activity.arm.ended);
+				const elapsed = task.view.times.startedAt === undefined ? 0 : now - task.view.times.startedAt;
+				const snapshot = `snap_${chosen.arm.sandbox}_${snapClock(elapsed)}`;
+				lines.push(
+					"",
+					theme.fg(
+						"muted",
+						`Stopping is clean: Relay interrupts ${name} like esc, lets the current tool call finish, then commits to relay/${task.view.name}-${name}.`,
+					),
+					`${theme.fg("muted", `Kept: sandbox ${chosen.arm.sandbox}'s snapshot (${snapshot}), the transcript and the log. `)}${theme.fg("text", `/resume ${name}`)}${theme.fg("muted", ` picks up from exactly there.${others.length > 0 ? ` ${others.map((each) => each.arm.name).join(" and ")} ${others.length === 1 ? "keeps" : "keep"} running.` : ""}`)}`,
+				);
+				lines.push(stopQuestion(name));
+			}
+			return lines.map((line) => cutTo(line, width));
+		}
+		const pending = this.pending;
+		if (pending?.kind === "watch") {
+			const task = pending.taskId ? this.tasks.find((each) => each.view.id === pending.taskId) : undefined;
+			const key = (label: string, verb: string) => `${theme.fg("text", label)} ${theme.fg("muted", verb)}`;
+			if (!task) {
+				const choices = this.tasks.slice(0, 9).map((each, index) => key(String(index + 1), each.view.name));
+				return [
+					cutTo(
+						`${theme.fg("text", "Watch which task?")}  ${choices.join("  ")}   ${key("esc", "cancel")}`,
+						width,
+					),
+				];
+			}
+			return [cutTo(`${key("enter", `watch ${task.view.name}`)}   ${theme.fg("muted", "or keep typing")}`, width)];
+		}
+		return [];
+	}
+
+	/** T08's keys row. */
+	private keysLine(width: number): string {
+		return cutTo(
+			theme.fg(
+				"muted",
+				"s stop an agent   w watch   ctrl+o full transcript   ^D detach · agents keep running if you close this",
+			),
+			width,
+		);
 	}
 
 	/** One shared clock (M01), held only while something is worked. Reduced motion redraws once a second. */
@@ -637,19 +779,61 @@ export class ArmBlocks implements Component {
 	}
 }
 
-/** T11: what the shell is told after ^D while agents work. */
+/** An agent said it is done, or is being verified. */
+function saidDone(activity: ArmActivity): boolean {
+	return activity.arm.phase === "said-done" || activity.arm.phase === "verifying";
+}
+
+/** "0720": minutes and seconds into the task, for the snapshot's name. */
+function snapClock(ms: number): string {
+	const total = Math.max(0, Math.floor(ms / 1000));
+	return `${String(Math.floor(total / 60)).padStart(2, "0")}${String(total % 60).padStart(2, "0")}`;
+}
+
+/** T10's option words: "Claude 12% used · writing tests · 2 files changed · 13% left of its 25% budget". */
+export function stopWords(activity: ArmActivity): string {
+	const { arm } = activity;
+	const used = arm.usage5hPct === undefined ? undefined : Math.round(arm.usage5hPct);
+	const parts: string[] = [];
+	if (used !== undefined) parts.push(`${providerWord(arm.name)} ${used}% used`);
+	if (saidDone(activity)) {
+		parts.push("said done · not verified yet · Relay's check is running");
+		return parts.join(" · ");
+	}
+	const { items, live } = agentRows(activity.entries, arm.name);
+	const lastEdit = [...items].reverse().find((item) => item.kind === "edit");
+	const target = live?.kind === "tool" ? live.target : lastEdit?.kind === "edit" ? lastEdit.path : undefined;
+	const doing = target && isTestFile(target) ? "writing tests" : liveWord(live).toLowerCase();
+	parts.push(doing);
+	if (arm.change) parts.push(`${arm.change.files} file${arm.change.files === 1 ? "" : "s"} changed`);
+	if (used !== undefined && arm.plan)
+		parts.push(`${Math.max(0, TASK_WINDOW_PCT - used)}% left of its ${TASK_WINDOW_PCT}% budget`);
+	return parts.join(" · ");
+}
+
+/** T10's question row: "? Stop claude?   y stop   N keep running   esc cancel". */
+export function stopQuestion(name: string): string {
+	const key = (label: string, verb: string) => `${theme.bold(theme.fg("text", label))} ${theme.fg("muted", verb)}`;
+	return `${theme.bold(theme.fg("text", `? Stop ${name}?`))}   ${key("y", "stop")}   ${key("N", "keep running")}   ${key("esc", "cancel")}`;
+}
+
+/** T11: what the shell is told after the second ^D while agents work. */
 export function detachNote(tasks: readonly WorkedTask[]): string {
-	const lines = tasks.map((task) => {
-		const working = task.arms.filter((activity) => !activity.arm.ended).length;
-		const agents = working === 1 ? "1 agent keeps" : `${working} agents keep`;
-		// Short lines: this goes to the shell, which wraps (T23).
-		return `Detached. ${task.view.name}: ${working > 0 ? agents : "Relay keeps"} running.\nRelay re-runs the proof itself when they say done.`;
-	});
-	const first = tasks[0];
-	const follow = first
-		? `${APP_NAME} status shows where it is · ${APP_NAME} watch ${taskRef(first.view)} follows it`
-		: "";
-	return `${[...lines, follow].filter(Boolean).join("\n")}\n`;
+	const working = tasks.reduce((sum, task) => sum + task.arms.filter((activity) => !activity.arm.ended).length, 0);
+	const who = working <= 1 ? "The agent keeps" : working === 2 ? "Both agents keep" : `All ${working} agents keep`;
+	const lines = [
+		theme.fg("muted", "^D"),
+		theme.fg(
+			"text",
+			`Detached. ${who} running on this machine, even if you close this terminal. Leave it plugged in; ${APP_NAME === "relay" ? "Relay" : APP_NAME} keeps it awake.`,
+		),
+		// Decision 11: bell (and the desktop notice) until phone push exists.
+		theme.fg(
+			"muted",
+			"You'll hear only when a task needs your answer, is proven, stops, or hits a limit: bell and desktop, naming the task and agent.",
+		),
+	];
+	return `${lines.join("\n")}\n`;
 }
 
 /** The part that puts the arm blocks in the live region, feeds them each board, and gives them their keys. */
@@ -657,8 +841,16 @@ export function armBlocksPart(options: ArmBlocksOptions = {}): ChatSurfacePart {
 	return {
 		id: "arm-blocks",
 		install(surface: ChatSurface, host: ChatSurfaceHost) {
-			// `w` opens the watch overlay (C-f) rather than printing the log.
-			const blocks = new ArmBlocks(withOverlayVerbs(host), options);
+			let base: string | undefined | null = null;
+			const blocks = new ArmBlocks(withOverlayVerbs(host), {
+				base: () => {
+					if (base === null) base = baseBranchOf(host.cwd());
+					return base;
+				},
+				machine: machineKind,
+				walkAway: () => new WalkAwayCard({ host }),
+				...options,
+			});
 			const stopBlock = surface.addLiveBlock({ id: "arm-blocks", order: 20, component: blocks });
 			const stopBoard = surface.onBoard((board) => blocks.setBoard(board));
 			const stopKeys = surface.addKeyHandler({
