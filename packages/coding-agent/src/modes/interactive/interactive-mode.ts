@@ -1454,6 +1454,8 @@ export class InteractiveMode {
 			placeholderColor: (text) => theme.fg("muted", text),
 			// T00, the bottom three rows: the input between two rules, the status line under it.
 			frameStyle: "rules",
+			// T05: the @ list right above the prompt, the chat above it still in view.
+			autocompleteInline: true,
 			promptPrefix: USER_PROMPT_PREFIX,
 		});
 		this.editor = this.defaultEditor;
