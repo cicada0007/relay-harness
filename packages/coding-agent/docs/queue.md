@@ -615,6 +615,18 @@ When your Claude Code or Codex is signed in with a Claude (Pro, Max, Team) or Ch
 - **The meter.** What your plan says of its windows is kept in `~/.relay/agent/plan-usage.json`, the latest reading of each plan, and shown on the chat's status line: "claude 5h 34% · wk 52% │ codex 5h 18% · wk 30%". Claude Code says its windows as it works; Codex writes them in its session file, so on a plan its attempts keep their session (no `--ephemeral`), and the chat reads your newest Codex session once a minute.
 - **With an API key** (Claude Code with `ANTHROPIC_API_KEY`, Codex signed in with a key), attempts run on dollars as above.
 
+### When an attempt needs your answer
+
+With the meta-harness on (D-108), an attempt that needs you asks, and nothing waits on you: the other attempts keep going, and if one of them is proven first, the question closes itself.
+
+- **How an attempt asks.** Each one is told how: write `QUESTION.md` at the root of its copy (the question, up to three answers with the one it recommends, the exact command it wants run and why, the rule of yours it would break), then stop. It is told your rules too, the `never` list of the repository's `.relay/config.toml`, and to ask before doing any of them. Relay's own agent, Claude Code and Codex all ask this way. Relay reads the file once the attempt stops and removes it, so it never reaches the change.
+- **Refused permissions and approvals.** A permission Claude Code was refused (it says so in its stream-json, or in its result's `permission_denials`) and an approval Codex asked for are questions too. Nobody can grant them while it runs unattended, so the attempt is stopped right there: nothing ran.
+- **While it waits.** The task reads "needs your answer" (`relay status`, the chat), with the question, the command, the rule it ran into and the choices: "No, find another way without it" (recommended), "Allow `<command>` for this task only", "No, and tell it what to do instead…", "Stop claude and let codex finish alone". The asking attempt's harness has stopped, so it uses none of your plan or budget while it waits. The task's log has the question, and you are told once, with the bell and a desktop notification when the queue runs inside the chat. One question shows at a time; another attempt's waits behind it.
+- **Answering.** `relay answer <task> <text>`, or a choice's number (`relay answer upload-limits 1`), or `/answer` in the chat. The attempt goes on in the same copy, told your answer, for one more round on what is left of its budget. Allowing a command runs exactly that command once, by Relay, in the attempt's copy, and the attempt is told what came of it; no harness gets wider permissions. "Stop" ends the attempt; what it did is kept and checked like any other.
+- **When nobody answers.** A question closes itself when another attempt is proven first (the asking one is stopped, as any attempt still working then is), when the task stops, or after four hours unanswered (the attempt then ends with what it did). An attempt asks at most three questions in one try.
+
+Not built yet: the chat's question card (C06) and the phone. A queue run by the background service does not ring the terminal's bell; `relay status` and the chat show the question.
+
 ## Does it run in a clean machine
 
 On with the meta-harness (`RELAY_META=1`) unless `RELAY_META_UNDERSTAND=0` (D-100, D-103); `RELAY_META_UNDERSTAND=1` on its own turns on only `relay queue runnable`. It is the meta-harness's first part, which works out each task before any attempt starts:

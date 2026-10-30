@@ -63,6 +63,11 @@ export function applyTaskEvent(view: TaskView, event: TaskEvent): TaskView {
 			const { question: _question, ...rest } = next;
 			return rest;
 		}
+		case "task.question.closed": {
+			// E7: nothing waits on it any more; a task that only waited on it is worked again.
+			const { question: _question, ...rest } = next;
+			return rest.state === "needs-answer" ? withState(rest, "running", view.phase, event.at) : rest;
+		}
 		case "task.proven": {
 			const proven = withState(next, "proven", undefined, event.at);
 			return { ...proven, proof: structuredClone(event.proof) };
