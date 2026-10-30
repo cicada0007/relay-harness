@@ -1,0 +1,38 @@
+
+
+
+
+
+
+
+
+
+
+
+~/code/scriptonia $ relay
+relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · ~/code/scriptonia · main
+signed in as arjun@scriptonia.dev via Okta SSO · org scriptonia · team rules set by @maya
+
+✗ #224 CSV export drops unicode stopped · 11:40 · cause: needs a package (iconv-lite) · not an agent or Relay error
+  Relay's new test shows an export with "Zoë" comes out as "Zo?" on main. The clean fix needs iconv-lite.
+  Kept: failing test + fix on relay/224 · used 7% of your Claude 5-hour window
+
+› 1. Allow iconv-lite for this task and finish it
+
+✗ Blocked by scriptonia's policy: "never add packages" · set by @maya
+  This rule is a team floor; you can't turn it off locally. Nothing was installed and #224 is unchanged.
+╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ❯ 1. Ask @maya to allow iconv-lite for #224   sends to Slack #relay + Maya's inbox · #224 parks · your other work continues             │
+│   2. Try without a new package                Node's built-in TextDecoder · ~6 min · ~4% of Claude · same proof                         │
+│   3. Leave it                                 kept on relay/224                                                                         │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+● Asked @maya · Slack #relay and her Relay inbox · 11:42 · with the failing test and the package details
+
+  ? waiting on @maya · parked · 0 cloud min   #224 CSV unicode   ping here and on your phone when she answers
+  ⠼ running                                   #219 dark mode     Working · 2 agents · 6m · sandbox: cloud · not affected
+
+╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ›  add another task, or ask something                                                                                                   │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+scriptonia · main · enter send · ctrl+j newline · esc interrupt                         claude 5h 41% · wk 66%  │  codex 5h 12% · wk 38%  │  cloud 8h
+

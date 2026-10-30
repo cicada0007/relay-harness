@@ -285,15 +285,14 @@ import { BashExecutionComponent } from "./components/bash-execution.js";
 import { BorderedLoader } from "./components/bordered-loader.js";
 import { BranchSummaryMessageComponent } from "./components/branch-summary-message.js";
 import { type FullPaneOverlayOptions, showFullPaneOverlay } from "./components/centered-overlay.js";
+import { ChatHeaderLine, type HeaderAgent, headerText, welcomeKind, whatsNewLines } from "./components/chat-header.js";
 import {
-	ChatHeaderLine,
-	type HeaderAgent,
-	WelcomeBanner,
-	WhatsNewBlock,
-	welcomeKind,
-	whatsNewLines,
-} from "./components/chat-header.js";
-import { ChatSurface, type ChatSurfaceHost, type KeyContext, LiveRegionComponent } from "./components/chat-surface.js";
+	type ChatAgentEvent,
+	ChatSurface,
+	type ChatSurfaceHost,
+	type KeyContext,
+	LiveRegionComponent,
+} from "./components/chat-surface.js";
 import { CHAT_SURFACE_PARTS } from "./components/chat-surface-parts.js";
 import {
 	CompactionOutcomeMessageComponent,
@@ -303,8 +302,8 @@ import { CompactionSummaryMessageComponent } from "./components/compaction-summa
 import { ConfigurationMenuComponent, type ConfigurationMenuTab } from "./components/configuration-menu.js";
 import { formatContextTree } from "./components/context-tree-format.js";
 import { isCompactAgentMessageNeighbor } from "./components/conversation-components.js";
-import { CountdownTimer } from "./components/countdown-timer.js";
-import { CustomEditor } from "./components/custom-editor.js";
+import type { CountdownTimer } from "./components/countdown-timer.js";
+import { CustomEditor, promptPlaceholder } from "./components/custom-editor.js";
 import { CustomMessageComponent } from "./components/custom-message.js";
 import { DynamicBorder } from "./components/dynamic-border.js";
 import { type FileChangeSummary, formatTotalChangeSummary, mergeTurnFileChanges } from "./components/edit-summary.js";
@@ -316,6 +315,8 @@ import { FooterComponent } from "./components/footer.js";
 import { formatClockDuration } from "./components/format-duration.js";
 import { HeartbeatManagerComponent } from "./components/heartbeat-manager.js";
 import { homePart } from "./components/home-block.js";
+import { readSeen, writeSeen } from "./components/home-seen.js";
+import { readHomeSuggestions } from "./components/home-suggestions.js";
 import { InjectedPromptMessageComponent, isInjectedPromptMessage } from "./components/injected-prompt-message.js";
 import { formatKeyText, keyHint, keyText, rawKeyHint } from "./components/keybinding-hints.js";
 import { MenuList, MenuPanel, MenuRow } from "./components/menu-panel.js";
@@ -325,6 +326,7 @@ import { agentsFolded, OnboardingAgentsPanel } from "./components/onboarding-age
 import { OnboardingMenuComponent } from "./components/onboarding-menu.js";
 import { OnboardingPrefsPanel } from "./components/onboarding-prefs-panel.js";
 import { OnboardingRepoPanel, repoFolded } from "./components/onboarding-repo-panel.js";
+import { providerRetryHub } from "./components/provider-retry.js";
 import {
 	MalformedRefinementOutcomeMessageComponent,
 	RefinementOutcomeMessageComponent,
@@ -371,6 +373,8 @@ import { UserMessageSelectorComponent } from "./components/user-message-selector
 import { USER_PROMPT_PREFIX } from "./components/user-row.js";
 import { findSessionToContinue, formatContinueHint } from "./continue-hint.js";
 import { CtrlCLadder, LADDER_ARM_MS } from "./control/ctrl-c-ladder.js";
+import { exitLines, runningAgents } from "./control/exit-words.js";
+import { INTERRUPTED_WORDS } from "./control/interrupted.js";
 import { FeatureHintDeck } from "./feature-hints.js";
 import { FirstTaskController } from "./first-task.js";
 import { scopeHeartbeatsToSession } from "./heartbeat-scope.js";
@@ -434,6 +438,7 @@ import {
 	getAvailableThemesWithPaths,
 	getEditorTheme,
 	getMarkdownTheme,
+	getPromptEditorTheme,
 	getThemeByName,
 	initTheme,
 	onThemeChange,
@@ -1138,6 +1143,8 @@ export class InteractiveMode {
 	 */
 	private readonly chatSurface = new ChatSurface();
 	private readonly liveRegion = new LiveRegionComponent(this.chatSurface);
+	/** C11: what a part draws between the prompt and the status line (the / palette while it is open). */
+	private readonly liveRegionBelow = new LiveRegionComponent(this.chatSurface, "below");
 	private taskBoard: TaskBoard | undefined;
 	private taskBoardTimer: NodeJS.Timeout | undefined;
 	private taskBoardReading: Promise<TaskBoard | undefined> | undefined;
@@ -1154,7 +1161,6 @@ export class InteractiveMode {
 	// Stored so the same manager can be injected into custom editors, selectors, and extension UI.
 	private keybindings: KeybindingsManager;
 	private version: string;
-	private readonly startHint = getRandomStartHint();
 	private isInitialized = false;
 	private onInputCallback?: (text: string | undefined) => void;
 	private submittedInputBehavior: "steer" | "followUp" = "steer";
@@ -1436,15 +1442,14 @@ export class InteractiveMode {
 		setKeybindings(this.keybindings);
 		const editorPaddingX = this.settingsManager.getEditorPaddingX();
 		const autocompleteMaxVisible = this.settingsManager.getAutocompleteMaxVisible();
-		this.defaultEditor = new CustomEditor(this.ui, getEditorTheme(), this.keybindings, {
+		this.defaultEditor = new CustomEditor(this.ui, getPromptEditorTheme(), this.keybindings, {
 			paddingX: editorPaddingX,
 			autocompleteMaxVisible,
 			isArgumentCommand: builtinSlashCommandTakesArgument,
-			placeholder: this.startHint,
-			placeholderColor: (text) => theme.fg("dim", text),
-			// The prompt is the one editor that stays on screen, so it is drawn as
-			// an object. Transient dialogs keep their rules.
-			frameStyle: "box",
+			placeholder: promptPlaceholder,
+			placeholderColor: (text) => theme.fg("muted", text),
+			// T00, the bottom three rows: the input between two rules, the status line under it.
+			frameStyle: "rules",
 			promptPrefix: USER_PROMPT_PREFIX,
 		});
 		this.editor = this.defaultEditor;
@@ -1471,7 +1476,7 @@ export class InteractiveMode {
 				this.editor.handleInput(key);
 			},
 			setPlaceholder: (text) => {
-				this.defaultEditor.setPlaceholder(text ?? this.startHint);
+				this.defaultEditor.setPlaceholder(text ?? promptPlaceholder);
 				this.ui.requestRender();
 			},
 			createDriver: (setState, onLinked, reason) => this.createRelaySignInDriver(setState, onLinked, reason),
@@ -1909,9 +1914,9 @@ export class InteractiveMode {
 			processWelcome ??= { kind: welcomeKind(this.settingsManager.getLastWelcomeVersion(), this.version) };
 			this.welcome = processWelcome.kind;
 			const headerData = this.chatHeaderData();
-			const top = this.welcome ? new WelcomeBanner(headerData, this.welcome) : new ChatHeaderLine(headerData);
+			// On a banner start the Home block draws the banner (its right half is Home's Needs you and Running).
 			const header = new Container();
-			header.addChild(top);
+			if (!this.welcome) header.addChild(new ChatHeaderLine(headerData));
 			if (verboseInstructions) header.addChild(new Text(verboseInstructions, 1, 0));
 			this.builtInHeader = header;
 			if (this.welcome) this.settingsManager.setLastWelcomeVersion(this.version);
@@ -1931,6 +1936,7 @@ export class InteractiveMode {
 		}
 		this.mainContainer.addChild(this.liveRegion);
 		this.mainContainer.addChild(this.editorContainer);
+		this.mainContainer.addChild(this.liveRegionBelow);
 		this.mainContainer.addChild(this.subagentSummaryLine);
 		this.mainContainer.addChild(this.widgetContainerBelow);
 		this.footerSlot.addChild(this.statusLine);
@@ -2435,16 +2441,51 @@ export class InteractiveMode {
 				this.focusEditor();
 				this.editor.handleInput(data);
 			},
+			replacePrompt: (component) => {
+				// P3's choices take the prompt's place (T00: the prompt is the bottom three rows' first two).
+				this.editorContainer.clear();
+				if (component) {
+					this.editorContainer.addChild(component);
+					this.ui.setFocus(component);
+				} else {
+					this.editorContainer.addChild(this.editor as Component);
+					this.focusEditor();
+				}
+				this.ui.requestRender();
+			},
 			openUrl: (url) => openUrl(url),
 			runTaskVerb: (verb, args) => this.handleTaskVerbCommand(verb, args ?? ""),
 			showOverlay: (component, options) => this.ui.showOverlay(component, options),
 			showStatus: (text) => this.showStatus(text),
 			isStreaming: () => this.isAgentStreaming(),
+			planMeter: (columns, room) => this.renderPlanMeter(columns, room),
+			branch: () => this.footerDataProvider.getGitBranch() ?? undefined,
+			handOver: (run) => this.runWithTerminalHandedOver(run),
 		};
 		try {
-			const news = this.welcome === "updated" ? this.whatsNew() : [];
-			const footer = this.welcome ? new WhatsNewBlock(this.chatHeaderData(), news) : undefined;
-			this.chatSurface.attach(host, [homePart({ footer: () => footer }), ...CHAT_SURFACE_PARTS]);
+			const kind = this.welcome;
+			const news = kind === "updated" ? this.whatsNew() : [];
+			const headerData = this.chatHeaderData();
+			const welcome = kind
+				? () => ({
+						version: this.version,
+						kind,
+						agents: this.headerAgents,
+						cwd: this.getCurrentCwd(),
+						news,
+						nextTop: theme.fg("muted", headerText(headerData, Math.max(20, this.ui.terminal.columns - 2))),
+					})
+				: undefined;
+			this.chatSurface.attach(host, [
+				homePart({
+					...(welcome ? { welcome } : {}),
+					suggestions: () => readHomeSuggestions(this.getCurrentCwd()),
+					// P3: no recap on a banner start; the banner already says what is going on.
+					lastSeen: () => (kind ? undefined : readSeen(this.getCurrentCwd())),
+					markSeen: (seen) => writeSeen(this.getCurrentCwd(), seen),
+				}),
+				...CHAT_SURFACE_PARTS,
+			]);
 		} catch {
 			return;
 		}
@@ -5084,7 +5125,7 @@ export class InteractiveMode {
 			return;
 		}
 		// Compaction/retry own the status container while active; don't fight them.
-		if (this.autoCompactionLoader || this.retryLoader) {
+		if (this.autoCompactionLoader || this.retryLoader || providerRetryHub.retry) {
 			return;
 		}
 		// Remount the refine loader if another owner (e.g. a compaction) cleared it.
@@ -6496,6 +6537,12 @@ export class InteractiveMode {
 						await this.handleCloneCommand();
 						return;
 					}
+					// M04: "/undo turn" retracts the last message and its reply, with /rewind's own fork.
+					if (commandVerb.word === "last") {
+						this.editor.setText("");
+						await this.rewindLastMessage();
+						return;
+					}
 					if (commandVerb.word === "tree") {
 						this.editor.setText("");
 						restorePromptStashAfterSubmit = false;
@@ -7104,6 +7151,8 @@ export class InteractiveMode {
 		this.footer.invalidate();
 		this.loadingAnimation?.markActivity();
 		this.updateConnectionStateFromEvent(event);
+		// C02: the chat's parts are told what its own agent does (the answer line under a reply).
+		this.chatSurface.publishAgentEvent(event as ChatAgentEvent);
 		// A new user message resets the activity tracker to 0, so the in-flight baseline must
 		// reset with it. (agent_start on auto-retry does not reset the tracker.)
 		if (event.type === "message_start") {
@@ -7304,10 +7353,11 @@ export class InteractiveMode {
 							this.workingStartedAt === undefined
 								? ""
 								: ` · ${this.formatWorkingElapsed(Date.now() - this.workingStartedAt)}`;
+						// M04: an interrupt keeps the draft and the chat can carry on: "● Interrupted · resumable".
 						errorMessage =
 							retryAttempt > 0
 								? `Aborted after ${retryAttempt} retry attempt${retryAttempt > 1 ? "s" : ""}${elapsedSuffix}`
-								: `Operation aborted${elapsedSuffix}`;
+								: INTERRUPTED_WORDS;
 						this.streamingMessage.errorMessage = errorMessage;
 					}
 					this.ensureAssistantStreamingComponent(event.message).updateContent(this.streamingMessage, false);
@@ -7463,33 +7513,26 @@ export class InteractiveMode {
 			}
 
 			case "auto_retry_start": {
+				// M04: the provider-retry box in the live region (control-part.ts), a countdown and no spinner.
 				this.stopWorkingLoader();
 				this.statusContainer.clear();
 				this.retryCountdown?.dispose();
-				const retryMessage = (seconds: number) =>
-					`Retrying (${event.attempt}/${event.maxAttempts}) in ${seconds}s... (${keyText("app.clear")} to cancel)`;
-				this.retryLoader = new Loader(
-					this.ui,
-					(spinner) => theme.fg("muted", spinner),
-					(text) => theme.fg("muted", text),
-					retryMessage(Math.ceil(event.delayMs / 1000)),
-				);
-				this.retryCountdown = new CountdownTimer(
-					event.delayMs,
-					this.ui,
-					(seconds) => {
-						this.retryLoader?.setMessage(retryMessage(seconds));
-					},
-					() => {
-						this.retryCountdown = undefined;
-					},
-				);
-				this.statusContainer.addChild(this.retryLoader);
+				const connection = this.agentConnection as { retryNow?: () => Promise<void> };
+				providerRetryHub.retryNow = connection.retryNow ? () => void connection.retryNow?.() : undefined;
+				providerRetryHub.start({
+					who: "relay",
+					provider: this.getCurrentModel()?.provider,
+					errorMessage: event.errorMessage,
+					attempt: event.attempt,
+					maxAttempts: event.maxAttempts,
+					retryAt: Date.now() + event.delayMs,
+				});
 				this.ui.requestRender();
 				break;
 			}
 
 			case "auto_retry_end": {
+				providerRetryHub.end();
 				if (this.retryCountdown) {
 					this.retryCountdown.dispose();
 					this.retryCountdown = undefined;
@@ -7852,8 +7895,9 @@ export class InteractiveMode {
 			   getters here are read by callers that never initialise the theme —
 			   styling at the source made this method throw "Theme not initialized"
 			   for anyone asking what the tray says. */
+			// M04: "ctrl+c again to exit", key names lower case as every hint writes them.
 			const clearKey = keyText("app.clear");
-			return clearKey ? `Press ${clearKey} again to exit` : "Press again to exit";
+			return clearKey ? `${clearKey.toLowerCase()} again to exit` : "again to exit";
 		}
 		const text = this.editor.getExpandedText?.() ?? this.editor.getText();
 		if (!this.isAgentStreaming() || !text.trim()) {
@@ -7868,10 +7912,15 @@ export class InteractiveMode {
 		const depthLabel = formatAgentDepthLabel(this.options.sessionDepth, hasChildren);
 		const shortcutsHint = this.getShortcutsTrayHint();
 		const agentsHint = this.getAgentsViewTrayHint();
-		// Stable order: nav hint, model, thinking level, the spend cap, then context usage on the right.
-		return [agentsHint, depthLabel, modelLabel, this.spendCapLabel, shortcutsHint]
-			.filter((label): label is string => label !== undefined)
-			.join(" · ");
+		void modelLabel;
+		void shortcutsHint;
+		// T00's bottom three rows carry no model name and no shortcuts hint (the status line ends in "? keys"): the tray
+		// says only what is news, the way back to the agents view and the spend cap when one is set.
+		// Decision 4: a cap in dollars only on an API key; on a plan the share is the status line's business.
+		const cap = this.budgetOnPlan() ? undefined : this.spendCapLabel;
+		// The way back to the agents view (←) still works; T00's bottom rows do not spell it.
+		void agentsHint;
+		return [depthLabel, cap].filter((label): label is string => label !== undefined).join(" · ");
 	}
 
 	private getShortcutsTrayHint(): string | undefined {
@@ -7916,8 +7965,9 @@ export class InteractiveMode {
 		const usage = this.getConnectionContextUsage();
 		// How many tokens, not how full: the strip below carries occupancy as a
 		// meter, and the same number twice on adjacent rows is one row wasted.
-		const contextLabel = usage && typeof usage.tokens === "number" ? formatTokenCount(usage.tokens) : undefined;
-		const joined = [goalLabel, heartbeatLabel, contextLabel].filter((label) => label !== undefined).join(" · ");
+		// T00: the bottom rows show plan usage, never a token count; the context tokens stay in /usage.
+		void usage;
+		const joined = [goalLabel, heartbeatLabel].filter((label) => label !== undefined).join(" · ");
 		// The tray wraps this line in its own role; see subagent-summary-line.
 		return joined ? joined : undefined;
 	}
@@ -8778,6 +8828,13 @@ export class InteractiveMode {
 		if (resumeHint) {
 			console.log(resumeHint);
 		}
+		// M04, rung 4: the screen closes, background agents keep running, and the shell is told so.
+		for (const line of exitLines(runningAgents(this.taskBoard?.views), {
+			dim: (text) => theme.fg("muted", text),
+			bright: (text) => theme.bold(theme.fg("text", text)),
+		})) {
+			console.log(line);
+		}
 		process.exit(0);
 	}
 
@@ -9183,7 +9240,7 @@ export class InteractiveMode {
 	}
 
 	private updateEditorBorderColor(): void {
-		const editorTheme = getEditorTheme();
+		const editorTheme = this.editor === this.defaultEditor ? getPromptEditorTheme() : getEditorTheme();
 		this.editor.borderColor = editorTheme.borderColor;
 		this.editor.backgroundColor = editorTheme.backgroundColor;
 		this.ui.requestRender();
@@ -10543,6 +10600,27 @@ export class InteractiveMode {
 			);
 			return { component: selector, focus: selector.getMessageList() };
 		});
+	}
+
+	/** `/rewind last` (M04's `/undo turn`): back to before the last message, which comes back into the prompt. */
+	private async rewindLastMessage(): Promise<void> {
+		try {
+			const userMessages = await this.agentConnection.getUserMessagesForForking();
+			const last = userMessages.at(-1);
+			if (!last) {
+				this.showStatus("No messages to fork from");
+				return;
+			}
+			const result = await this.agentConnection.fork(last.entryId);
+			if (result.cancelled) {
+				this.ui.requestRender();
+				return;
+			}
+			await this.renderCurrentSessionState();
+			this.editor.setText(result.selectedText ?? last.text);
+		} catch (error: unknown) {
+			this.showError(error instanceof Error ? error.message : String(error));
+		}
 	}
 
 	private async handleCloneCommand(): Promise<void> {
@@ -12345,8 +12423,9 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 			// rows here would push the page past one screen.
 			addLabel("more");
 			const names = help.more.map((row) => `/${row.name}`);
-			const half = Math.ceil(names.length / 2);
-			for (const line of [names.slice(0, half), names.slice(half)]) {
+			// Three lines since the canvas's palette brought /queue, /undo, /theme, /open and /snapshot (30 Oct 2026).
+			const third = Math.ceil(names.length / 3);
+			for (const line of [names.slice(0, third), names.slice(third, 2 * third), names.slice(2 * third)]) {
 				if (line.length > 0) list.addChild(new TruncatedText(theme.fg("muted", line.join("  "))));
 			}
 			list.addChild(new Spacer(1));

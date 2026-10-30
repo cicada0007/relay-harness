@@ -1,25 +1,23 @@
-● You're on Team, through Scriptonia, paid through 2027-01-15
-  this month so far · resets Nov 1
-    queue             any number of repositories at once
-    unattended runs   on · runs keep going after the terminal closes
-    a model per task  on · one model plans and reviews, another works
-    sandbox checks    58h 20m of 100h used · 41h 40m left
-                      after that, checks run on this laptop
-    your own runners  on · checks on the runners your blueprint names
-    AI usage          your own Claude and ChatGPT plans, as %
-                      Relay never charges for it
-                      claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%
 
-                             Free               Team  ← you
-  queue                      1 repo at a time   any number
-  unattended runs            —                  ✓
-  a model per task           —                  ✓
-  sandbox checks             —                  10 h/seat/mo, pooled
-  your own runners           —                  ✓
-  price (yearly · monthly)   $0                 $20 · $25 per seat
+● You're on Team · through Scriptonia · this month so far · resets Nov 1
+
+    queue             any number of repositories at once
+    unattended runs   on   runs keep going after the terminal closes
+    a model per task  on   one model plans and reviews, another works
+    cloud             ████████░░░░░░ 58h 20m of 100h used
+                      41h 40m left · after that, checks run on this laptop
+    your own runners  on   checks on the runners your blueprint names
+
+                            Free                Team  ← you
+  queue                     1 repo at a time    any number
+  unattended runs           —                   ✓
+  a model per task          —                   ✓
+  cloud time                —                   10 h/seat/mo, pooled
+  your own runners          —                   ✓
+  price (yearly · monthly)  $0                  $20 · $25 per seat
   Pro and Enterprise: a wider terminal shows them, or relayevals.com/pricing
 
-  In every plan: the whole agent · sandboxes · Relay runs the proof
-                 0 tests changed check · honest stops · never buys usage
+  In every plan: sandboxes · Relay runs the proof · 0 tests changed check
+                 honest stops · never buys usage
 
 Your team: relay team · its owner manages the plan

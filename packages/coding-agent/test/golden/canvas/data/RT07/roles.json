@@ -1,0 +1,389 @@
+{
+ "id": "RT07",
+ "size": {
+  "cols": 139,
+  "rows": 38
+ },
+ "rows": [
+  {
+   "row": 9,
+   "runs": [
+    {
+     "col": 0,
+     "text": "~/code/scriptonia $",
+     "role": "dim"
+    },
+    {
+     "col": 20,
+     "text": "relay team",
+     "role": "text"
+    }
+   ]
+  },
+  {
+   "row": 10,
+   "runs": [
+    {
+     "col": 0,
+     "text": "relay 0.7 · org scriptonia · Team · you are @maya, admin · claude ✓ Claude Max · codex ✓ ChatGPT Pro",
+     "role": "dim"
+    }
+   ]
+  },
+  {
+   "row": 12,
+   "runs": [
+    {
+     "col": 0,
+     "text": "scriptonia",
+     "role": "white bold"
+    },
+    {
+     "col": 11,
+     "text": "· Team · October",
+     "role": "dim"
+    }
+   ]
+  },
+  {
+   "row": 14,
+   "runs": [
+    {
+     "col": 2,
+     "text": "Seats",
+     "role": "dim"
+    },
+    {
+     "col": 16,
+     "text": "8 active of 10",
+     "role": "white"
+    },
+    {
+     "col": 31,
+     "text": "· billed for active seats only · $20/seat yearly",
+     "role": "text"
+    }
+   ]
+  },
+  {
+   "row": 15,
+   "runs": [
+    {
+     "col": 2,
+     "text": "Cloud pool",
+     "role": "dim"
+    },
+    {
+     "col": 16,
+     "text": "160h this month",
+     "role": "white"
+    },
+    {
+     "col": 32,
+     "text": "· 92h used · resets Nov 1",
+     "role": "text"
+    },
+    {
+     "col": 60,
+     "text": "████████████",
+     "role": "white"
+    },
+    {
+     "col": 72,
+     "text": "░░░░░░░░",
+     "role": "dim"
+    },
+    {
+     "col": 81,
+     "text": "58%",
+     "role": "text"
+    },
+    {
+     "col": 87,
+     "text": "20h per active seat, pooled",
+     "role": "dim"
+    }
+   ]
+  },
+  {
+   "row": 17,
+   "runs": [
+    {
+     "col": 2,
+     "text": "person      proven   cloud used / cap       plan usage, % of their own Claude / ChatGPT window",
+     "role": "dim"
+    }
+   ]
+  },
+  {
+   "row": 18,
+   "runs": [
+    {
+     "col": 2,
+     "text": "@maya           24   14h of 30h             claude wk 40% · codex wk 22%",
+     "role": "text"
+    }
+   ]
+  },
+  {
+   "row": 19,
+   "runs": [
+    {
+     "col": 2,
+     "text": "@arjun          41",
+     "role": "text"
+    },
+    {
+     "col": 23,
+     "text": "32h of 40h  80%",
+     "role": "amber"
+    },
+    {
+     "col": 46,
+     "text": "claude wk 66% · codex wk 38%",
+     "role": "text"
+    },
+    {
+     "col": 79,
+     "text": "▲ alert sent to you and #relay · 10:14",
+     "role": "amber"
+    }
+   ]
+  },
+  {
+   "row": 20,
+   "runs": [
+    {
+     "col": 2,
+     "text": "@priya          33   18h of 30h             claude wk 58%",
+     "role": "text"
+    }
+   ]
+  },
+  {
+   "row": 21,
+   "runs": [
+    {
+     "col": 2,
+     "text": "@devon          19   11h of 20h             codex wk 47%",
+     "role": "text"
+    }
+   ]
+  },
+  {
+   "row": 22,
+   "runs": [
+    {
+     "col": 2,
+     "text": "@lena           15    9h of 20h             claude wk 35% · codex wk 12%",
+     "role": "text"
+    }
+   ]
+  },
+  {
+   "row": 23,
+   "runs": [
+    {
+     "col": 2,
+     "text": "@tomas           9    5h of 20h             claude wk 21%",
+     "role": "text"
+    }
+   ]
+  },
+  {
+   "row": 24,
+   "runs": [
+    {
+     "col": 2,
+     "text": "@kai             6    3h of 20h             codex wk 18%",
+     "role": "text"
+    }
+   ]
+  },
+  {
+   "row": 25,
+   "runs": [
+    {
+     "col": 2,
+     "text": "@sam             2    0h of 20h             claude wk 4%",
+     "role": "text"
+    },
+    {
+     "col": 79,
+     "text": "joined Oct 22",
+     "role": "dim"
+    }
+   ]
+  },
+  {
+   "row": 26,
+   "runs": [
+    {
+     "col": 2,
+     "text": "proven = tasks proven this month · usage is never shown in dollars · each person uses their own plan",
+     "role": "dim"
+    }
+   ]
+  },
+  {
+   "row": 28,
+   "runs": [
+    {
+     "col": 2,
+     "text": "Policy floor",
+     "role": "dim"
+    },
+    {
+     "col": 16,
+     "text": "never: push to main · add packages · read .env · internet",
+     "role": "text"
+    },
+    {
+     "col": 76,
+     "text": "members can't loosen these",
+     "role": "dim"
+    }
+   ]
+  },
+  {
+   "row": 29,
+   "runs": [
+    {
+     "col": 2,
+     "text": "Approvers",
+     "role": "dim"
+    },
+    {
+     "col": 16,
+     "text": "payments/** needs @maya",
+     "role": "text"
+    },
+    {
+     "col": 42,
+     "text": "Relay routes the PR to you before it can merge",
+     "role": "dim"
+    }
+   ]
+  },
+  {
+   "row": 30,
+   "runs": [
+    {
+     "col": 2,
+     "text": "Slack",
+     "role": "dim"
+    },
+    {
+     "col": 16,
+     "text": "#relay",
+     "role": "text"
+    },
+    {
+     "col": 25,
+     "text": "proven, stopped, questions, requests to you, 80% cloud alerts",
+     "role": "dim"
+    }
+   ]
+  },
+  {
+   "row": 32,
+   "runs": [
+    {
+     "col": 0,
+     "text": "╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 33,
+   "runs": [
+    {
+     "col": 0,
+     "text": "│ ❯ 1. Change cloud caps",
+     "role": "green"
+    },
+    {
+     "col": 29,
+     "text": "@arjun is at 80% of his · raise it, or leave it and he moves work to his laptop",
+     "role": "dim"
+    },
+    {
+     "col": 138,
+     "text": "│",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 34,
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "green"
+    },
+    {
+     "col": 4,
+     "text": "2. Edit policy",
+     "role": "text"
+    },
+    {
+     "col": 29,
+     "text": "applies to every member from their next task",
+     "role": "dim"
+    },
+    {
+     "col": 138,
+     "text": "│",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 35,
+   "runs": [
+    {
+     "col": 0,
+     "text": "│",
+     "role": "green"
+    },
+    {
+     "col": 4,
+     "text": "3. Invite someone",
+     "role": "text"
+    },
+    {
+     "col": 29,
+     "text": "2 seats open · billed only once they're active",
+     "role": "dim"
+    },
+    {
+     "col": 138,
+     "text": "│",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 36,
+   "runs": [
+    {
+     "col": 0,
+     "text": "╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯",
+     "role": "green"
+    }
+   ]
+  },
+  {
+   "row": 37,
+   "runs": [
+    {
+     "col": 0,
+     "text": "scriptonia · main · enter choose · esc close                                  claude 5h 12% · wk 40%  │  codex 5h 4% · wk 22%  │  cloud 16h · pool 68h",
+     "role": "dim"
+    }
+   ]
+  }
+ ]
+}

@@ -6,7 +6,8 @@
  * reaches its run on the control channel. Nothing here creates a queue: a repository without one has no tasks.
  *
  * `merge` asks GitHub to squash-merge the pull request with the token `relay queue` already uses (GH_TOKEN, GITHUB_TOKEN
- * or the GitHub CLI's).
+ * or the GitHub CLI's). A proven task with no pull request (no GitHub here) is merged on this machine instead
+ * (`mergeLocal`, C12): its branch squashed into the base branch, which must be checked out with nothing uncommitted.
  */
 
 import { execFile } from "node:child_process";
@@ -43,7 +44,9 @@ import {
 } from "../core/meta/lessons/store.js";
 import { metaLessonsEnabled } from "../core/meta/lessons/switch.js";
 import { readOutcomes } from "../core/meta/router/store.js";
+import type { ArmOutcome } from "../core/meta/types.js";
 import { understandEnabled } from "../core/meta/understand/switch.js";
+import { type ProofLevelRecord, readProofLevel } from "../core/meta/verify/levels.js";
 import { verifierModel } from "../core/meta/verify/switch.js";
 import { ModelHealth } from "../core/model-team.js";
 import { PlanUsageStore } from "../core/plan-usage/store.js";
@@ -60,6 +63,7 @@ import { openUrl } from "../utils/open-url.js";
 import { logLinesOfRecords } from "./task-log.js";
 import type { TaskBoard, TaskDiff, TaskLessons, TaskVerbPorts } from "./task-verbs.js";
 import { cut } from "./task-words.js";
+import { whyEvidence } from "./why-evidence.js";
 
 const execFileAsync = promisify(execFile);
 const GITHUB_API = "https://api.github.com";
@@ -68,6 +72,18 @@ const KINDS = ["prompt", "memory", "skill", "subagent"] as const;
 /** Where every repository's queue lives: the same folder `relay queue` uses. */
 function supervisorHome(): string {
 	return join(getAgentDir(), "supervisor");
+}
+
+/**
+ * Added 30 Oct 2026 (T24): every agent outcome recorded in the repository at `cwd` (the router's store, D-101), for
+ * /config's "6 of 7 proven here". Empty outside a git repository.
+ */
+export async function repoOutcomes(cwd: string): Promise<ArmOutcome[]> {
+	try {
+		return readOutcomes(queueDirFor(supervisorHome(), await resolveRepoIdentity(cwd)));
+	} catch {
+		return [];
+	}
 }
 
 interface Here {
@@ -133,6 +149,12 @@ export function queueTaskPorts(
 				outcomes: readOutcomes(dir).filter((outcome) => outcome.taskId === view.id),
 			};
 		},
+		async whyEvidence(view) {
+			const found = await repoHere();
+			if (!found) return undefined;
+			const board = await readBoard(found);
+			return whyEvidence({ view, outcomes: readOutcomes(found.dir), views: board.views });
+		},
 		async storeAnswer(answer) {
 			storeAnswer((await needRepo()).dir, answer);
 		},
@@ -148,6 +170,12 @@ export function queueTaskPorts(
 			}
 			const base = (await store.read()).baseBranch;
 			return { base, ...(await mergePullRequest(token.token, identity.github, view.pullRequest.number)) };
+		},
+		async mergeLocal(view) {
+			const { identity, store } = await needRepo();
+			const base = (await store.read()).baseBranch;
+			const sha = await squashMergeLocally(identity.path, base, view.branch, `${view.title} (${view.name})`);
+			return { base, sha };
 		},
 		async diff(view) {
 			const { identity, store } = await needRepo();
@@ -174,6 +202,13 @@ export function queueTaskPorts(
 			}
 			await sendControl(dir, { action: "cancel", taskId: view.id });
 			return "end-of-turn";
+		},
+		async stopArm(view, arm) {
+			const { dir } = await needRepo();
+			if (!(await runningSupervisor(dir))) {
+				throw new Error(`${view.name} is marked running, but no run is working the queue.`);
+			}
+			await sendControl(dir, { action: "stop-arm", taskId: view.id, arm });
 		},
 		async snapshot(args) {
 			// E6: `--add <pkg>` and `--allow-failing` change the blueprint the snapshot is made from.
@@ -231,8 +266,14 @@ export function queueTaskPorts(
 			const { identity, dir, store } = await needRepo();
 			const task = (await store.read()).tasks.find((each) => each.id === view.id);
 			const number = view.pullRequest?.number;
-			if (!task || number === undefined) return [];
-			const edit = identity.github ? await personsEdit(identity.github, number, task.commit) : undefined;
+			if (!task) return [];
+			// A local merge (C12) has no pull request: no edit on GitHub to read, the outcome is still recorded.
+			const edit =
+				identity.github && number !== undefined
+					? await personsEdit(identity.github, number, task.commit)
+					: undefined;
+			const usage: Record<string, number> = {};
+			for (const arm of view.arms) if (arm.usage5hPct !== undefined) usage[arm.name] = arm.usage5hPct;
 			const messages = readRunEvents(dir)
 				.filter(
 					(event) =>
@@ -249,7 +290,8 @@ export function queueTaskPorts(
 				taskId: view.id,
 				title: task.title,
 				request: task.brief,
-				pr: number,
+				...(number !== undefined ? { pr: number } : {}),
+				usage,
 				outcomes: readOutcomes(dir),
 				...(edit ? { edit } : {}),
 				messages,
@@ -361,6 +403,17 @@ async function readBoard({ identity, dir, store }: Here): Promise<TaskBoard> {
 				if (log.length > 0) logs[task.id] = log;
 			}),
 	);
+	// E5 (match the canvas, 30 Oct 2026): a proven task's level is what was last read of its pull request (its CI and
+	// approval, `meta/verify/levels.ts`), so the cards and Home read L2 and L3, not only L1. Read from disk, never GitHub.
+	const levels: Record<string, ProofLevelRecord> = {};
+	await Promise.all(
+		queue.tasks
+			.filter((task) => task.status === "verified" && task.pullRequest)
+			.map(async (task) => {
+				const level = await readProofLevel(dir, task.id).catch(() => undefined);
+				if (level) levels[task.id] = level;
+			}),
+	);
 	return {
 		repo,
 		views: queue.tasks.map((task) =>
@@ -371,6 +424,7 @@ async function readBoard({ identity, dir, store }: Here): Promise<TaskBoard> {
 				outcomes,
 				...withUsage,
 				...(logs[task.id] ? { log: logs[task.id] } : {}),
+				...(levels[task.id] ? { proofLevel: levels[task.id] } : {}),
 			}),
 		),
 		...withUsage,
@@ -497,4 +551,47 @@ function splitKey(id: string): [(typeof KINDS)[number] | undefined, string | und
 	if (at < 0) return [undefined, undefined];
 	const kind = KINDS.find((each) => each === id.slice(0, at));
 	return [kind, kind ? id.slice(at + 1) : undefined];
+}
+
+/**
+ * C12: merges `branch` into `base` on this machine, squashed into one commit, the way GitHub's squash merge would. The
+ * base branch has to be the one checked out, with nothing uncommitted, so nothing of the person's is touched; anything
+ * else is said with the fix. Returns the new commit. A conflict leaves the tree as it was (`merge --abort`).
+ */
+export async function squashMergeLocally(repo: string, base: string, branch: string, message: string): Promise<string> {
+	const git = async (...args: string[]) =>
+		(await execFileAsync("git", args, { cwd: repo, maxBuffer: 64 * 1024 * 1024 })).stdout.trim();
+	const current = await git("rev-parse", "--abbrev-ref", "HEAD").catch(() => "");
+	if (current !== base) {
+		throw new Error(
+			`Merging here needs ${base} checked out (this folder is on ${current || "no branch"}): git switch ${base}`,
+		);
+	}
+	if ((await git("status", "--porcelain", "--untracked-files=no")) !== "") {
+		throw new Error(`${base} has changes that are not committed. Commit or stash them, then merge again.`);
+	}
+	await git("rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`).catch(() => {
+		throw new Error(`The task's branch ${branch} is not here any more, so there is nothing to merge.`);
+	});
+	try {
+		await git("merge", "--squash", branch);
+	} catch (error) {
+		await git("merge", "--abort").catch(() => git("reset", "--merge").catch(() => ""));
+		throw new Error(
+			`${branch} does not merge cleanly into ${base}; nothing was changed. ${error instanceof Error ? error.message.split("\n")[0] : ""}`.trim(),
+		);
+	}
+	if ((await git("diff", "--cached", "--name-only")) === "") {
+		throw new Error(`${branch} has nothing that ${base} does not have already.`);
+	}
+	try {
+		await git("commit", "--quiet", "-m", message);
+	} catch (error) {
+		// The tree was clean before: put it back exactly, so a refused commit (a hook of the person's) changes nothing.
+		await git("reset", "--hard", "--quiet", "HEAD").catch(() => "");
+		throw new Error(
+			`The commit on ${base} was refused, so nothing was merged: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`,
+		);
+	}
+	return git("rev-parse", "HEAD");
 }

@@ -1,0 +1,44 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+● While you were away · 24m   ✓ proven codex's follow-up on PR #231, then CI passed (L2 of 3)
+  ? needs you nothing   ✗ stopped nothing new   used codex 2% · Claude 0% of 5h while away · bell + phone sent once, when it was proven
+
+› /merge
+
+● Merge(PR #231 → main, squash)
+  └  Merged as 4e8b0c1 · proven ✓ L3 of 3, your approval · relay/upload-limits deleted · claude's branch kept 7 days
+╭─Relay learned · from upload-limits────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Outcome     merged after 1 edit you asked for (60 → LIMITS.uploadWindowSec) · 0 existing tests changed · used codex 13% · Claude 9%           │
+│ recorded in .relay/outcomes.jsonl · one line per agent · stays on this machine                                                                │
+│ ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+│ Router · features · TypeScript · this repo                              Lesson proposed · from your edit                                      │
+│                                                                                                                                               │
+│                        proven       usage per proven                    "Put numeric limits in config/limits.ts,                              │
+│  codex    ██████████░  5/6 → 6/7    ~9% of 5h                            not inline."                                                         │
+│  claude   ███████░░░░  5/8 → 5/9    ~14% of 5h  ✗ stopped                                                                                     │
+│                                                                         Both agents would see this in AGENTS.md on every                      │
+│ Next hard feature here: still codex + claude, on your plans.            task in scriptonia. Remove it any time with /lessons.                 │
+╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Keep this lesson?                                                                                                                             │
+│ ❯ 1. Yes                                                                                                                                      │
+│   2. Yes, but let me reword it                                                                                                                │
+│   3. No — that edit was a one-off                                                                                                             │
+╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ scriptonia ⎇ main · 0 need you · ↑↓ choose · enter confirm · esc later (it waits in /lessons)        claude 5h 44% · wk 54%  │  codex 5h 31% · wk 33%
+
+

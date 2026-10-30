@@ -49,10 +49,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { RELAY_ARCH } from "../src/core/arch/relay-arch.generated.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { modelFromRelaySession } from "../src/core/meta/arms/steps.js";
+import { setMetaPart } from "../src/core/meta/parts.js";
 import { asksForDependencies, queueRunnerFor } from "../src/core/meta/queue-runner.js";
 import { exploresTask } from "../src/core/meta/router/explore.js";
 import { learnRepository } from "../src/core/meta/router/learn.js";
-import { planRoute } from "../src/core/meta/router/route.js";
+import { createRoute, planRoute } from "../src/core/meta/router/route.js";
 import { outcomeJson, parseOutcomeLines, readOutcomes } from "../src/core/meta/router/store.js";
 import { routerRules } from "../src/core/meta/router/table.js";
 import { metaEnabled } from "../src/core/meta/switch.js";
@@ -65,6 +66,7 @@ import { createRealParts } from "../src/core/meta/wire.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 import { installFakeHarnesses } from "./fixtures/fake-harnesses.js";
+import { archBeforeDecision10 } from "./fixtures/router-table-before-decision-10.js";
 
 const PROVIDER = "faux-e2e";
 const CALL_USD = 0.01;
@@ -301,6 +303,7 @@ describe("the meta-harness on the real path, against the end-to-end run's six bu
 	});
 
 	afterEach(() => {
+		setMetaPart("route", undefined);
 		faux.unregister();
 		rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
 	});
@@ -395,6 +398,14 @@ describe("the meta-harness on the real path, against the end-to-end run's six bu
 		const lines: string[] = [];
 		const model = registry.find(PROVIDER, "strong");
 		if (!model) throw new Error("no faux model");
+		// The end-to-end run's bugs were found with the starting table before decision 10 (30 Oct 2026): one Relay arm
+		// on an easy task, the scripted worker here, with the fake `claude` usable beside it. relay.arch's own table now
+		// starts Codex or Claude Code instead, so the real router routes here with that table pinned
+		// (`fixtures/router-table-before-decision-10.ts`); every other part is the real one.
+		setMetaPart("route", (context) => {
+			const route = createRoute({ agentDir, env, arch: archBeforeDecision10(RELAY_ARCH) });
+			return (task, profile) => route(task, profile, context.oneAtATime ? { oneAtATime: true } : {});
+		});
 		const worked = queueRunnerFor({
 			enabled: metaEnabled(env),
 			runner: relayWorker([{ content: FIXED }]),
@@ -615,15 +626,17 @@ describe("the meta-harness on the real path, against the end-to-end run's six bu
 				minSamples: 5,
 				usability: { relay: usable, "claude-code": usable, codex: usable },
 			});
-		// $1 keeps $0.20 for the checks; $0.80 cannot give two arms $0.50 each: one Relay arm, no exploring.
+		// $1 keeps $0.20 for the checks; $0.80 cannot give two arms $0.50 each: one arm, Codex on relay.arch's table since
+		// decision 10, no exploring.
 		const small = plan(1);
-		expect(small.arms.map((arm) => arm.harness)).toEqual(["relay"]);
+		expect(small.arms.map((arm) => arm.harness)).toEqual(["codex"]);
 		expect(small.reason).not.toContain("To learn");
-		// $2 can: the Relay arm stays, and one more is added beside it.
+		// $2 can: the Codex arm stays, and one more is added beside it.
 		const roomy = plan(2);
 		expect(roomy.arms).toHaveLength(2);
-		expect(roomy.arms.some((arm) => arm.harness === "relay" && arm.strategy === "direct")).toBe(true);
+		expect(roomy.arms.some((arm) => arm.harness === "codex" && arm.strategy === "direct")).toBe(true);
 		expect(roomy.arms.every((arm) => arm.budgetUsd === 0.8)).toBe(true);
+		expect(roomy.reason).toContain("To learn, this task also tries");
 	});
 
 	it("6. never picks or records as proven an arm that ended failed on a stuck session, even with the right fix in its copy", async () => {

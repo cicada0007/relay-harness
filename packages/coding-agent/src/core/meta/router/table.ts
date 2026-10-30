@@ -2,15 +2,17 @@
  * The router's starting table and its words (D-101).
  *
  * relay.arch's `router.table` says which arms a task starts with before this repository has outcomes enough to say
- * otherwise, first match wins: an easy task gets one Relay arm, a medium one one Relay arm, a hard one two (Relay and
- * Claude Code; when Claude Code cannot be used here, two Relay arms that go about it differently). A row may also name
+ * otherwise, first match wins. Since 30 Oct 2026 (decision 10, race by default): an easy or medium task gets one arm,
+ * Codex when it is installed and signed in, else Claude Code; a hard one two, Codex and Claude Code (the one signed in
+ * twice, going about it differently the second time); Relay's own arm takes a place only when neither can be used. A row may also name
  * the repository's main languages and sizes it is for (amended 25 Oct 2026, round 3; `features.ts`). The words here are
  * what a person reads in a plan's reason, `relay router` and the weekly note.
  *
  * Amended 30 Oct 2026 (the redesign's E8, decision 5): a hard task also starts Codex, beside Relay and Claude Code,
  * once Codex is installed and signed in here. Its arm in the table is `optional` (left out, never replaced, when it
  * cannot be used), and relay.arch's `router.startingHarnesses` lets the starting table start it without the person
- * allowing it first (`startingHarnessIds`). Relay's own arm stays in every row.
+ * allowing it first (`startingHarnessIds`). Amended again the same day (decision 10): Relay's own arm is no longer in
+ * any row; it is what an arm falls back to when neither Codex nor Claude Code can be used (`route.ts`).
  */
 
 import { relayArch } from "../../arch/arch.js";

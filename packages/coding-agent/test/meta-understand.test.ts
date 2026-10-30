@@ -211,13 +211,18 @@ const profile = (size: RouteProfile["size"], risk: RouteProfile["risk"], kind: R
 	({ size, risk, kind, crossFile: false, singleLanguage: true, testsExist: true }) as RouteProfile;
 
 describe("the switch (D-100)", () => {
-	it("is off unless RELAY_META_UNDERSTAND turns it on, with the usual yes and no words", () => {
-		expect(understandEnabled({})).toBe(false);
+	it("is on by default with the meta-harness, off with RELAY_META=0 unless RELAY_META_UNDERSTAND turns it on, with the usual yes and no words", () => {
+		// Decision 10 (30 Oct 2026): the meta-harness is on unless RELAY_META=0, and Understand with it.
+		expect(understandEnabled({})).toBe(true);
+		expect(understandEnabled({ RELAY_META: "0" })).toBe(false);
 		for (const on of ["1", "true", "yes", "on", " ON "])
-			expect(understandEnabled({ [UNDERSTAND_ENV]: on })).toBe(true);
-		for (const off of ["0", "false", "no", "off", "maybe"]) {
+			expect(understandEnabled({ RELAY_META: "0", [UNDERSTAND_ENV]: on })).toBe(true);
+		for (const off of ["0", "false", "no", "off"]) {
 			expect(understandEnabled({ [UNDERSTAND_ENV]: off })).toBe(false);
 		}
+		// A word that is neither yes nor no leaves it to the one switch.
+		expect(understandEnabled({ [UNDERSTAND_ENV]: "maybe" })).toBe(true);
+		expect(understandEnabled({ RELAY_META: "0", [UNDERSTAND_ENV]: "maybe" })).toBe(false);
 	});
 
 	it("gives the stand-in when off, which reads nothing, starts nothing and writes nothing", async () => {
@@ -225,7 +230,7 @@ describe("the switch (D-100)", () => {
 		let asked = false;
 		const understand = understandFor({
 			agentDir,
-			env: {},
+			env: { [UNDERSTAND_ENV]: "0" },
 			services: async () => {
 				asked = true;
 				throw new Error("not used");
@@ -252,10 +257,25 @@ describe("the switch (D-100)", () => {
 	});
 
 	it("has no `relay queue runnable` while off", async () => {
-		expect(COMMAND_SPECS.some((spec) => spec.path.join(" ") === "queue runnable")).toBe(false);
-		await expect(runQueueCommand(["runnable"], scratch("understand-cwd-"))).rejects.toThrow(
-			"Unknown queue command: runnable",
-		);
+		// On by default (decision 10): the registry this file imported, with RELAY_META unset, has it.
+		expect(COMMAND_SPECS.some((spec) => spec.path.join(" ") === "queue runnable")).toBe(true);
+		const before = process.env.RELAY_META;
+		const beforeUnderstand = process.env[UNDERSTAND_ENV];
+		process.env.RELAY_META = "0";
+		delete process.env[UNDERSTAND_ENV];
+		try {
+			vi.resetModules();
+			const registry = await import("../src/cli/command-registry.js");
+			expect(registry.COMMAND_SPECS.some((spec) => spec.path.join(" ") === "queue runnable")).toBe(false);
+			await expect(runQueueCommand(["runnable"], scratch("understand-cwd-"))).rejects.toThrow(
+				"Unknown queue command: runnable",
+			);
+		} finally {
+			if (before === undefined) delete process.env.RELAY_META;
+			else process.env.RELAY_META = before;
+			if (beforeUnderstand !== undefined) process.env[UNDERSTAND_ENV] = beforeUnderstand;
+			vi.resetModules();
+		}
 	});
 });
 

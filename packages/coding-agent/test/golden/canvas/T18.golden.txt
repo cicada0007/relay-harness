@@ -1,0 +1,40 @@
+relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · ~/code/scriptonia · main
+
+Needs you
+  ! PR #231   upload-limits            proven ✓ L1 · codex · used 11% of ChatGPT 5h
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ON TASKS                                                    ON THIS REPO
+› /watch      tail a task's log                               /snapshot    build or check the snapshot
+  /why        the router's and verifier's reasons            /lessons     accept or remove lessons
+  /open       open a pull request                            /config      agents, budgets, scope
+  /stop       stop an agent    /resume  start it again       /chat        talk about the code, change nothing
+  /retry      run a stopped task again                       /status      what's running, waiting, needs your answer
+  /queue      hand a task to the daemon                      /usage       5-hour and weekly limits, per agent
+  /log        every command a task ran                       /copy        last answer or a code block, as markdown
+  /undo       turn · files · effects you can't undo          /export      md | html | json
+  /theme      auto · light · dark                            /motion      full | reduced | off
+
+Each one is also a shell command: /why 231 is relay why 231.   type to fuzzy-filter   ↑↓ choose   ⇥ complete   esc close
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› /
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+scriptonia main · idle ·  1  needs you ·  claude 5h 43% · wk 55%  │  codex 5h 29% · wk 33%                                         ? keys

@@ -28,6 +28,27 @@ export class ArmSteering {
 	private budgetUsd: number | undefined;
 	private readonly listeners = new Set<(usd: number) => void>();
 
+	private readonly stops = new Map<string, AbortController>();
+
+	/** Added 30 Oct 2026 (T10): a person stopped one agent, by the name rows show ("claude"). */
+	stopArm(name: string): void {
+		this.armStop(name).abort(new Error(`a person stopped ${name}`));
+	}
+
+	/** Aborts when a person stops the agent of that name; the other agents go on. */
+	armSignal(name: string): AbortSignal {
+		return this.armStop(name).signal;
+	}
+
+	private armStop(name: string): AbortController {
+		let stop = this.stops.get(name);
+		if (!stop) {
+			stop = new AbortController();
+			this.stops.set(name, stop);
+		}
+		return stop;
+	}
+
 	/** A person's message for the task. */
 	message(text: string): void {
 		if (text.trim()) this.messages.push(text.trim());

@@ -5,6 +5,7 @@ import {
 	bestAnsiColor,
 	blendColor,
 	type EditorTheme,
+	type FileListTheme,
 	getDefaultTerminalColors,
 	getTerminalBackgroundKind,
 	isLightColor,
@@ -13,7 +14,6 @@ import {
 	type Rgb,
 	rgbTo256,
 	rgbToHex,
-	type SelectListTheme,
 	setOutputStyle,
 } from "@relay/tui";
 import chalk, { chalkStderr } from "chalk";
@@ -62,6 +62,8 @@ const ThemeJsonSchema = Type.Object({
 		toolStderr: Type.Optional(ColorValueSchema),
 		successDim: Type.Optional(ColorValueSchema),
 		prompt: Type.Optional(ColorValueSchema),
+		/* Added 30 Oct 2026 (the canvas match, C04/C05): the blue of an agent's own colour (codex), as the canvas draws it. */
+		info: Type.Optional(ColorValueSchema),
 		// Backgrounds & Content Text (12 colors)
 		selectedBg: ColorValueSchema,
 		userMessageBg: ColorValueSchema,
@@ -156,6 +158,7 @@ export type ThemeColor =
 	| "toolStderr"
 	| "successDim"
 	| "prompt"
+	| "info"
 	| "userMessageText"
 	| "customMessageText"
 	| "customMessageLabel"
@@ -388,6 +391,7 @@ const FALLBACK_ROLES: Readonly<Record<string, string>> = {
 	toolStderr: "muted",
 	successDim: "success",
 	prompt: "accent",
+	info: "mdLink",
 };
 
 function resolveThemeColors<T extends Record<string, ColorValue>>(
@@ -1577,10 +1581,12 @@ export function getMarkdownTheme(): MarkdownTheme {
 	};
 }
 
-export function getSelectListTheme(): SelectListTheme {
+export function getSelectListTheme(): FileListTheme {
 	return {
 		selectedPrefix: (text: string) => theme.fg("accent", text),
 		selectedText: (text: string) => theme.fg("accent", text),
+		// T05: the @ list's selected row, on the selection tint.
+		selectedRow: (text: string) => theme.bg("selectedBg", theme.fg("text", text)),
 		description: (text: string) => theme.fg("muted", text),
 		argumentHint: (text: string) => theme.fg("mdCode", text),
 		sourceTag: (text: string) => theme.fg("dim", text),
@@ -1597,6 +1603,14 @@ export function getEditorTheme(): EditorTheme {
 		selectList: getSelectListTheme(),
 		commandColor: (text: string) => theme.fg("accent", text),
 	};
+}
+
+/**
+ * The chat's own prompt (T00, the bottom three rows): the input between two rules in the rule colour, on the terminal's
+ * own background, never a painted surface.
+ */
+export function getPromptEditorTheme(): EditorTheme {
+	return { ...getEditorTheme(), backgroundColor: undefined };
 }
 
 export function getSettingsListTheme(): import("@relay/tui").SettingsListTheme {

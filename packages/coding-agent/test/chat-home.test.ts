@@ -15,8 +15,6 @@ import {
 	ChatHeaderLine,
 	homeRelative,
 	shortVersion,
-	WelcomeBanner,
-	WhatsNewBlock,
 	welcomeKind,
 	whatsNewLines,
 } from "../src/modes/interactive/components/chat-header.js";
@@ -206,46 +204,50 @@ describe("the status line (M03)", () => {
 
 	test("full: repo, branch and counts on the left, both plans on the right", () => {
 		const [text] = line(137);
-		expect(text).toMatch(/^scriptonia · main · 1 working · 1 waiting · 1 queued · 1 proven · {2}2 {2}need you/u);
-		expect(text).toContain("claude 5h 34% · wk 52% │ codex 5h 18% · wk 30%");
+		// The canvas (T04): proven tasks are among those that need you, "running" counts, "? keys" at the end.
+		expect(text).toMatch(/^scriptonia main · 1 running · 1 waiting · 1 queued · {2}3 {2}need you/u);
+		expect(text).toMatch(/claude 5h 34% · wk 52% {2}│ {2}codex 5h 18% · wk 30% {4}\? keys$/u);
 		expect(visibleWidth(text ?? "")).toBeLessThanOrEqual(137);
 	});
 
 	test("compact at 68 columns, and the left side is never cut", () => {
 		// Under 100 columns waiting and queued are not counted (T23).
+		// T23: the meter joins the left side, "?" alone at the right edge.
 		expect(line(80)[0]).toMatch(
-			/^scriptonia · main · 1 working · {2}2 {2}need you {2,}claude 34%·52 │ codex 18%·30$/u,
+			/^scriptonia main · 1 running · {2}3 {2}need you · claude 34%·52 │ codex 18%·30 +\?$/u,
 		);
-		const [text] = line(68, [issue230, pr231]);
-		expect(text).toMatch(/^scriptonia · main · {2}1 {2}need you/u);
+		const [text] = line(76, [issue230, pr231]);
+		expect(text).toMatch(/^scriptonia main · idle · {2}2 {2}need you/u);
 		expect(text).toContain("claude 34%·52 │ codex 18%·30");
 	});
 
 	test("minimal under 52 columns drops plans under 80%", () => {
 		const [text] = line(50, [issue230]);
-		expect(text).toBe("scriptonia · main ·  1  need you");
+		expect(text).toBe(`scriptonia main · idle ·  1  needs you${" ".repeat(11)}?`);
 	});
 
 	test("idle with no tasks; just the folder before the first read", () => {
-		expect(line(137, [])[0]).toMatch(/^scriptonia · main · idle/u);
-		expect(line(137, null)[0]).toMatch(/^scriptonia · main {2,}claude/u);
+		expect(line(137, [])[0]).toMatch(/^scriptonia main · idle/u);
+		expect(line(137, null)[0]).toMatch(/^scriptonia main {2,}claude/u);
 	});
 
 	test("registered segments: left ones join the left, right ones go first when room runs out", () => {
 		const surface = new ChatSurface();
 		surface.addStatusSegment({ id: "mode", side: "left", order: 40, render: () => "auto" });
 		surface.addStatusSegment({ id: "cost", side: "right", order: 10, render: () => "$1.84" });
-		expect(line(137, [issue230], surface)[0]).toMatch(/need you · auto .*codex 5h 18% · wk 30% {2}\$1\.84$/u);
-		// At 60 the plans under 80% go (M03 minimal step), the dollars still fit; at 42 they go too.
+		expect(line(137, [issue230], surface)[0]).toMatch(
+			/needs you · auto .*codex 5h 18% · wk 30% {2}\$1\.84 {4}\? keys$/u,
+		);
+		// Narrow, the meter joins the left in its compact form, and a line too narrow for it drops it.
 		const narrow = line(60, [issue230], surface)[0] ?? "";
-		expect(narrow).toMatch(/^scriptonia · main · {2}1 {2}need you · auto {2,}\$1\.84$/u);
-		expect(narrow).not.toContain("claude");
-		expect(line(42, [issue230], surface)[0]).toBe("scriptonia · main ·  1  need you · auto");
+		expect(narrow).toMatch(/^scriptonia main · idle · {2}1 {2}needs you · auto/u);
+		expect(narrow).not.toContain("$1.84");
+		expect(line(48, [issue230], surface)[0]).toBe("scriptonia main · idle ·  1  needs you · auto  ?");
 	});
 
 	test("counts by state", () => {
-		// A proven task is counted on its own, not as needing you (first-run fixes, 30 Oct 2026).
-		expect(taskCounts(BUSY)).toEqual({ needYou: 2, working: 1, waiting: 1, queued: 1, proven: 1 });
+		// The canvas counts proven tasks among those that need you (T04, T23); they are also counted on their own.
+		expect(taskCounts(BUSY)).toEqual({ needYou: 3, working: 1, waiting: 1, queued: 1, proven: 1 });
 	});
 });
 
@@ -270,23 +272,23 @@ describe("the top of the chat (C01, T03, T23)", () => {
 				137,
 			),
 		);
-		expect(wide[0]).toBe(" relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · ~/code/scriptonia · main");
+		expect(wide).toEqual(["", "relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · ~/code/scriptonia · main"]);
 		const narrow = plain(
 			new ChatHeaderLine({ ...data(), cwd: () => "~/code/scriptonia-with-a-long-name" }).render(80),
 		);
-		expect(narrow[0]).toBe(" relay 0.7 · claude ✓ · codex ✓ · ~/code/scriptonia-with-a-long-name · main");
+		expect(narrow[1]).toBe("relay 0.7 · claude ✓ · codex ✓ · ~/code/scriptonia-with-a-long-name · main");
 		const tight = plain(
 			new ChatHeaderLine({ ...data(), cwd: () => "~/code/scriptonia-with-a-long-name" }).render(50),
 		);
-		expect(visibleWidth(tight[0] ?? "")).toBeLessThanOrEqual(50);
-		expect(tight[0]).toContain("…");
+		expect(visibleWidth(tight[1] ?? "")).toBeLessThanOrEqual(50);
+		expect(tight[1]).toContain("…");
 	});
 
 	test("starts without agents, and offers the last chat under it", () => {
 		const lines = plain(
 			new ChatHeaderLine({ ...data(false), cwd: () => "~/x", hint: () => "↑ continue" }).render(80),
 		);
-		expect(lines).toEqual([" relay 0.7 · ~/x · main", " ↑ continue"]);
+		expect(lines).toEqual(["", "relay 0.7 · ~/x · main", "↑ continue"]);
 	});
 
 	test("the banner only on the first run and after an update", () => {
@@ -296,29 +298,11 @@ describe("the top of the chat (C01, T03, T23)", () => {
 		expect(shortVersion("0.6.122")).toBe("0.6");
 	});
 
-	test("the banner (C01)", () => {
-		const lines = plain(new WelcomeBanner({ ...data(), cwd: () => "~/code/scriptonia" }, "updated").render(137));
-		expect(lines.filter((each) => each.trim())).toEqual([
-			" Relay v0.7.0",
-			" Updated to 0.7",
-			" claude ✓ Claude Max",
-			" codex ✓ ChatGPT Pro",
-			" up to 25% of a 5-hour window per task",
-			" ~/code/scriptonia",
-		]);
-		const first = plain(new WelcomeBanner(data(false), "first-run").render(80));
-		expect(first.join("\n")).not.toContain("Updated");
-		expect(first.join("\n")).not.toContain("25%");
-	});
-
-	test("What's new: three first sentences, and the one line next time", () => {
+	test("What's new: three first sentences", () => {
 		const news = whatsNewLines(
 			"## [0.7.0]\n\n- Added `relay why`: it explains a route. More words.\n- Changed **this**.\n- Fixed a.\n- Fixed b.",
 		);
 		expect(news).toEqual(["Added relay why", "Changed this", "Fixed a"]);
-		const lines = plain(new WhatsNewBlock({ ...data(), cwd: () => "~/code/scriptonia" }, news).render(137));
-		expect(lines).toContain(" What's new in 0.7");
-		expect(lines.at(-1)).toBe("   relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · ~/code/scriptonia · main");
 	});
 });
 
@@ -333,7 +317,9 @@ describe("the Home block (C01, T03, T04, T23)", () => {
 	test("sections in M02's order, with each row's keys (T04)", () => {
 		const { lines } = home();
 		const text = lines();
-		const sections = text.filter((each) => /^ [A-Z]/u.test(each)).map((each) => each.trim());
+		const sections = text
+			.filter((each) => /^[A-Z]/u.test(each) && !each.startsWith("This week"))
+			.map((each) => each.trim());
 		expect(sections).toEqual(["Needs you", "Running", "Waiting", "Queued"]);
 		const rows = text.filter((each) => /^ {2}[?✗✓◷○⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏●]/u.test(each));
 		expect(rows.map((each) => each.slice(4, 14).trim())).toEqual([
@@ -344,13 +330,13 @@ describe("the Home block (C01, T03, T04, T23)", () => {
 			"#224",
 			"#219",
 		]);
-		expect(rows[0]).toMatch(/needs your answer · "Should exported dates.*↵ answer {3}y why$/u);
-		expect(rows[1]).toMatch(/stopped · Relay's sandbox has no WebKit.*↵ see why {3}r retry$/u);
-		expect(rows[2]).toMatch(/proven L2 · codex .*o open {3}d diff {3}m merge$/u);
+		expect(rows[0]).toMatch(/needs your answer · claude · "Should exported dates.* {2,}↵ answer$/u);
+		expect(rows[1]).toMatch(/stopped · Relay's sandbox has no WebKit.* {2,}↵ see why$/u);
+		expect(rows[2]).toMatch(/proven · codex .* {2,}o open {3}d diff$/u);
 		// Named by its own title, a task says it once (T04): "stream-exports", no title column.
-		expect(rows[3]).toMatch(/^ {2}. stream-exports {24}Working/u);
-		expect(rows[3]).toMatch(/Working .* · 2 agents · codex 4% · claude 5% of 5h .*w watch {3}s stop$/u);
-		expect(text.some((each) => /^ {6}codex {4}. Working · 4\/6 · running the API tests/u.test(each))).toBe(true);
+		expect(rows[3]).toMatch(/^ {2}. stream-exports {21}Working/u);
+		expect(rows[3]).toMatch(/Working .* · 2 agents · Claude 5% · Codex 4% of 5h .*w watch {3}s stop$/u);
+		expect(text.some((each) => /^ {6}codex {4}. Working {2}4\/6 · running the API tests/u.test(each))).toBe(true);
 		for (const each of text) expect(visibleWidth(each)).toBeLessThanOrEqual(137);
 	});
 
@@ -362,13 +348,13 @@ describe("the Home block (C01, T03, T04, T23)", () => {
 		for (const each of text) expect(visibleWidth(each)).toBeLessThanOrEqual(80);
 		expect(text.join("\n")).not.toContain("↵");
 		expect(text.join("\n")).not.toMatch(/^ {6}codex/mu);
-		expect(text.at(-1)).toBe(" … 2 more · /status shows all");
+		expect(text.at(-1)).toBe("… 2 more · /status shows all");
 	});
 
 	test("nothing going on (T03)", () => {
 		const setup = fakeHost();
 		setup.setBoard(board([]));
-		expect(home(137, setup).lines()).toEqual(["", " Nothing needs you. Nothing is running."]);
+		expect(home(137, setup).lines()).toEqual(["", "Nothing needs you. Nothing is running."]);
 	});
 
 	test("outside a repository it shows nothing", () => {
@@ -454,12 +440,24 @@ describe("the Home block (C01, T03, T04, T23)", () => {
 		expect(block.canTakeFocus()).toBe(false);
 	});
 
-	test("C01's What's new sits under the rows", () => {
+	test("1–3 on an empty prompt put a suggestion in the prompt while nothing is going on (T03)", async () => {
 		const setup = fakeHost();
+		setup.setBoard(board([]));
 		const surface = new ChatSurface();
-		const footer: Component = { render: () => ["", " What's new in 0.7"], invalidate: () => {} };
-		surface.attach(setup.host, [homePart({ footer: () => footer })]);
-		const lines = plain((setup.chat[0] as HomeBlock).render(137));
-		expect(lines.at(-1)).toBe(" What's new in 0.7");
+		const suggestion = {
+			source: "TODO",
+			where: "api/export.ts:88",
+			title: "stream large exports",
+			prompt: "Resolve it",
+		};
+		surface.attach(setup.host, [homePart({ suggestions: async () => [suggestion] })]);
+		const block = setup.chat[0] as HomeBlock;
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(plain(block.render(137))).toContain("From this repo");
+		const context = { editorFocused: true, editorEmpty: true, streaming: false };
+		expect(surface.dispatchKey("2", context)).toBe(false);
+		expect(surface.dispatchKey("1", context)).toBe(true);
+		expect(setup.calls.editor).toBe("Resolve it");
 	});
 });

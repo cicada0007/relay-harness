@@ -50,6 +50,13 @@ export interface ChooseOptions {
 	/** The terminal's width: longer lines are cut. */
 	width?: number;
 	selected?: number;
+	/**
+	 * Draws the whole choice for a selection, in place of the plain lines and hint: a plan screen's box and status
+	 * line (plan-screens/). Every call must give the same number of lines, so the redraw moves the same rows.
+	 */
+	render?: (selected: number) => string[];
+	/** What is left on screen once the choice ends, picked or closed; the lines `render` drew when absent. */
+	done?: (picked: number | undefined, selected: number) => string[];
 }
 
 const UP = new Set(["\u001b[A", "k"]);
@@ -66,6 +73,7 @@ export function chooseInTerminal(
 	const { write } = options;
 	let selected = Math.max(0, Math.min(choices.length - 1, options.selected ?? 0));
 	const draw = () => {
+		if (options.render) return options.render(selected);
 		const lines = choiceLines(choices, selected, options.width);
 		if (options.hint) {
 			lines.push(
@@ -77,11 +85,12 @@ export function chooseInTerminal(
 	};
 	let drawn = draw();
 	write(`${drawn.join("\n")}\n`);
-	const redraw = () => {
-		// Up to the first choice line, then every line rewritten in place.
+	const redraw = (next: string[] = draw()) => {
+		// Up to the first choice line, then every line rewritten in place; a shorter drawing blanks the rows below it.
 		write(`\u001b[${drawn.length}A`);
-		drawn = draw();
-		for (const line of drawn) write(`${CLEAR_LINE}${line}\n`);
+		const rows = Math.max(drawn.length, next.length);
+		for (let row = 0; row < rows; row++) write(`${CLEAR_LINE}${next[row] ?? ""}\n`);
+		drawn = next;
 	};
 	return new Promise((resolve) => {
 		let settled = false;
@@ -89,6 +98,7 @@ export function chooseInTerminal(
 			if (settled) return;
 			settled = true;
 			stop();
+			if (options.done) redraw(options.done(picked, selected));
 			resolve(picked);
 		};
 		const stop = options.keys.listen((key) => {

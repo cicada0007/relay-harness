@@ -157,6 +157,17 @@ With `RELAY_FRESH_SETUP=1`, or with the Relay window on and `RELAY_FRESH_SETUP` 
 - **The tasks after it** build on it, and are checked with the commands setup found on its commit. The planner is told not to plan a set-up task of its own; a queue that has one already builds the new plan on it.
 - **Failed twice**, it is set aside with "Relay couldn't set the project up so it can test every change", and the tasks built on it wait for it. `relay queue retry <id>` sends it back.
 
+## While it runs, in the chat
+
+When a task starts its agents the chat stays open. On a tall terminal (100 columns and 42 rows or more) each agent is a block in the chat: its model, whose plan, its sandbox, its plan step, its latest reads and edits, and what it is doing now; above the prompt one line says "Working on <task> · 2 agents". On a shorter terminal each agent is one row above the prompt.
+
+- `s` or esc on an empty prompt asks which agent to stop. `y` stops only that one: its current tool call finishes, its work is committed to `relay/<task>-<agent>`, and the others keep running (`relay stop <task> <agent>` from a shell).
+- `w` then enter opens the task's log full screen (`/watch`): numbered rows, filters by agent (alt+0–3), the selected edit unfolded, and a composer that writes to the agent watched.
+- ctrl+o opens one agent's whole transcript full screen, with its diffs and thinking. Keys go to the agent; esc asks before interrupting it.
+- In every full-screen view `ctrl+]` is the leader: then `d` back to the chat, `b` the board, `n` the next agent, `s` stop it, `l` its log.
+- The first ^D shows what keeps running without you; the second leaves the chat. The agents keep working.
+- `relay queue "<text>"` or `relay queue "#219"` adds a task from the shell. `relay attach <task>` follows it; `relay attach <task> <agent>` opens a stopped agent's own screen (`claude --continue`, `codex resume --last`) in its sandbox copy, in a real terminal Relay hosts, with one row of Relay's at the bottom.
+
 ## Run the queue
 
 ```bash
@@ -472,16 +483,18 @@ relay queue run
 
 ## Several attempts at once
 
-Off unless you turn it on. With it on, `relay queue run` sizes up each task, chooses the attempts that suit it, works them at the same time, each in its own copy of the repository, checks each finished attempt on a clean copy, and keeps the proven one: the change on the task's branch and in its pull request is that attempt's, and the pull request carries the proof. Nothing else about the queue changes: the kept change is committed, checked again in a clean checkout and published exactly as a single attempt's is.
+On unless you turn it off (since 30 Oct 2026; before that it was off unless turned on). With it on, `relay queue run` sizes up each task, chooses the attempts that suit it, works them at the same time, each in its own copy of the repository, checks each finished attempt on a clean copy, and keeps the proven one: the change on the task's branch and in its pull request is that attempt's, and the pull request carries the proof. Nothing else about the queue changes: the kept change is committed, checked again in a clean checkout and published exactly as a single attempt's is.
 
-**Turn it on.** One variable turns on all of it:
+**Who works a task.** The router's starting table races the agents you already use, each signed in as you: an easy or medium task gets one, codex when it is signed in here, else claude; a hard one gets two, codex and claude, each in its own copy, and the first proven stops the other. With only one of them signed in, a hard task races two attempts of that one, the second going about it another way. Relay's own agent works the task only when neither is installed and signed in here. What this repository's own results show later takes the table's place ([the router](#the-router)).
+
+**Turn it off.** One variable turns off all of it:
 
 ```bash
-export RELAY_META=1
+export RELAY_META=0
 relay queue run
 ```
 
-With `RELAY_META=1`, every part is on unless its own variable says off (D-103):
+Unset or `RELAY_META=1`, every part is on unless its own variable says off (D-103):
 
 | Part | What it does | Turn it off |
 |---|---|---|
@@ -492,7 +505,7 @@ With `RELAY_META=1`, every part is on unless its own variable says off (D-103):
 
 A part that is off is replaced by its plain stand-in: the queue's own checks and the task's size instead of Understand, one Relay attempt (or `meta.attempts` of them) instead of the router, nothing written down, and the first attempt whose change passes the queue's checks instead of the verifier. `relay arch` lists the parts and this rule.
 
-`RELAY_META=0`, or leaving it unset, keeps the queue as it was, whatever the parts' own variables say: no queue task is worked by the meta-harness. A part's own variable then turns on only what it did before on its own (`RELAY_META_UNDERSTAND=1` gives `relay queue runnable`, `RELAY_META_ROUTER=1` gives `relay router`, its weekly job and its note). [GitHub tasks](remote.md) have their own switch, `RELAY_GITHUB_TASKS`, since they decide what relayevals.com may hand this machine, not how a task is worked.
+`RELAY_META=0` keeps the queue as it was before the meta-harness, whatever the parts' own variables say: no queue task is worked by the meta-harness. A part's own variable then turns on only what it did before on its own (`RELAY_META_UNDERSTAND=1` gives `relay queue runnable`, `RELAY_META_ROUTER=1` gives `relay router`, its weekly job and its note). [GitHub tasks](remote.md) have their own switch, `RELAY_GITHUB_TASKS`, since they decide what relayevals.com may hand this machine, not how a task is worked.
 
 With the router off, each task is worked by one Relay attempt, as the queue does without the meta-harness, in a copy of the repository of its own. To have several Relay attempts at each task then, set `meta.attempts` (1 to 5) in your settings:
 
@@ -890,6 +903,7 @@ With the meta-harness on (`RELAY_META=1`, unless `RELAY_META_LESSONS=0`), Relay 
 - **`relay lessons`** lists them: proposed first, numbered, with where each came from ("from your edit to PR #231 · src/middleware/rateLimit.ts"), then the active ones. `relay lessons accept <n>` accepts one, `relay lessons accept <n> <your words>` accepts it reworded, and `relay lessons drop <n>` drops one (`remove` works too). The chat has the same as /lessons.
 - **Written to AGENTS.md, CLAUDE.md kept in sync.** Active lessons go into one section of each file, between `<!-- relay:lessons:begin … -->` and `<!-- relay:lessons:end -->`, under "Lessons from Relay". Relay never changes a line outside it. When CLAUDE.md is a link to AGENTS.md or has `@AGENTS.md`, it is left alone. Edit or remove a line inside the section and Relay keeps your change, in both files. A file Relay made only for the section is removed when the last lesson goes.
 - **Every agent is told them**, on every task here: Claude Code, Codex and Relay's own attempts get them in their prompt, since a lesson you accepted after the task's commit is not in the copy they work in.
+- **Without GitHub**, `relay merge` (or /merge) on a proven task that has no pull request squashes its branch into the base branch on this machine: the base branch has to be checked out with nothing uncommitted, your own hooks run on the commit, and a conflict or a refused commit leaves everything as it was. The outcome is recorded the same way.
 - **In the chat**, merging with /merge puts a "Relay learned" card under it with the task's outcome, the router's counts before and after it, and each proposed lesson to keep (1), reword and keep (2) or drop (3); Esc leaves it in /lessons.
 - **What each task came to** is kept in `.relay/outcomes.jsonl`, one line per agent: which agent, proven or not, picked or not, then merged, merged after edits, closed or reverted. It and `.relay/lessons.json` stay on this machine: Relay lists both in `.relay/.gitignore`.
 

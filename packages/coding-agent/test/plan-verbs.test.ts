@@ -14,7 +14,7 @@ import { getCommandSpec } from "../src/cli/command-registry.js";
 import { runUpgradeCommand, type UpgradeCommandOptions } from "../src/cli/plan-command.js";
 import { runPlansCommand } from "../src/cli/plans-command.js";
 import type { TerminalKeys } from "../src/cli/relay-sign-in-terminal.js";
-import { runTeamCommand, type TeamMember } from "../src/cli/team-command.js";
+import { runTeamCommand, type TeamCommandOptions } from "../src/cli/team-command.js";
 import { limitsDiff, planChanged } from "../src/cli/upgrade-wait.js";
 import type { PlanUsage } from "../src/core/plan-usage/types.js";
 import {
@@ -26,6 +26,7 @@ import {
 } from "../src/core/relay-account/plan.js";
 import { PLAN_OFFERS } from "../src/core/relay-account/plan-catalogue.js";
 import type { TeamPolicyState } from "../src/core/relay-account/team-policy.js";
+import { readRoster, type TeamRoster } from "../src/core/relay-account/team-roster.js";
 import type { AgentName, AgentStatus } from "../src/modes/interactive/onboarding-agents.js";
 
 const GOLDEN = "./golden/plan-verbs";
@@ -149,6 +150,7 @@ async function plans(state: PlanState, columns: number, extra: Parameters<typeof
 		usage: () => USAGE,
 		interactive: false,
 		columns,
+		where: ["scriptonia", "main"],
 		...extra,
 	});
 	return { code, printed };
@@ -381,8 +383,8 @@ describe("relay upgrade at a terminal (RT03)", () => {
 	it("the limits diff names only what changed", () => {
 		expect(limitsDiff(proPlan, { ...proPlan })).toEqual([]);
 		expect(limitsDiff(proPlan, { ...teamPlan })).toEqual([
-			"    sandbox checks     5h → 100h  41h 40m left · resets Nov 1",
-			"    your own runners   —  → ✓",
+			"    cloud this month   100 h       41h 40m left · resets Nov 1",
+			"    your own runners   on          checks on the runners your blueprint names",
 		]);
 		expect(planChanged(FREE_PLAN, { ...FREE_PLAN })).toBe(false);
 		expect(planChanged(proPlan, trial.plan)).toBe(true);
@@ -400,53 +402,126 @@ const policy: TeamPolicyState = {
 	freshness: "server",
 };
 
-const ROSTER: TeamMember[] = [
-	{
-		login: "maya",
-		role: "owner",
-		proven: 24,
-		sandboxUsedMinutes: 14 * 60,
-		sandboxCapMinutes: 30 * 60,
-		planUsage: "claude wk 40% · codex wk 22%",
-	},
-	{
-		login: "arjun",
-		proven: 41,
-		sandboxUsedMinutes: 32 * 60,
-		sandboxCapMinutes: 40 * 60,
-		planUsage: "claude wk 66% · codex wk 38%",
-	},
-	{ login: "sam", proven: 2, sandboxUsedMinutes: 0, sandboxCapMinutes: 20 * 60, planUsage: "claude wk 4%" },
-];
+const H = 60;
 
-async function teamRun(state: PlanState, columns: number, roster?: TeamMember[], args: string[] = []) {
+/** A stand-in for the roster relayevals.com has to add (GET /api/team/roster), read as the machine reads it. */
+const ROSTER: TeamRoster = readRoster({
+	schema: "relay.team.roster/1",
+	team: { slug: "scriptonia", name: "Scriptonia" },
+	you: { login: "maya", role: "admin" },
+	seats: { active: 8, paid: 10, billing: "active" },
+	members: [
+		{
+			login: "maya",
+			role: "admin",
+			proven_this_month: 24,
+			cloud_used_minutes: 14 * H,
+			cloud_cap_minutes: 30 * H,
+			plan_usage: [
+				{ provider: "claude", week_pct: 40 },
+				{ provider: "codex", week_pct: 22 },
+			],
+		},
+		{
+			login: "arjun",
+			role: "member",
+			proven_this_month: 41,
+			cloud_used_minutes: 32 * H,
+			cloud_cap_minutes: 40 * H,
+			plan_usage: [
+				{ provider: "claude", week_pct: 66 },
+				{ provider: "codex", week_pct: 38 },
+			],
+			cap_alert_at: "2026-10-30T10:14:00",
+		},
+		{
+			login: "sam",
+			role: "member",
+			proven_this_month: 2,
+			cloud_used_minutes: 0,
+			cloud_cap_minutes: 20 * H,
+			plan_usage: [{ provider: "claude", week_pct: 4 }],
+			joined_at: "2026-10-22T09:00:00",
+		},
+	],
+	approvers: [{ paths: "payments/**", login: "maya" }],
+	slack: { channel: "#relay", sends: ["proven", "stopped", "questions", "requests to you", "80% cloud alerts"] },
+}) as TeamRoster;
+
+async function teamRun(
+	state: PlanState,
+	columns: number,
+	roster?: TeamRoster,
+	args: string[] = [],
+	extra: Partial<TeamCommandOptions> = {},
+) {
 	const printed: string[] = [];
 	const code = await runTeamCommand(args, {
 		env: ENV,
 		log: (line) => printed.push(line),
 		plan: async () => state,
 		policy: async () => policy,
-		...(roster ? { roster: async () => roster } : {}),
+		roster: async () => roster,
+		agents: async () => ["claude ✓ Claude Max", "codex ✓ ChatGPT"],
+		usage: () => USAGE,
+		where: ["scriptonia", "main"],
+		interactive: false,
 		columns,
+		...extra,
 	});
 	return { code, printed };
 }
 
-describe("relay team (RT07, read-only)", () => {
+describe("relay team (RT07)", () => {
 	it("seats, the pool this month and the team's limits, with the web's Team page for the rest", async () => {
 		const wide = await teamRun(team, 137);
 		expect(wide.code).toBe(0);
 		await expect(text(wide.printed)).toMatchFileSnapshot(`${GOLDEN}/team-137.txt`);
 		const narrow = await teamRun(team, 80);
 		await expect(text(narrow.printed)).toMatchFileSnapshot(`${GOLDEN}/team-80.txt`);
-		for (const line of narrow.printed) expect(line.length).toBeLessThanOrEqual(80);
+		for (const line of narrow.printed) if (!line.includes("https://")) expect(line.length).toBeLessThanOrEqual(80);
 	});
 
-	it("draws the people table when a roster is answered", async () => {
+	it("draws the people table, approvers and Slack when the roster is answered", async () => {
 		const wide = await teamRun(team, 137, ROSTER);
 		await expect(text(wide.printed)).toMatchFileSnapshot(`${GOLDEN}/team-roster-137.txt`);
 		const narrow = await teamRun(team, 80, ROSTER);
+		await expect(text(narrow.printed)).toMatchFileSnapshot(`${GOLDEN}/team-roster-80.txt`);
 		for (const line of narrow.printed) expect(line.length).toBeLessThanOrEqual(80);
+	});
+
+	it("an admin at a terminal gets the menu; each choice opens the Team page where that change is made", async () => {
+		let written = "";
+		const opened: string[] = [];
+		const result = await teamRun(team, 137, ROSTER, [], {
+			interactive: true,
+			keys: scriptedKeys([["\u001b[B", "\r"]]),
+			write: (chunk) => {
+				written += chunk;
+			},
+			openUrl: (url) => opened.push(url),
+		});
+		expect(result.code).toBe(0);
+		expect(opened).toEqual(["https://relayevals.com/control/team#policy"]);
+		await expect(screen(written)).toMatchFileSnapshot(`${GOLDEN}/team-menu.txt`);
+		expect(result.printed.at(-1)).toBe("● Opening the Team page · https://relayevals.com/control/team#policy");
+	});
+
+	it("a member gets no menu, only where the changes are made", async () => {
+		const member = { ...ROSTER, you: { login: "sam", role: "member" as const } };
+		const result = await teamRun(team, 137, member, [], { interactive: true });
+		expect(result.printed.at(-1)).toBe(
+			"  Cloud caps, the policy and invites are on the Team page: https://relayevals.com/control/team",
+		);
+	});
+
+	it("reads the roster defensively: another schema, or a missing login, is no roster", () => {
+		expect(
+			readRoster({ schema: "relay.team.roster/2", team: { slug: "a" }, you: { login: "b", role: "admin" } }),
+		).toBe(undefined);
+		expect(readRoster({ schema: "relay.team.roster/1", team: { slug: "a" }, you: { role: "admin" } })).toBe(
+			undefined,
+		);
 	});
 
 	it("on no team, says so and how a team starts", async () => {

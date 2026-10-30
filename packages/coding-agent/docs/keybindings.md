@@ -94,7 +94,7 @@ Only in fullscreen, which is opt-in (`/screen fullscreen`); inline, your termina
 | Keybinding id | Default | Description |
 |--------|---------|-------------|
 | `app.interrupt` | *(none)* | Interrupt current operation |
-| `app.clear` | `ctrl+c` | One step per press: cancel the running work (the draft stays), else clear the prompt into history (`up` brings it back), else arm exit for one second, then exit. Presses within one second of an interrupt are absorbed. It never stops a background agent |
+| `app.clear` | `ctrl+c` | One step per press: cancel the running work (the draft stays; the reply ends with `● Interrupted · resumable`), else clear the prompt into history (`up` brings it back), else arm exit for one second (`ctrl+c again to exit`), then exit. Presses within one second of an interrupt are absorbed. It never stops a background agent: when agents still run, Relay says `relay closed · 2 agents running` and `relay to return to the board` |
 | `app.input.clear` | `escape` | Interrupt running work like the first `ctrl+c`; otherwise twice clears input or opens the tree |
 | `app.exit` | `ctrl+d` | Exit (when editor empty) |
 | `app.suspend` | `ctrl+z` (none on Windows) | Suspend to background |

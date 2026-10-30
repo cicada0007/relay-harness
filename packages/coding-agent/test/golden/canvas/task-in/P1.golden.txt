@@ -1,0 +1,38 @@
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+› add rate limiting to @src/api/upload.ts, 10/min per user, 429 with retry-after, anonymous by IP                                          
+                                                                                                                                           
+● Done means all four pass in tests that Relay runs itself, on a clean copy:                                                               
+                                                                                                                                           
+    R1  11th upload in a minute from one user gets a 429                                                                                   
+    R2  the 429 says when to retry (1–60 seconds)                                                                                          
+    R3  one user hitting the limit doesn't block anyone else                                                                               
+    R4  anonymous uploads are limited by IP, 5 a minute     inferred from upload.ts:31                                                     
+                                                                                                                                           
+  2 agents try it separately · about 10 minutes · the better proven result wins                                                            
+                                                                                                                                           
+  claude   5-hour █████░░░░░░░░░ 34%   weekly ███████░░░░░░ 52%   this task ~15% · resets 21:00                                            
+  codex    5-hour ██░░░░░░░░░░░░ 18%   weekly ████░░░░░░░░░ 30%   this task ~10% · resets 20:40                                            
+  Stops at 25% of a window. If a limit runs out, work is saved and it resumes after the reset.                                             
+                                                                                                                                           
+  Same rules as always: own sandboxed copy · branch and draft PR · never main, secrets, packages, internet.                                
+  If it has a question, it parks it and tells you. It won't guess, and it won't wait on you.                                               
+                                                                                                                                           
+╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ❯ 1. Go — I'll be away                                                                                                                  │
+│   2. Change what "done" means                                                                                                           │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+scriptonia · main · enter go · esc cancel                                                         claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%

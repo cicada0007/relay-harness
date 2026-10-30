@@ -1,0 +1,38 @@
+
+
+
+
+
+
+
+
+
+~/code/scriptonia $ relay team
+relay 0.7 · org scriptonia · Team · you are @maya, admin · claude ✓ Claude Max · codex ✓ ChatGPT Pro
+
+scriptonia · Team · October
+
+  Seats         8 active of 10 · billed for active seats only · $20/seat yearly
+  Cloud pool    160h this month · 92h used · resets Nov 1   ████████████░░░░░░░░ 58%   20h per active seat, pooled
+
+  person      proven   cloud used / cap       plan usage, % of their own Claude / ChatGPT window
+  @maya           24   14h of 30h             claude wk 40% · codex wk 22%
+  @arjun          41   32h of 40h  80%        claude wk 66% · codex wk 38%     ▲ alert sent to you and #relay · 10:14
+  @priya          33   18h of 30h             claude wk 58%
+  @devon          19   11h of 20h             codex wk 47%
+  @lena           15    9h of 20h             claude wk 35% · codex wk 12%
+  @tomas           9    5h of 20h             claude wk 21%
+  @kai             6    3h of 20h             codex wk 18%
+  @sam             2    0h of 20h             claude wk 4%                     joined Oct 22
+  proven = tasks proven this month · usage is never shown in dollars · each person uses their own plan
+
+  Policy floor  never: push to main · add packages · read .env · internet   members can't loosen these
+  Approvers     payments/** needs @maya   Relay routes the PR to you before it can merge
+  Slack         #relay   proven, stopped, questions, requests to you, 80% cloud alerts
+
+╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ❯ 1. Change cloud caps     @arjun is at 80% of his · raise it, or leave it and he moves work to his laptop                              │
+│   2. Edit policy           applies to every member from their next task                                                                 │
+│   3. Invite someone        2 seats open · billed only once they're active                                                               │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+scriptonia · main · enter choose · esc close                                  claude 5h 12% · wk 40%  │  codex 5h 4% · wk 22%  │  cloud 16h · pool 68h

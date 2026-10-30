@@ -1,0 +1,38 @@
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+✓ Merged PR #233 · dark mode flicker · squash into main                                                                                    
+                                                                                                                                           
+✓ PR #231 · upload-limits   proven L2 of 3 · L3 is your approval                                                                           
+                                                                                                                                           
+  How          Relay ran pnpm test · pnpm lint · pnpm typecheck on commit a4c9e12 in a clean copy · exit 0 · then your CI passed           
+  Tests        14 passed · 0 failed · 4 new · 0 existing tests changed, skipped or deleted                                                 
+                                                                                                                                           
+    ✓ R1  11th upload in a minute gets a 429         rejects the 11th request                                                              
+    ✓ R2  the 429 says when to retry                 sets Retry-After                                                                      
+    ✓ R3  one user doesn't block another             limits users independently                                                            
+    ✓ R4  anonymous uploads limited by IP            limits anonymous uploads by IP                                                        
+                                                                                                                                           
+  Not verified  behaviour against your production Redis · traffic above 50 requests/second                                                 
+  Scope        4 files, all in the plan · no new packages · +74 −2                                                                         
+  Picked       2 attempts, both proven · claude's diff was smaller (opus-5.5, as configured)                                               
+                                                                                                                                           
+  One line worth your eyes · src/middleware/rateLimit.ts  +41 −2 · line 16 · flagged in review                                             
+                                                                                                                                           
+            ⋯ 15 unchanged lines                                                                                                           
+    16  +   const { count, retryAfter } = await hit(`rl:${id}`, 60)                                                                        
+            ⋯ 22 unchanged lines                                                                                                           
+  The 60-second window is hard-coded. Your other limits live in config/limits.ts.                                                          
+╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ❯ 1. Ask Relay to move it to config/limits.ts   re-proven before the PR updates                                                         │
+│   2. Fine as is — merge once @api-team approves                                                                                         │
+│   3. Compare both attempts side by side                                                                                                 │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+scriptonia · main · enter choose · d full diff · l command log · esc back                          claude 5h 0% · wk 61%  │  codex 5h 0% · wk 34%
+                                                                                                                                           

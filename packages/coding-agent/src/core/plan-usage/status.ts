@@ -20,6 +20,9 @@ export type MeterPaint = (role: MeterRole, text: string) => string;
 
 const plain: MeterPaint = (_role, text) => text;
 
+/** From this many columns the providers are set apart with "  │  ", as the 137-column screens draw it. */
+export const WIDE_SEPARATOR_COLUMNS = 100;
+
 /** M03's width tiers, by the whole status line's width. */
 export function meterTier(columns: number): "full" | "compact" | "minimal" {
 	return columns >= 76 ? "full" : columns >= 52 ? "compact" : "minimal";
@@ -70,7 +73,10 @@ function renderProvider(values: Values, step: number, paint: MeterPaint, last: b
 		// Step 1: the ↻ goes from values under 80%.
 		(step < 1 || fiveHour >= 80);
 	const reset =
-		showReset && values.resetsAt !== undefined ? ` ${paint("dim", `↻${resetClock(values.resetsAt)}`)}` : "";
+		// M03: the reset time takes its value's colour ("86% ↻21:00" in amber).
+		showReset && values.resetsAt !== undefined && fiveHour !== undefined
+			? ` ${paint(meterRole(fiveHour), `↻${resetClock(values.resetsAt)}`)}`
+			: "";
 	const keepWeek = week !== undefined && !(dropWeek && week < 80);
 	if (step < 2) {
 		const parts: string[] = [];
@@ -108,15 +114,20 @@ export function formatPlanMeter(
 	if (all.length === 0 || room <= 0) return "";
 	const tier = meterTier(options.columns);
 	const first = tier === "full" ? 0 : tier === "compact" ? 2 : 3;
-	const separator = ` ${paint("dim", "│")} `;
+	// T03, T04, C01 and P3 draw "  │  " on their wide lines; M03 (92 columns) and T23 (80) draw " │ ". When room is
+	// short the wide separator narrows first, before any value does.
+	const narrow = ` ${paint("dim", "│")} `;
+	const separators = options.columns >= WIDE_SEPARATOR_COLUMNS ? [`  ${paint("dim", "│")}  `, narrow] : [narrow];
 	for (let step = first; step <= 4; step++) {
 		// Step 3: a provider whose values are all under 80% goes.
 		const shown = step >= 3 ? all.filter((values) => highest(values) >= 80) : all;
 		if (shown.length === 0) return "";
-		const text = shown
-			.map((values) => renderProvider(values, Math.min(step, 2), paint, step >= 4 || tier === "minimal"))
-			.join(separator);
-		if (visibleWidth(text) <= room) return text;
+		for (const separator of separators) {
+			const text = shown
+				.map((values) => renderProvider(values, Math.min(step, 2), paint, step >= 4 || tier === "minimal"))
+				.join(separator);
+			if (visibleWidth(text) <= room) return text;
+		}
 	}
 	return "";
 }

@@ -1,36 +1,45 @@
 /**
- * WHAT RELAY LEARNED (C12; wave 2 C-h, 30 Oct 2026). After a task's pull request is merged (`/merge`, which records
- * the outcome and proposes lessons, D-109), one card goes into the chat:
+ * WHAT RELAY LEARNED (C12; wave 2 C-h, drawn as the canvas draws it 30 Oct 2026). After a task is merged (`/merge`: its
+ * pull request on GitHub, or with no GitHub its branch on this machine; either records the outcome and proposes lessons,
+ * D-109), one card goes into the chat:
  *
- *     Relay learned · from upload-limits
- *     Outcome     merged after your edits · PR #231 · 0 existing tests changed · used codex 11% · claude 9% of 5h
- *                 recorded in .relay/outcomes.jsonl · one line per agent · stays on this machine
+ *     ╭─Relay learned · from upload-limits──────────────────────────────────────────────────────────────────────╮
+ *     │ Outcome     merged after 1 edit you asked for (60 → LIMITS.uploadWindowSec) · 0 existing tests changed · … │
+ *     │ recorded in .relay/outcomes.jsonl · one line per agent · stays on this machine                           │
+ *     │ ──────────────────────────────────────────────────────────────────────────────────────────────────────── │
+ *     │ Router · features · TypeScript · this repo               Lesson proposed · from your edit               │
+ *     │                                                                                                          │
+ *     │                        proven       usage per proven     "Put numeric limits in config/limits.ts,       │
+ *     │  codex    ██████████░  5/6 → 6/7    ~9% of 5h             not inline."                                   │
+ *     │  claude   ███████░░░░  5/8 → 5/9    ~14% of 5h  ✗ stopped                                               │
+ *     │                                                          Both agents would see this in AGENTS.md on every │
+ *     │ Next hard feature here: still codex + claude, on your plans. task in scriptonia. Remove it any time …    │
+ *     ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ *     ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ *     │ Keep this lesson?                                                                                        │
+ *     │ ❯ 1. Yes                                                                                                 │
+ *     │   2. Yes, but let me reword it                                                                           │
+ *     │   3. No — that edit was a one-off                                                                        │
+ *     ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  *
- *     Router · hard features · this repo                proven
- *       codex                                     5/6 → 6/7
- *       claude                                    5/8 → 5/9
- *     Next hard feature here: codex + claude, on your plans.
+ * with "↑↓ choose · enter confirm · esc later (it waits in /lessons)" on the status line while it asks.
  *
- *     Lesson proposed · from your edit to PR #231 · src/middleware/rateLimit.ts:16
- *       "Put numeric limits in config/limits.ts, not inline."
- *       Both agents would see this in AGENTS.md on every task in scriptonia. Remove it any time with /lessons.
- *
- *     Keep this lesson?
- *     ❯ 1. Yes
- *       2. Yes, but let me reword it
- *       3. No — that edit was a one-off
- *
- * - **Outcome** is the picked agent's last line in `.relay/outcomes.jsonl` (`taskLearned`), with what the board says
- *   about its proof and plan usage. Never dollars.
+ * - **Outcome** is the picked agent's last line in `.relay/outcomes.jsonl` (`taskLearned`): "merged after N edits you
+ *   asked for" when the person asked for changes on the task (their follow-ups and their own edit, as its evidence
+ *   records them), with the change a proposed lesson came from; then what the board says about its proof and plan
+ *   usage. Never dollars.
  * - **Router** is each agent's proven count on this kind of task in this repository, before this task and with it,
- *   from the same file (the router's own lines, said for a person). The "Next" line is the router's learned table
- *   (`<queue>/meta/router.json`) when it has chosen a set for this kind and difficulty; otherwise it is left out.
+ *   from the same file, as a bar of 11 cells (the share proven with it, rounded up) and "5/6 → 6/7", and its plan usage
+ *   per proven task where the lines carry it. The "Next" line is the router's learned table (`<queue>/meta/router.json`)
+ *   when it has chosen a set for this kind and difficulty: "still" when that set is the one that ran, "on your plans"
+ *   when every agent ran on a plan; otherwise it is left out.
  * - **Lessons** are the ones proposed from this task, one at a time. 1 accepts it (`acceptLesson`: written to
  *   AGENTS.md, CLAUDE.md kept in sync), 2 opens a one-line field with its words to change and accepts those, 3 drops
  *   it (`dropLesson`; nothing changes). Esc leaves it proposed: it waits in /lessons. A wording the lesson checks refuse
  *   says why, and the field stays open.
  * - The card follows the files while it is the last thing in the chat: lessons the model writes a moment after the
  *   merge appear on it. Once anything is said after it, it stops taking keys; what it showed stays.
+ * - From 110 columns the router and the lesson sit side by side, as drawn; narrower, the lesson goes under the router.
  *
  * It finds merges itself: on each board it reads the repository's outcome lines, and a task newly merged since the
  * chat started (or with new lessons proposed from it) gets its card. Lessons only exist while lessons for arms are on
@@ -39,15 +48,22 @@
 
 import { join } from "node:path";
 import { queueDirFor, type RepoIdentity, resolveRepoIdentity } from "@relay/supervisor";
-import { type Component, type Focusable, Input, matchesKey, truncateToWidth, visibleWidth } from "@relay/tui";
+import {
+	type Component,
+	type Focusable,
+	Input,
+	matchesKey,
+	truncateToWidth,
+	visibleWidth,
+	wrapTextWithAnsi,
+} from "@relay/tui";
 import type { TaskBoard } from "../../../cli/task-verbs.js";
-import { usageWords } from "../../../cli/task-words.js";
 import { getAgentDir } from "../../../config.js";
 import {
 	acceptLesson,
 	agentName,
 	dropLesson,
-	lessonSourceWords,
+	lessonSourceShort,
 	listLessons,
 	type RepoLesson,
 	type RepoOutcome,
@@ -58,14 +74,23 @@ import { readRouterTable } from "../../../core/meta/router/learn.js";
 import { cellWords } from "../../../core/meta/router/table.js";
 import type { TaskDifficulty, TaskKind } from "../../../core/meta/types.js";
 import type { TaskView } from "../../../core/tasks/view.js";
-import { theme } from "../theme/theme.js";
+import { type ThemeColor, theme } from "../theme/theme.js";
 import type { ChatSurface, ChatSurfaceHost, ChatSurfacePart } from "./chat-surface.js";
 
 /** The outcome words that mean the person merged it. */
 const MERGED = new Set<RepoOutcome["outcome"]>(["merged", "merged after edits"]);
 /** The files are read at most this often while the chat runs. */
 const READ_EVERY_MS = 2_000;
+/** "Outcome" and its value (C12). */
 const LABEL = 12;
+/** A router bar's cells (C12: "██████████░"). */
+const BAR = 11;
+/** The canvas wraps a proposed lesson's words at this many columns (C12: `"Put numeric limits in config/limits.ts,`). */
+const QUOTE_WIDTH = 42;
+/** From this width the router and the lesson sit side by side (C12); narrower, one under the other. */
+const SIDE_BY_SIDE = 110;
+/** The status line's words while the card asks (C12). */
+export const LEARNED_KEYS = "↑↓ choose · enter confirm · esc later (it waits in /lessons)";
 
 /** Everything the card reads and changes. Real ones are the lessons API and the router's table; tests give fakes. */
 export interface LearnedPorts {
@@ -73,7 +98,8 @@ export interface LearnedPorts {
 	repoDir(): Promise<string | undefined>;
 	outcomes(repoDir: string): RepoOutcome[];
 	proposed(repoDir: string): RepoLesson[];
-	learned(repoDir: string, taskId: string): { outcomes: RepoOutcome[]; proposed: RepoLesson[] };
+	/** The task's lines and proposed lessons, and how many changes the person asked for on it (`taskLearned`). */
+	learned(repoDir: string, taskId: string): { outcomes: RepoOutcome[]; proposed: RepoLesson[]; asked?: number };
 	accept(repoDir: string, id: string, text?: string): RepoLesson;
 	drop(repoDir: string, id: string): RepoLesson;
 	/** The agents the router's learned table now starts for this kind and difficulty, when it has chosen. */
@@ -111,6 +137,12 @@ export interface RouterRow {
 	agent: string;
 	before: { proven: number; of: number };
 	after: { proven: number; of: number };
+	/** Its plan usage per proven task here, with this one, where the lines carry usage (C12 "~9% of 5h"). */
+	usagePerProven?: number;
+	/** Its attempt on this task was stopped (C12 "✗ stopped"). */
+	stopped?: boolean;
+	/** Its attempt is the task's (picked). */
+	picked?: boolean;
 }
 
 /** C12's router table, from the repository's outcome lines. Empty when the task has none. */
@@ -124,30 +156,93 @@ export function routerRows(all: readonly RepoOutcome[], taskId: string): RouterR
 		const theirs = others.filter((line) => line.agent === agent);
 		const before = { proven: theirs.filter((line) => line.proven).length, of: theirs.length };
 		const now = mine.filter((line) => line.agent === agent);
+		const after = { proven: before.proven + now.filter((line) => line.proven).length, of: before.of + now.length };
+		const used = [...theirs, ...now].filter((line) => line.usage5hPct !== undefined);
+		const usage = used.reduce((sum, line) => sum + (line.usage5hPct ?? 0), 0);
 		return {
 			agent,
 			before,
-			after: { proven: before.proven + now.filter((line) => line.proven).length, of: before.of + now.length },
+			after,
+			...(used.length > 0 && after.proven > 0 ? { usagePerProven: Math.round(usage / after.proven) } : {}),
+			...(now.some((line) => line.outcome === "stopped") ? { stopped: true } : {}),
+			...(now.some((line) => line.picked) ? { picked: true } : {}),
 		};
 	});
 }
 
-/** "merged after your edits · PR #231 · 0 existing tests changed · used codex 11% · claude 9% of 5h". */
-export function outcomeWords(lines: readonly RepoOutcome[], view: TaskView | undefined): string {
+/** How the canvas names an agent in usage words: "codex 13% · Claude 9%". */
+function usageName(agent: string): string {
+	return agent === "claude" ? "Claude" : agent;
+}
+
+/** "used codex 13% · Claude 9%" (C12), from the task's agents, else from the outcome lines. */
+function usedWords(lines: readonly RepoOutcome[], view: TaskView | undefined): string {
+	const fromView = (view?.arms ?? []).filter((arm) => arm.usage5hPct !== undefined);
+	const parts =
+		fromView.length > 0
+			? fromView.map((arm) => `${usageName(arm.name)} ${arm.usage5hPct}%`)
+			: lines
+					.filter((line) => line.usage5hPct !== undefined)
+					.map((line) => `${usageName(line.agent)} ${line.usage5hPct}%`);
+	return parts.length > 0 ? `used ${parts.join(" · ")}` : "";
+}
+
+/** The change a proposed lesson came from, for the outcome line: "60 → LIMITS.uploadWindowSec". */
+function changeOf(proposed: readonly RepoLesson[]): string | undefined {
+	for (const lesson of proposed) {
+		const part = lesson.source.detail?.split(" · ").find((each) => each.includes("→"));
+		if (part) return part.trim();
+	}
+	return undefined;
+}
+
+/**
+ * C12's Outcome, in two parts: what happened ("merged after 1 edit you asked for"), and the rest, said quieter
+ * ("(60 → LIMITS.uploadWindowSec) · 0 existing tests changed · used codex 13% · Claude 9%").
+ */
+export function outcomeParts(
+	lines: readonly RepoOutcome[],
+	view: TaskView | undefined,
+	options: { asked?: number; proposed?: readonly RepoLesson[] } = {},
+): { head: string; rest: string } {
 	const picked = lines.find((line) => line.picked) ?? lines[0];
-	const parts: string[] = [];
+	const asked = options.asked ?? 0;
+	let head = "";
+	const rest: string[] = [];
 	if (picked) {
-		parts.push(picked.outcome === "merged after edits" ? "merged after your edits" : picked.outcome);
-		parts.push(`${picked.agent}'s attempt`);
-		const pr = picked.pr ?? view?.pullRequest?.number;
-		if (pr !== undefined) parts.push(`PR #${pr}`);
-		if (picked.requirements) parts.push(`${picked.requirements.met} of ${picked.requirements.of} requirements`);
+		if (MERGED.has(picked.outcome) && asked > 0) {
+			head = `merged after ${asked} ${asked === 1 ? "edit" : "edits"} you asked for`;
+			const change = changeOf(options.proposed ?? []);
+			if (change) rest.push(`(${change})`);
+		} else {
+			head = picked.outcome === "merged after edits" ? "merged after your edits" : picked.outcome;
+		}
 	}
 	const touched = view?.proof?.testsTouched;
-	if (touched !== undefined) parts.push(`${touched} existing ${touched === 1 ? "test" : "tests"} changed`);
-	const usage = view ? usageWords(view.arms) : "";
-	if (usage) parts.push(`used ${usage}`);
-	return parts.join(" · ");
+	const tail: string[] = [];
+	if (touched !== undefined) tail.push(`${touched} existing ${touched === 1 ? "test" : "tests"} changed`);
+	const used = usedWords(lines, view);
+	if (used) tail.push(used);
+	const quiet = [rest.join(" "), tail.join(" · ")].filter(Boolean);
+	return { head, rest: quiet.length === 2 ? `${quiet[0]} · ${quiet[1]}` : (quiet[0] ?? "") };
+}
+
+/** The outcome as one line of words, for anything that says it plainly. */
+export function outcomeWords(
+	lines: readonly RepoOutcome[],
+	view: TaskView | undefined,
+	options: { asked?: number; proposed?: readonly RepoLesson[] } = {},
+): string {
+	const { head, rest } = outcomeParts(lines, view, options);
+	if (!head) return rest;
+	return rest ? `${head}${rest.startsWith("(") ? " " : " · "}${rest}` : head;
+}
+
+/** The colour an agent is drawn in on the card (C12: codex blue, claude amber); any other agent quiet. */
+export function agentColour(agent: string): ThemeColor {
+	if (agent === "codex") return "mdLink";
+	if (agent === "claude") return "warning";
+	return "muted";
 }
 
 function cutTo(text: string, width: number): string {
@@ -159,8 +254,31 @@ function padTo(text: string, width: number): string {
 	return text + " ".repeat(Math.max(0, width - visibleWidth(text)));
 }
 
-function joinNames(names: readonly string[]): string {
-	return names.join(" + ");
+const white = (text: string) => theme.bold(theme.fg("text", text));
+const dim = (text: string) => theme.fg("muted", text);
+
+/** The plural noun for a kind of task: "features" (C12's router heading). */
+function kindNoun(kind: TaskKind, difficulty: TaskDifficulty): string {
+	return cellWords(kind, difficulty).slice(difficulty.length + 1);
+}
+
+/** Lines in a box: `╭─title───╮`, `│ line │`, `╰───╯`, at exactly `width`. */
+function boxed(width: number, colour: ThemeColor, lines: readonly string[], title?: string): string[] {
+	const inner = Math.max(1, width - 4);
+	const edge = (text: string) => theme.fg(colour, text);
+	const head = title ?? "";
+	const top = `${edge("╭─")}${head}${edge(`${"─".repeat(Math.max(0, width - 3 - visibleWidth(head)))}╮`)}`;
+	return [
+		top,
+		...lines.map((line) => `${edge("│")} ${padTo(cutTo(line, inner), inner)} ${edge("│")}`),
+		edge(`╰${"─".repeat(Math.max(0, width - 2))}╯`),
+	];
+}
+
+/** A lesson's words wrapped at `width`, the second line under the first word (C12). */
+function quoteLines(text: string, width: number): string[] {
+	const wrapped = wrapTextWithAnsi(`"${text}"`, Math.max(10, width - 1));
+	return wrapped.map((line, index) => white(index === 0 ? line : ` ${line.trimStart()}`));
 }
 
 type Mode = "choose" | "reword" | "done";
@@ -171,6 +289,7 @@ export class LearnedCard implements Component, Focusable {
 	private outcomes: RepoOutcome[] = [];
 	private all: RepoOutcome[] = [];
 	private proposed: RepoLesson[] = [];
+	private asked = 0;
 	private answered: string[] = [];
 	private next: string[] | undefined;
 	private selected = 0;
@@ -200,6 +319,7 @@ export class LearnedCard implements Component, Focusable {
 			const learned = this.ports.learned(this.repoDir, this.taskId);
 			this.outcomes = learned.outcomes;
 			this.proposed = learned.proposed;
+			this.asked = learned.asked ?? 0;
 			this.all = this.ports.outcomes(this.repoDir);
 		} catch {
 			// A file that cannot be read leaves the card as it was.
@@ -269,69 +389,137 @@ export class LearnedCard implements Component, Focusable {
 		this.host.requestRender();
 	}
 
+	/** The router's side: heading, column names, one row per agent, the "Next" line. */
+	private routerLines(): string[] {
+		const first = this.outcomes[0];
+		const rows = routerRows(this.all, this.taskId);
+		if (!first || rows.length === 0) return [];
+		const language = this.all.find((line) => line.task === this.taskId && line.language)?.language;
+		const heading = [kindNoun(first.kind, first.difficulty), ...(language ? [language] : []), "this repo"].join(
+			" · ",
+		);
+		const lines = [
+			`${white("Router")} ${dim(`· ${heading}`)}`,
+			"",
+			dim(`${" ".repeat(23)}${padTo("proven", 13)}usage per proven`),
+		];
+		for (const row of rows) {
+			const colour = agentColour(row.agent);
+			const filled = row.after.of > 0 ? Math.min(BAR, Math.ceil((row.after.proven / row.after.of) * BAR)) : 0;
+			const bars = `${theme.fg(colour, "█".repeat(filled))}${theme.fg("dim", "░".repeat(BAR - filled))}`;
+			const after = `${row.after.proven}/${row.after.of}`;
+			const usage = row.usagePerProven !== undefined ? `~${row.usagePerProven}% of 5h` : "";
+			lines.push(
+				[
+					" ",
+					theme.bold(theme.fg(colour, padTo(row.agent, 9))),
+					bars,
+					"  ",
+					theme.fg("text", `${row.before.proven}/${row.before.of} →`),
+					" ",
+					row.picked ? white(after) : theme.fg("text", after),
+					" ".repeat(Math.max(1, 7 - after.length)),
+					row.picked ? white(usage) : theme.fg("text", usage),
+					row.stopped ? `  ${dim("✗ stopped")}` : "",
+				].join(""),
+			);
+		}
+		if (this.next && this.next.length > 0) {
+			const ran = new Set(this.outcomes.map((line) => line.agent));
+			const same = this.next.length === ran.size && this.next.every((name) => ran.has(name));
+			const arms = this.view?.arms ?? [];
+			const onPlans = arms.length > 0 && arms.every((arm) => arm.plan !== undefined);
+			lines.push(
+				"",
+				dim(
+					`Next ${cellWords(first.kind, first.difficulty, "one")} here: ${same ? "still " : ""}${this.next.join(" + ")}${onPlans ? ", on your plans" : ""}.`,
+				),
+			);
+		}
+		return lines;
+	}
+
+	/** The lesson's side: heading, its words, and who would see it. */
+	private lessonLines(width: number): string[] {
+		const lesson = this.current();
+		if (!lesson || this.mode === "done") return [];
+		const of = this.proposed.length > 1 ? ` · 1 of ${this.proposed.length}` : "";
+		const agents = [...new Set(this.outcomes.map((line) => line.agent))];
+		const who = agents.length === 2 ? "Both agents" : agents.length > 2 ? "Every agent" : "The agents";
+		const first = `${who} would see this in AGENTS.md on every`;
+		const second = `task in ${this.repoName}. Remove it any time with /lessons.`;
+		const note =
+			visibleWidth(first) <= width && visibleWidth(second) <= width
+				? [first, second]
+				: wrapTextWithAnsi(`${first} ${second}`, width);
+		return [
+			`${white("Lesson proposed")}${dim(` · ${lessonSourceShort(lesson)}${of}`)}`,
+			"",
+			...quoteLines(lesson.text, Math.min(QUOTE_WIDTH, width)),
+			"",
+			...note.map((line) => dim(line)),
+		];
+	}
+
 	render(width: number): string[] {
 		this.isOpen();
 		this.input.focused = this.focused && this.mode === "reword";
-		const wide = width >= 100;
-		const lines: string[] = [
-			"",
-			theme.bold(theme.fg("text", `Relay learned · from ${this.view?.name ?? this.taskId}`)),
-		];
-		const outcome = outcomeWords(this.outcomes, this.view);
-		const label = (word: string) => theme.fg("muted", padTo(word, LABEL));
-		if (outcome) lines.push(`${label("Outcome")}${theme.fg("text", outcome)}`);
-		lines.push(
-			`${" ".repeat(LABEL)}${theme.fg("dim", "recorded in .relay/outcomes.jsonl · one line per agent · stays on this machine")}`,
-		);
-		const rows = routerRows(this.all, this.taskId);
-		const first = this.outcomes[0];
-		if (first && rows.length > 0) {
-			const column = wide ? 40 : 26;
-			lines.push(
-				"",
-				`${theme.fg("text", padTo(`Router · ${cellWords(first.kind, first.difficulty)} · this repo`, column + 2))}  ${theme.fg("muted", "proven")}`,
-			);
-			for (const row of rows) {
-				const change = `${row.before.proven}/${row.before.of} → ${row.after.proven}/${row.after.of}`;
-				lines.push(`  ${theme.fg("text", padTo(row.agent, column))}  ${theme.fg("text", change)}`);
-			}
-			if (this.next && this.next.length > 0) {
-				lines.push(
-					theme.fg("dim", `Next ${cellWords(first.kind, first.difficulty, "one")} here: ${joinNames(this.next)}.`),
-				);
+		const inner = Math.max(1, width - 4);
+		const { head, rest } = outcomeParts(this.outcomes, this.view, { asked: this.asked, proposed: this.proposed });
+		const body: string[] = [];
+		if (head || rest) {
+			const gap = head ? (rest.startsWith("(") ? " " : " · ") : "";
+			body.push(`${white(padTo("Outcome", LABEL))}${theme.fg("text", head)}${rest ? dim(`${gap}${rest}`) : ""}`);
+		}
+		body.push(dim("recorded in .relay/outcomes.jsonl · one line per agent · stays on this machine"));
+		const router = this.routerLines();
+		const sideBySide = width >= SIDE_BY_SIDE;
+		const left = Math.floor(inner / 2);
+		const lesson = this.lessonLines(sideBySide ? inner - left - 2 : inner);
+		if (router.length > 0 || lesson.length > 0) {
+			body.push(theme.fg("dim", "─".repeat(inner)));
+			if (sideBySide) {
+				const rows = Math.max(router.length, lesson.length);
+				for (let index = 0; index < rows; index++) {
+					body.push(`${padTo(cutTo(router[index] ?? "", left), left)}  ${lesson[index] ?? ""}`);
+				}
+			} else {
+				body.push(...router);
+				if (router.length > 0 && lesson.length > 0) body.push("");
+				body.push(...lesson);
 			}
 		}
-		for (const answer of this.answered) lines.push("", answer);
-		const lesson = this.current();
-		if (lesson && this.mode !== "done") {
-			const of = this.proposed.length > 1 ? ` · 1 of ${this.proposed.length}` : "";
-			const agents = [...new Set(this.outcomes.map((line) => line.agent))];
-			const who = agents.length === 2 ? "Both agents" : agents.length > 2 ? "Every agent" : "The agents";
-			lines.push(
-				"",
-				`${theme.bold(theme.fg("text", "Lesson proposed"))}${theme.fg("muted", ` · ${lessonSourceWords(lesson)}${of}`)}`,
-				`  ${theme.fg("text", `"${lesson.text}"`)}`,
-				`  ${theme.fg("dim", `${who} would see this in AGENTS.md on every task in ${this.repoName}. Remove it any time with /lessons.`)}`,
-			);
+		for (const answer of this.answered) body.push("", answer);
+		const title = `${theme.bold(theme.fg("success", "Relay learned"))}${dim(` · from ${this.view?.name ?? this.taskId}`)}`;
+		const lines = boxed(width, "success", body, title);
+		if (this.current() && this.mode !== "done") {
 			if (this.frozen) {
-				lines.push(`  ${theme.fg("dim", "It waits in /lessons.")}`);
+				lines.push(`  ${dim("It waits in /lessons.")}`);
 			} else if (this.mode === "reword") {
-				lines.push("", theme.fg("text", "Your words, one sentence:"));
-				const field = this.input.render(Math.max(10, width - 4));
-				lines.push(...field.map((line) => `  ${line}`));
-				if (this.problem) lines.push(`  ${theme.fg("error", this.problem)}`);
-				lines.push(`  ${theme.fg("dim", "enter keep it in these words · esc back")}`);
+				const field = this.input.render(Math.max(10, inner));
+				lines.push(
+					...boxed(width, "dim", [
+						white("Your words, one sentence:"),
+						...field,
+						...(this.problem ? [theme.fg("error", this.problem)] : []),
+						dim("enter keep it in these words · esc back"),
+					]),
+				);
 			} else {
-				const one = lesson.source.kind === "edit" ? "No — that edit was a one-off" : "No — that was a one-off";
+				const lessonNow = this.current()!;
+				const one = lessonNow.source.kind === "edit" ? "No — that edit was a one-off" : "No — that was a one-off";
 				const choices = ["Yes", "Yes, but let me reword it", one];
-				lines.push("", theme.fg("text", "Keep this lesson?"));
-				for (const [index, choice] of choices.entries()) {
-					const mark = index === this.selected ? theme.fg("accent", "❯") : " ";
-					const text = `${index + 1}. ${choice}`;
-					lines.push(`${mark} ${index === this.selected ? theme.fg("accent", text) : theme.fg("text", text)}`);
-				}
-				if (this.problem) lines.push(`  ${theme.fg("error", this.problem)}`);
-				lines.push(`  ${theme.fg("dim", "↑↓ choose · enter confirm · esc later (it waits in /lessons)")}`);
+				lines.push(
+					...boxed(width, "dim", [
+						white("Keep this lesson?"),
+						...choices.map((choice, index) =>
+							index === this.selected
+								? theme.fg("success", `❯ ${index + 1}. ${choice}`)
+								: `  ${theme.fg("text", `${index + 1}. ${choice}`)}`,
+						),
+						...(this.problem ? [theme.fg("error", this.problem)] : []),
+					]),
+				);
 			}
 		}
 		return lines.map((line) => cutTo(line, width));
@@ -346,7 +534,7 @@ export class LearnedCard implements Component, Focusable {
 			const kept = this.ports.accept(this.repoDir, lesson.id, text);
 			this.problem = undefined;
 			this.answered.push(
-				`${theme.fg("success", "✓")} ${theme.fg("text", `Kept "${kept.text}"`)}${theme.fg("dim", " · written to AGENTS.md, CLAUDE.md kept in sync")}`,
+				`${theme.fg("success", "✓")} ${theme.fg("text", `Kept "${kept.text}"`)}${dim(" · written to AGENTS.md, CLAUDE.md kept in sync")}`,
 			);
 			this.afterAnswer();
 		} catch (error) {
@@ -361,7 +549,7 @@ export class LearnedCard implements Component, Focusable {
 		try {
 			const dropped = this.ports.drop(this.repoDir, lesson.id);
 			this.problem = undefined;
-			this.answered.push(theme.fg("dim", `· Dropped "${dropped.text}" · nothing changes`));
+			this.answered.push(dim(`· Dropped "${dropped.text}" · nothing changes`));
 			this.afterAnswer();
 		} catch (error) {
 			this.problem = error instanceof Error ? error.message : String(error);
@@ -414,7 +602,7 @@ export function learnedTaskIds(outcomes: readonly RepoOutcome[], proposed: reado
 /**
  * The part: on each board (at most every `READ_EVERY_MS`), reads the outcome lines and proposed lessons, and puts a
  * card into the chat for each task newly merged since the chat started. Those merged before it started are not shown
- * again; their lessons wait in /lessons.
+ * again; their lessons wait in /lessons. While the latest card asks, the status line says its keys.
  */
 export function learnedPart(options: { ports?: (host: ChatSurfaceHost) => LearnedPorts } = {}): ChatSurfacePart {
 	return {
@@ -468,10 +656,17 @@ export function learnedPart(options: { ports?: (host: ChatSurfaceHost) => Learne
 					return card.handleKey(data);
 				},
 			});
+			const stopStatus = surface.addStatusSegment({
+				id: "learned.keys",
+				side: "left",
+				order: 40,
+				render: () => (card?.isOpen() ? dim(LEARNED_KEYS) : undefined),
+			});
 			return () => {
 				stopped = true;
 				stopKeys();
 				stopBoard();
+				stopStatus();
 			};
 		},
 	};

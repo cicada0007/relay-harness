@@ -1,0 +1,38 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› #224 from GitHub: CSV export drops unicode
+
+● Done means all three pass in tests that Relay runs itself, on a clean copy:
+
+    R1  exporting a row with "Zoë" gives "Zoë" in the CSV, not "Zo?"
+    R2  the file opens in Excel with accents intact (UTF-8 with BOM)     inferred from the issue's screenshot
+    R3  plain ASCII exports stay byte-for-byte the same
+
+  2 agents try it separately · about 10 minutes · the better proven result wins
+
+  Same rules as always: own sandboxed copy · branch and draft PR · never main, secrets, packages, internet.
+  If it has a question, it parks it and tells you. It won't guess, and it won't wait on you.
+
+╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Where should it run?                                                                                                                    │
+│                                                                                                                                         │
+│ ❯ 1. Cloud · ~24 min of your 10h 0m · laptop can close   2 agents × ~10 min + ~4 for Relay's proof run                                  │
+│   2. This laptop · free · keep it plugged in             on your Claude Max and ChatGPT Pro · ~12% and ~8% of 5h                        │
+│   3. Ask me each time                                                                                                                   │
+│                                                                                                                                         │
+│ Cloud runs use your API keys (Anthropic, OpenAI), billed by them, not Relay · Claude Max and ChatGPT Pro run on this laptop             │
+│ ANTHROPIC_API_KEY ✓ · OPENAI_API_KEY ✓ · read from your keychain, never stored by Relay                                                 │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+scriptonia · main · enter go · esc cancel                                           claude 5h 44% · wk 54%  │  codex 5h 25% · wk 31%  │  cloud 10h 0m

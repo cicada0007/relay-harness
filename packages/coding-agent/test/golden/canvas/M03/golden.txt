@@ -1,0 +1,41 @@
+## snippet 1 · full · drawn at 92 columns (tier ≥76)
+scriptonia · main · 2 need you · auto         claude 5h 34% · wk 52% │ codex 5h 18% · wk 30%
+
+## snippet 2 · compact · drawn at 68 columns (tier 52–75)
+scriptonia · main · 2 need you · auto   claude 34%·52 │ codex 18%·30
+
+## snippet 3 · minimal · drawn at 50 columns (tier <52) · below 80% usage is hidden; second line: claude reaches 86%
+scriptonia · main · 2 need you · auto
+scriptonia · main · 2 need you · auto   claude 86%
+
+## snippet 4 · COLOUR ESCALATION · EACH VALUE ON ITS OWN
+claude 5h 34% · wk 52%
+
+## snippet 5 · under 80% · quiet text
+claude 5h 62% ↻21:00 · wk 52%
+
+## snippet 6 · 5h at 50% or more · its reset time appears
+claude 5h 86% ↻21:00 · wk 61%
+
+## snippet 7 · 80–94% · amber (y class)
+codex 5h 97% ↻19:40 · wk 88%
+
+## snippet 8 · TERMINAL BELL + DESKTOP
+relay · #230 needs your answer (claude): "UTC
+or the viewer's timezone?"
+
+## snippet 9 · PHONE PUSH
+relay · PR #231 proven L2 (codex) · 14 passed
+
+## snippet 10 · WHILE YOU WERE AWAY · FIRST LINE BACK AFTER 3+ MINUTES UNFOCUSED
+While you were away 42m · ✓ 1 proven · ? 1 needs you · ✗ 1 stopped · claude 5h +9% · codex 5h +6%
+
+## snippet 11 · window title
+scriptonia — relay
+
+## snippet 12 · window title
+1 working — scriptonia — relay
+
+## snippet 13 · window title
+2 need you · 1 working — scriptonia — relay
+

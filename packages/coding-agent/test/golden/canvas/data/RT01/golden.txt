@@ -1,0 +1,38 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+~/code/scriptonia $ relay plans
+
+● You're on Free · this month so far · resets Nov 1
+
+    tasks at once     1 at a time
+    agents per task   2
+    cloud             ████████░░░░░░ 9 of 15 min used   6 min left · after that, tasks run on this laptop
+
+                            Free  ← you   Pro                       Team                    Enterprise
+  tasks at once             1             up to 6                   up to 6 per seat        custom
+  agents per task           2             up to 4                   up to 4                 custom
+  cloud time                15 min/mo     10 h/mo                   20 h/seat/mo, pooled    your own runners
+  phone pings               —             ✓ answer from phone       ✓ + team inbox          ✓
+  GitHub app + CI proof     —             ✓ L2 · @relay on issues   ✓ + L3 approvals        ✓ + custom proof gates
+  team rules                —             —                         ✓ enforced · Slack      ✓ + SSO/SCIM · audit
+  price (yearly · monthly)  $0            $12 · $15                 $20 · $25 per seat      custom
+
+  In every plan: sandboxes · Relay runs the proof · 0 tests changed check · honest stops · never buys usage
+
+╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ❯ 1. Upgrade          same as relay upgrade · checkout opens in your browser                                                            │
+│   2. Stay on Free                                                                                                                       │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+scriptonia · main · enter upgrade · esc close                                           claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%  │  cloud 6m

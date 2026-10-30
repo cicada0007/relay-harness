@@ -7,9 +7,11 @@
  * parts below are everything else.
  */
 
+import { answerLinePart } from "./answer-line.js";
 import { armBlocksPart } from "./arm-blocks.js";
 import { recapPart } from "./away-recap.js";
 import type { ChatSurfacePart } from "./chat-surface.js";
+import { controlPart } from "./control-part.js";
 import { learnedPart } from "./learned-card.js";
 import { overlaysPart } from "./overlays-part.js";
 import { questionNotifyPart } from "./question-notify.js";
@@ -23,6 +25,8 @@ import { taskCardsPart } from "./task-cards.js";
 export const CHAT_SURFACE_PARTS: readonly ChatSurfacePart[] = [
 	// C-b: a chat message that reads as a task opens its card and gate (C03, T06, T07, T20).
 	taskCardPart(),
+	// C02: the answer line under each reply of the chat's own agent (who answered, tool calls, plan share, changes).
+	answerLinePart(),
 	// C-d, C-e: the question, plan-limit, main-is-red, verifying, proven and stop cards (`task-cards.ts`).
 	taskCardsPart,
 	// C-h: the "While you were away" recap (P3, M03) and the after-merge "Relay learned" card (C12).
@@ -32,6 +36,8 @@ export const CHAT_SURFACE_PARTS: readonly ChatSurfacePart[] = [
 	questionNotifyPart(),
 	// C-f: the Esc overlays: / palette, ? keys, /watch, /diff, /why, /lessons, /keys, /config.
 	overlaysPart(),
+	// M04: the provider-retry box, and the pre-turn snapshot /undo files restores.
+	controlPart(),
 	// C-c: the live arm blocks above the prompt while a task is worked (C04, T08), and C05's transcript on ctrl+o.
 	armBlocksPart(),
 ];

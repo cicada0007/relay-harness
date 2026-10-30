@@ -31,6 +31,7 @@ import type { TaskBoard, TaskVerb } from "../../../cli/task-verbs.js";
 import { TASK_VERBS } from "../../../cli/task-verbs.js";
 import type { PlanProvider, TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
+import { box, type FrameTone, rule } from "./card-frame.js";
 import type { ChatSurfaceHost, KeyContext } from "./chat-surface.js";
 
 /** At this width and above a card uses its wide label column and shows every detail beside a choice. */
@@ -51,20 +52,37 @@ export interface CardChoice {
 	label: string;
 	/** Quiet words beside it: "4 files, about 2 minutes". Dropped first at narrow widths. */
 	detail?: string;
+	/** C06 "recommended": said before the detail, and the choice the menu starts on. */
 	recommended?: boolean;
+	/**
+	 * Its key in a flat card's question row (T13 "o open the PR", T15 "Y yes"). A capital key is the default: Enter takes
+	 * it. A key that starts with "/" is a command shown as a hint ("/why how this was decided"); typing it runs it.
+	 */
+	key?: string;
 	action: CardAction;
 	/** What the card says once it is picked: "Answered: no, use the Redis in the sandbox". */
 	done?: string;
 }
 
+/**
+ * How a card asks: `box` a numbered menu in its own box under the card (C08, C10, P4, P5); `keys` one row of keys between
+ * two rules (T13, T15, T21, T22); `inline` numbered rows the card draws inside its own box (C06).
+ */
+export type CardMenuStyle = "box" | "keys" | "inline";
+
 export interface CardMenu {
-	/** "What now?", "Retry #214 with WebKit?". */
-	title: string;
+	style: CardMenuStyle;
+	/** A `box` menu's frame: the rule colour (C08, C10) unless it says otherwise (the accent, P4 and P5). */
+	tone?: FrameTone;
+	/** "What now?", "Retry #214 with WebKit?", "Add WebKit and retry now?". Unset: no title row. */
+	title?: string;
 	choices: CardChoice[];
-	/** The Enter word in the hint: "answer", "confirm". */
-	enterWord?: string;
-	/** The Esc word in the hint: "answer later", "back to chat". */
-	escWord?: string;
+	/** What the status line says while this menu has the keys: "↑↓ choose · enter confirm · l log · esc back". */
+	hint?: string;
+	/** Keys the menu takes besides its choices, while the prompt is empty: C08's "l log", P4's "d full diff". */
+	extra?: Array<{ key: string; action: CardAction }>;
+	/** Words after a `keys` row's keys: T13 "or type to start something else". */
+	trailer?: string;
 }
 
 /** Everything a card's rows need besides the task. */
@@ -132,6 +150,8 @@ export abstract class ChatCard implements Component {
 	/** Set once a choice was made, or Esc let the menu go: what to say instead of the menu. */
 	private outcome: string | undefined;
 	protected tick = 0;
+	/** The width the card was last drawn at; its menu's shape (box or keys) follows it. */
+	private drawnWidth: number | undefined;
 
 	constructor(
 		protected readonly host: ChatSurfaceHost,
@@ -212,22 +232,42 @@ export abstract class ChatCard implements Component {
 		const menu = this.menu();
 		if (!menu) return false;
 		const count = menu.choices.length;
-		if (matchesKey(data, "up")) {
+		// A flat card's question row has no pointer, so ↑↓ stay the prompt's (its history).
+		if (menu.style !== "keys" && matchesKey(data, "up")) {
 			this.selected = (this.selected + count - 1) % count;
 			this.host.requestRender();
 			return true;
 		}
-		if (matchesKey(data, "down")) {
+		if (menu.style !== "keys" && matchesKey(data, "down")) {
 			this.selected = (this.selected + 1) % count;
 			this.host.requestRender();
 			return true;
 		}
-		if (/^[1-9]$/u.test(data) && Number(data) <= count) {
+		if (menu.style !== "keys" && /^[1-9]$/u.test(data) && Number(data) <= count) {
 			this.selected = Number(data) - 1;
 			this.host.requestRender();
 			return true;
 		}
+		const keyed = menu.choices.findIndex(
+			(choice) => choice.key && !choice.key.startsWith("/") && choice.key.toLowerCase() === data.toLowerCase(),
+		);
+		if (data.length === 1 && keyed >= 0) {
+			void this.choose(keyed);
+			return true;
+		}
+		const extra = data.length === 1 ? menu.extra?.find((each) => each.key === data) : undefined;
+		if (extra) {
+			void this.act(extra.action);
+			return true;
+		}
 		if (matchesKey(data, "enter")) {
+			if (menu.style === "keys") {
+				// Enter takes the default (the capital key); a row of keys without one leaves Enter to the prompt.
+				const fallback = menu.choices.findIndex((choice) => choice.key && /^[A-Z]$/u.test(choice.key));
+				if (fallback < 0) return false;
+				void this.choose(fallback);
+				return true;
+			}
 			void this.choose(this.selected);
 			return true;
 		}
@@ -244,7 +284,11 @@ export abstract class ChatCard implements Component {
 		const choice = this.menu()?.choices[index];
 		if (!choice || this.outcome !== undefined) return;
 		this.settle(choice.done ?? `→ ${choice.label}`);
-		const action = choice.action;
+		await this.act(choice.action);
+	}
+
+	/** Runs one action: verbs into the chat, a command into the prompt, a link in the browser, or nothing. */
+	protected async act(action: CardAction): Promise<void> {
 		switch (action.kind) {
 			case "verbs":
 				for (const step of action.steps) await this.host.runTaskVerb(step.verb, step.args);
@@ -262,7 +306,23 @@ export abstract class ChatCard implements Component {
 		}
 	}
 
+	/** True while the menu shows: no choice made, Esc not pressed, and nothing said after the card. */
+	protected asking(): boolean {
+		return this.outcome === undefined && !this.frozen;
+	}
+
+	/** The words that took the menu's place, if any. */
+	protected outcomeWords(): string | undefined {
+		return this.outcome;
+	}
+
+	/** The width the card is drawn at: the last render's, else the terminal's. */
+	protected width(): number {
+		return this.drawnWidth ?? this.host.columns();
+	}
+
 	render(width: number): string[] {
+		this.drawnWidth = width;
 		if (!this.frozen && !this.host.isLatestInChat(this)) this.freeze();
 		const context: CardContext = {
 			board: this.board,
@@ -271,12 +331,13 @@ export abstract class ChatCard implements Component {
 			tick: this.tick,
 			live: !this.frozen && this.outcome === undefined,
 		};
-		const lines = ["", ...this.rows(context)];
+		const lines = [...this.rows(context)];
 		const menu = this.menu();
-		if (this.outcome !== undefined) {
+		if (menu?.style !== "inline") {
 			if (this.outcome) lines.push("", ` ${theme.fg("dim", this.outcome)}`);
-		} else if (menu && menu.choices.length > 0 && !this.frozen) {
-			lines.push("", ...this.menuLines(menu, width));
+			else if (this.outcome === undefined && menu && menu.choices.length > 0 && !this.frozen) {
+				lines.push(...(menu.style === "keys" ? this.keyRows(menu, width) : this.boxRows(menu, width)));
+			}
 		}
 		// T00 rule 7: nothing wraps; a row too long for the terminal ends in "…".
 		return lines.map((line) => (visibleWidth(line) <= width ? line : truncateToWidth(line, width, "…")));
@@ -287,29 +348,49 @@ export abstract class ChatCard implements Component {
 	/** Lets go of anything the card holds (its clock). */
 	dispose(): void {}
 
-	private menuLines(menu: CardMenu, width: number): string[] {
-		const wide = width >= CARD_WIDE;
-		const labelColumn = Math.min(
-			wide ? 56 : 40,
-			Math.max(...menu.choices.map((choice, index) => visibleWidth(`${index + 1}. ${choice.label}`))) + 3,
-		);
-		const lines = [` ${theme.bold(theme.fg("text", menu.title))}`];
-		for (const [index, choice] of menu.choices.entries()) {
+	/**
+	 * The numbered choices, `width` columns wide: the selected one with ❯ in the accent colour, each detail in a quiet
+	 * column three cells after the longest label that has one (P4, P5).
+	 */
+	protected choiceRows(menu: CardMenu, width: number): string[] {
+		const labelOf = (index: number, choice: CardChoice) => `${index + 1}. ${choice.label}`;
+		const detailed = menu.choices
+			.map((choice, index) => (choice.detail || choice.recommended ? visibleWidth(labelOf(index, choice)) : 0))
+			.filter((size) => size > 0);
+		const column = detailed.length > 0 ? 2 + Math.max(...detailed) + 3 : 0;
+		return menu.choices.map((choice, index) => {
 			const on = index === this.selected;
-			const marker = on ? theme.fg("accent", "❯") : " ";
-			const label = `${index + 1}. ${choice.label}`;
-			const detailWords = [choice.recommended ? "recommended" : "", choice.detail ?? ""]
+			const label = labelOf(index, choice);
+			const head = on ? theme.fg("accent", `❯ ${label}`) : `  ${theme.fg("text", label)}`;
+			const words = [choice.recommended ? "recommended" : "", choice.detail ?? ""]
 				.filter((word) => word)
 				.join(" · ");
-			const head = ` ${marker} ${theme.fg(on ? "accent" : "text", detailWords ? padCells(label, Math.max(labelColumn, visibleWidth(label) + 2)) : label)}`;
-			const room = width - visibleWidth(head) - 1;
-			const detail = detailWords && room > 8 ? theme.fg("dim", cutCells(detailWords, room)) : "";
-			lines.push(cutCells(`${head}${detail}`, width));
+			if (!words) return cutCells(head, width);
+			const gap = Math.max(2, column - 2 - visibleWidth(label));
+			const room = width - (2 + visibleWidth(label) + gap);
+			// The detail goes first when the row is short of room.
+			return room > 8
+				? `${head}${" ".repeat(gap)}${theme.fg("muted", cutCells(words, room))}`
+				: cutCells(head, width);
+		});
+	}
+
+	/** C08, C10, P4, P5: the menu in its own box under the card, its title first when it has one. */
+	private boxRows(menu: CardMenu, width: number): string[] {
+		const inner = width - 4;
+		const rows = [...(menu.title ? [theme.bold(theme.fg("text", menu.title))] : []), ...this.choiceRows(menu, inner)];
+		return box(width, menu.tone ?? "rule", undefined, rows);
+	}
+
+	/** T13, T15, T21, T22: one row of keys between two rules, the question first. */
+	private keyRows(menu: CardMenu, width: number): string[] {
+		const parts: string[] = [];
+		if (menu.title) parts.push(theme.fg("text", `? ${menu.title}`));
+		for (const choice of menu.choices) {
+			if (!choice.key) continue;
+			parts.push(`${theme.fg("text", choice.key)} ${theme.fg("muted", choice.label)}`);
 		}
-		const count = menu.choices.length;
-		lines.push(
-			` ${theme.fg("dim", `↑↓ or 1–${count} choose · enter ${menu.enterWord ?? "confirm"} · esc ${menu.escWord ?? "later"}`)}`,
-		);
-		return lines;
+		if (menu.trailer) parts.push(theme.fg("muted", menu.trailer));
+		return ["", rule(width), cutCells(parts.join("   "), width), rule(width)];
 	}
 }

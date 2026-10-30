@@ -161,6 +161,36 @@ export interface ArmView {
 	ended?: ArmEnd;
 	/** Its branch, when it is kept: C10 "relay/214-codex", C08 "branch kept". */
 	branch?: string;
+	/**
+	 * Added 30 Oct 2026 (match the canvas, results). The commit Relay checks for it: C07 "codex gpt-6.1-sol · commit
+	 * a4c9e12". Unset until it said done.
+	 */
+	commit?: string;
+	/** Added 30 Oct 2026 (results). When it said done: T13 "said done 07:02", C07 "said done at 07:02". */
+	saidDoneAt?: number;
+	/** Added 30 Oct 2026 (results). What it tried, in the engine's words: C10 "set SameSite=None on the session cookie". */
+	summary?: string;
+	/**
+	 * Added 30 Oct 2026 (results). A provider error it rode out (C10): "claude also hit Anthropic overloaded (529) at
+	 * 10:42 · the provider's, not yours · retried in 8s · attempt 2/10 worked · nothing lost".
+	 */
+	retries?: ProviderRetry[];
+	/** Added 30 Oct 2026 (results). How many repairs Relay's checks gave it (decision 7: one). C10 "after one repair each". */
+	repairs?: number;
+}
+
+/** Added 30 Oct 2026 (results). One provider error an agent waited out, and the attempt that worked (C10). */
+export interface ProviderRetry {
+	/** "Anthropic". */
+	provider: string;
+	/** "overloaded (529)". */
+	error: string;
+	at: number;
+	/** How long it waited before the attempt that worked. */
+	waitMs: number;
+	/** The attempt that worked, and the most it would make: "attempt 2/10". */
+	attempt: number;
+	of: number;
 }
 
 /**
@@ -201,11 +231,38 @@ export interface ProofView {
 	 */
 	testsTouched?: number;
 	/** C08 Tests: "419 passed · 0 failed · 4 new". */
-	tests?: { passed: number; failed: number; added?: number };
+	tests?: { passed: number; failed: number; added?: number; total?: number };
 	/** C08 Scope: "4 files, all in the plan · no new packages · +74 −2". */
 	scope?: ChangeSize & { allInPlan?: boolean; newPackages?: number };
 	/** C08 Review: the cross-reviewer and its words. */
 	review?: { by: string; quote: string };
+	/**
+	 * Added 30 Oct 2026 (results). The pull request's CI as last read (E5's proof-level record, `meta/verify/levels.ts`):
+	 * C08 "CI ⠧ running 1m 12s". `since` is when the read began. Unset when it was never read.
+	 */
+	ci?: { state: "passed" | "failed" | "pending" | "none"; since?: number };
+	/** Added 30 Oct 2026 (results). The commit main was at when Relay reproduced the requirements: "main a41e1c". */
+	base?: string;
+	/**
+	 * Added 30 Oct 2026 (results). The one line the reviewer flagged, for P4's "One line worth your eyes": where it is,
+	 * its text, the unchanged lines around it, the reviewer's note, and what it suggests ("move it to config/limits.ts").
+	 */
+	flag?: {
+		file: string;
+		line: number;
+		text: string;
+		before: number;
+		after: number;
+		change?: { added: number; removed: number };
+		note: string;
+		suggestion?: string;
+		/** The word in the line the note is about: P4's "60". */
+		token?: string;
+	};
+	/** Added 30 Oct 2026 (results). Why this attempt was picked: P4 "claude's diff was smaller". */
+	pickReason?: string;
+	/** Added 30 Oct 2026 (results). Who the pull request waits on for L3: P4 "@api-team". */
+	approver?: string;
 }
 
 /** One answer an agent offers with its question: C06 "1. No, use the Redis that's already in the sandbox". */
@@ -234,6 +291,12 @@ export interface QuestionView {
 	command?: string;
 	/** Added 30 Oct 2026 (E7, D-108). The reason it gave: C06 "Reason given: "mock Redis in the limit tests"". */
 	reason?: string;
+	/** Added 30 Oct 2026 (results). What it was about to do: C06 "before it writes the limit tests". */
+	before?: string;
+	/** Added 30 Oct 2026 (results). What answering yes would change: C06 "Dev dependency only. Would change package.json …". */
+	effect?: string;
+	/** Added 30 Oct 2026 (results). What another agent did meanwhile: C06 "codex wrote the same tests … without a new package." */
+	meanwhile?: string;
 }
 
 /**
@@ -278,6 +341,29 @@ export interface StopView {
 	 * C-d lists them and asks "Allow these 3 … and continue?".
 	 */
 	mainRed?: { command: string; commit?: string; failing: string[] };
+	/**
+	 * Added 30 Oct 2026 (results). The one sentence the notification and the issue say (T15): "couldn't reproduce, no
+	 * WebKit". Unset: the card says the cause.
+	 */
+	short?: string;
+	/** Added 30 Oct 2026 (results). What the `next` command costs (C10, T15, P5): "~2 min to set up · then ~10 min". */
+	estimate?: { setupMin?: number; runMin?: number; pct?: number; provider?: PlanProvider };
+	/** Added 30 Oct 2026 (results). More of the engine's own sentences, said under the cause (P5's "The bug is real …"). */
+	explain?: string[];
+	/** Added 30 Oct 2026 (results). What was kept, in the engine's words: P5 "failing test + fix" (on the branch). */
+	kept?: string;
+	/** Added 30 Oct 2026 (results). The package a `needs-package` stop asks for (P5), with what the registry says. */
+	package?: { name: string; facts?: string };
+	/**
+	 * Added 30 Oct 2026 (results). For `red-main` (T22): each step of the snapshot rebuild (install, test, build) with
+	 * its time and verdict, the error each failing test gave, and the engine's sentences about why.
+	 */
+	steps?: { name: string; ms?: number; passed: boolean | null; detail?: string }[];
+	errors?: string[];
+	/** What changed on main to break it: "the lockfile changed in a41e1c → 7c09d2". */
+	changedIn?: string;
+	/** The engine's sentences about the failures: "All three started failing with the lockfile change: …". */
+	notes?: string[];
 }
 
 /** A task as every screen shows it. */
@@ -313,7 +399,7 @@ export interface TaskView {
 	/** Set while `state` is `stopped` (E6). */
 	stop?: StopView;
 	/** Its pull request, once opened: C08 "PR #231 … draft", C01 "PR #231". */
-	pullRequest?: { number: number; url: string; draft?: boolean };
+	pullRequest?: { number: number; url: string; draft?: boolean; title?: string };
 	/** When it was added, started (its first agent), and last changed or finished. */
 	times: { createdAt: number; startedAt?: number; updatedAt: number; finishedAt?: number };
 	/** When a waiting task resumes: the plan's reset (E3). Board ◷ "resumes 21:00". */
@@ -323,6 +409,25 @@ export interface TaskView {
 	 * the agents that wait and the plan that is full. Unset when the runner did not say.
 	 */
 	waitingFor?: PlanProvider;
+	/**
+	 * Added 30 Oct 2026 (results). Why a task ran into its plan's limit (T21): the window's use when it started, what
+	 * the task used of it, the week's use, how long it ran before the limit, and what used the window before the task
+	 * ("your own Claude Code session"), when the meter can tell.
+	 */
+	limit?: {
+		atStartPct?: number;
+		taskPct?: number;
+		weekPct?: number;
+		afterMs?: number;
+		plan?: string;
+		before?: string;
+	};
+	/** Added 30 Oct 2026 (results). Plan use while Understand read the task (C08): "understanding the task <1% of Claude". */
+	understandPct?: number;
+	/** Added 30 Oct 2026 (results). When Relay began verifying (C07 "Verifying upload-limits 1m 02s", T12). */
+	verifyingSince?: number;
+	/** Added 30 Oct 2026 (results). The snapshot the checks run on a clean copy of: T12 "clean copy of snap_9f2c". */
+	snapshot?: string;
 }
 
 /**

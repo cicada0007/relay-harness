@@ -1,15 +1,17 @@
-  1. Pro · $12/month billed yearly ($144)   any number of repositories · unattended runs · a model per task · 5 h of sandbox checks
-❯ 2. Pro · $15 month to month
-  3. Team · from $20/seat                   2 seats or more · 10 h/seat of sandbox checks, pooled · your own runners
-  4. Not now
-
-  enter choose · esc close · no trial yet? 14 days of Pro first, no card
+╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│   1. Pro · $12/month billed yearly ($144)              any number of repositories · unattended runs · a model per task · 5 h cloud    │
+│ ❯ 2. Pro · $15 month to month               ✓ chosen                                                                                  │
+│   3. Team · from $20/seat                              2 seats or more · 10 h/seat cloud, pooled · your own runners                   │
+│   4. Not now                                                                                                                          │
+╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
 ● Opening checkout in your browser · relay never sees your card
   https://relayevals.com/upgrade?plan=pro&interval=month   didn't open? copy this link
+  ⠏ Waiting for checkout… · 14s · esc cancel
 
 ✓ Pro is on · 14-day free trial, no card · until 2026-11-13 · manage it in relay plans
-    queue              1 repository at a time → any number
-    unattended runs    —                      → ✓  runs keep going after the terminal closes
-    a model per task   —                      → ✓  one model plans and reviews, another works
-    sandbox checks     —                      → 5h  4h 12m left · resets Nov 1
+
+    queue              1 repo → any number   repositories worked at once
+    unattended runs    on                    runs keep going after the terminal closes
+    a model per task   on                    one model plans and reviews, another works
+    cloud this month   5 h                   4h 12m left · resets Nov 1

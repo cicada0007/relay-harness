@@ -1,0 +1,44 @@
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+                                                                                                                                            
+› what happened with #214?                                                                                                                  
+                                                                                                                                            
+● #214 Login loops on Safari came in from GitHub two days ago. Both agents tried; neither could be proven.                                  
+╭─✗ Stopped #214 · 14m · used Claude 8% · codex 7% of a 5h window (task budget 25%)─────────────────────────────────────────────────────────────╮
+│ Cause         Relay's sandbox has no WebKit, so R1 couldn't be reproduced · Relay's setup, not the agents' code or a provider                 │
+│ Level         none · nothing reached L1, so neither attempt became a pull request                                                             │
+│ How           Relay ran pnpm test on both final commits in a clean copy, after one repair each · exit 0, but R1 never had a failing test      │
+│ Tests         0 existing tests changed, skipped or deleted                                                                                    │
+│ Not verified  the Safari login loop itself                                                                                                    │
+│ Scope         codex 1 file · claude 2 files · all in the plan · no new packages                                                               │
+│ Log           every command, by both agents and by Relay: relay log 214                                                                       │
+│ ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+│ What each agent tried                                                                                                                         │
+│  codex     set SameSite=None on the session cookie       proof failed ✗ · 1 failed: reproduce R1 · relay/214-codex                            │
+│  claude    reordered the redirect after token refresh     proof failed ✗ · 1 failed: reproduce R1 · relay/214-claude                          │
+│ claude also hit Anthropic overloaded (529) at 10:42 · the provider's, not yours · retried in 8s · attempt 2/10 worked · nothing lost          │
+│ Both changes look plausible, but a fix can't be shown to work without a failing test first.                                                   │
+│ ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+│ To get this proven                                                                                                                            │
+│ Add WebKit to the sandbox, then retry with the same requirements:                                                                             │
+│                                                                                                                                               │
+│   relay sandbox --add webkit && relay retry 214      ~2 min to set up · then ~10 min · ~10% of Claude                                         │
+│                                                                                                                                               │
+│ The same explanation is on the issue on GitHub. Nothing was merged or pushed to main.                                                         │
+╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Retry #214 with WebKit?                                                                                                                       │
+│ ❯ 1. Yes, add WebKit and retry               up to 25% of a 5-hour window again                                                               │
+│   2. Check out the closest branch (relay/214-codex) and take it from here                                                                     │
+│   3. Close it: reply on the issue that Relay can't take this one                                                                              │
+╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ scriptonia ⎇ main · 0 need you · ↑↓ choose · enter confirm · l command log · esc back to chat        claude 5h 44% · wk 54%  │  codex 5h 30% · wk 32%
+                                                                                                                                            
+                                                                                                                                            

@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { branchDiff, queueTaskPorts } from "../src/cli/task-ports.js";
 import { runTaskVerb } from "../src/cli/task-verbs.js";
 import { ENV_AGENT_DIR } from "../src/config.js";
+import { saveProofLevel } from "../src/core/meta/verify/levels.js";
 import { readAnswers } from "../src/core/tasks/answers.js";
 
 let root: string;
@@ -109,6 +110,26 @@ describe("the task verbs on a real queue", () => {
 		expect(row(proven.title)).toMatch(/^ {2}✓ .*proven L1 · PR #12 {3}relay merge /u);
 		expect(row(queued.title)).toMatch(/^ {2}○ .*queued$/u);
 		expect(printed.indexOf("Needs you")).toBeLessThan(printed.indexOf("Queued"));
+	});
+
+	it("the board reads a proven task's level from its pull request's record: L2 once CI passed, with the CI state", async () => {
+		const { repo, dir, proven } = await repositoryWithQueue();
+		await saveProofLevel(dir, {
+			taskId: proven.id,
+			pullRequest: { number: 12, url: "https://github.com/acme/shop/pull/12" },
+			ci: { state: "passed", total: 3, failing: [], pending: [] },
+			approval: { approved: false, by: [], changesRequested: [], merged: false },
+			level: "L2",
+			ciSettled: true,
+			checkedAt: "2026-10-25T09:40:00Z",
+			since: "2026-10-25T09:23:00Z",
+		});
+		const { printed, ports: here } = ports(repo);
+		expect(await runTaskVerb("status", [], here)).toBe(0);
+		expect(printed.find((line) => line.includes(proven.title))).toMatch(/proven L2 · PR #12/u);
+		const view = (await here.board())?.views.find((each) => each.id === proven.id);
+		expect(view?.proof?.level).toBe("L2");
+		expect(view?.proof?.ci).toEqual({ state: "passed", since: Date.parse("2026-10-25T09:23:00Z") });
 	});
 
 	it("relay log shows the run's lines, with each check command's exit code", async () => {

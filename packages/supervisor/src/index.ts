@@ -550,7 +550,7 @@ export {
 } from "./supervisor.js";
 export { addTokens, NO_TOKENS, TOKEN_BUCKETS, tokenBucketsOf, tokensBeyond } from "./tokens.js";
 export type * from "./types.js";
-export { AUTONOMY_LEVELS, ENFORCED_AUTONOMY, GATE_FIELDS } from "./types.js";
+export { AUTONOMY_LEVELS, ENFORCED_AUTONOMY, GATE_FIELDS, TASK_LOG_HUNK_LINES, TASK_LOG_TEXT_MAX } from "./types.js";
 // D-97: where a task's branch starts, when it builds on nothing, one task or several.
 export { branchBaseOf, type TaskBase, taskBase } from "./upstreams.js";
 export { andList, outcomeWord, statusWord, tryWord } from "./words.js";

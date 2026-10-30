@@ -1,0 +1,40 @@
+› #214                                                                                                                                   
+                                                                                                                                         
+#214 Login loops on Safari · from GitHub · opened by you 2 days ago                                                                      
+                                                                                                                                         
+✓ Understood    bug · medium · R1–R2                                                                                                     
+✓ Snapshot      snap_9f2c · cached                                                                                                       
+✓ Route         codex + claude · up to 25% of each 5-hour window, then it pauses                                                         
+· both agents said done · not verified yet · 11m · only Relay's own check turns a task green                                             
+                                                                                                                                         
+✗ stopped · nothing was proven after one repair · 11m 32s                                                                                
+                                                                                                                                         
+  Cause     the snapshot has no WebKit, so the Safari login loop could not be reproduced. Without a failing                              
+            test on main, neither fix can be shown to work, so Relay didn't open a PR.                                                   
+  Whose     Relay's snapshot setup, not your code, the agents or the providers. Both CLIs ran normally.                                  
+                                                                                                                                         
+  codex          ✗ said done · not verified · could not reproduce R1 · changed cookie SameSite · kept on relay/214-codex                 
+  claude         ✗ said done · not verified · could not reproduce R1 · changed redirect order  · kept on relay/214-claude                
+                                                                                                                                         
+  Used      claude 8% · codex 6% of their 5-hour windows (under the 25% task budget) · sandboxes removed                                 
+  Kept      both branches · every command in relay log 214                                                                               
+  Next      add WebKit to the snapshot blueprint, then retry with the same requirements                                                  
+            relay snapshot --add webkit && relay retry 214                                                                               
+                                                                                                                                         
+  Sent once, bell + phone: relay · #214 stopped (codex, claude): "couldn't reproduce, no WebKit". Same sentence on the issue.            
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? Add WebKit and retry now?   Y yes, ~2 min to rebuild the snapshot   n no   b check out the closest branch                              
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+scriptonia main · #214 stopped ·  1  needs you                                 claude 5h 42% · wk 55%  │  codex 5h 24% · wk 32%    ? keys

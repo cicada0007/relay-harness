@@ -23,16 +23,17 @@ import { matchesKey } from "@relay/tui";
 import { matchTask, type TaskBoard } from "../../../cli/task-verbs.js";
 import { parseSlashCommand, resolveSlashCommand } from "../../../core/slash-commands.js";
 import type { TaskView } from "../../../core/tasks/view.js";
-import type { ChatSurfaceHost, ChatSurfacePart } from "./chat-surface.js";
+import { runChatCommand } from "./chat-commands.js";
+import type { ChatSurface, ChatSurfaceHost, ChatSurfacePart } from "./chat-surface.js";
 import { CommandPalette } from "./command-palette.js";
-import { ConfigOverlay } from "./config-overlay.js";
+import { openConfig } from "./config-overlay.js";
 import { DiffReviewOverlay, defaultDiffTask } from "./diff-review-overlay.js";
-import { KeysOverlay } from "./keys-overlay.js";
-import { LessonsOverlay } from "./lessons-overlay.js";
+import { openKeys } from "./keys-overlay.js";
+import { openLessons } from "./lessons-overlay.js";
 import { keyChar } from "./overlay-frame.js";
 import { chatOverlayPorts, type OverlayPorts } from "./overlay-ports.js";
 import { defaultWatchTask, WatchOverlay } from "./watch-overlay.js";
-import { WhyOverlay } from "./why-overlay.js";
+import { openWhy } from "./why-overlay.js";
 
 /** The commands an overlay answers. */
 export const OVERLAY_COMMANDS = ["watch", "diff", "why", "lessons", "keys", "config"] as const;
@@ -75,15 +76,25 @@ export interface OverlaysPartOptions {
 	ports?: (host: ChatSurfaceHost) => OverlayPorts;
 }
 
-/** Opens one overlay over the chat. Returns false when it has nothing to show (no such task). */
-export function openTaskOverlay(host: ChatSurfaceHost, ports: OverlayPorts, request: OverlayRequest): boolean {
+/**
+ * Opens one view in the chat. Returns false when it has nothing to show (no such task). With the surface, a view about
+ * a task makes it the task in focus (C11's "ON THIS TASK").
+ */
+export function openTaskOverlay(
+	host: ChatSurfaceHost,
+	ports: OverlayPorts,
+	request: OverlayRequest,
+	surface?: ChatSurface,
+): boolean {
+	const context = { host, ports, ...(surface ? { surface } : {}) };
 	const openLog = (taskId: string) => {
-		new WatchOverlay({ host, ports, taskId }).open(true);
+		new WatchOverlay({ host, ports, taskId }).open();
 	};
+	if (request.taskId) surface?.noteTask(request.taskId);
 	switch (request.command) {
 		case "watch":
 			if (!request.taskId) return false;
-			new WatchOverlay({ host, ports, taskId: request.taskId }).open(true);
+			new WatchOverlay({ host, ports, taskId: request.taskId }).open();
 			return true;
 		case "diff":
 			if (!request.taskId) return false;
@@ -91,16 +102,16 @@ export function openTaskOverlay(host: ChatSurfaceHost, ports: OverlayPorts, requ
 			return true;
 		case "why":
 			if (!request.taskId) return false;
-			new WhyOverlay(host, ports, request.taskId, openLog).open(false);
+			openWhy(context, request.taskId, openLog);
 			return true;
 		case "lessons":
-			new LessonsOverlay(host, ports).open(false);
+			openLessons(context);
 			return true;
 		case "keys":
-			new KeysOverlay(host).open(false);
+			openKeys(context);
 			return true;
 		case "config":
-			new ConfigOverlay(host, ports).open(false);
+			openConfig(context);
 			return true;
 	}
 }
@@ -145,7 +156,8 @@ export function overlaysPart(options: OverlaysPartOptions = {}): ChatSurfacePart
 			/** Runs a palette choice: an overlay of ours opens; anything else is sent as if typed. */
 			const run = (text: string) => {
 				const request = overlayRequest(text, host.board());
-				if (request && openTaskOverlay(host, ports, request)) return;
+				if (request && openTaskOverlay(host, ports, request, surface)) return;
+				if (runChatCommand({ host, surface, ports }, text)) return;
 				host.setEditorText(text);
 				host.typeIntoEditor("\r");
 			};
@@ -154,17 +166,30 @@ export function overlaysPart(options: OverlaysPartOptions = {}): ChatSurfacePart
 				handle(data, context) {
 					if (!context.editorFocused) return false;
 					if (context.editorEmpty && data === "/") {
-						new CommandPalette({ host, run }).open(false);
+						new CommandPalette({
+							host,
+							surface,
+							run,
+							proposedLessons: async () => (await ports.lessons()).proposed.length,
+						}).open();
 						return true;
 					}
 					if (context.editorEmpty && keyChar(data) === "?") {
-						return openTaskOverlay(host, ports, { command: "keys" });
+						return openTaskOverlay(host, ports, { command: "keys" }, surface);
 					}
 					if (matchesKey(data, "enter")) {
-						const request = overlayRequest(host.editorText(), host.board());
-						if (!request) return false;
-						host.setEditorText("");
-						return openTaskOverlay(host, ports, request);
+						const text = host.editorText();
+						const request = overlayRequest(text, host.board());
+						if (request) {
+							host.setEditorText("");
+							return openTaskOverlay(host, ports, request, surface);
+						}
+						if (runChatCommand({ host, surface, ports }, text)) {
+							// A command that put words back in the prompt keeps them; else the line it ran goes.
+							if (host.editorText() === text) host.setEditorText("");
+							return true;
+						}
+						return false;
 					}
 					return false;
 				},

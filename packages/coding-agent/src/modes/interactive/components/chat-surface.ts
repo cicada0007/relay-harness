@@ -54,6 +54,11 @@ export interface ChatSurfaceHost {
 	setEditorText(text: string): void;
 	/** Gives the prompt the keyboard and hands it this key, as if typed there. */
 	typeIntoEditor(data: string): void;
+	/**
+	 * Puts a component where the prompt is, with the keyboard (P3's choices), or the prompt back with `undefined`.
+	 * Optional: a host without it leaves the prompt where it is.
+	 */
+	replacePrompt?(component: Component | undefined): void;
 	/** Opens a link in the person's browser (a pull request). */
 	openUrl(url: string): void;
 	/** Runs a task verb in the chat exactly as its slash command does: `/why 214` prints into the chat. */
@@ -64,6 +69,19 @@ export interface ChatSurfaceHost {
 	showStatus(text: string): void;
 	/** True while the chat's own agent is answering. */
 	isStreaming(): boolean;
+	/**
+	 * Added 30 Oct 2026 (the canvas match, lane "while it runs"). The plan meter of the status line's right side (M03),
+	 * at most `room` columns on a line `columns` wide, so a full-screen view (T09, C05, T14) keeps the status line as
+	 * drawn. Unset where there is no meter (tests that do not need one).
+	 */
+	planMeter?(columns: number, room: number): string | undefined;
+	/** Added 30 Oct 2026 (same): the branch the chat's folder is on, for a view's status line ("⎇ main"). */
+	branch?(): string | undefined;
+	/**
+	 * Added 30 Oct 2026 (same, M06): stops drawing the chat and hands the terminal to `run` (an agent's own screen in a
+	 * PTY), then draws the chat again exactly as it was.
+	 */
+	handOver?<T>(run: () => Promise<T>): Promise<T>;
 }
 
 /** A block in the live region just above the prompt. Blocks draw in `order`, lowest first. */
@@ -71,6 +89,17 @@ export interface LiveBlock {
 	id: string;
 	order: number;
 	component: Component;
+	/**
+	 * Where it draws: just above the prompt (the default, the live region M07 keeps small), or just below it, between
+	 * the prompt and the status line. Below is for what C11 draws there, the / palette while it is open; it has no
+	 * row cap of its own, so only a block that goes away when its question is answered belongs there.
+	 */
+	place?: "above" | "below";
+	/**
+	 * A menu the person opened (T18's palette, T19's keys): drawn after the live blocks, just above the prompt, and
+	 * not counted against `LIVE_REGION_MAX_ROWS`. It goes when the person closes it.
+	 */
+	menu?: boolean;
 }
 
 export interface StatusSegmentContext {
@@ -107,6 +136,18 @@ export interface ChatKeyHandler {
 	handle(data: string, context: KeyContext): boolean;
 }
 
+/**
+ * What the chat's own agent did, as parts are told it (added 30 Oct 2026 for C02's answer line): a reply started,
+ * a tool call ended, the reply ended with its messages. Only the fields parts read; the chat passes its events as
+ * they are.
+ */
+export interface ChatAgentEvent {
+	type: string;
+	toolName?: string;
+	isError?: boolean;
+	messages?: ReadonlyArray<{ role?: string; provider?: string; model?: string }>;
+}
+
 /** One piece of the redesigned chat. `install` registers what it needs and may return its own clean-up. */
 export interface ChatSurfacePart {
 	id: string;
@@ -121,8 +162,10 @@ export class ChatSurface {
 	private readonly segments: StatusSegment[] = [];
 	private readonly keys: ChatKeyHandler[] = [];
 	private readonly boardListeners = new Set<(board: TaskBoard | undefined) => void>();
+	private readonly agentListeners = new Set<(event: ChatAgentEvent) => void>();
 	private readonly disposers: Dispose[] = [];
 	private host: ChatSurfaceHost | undefined;
+	private taskInFocus: string | undefined;
 
 	/** Installs each part once, in order. A part that throws is skipped; the chat never fails for one. */
 	attach(host: ChatSurfaceHost, parts: readonly ChatSurfacePart[]): void {
@@ -164,6 +207,23 @@ export class ChatSurface {
 		return () => this.boardListeners.delete(listener);
 	}
 
+	/** Told each event of the chat's own agent (C02's answer line). */
+	onAgentEvent(listener: (event: ChatAgentEvent) => void): Dispose {
+		this.agentListeners.add(listener);
+		return () => this.agentListeners.delete(listener);
+	}
+
+	/** The chat calls this with each event of its own agent. */
+	publishAgentEvent(event: ChatAgentEvent): void {
+		for (const listener of [...this.agentListeners]) {
+			try {
+				listener(event);
+			} catch {
+				// A listener that throws misses this event.
+			}
+		}
+	}
+
 	/** The chat calls this after each read of the tasks. */
 	publishBoard(board: TaskBoard | undefined): void {
 		for (const listener of [...this.boardListeners]) {
@@ -176,8 +236,21 @@ export class ChatSurface {
 		this.host?.requestRender();
 	}
 
-	liveBlocks(): readonly LiveBlock[] {
-		return this.blocks;
+	/** The blocks drawn on one side of the prompt, in order. */
+	liveBlocks(place: "above" | "below" = "above"): readonly LiveBlock[] {
+		return this.blocks.filter((block) => (block.place ?? "above") === place);
+	}
+
+	/**
+	 * The task this chat is about now (C11's "ON THIS TASK · upload-limits"): the last one a part said the chat turned
+	 * to, by a card put in the chat or a task verb run here. Undefined until then, and the / palette shows T18's.
+	 */
+	noteTask(taskId: string | undefined): void {
+		this.taskInFocus = taskId;
+	}
+
+	notedTask(): string | undefined {
+		return this.taskInFocus;
 	}
 
 	statusSegments(side: StatusSegment["side"]): StatusSegment[] {
@@ -208,6 +281,8 @@ export class ChatSurface {
 		this.segments.length = 0;
 		this.keys.length = 0;
 		this.boardListeners.clear();
+		this.taskInFocus = undefined;
+		this.agentListeners.clear();
 		this.host = undefined;
 	}
 
@@ -218,26 +293,46 @@ export class ChatSurface {
 	}
 }
 
-/** The live region: every live block, in order, at most `LIVE_REGION_MAX_ROWS` rows, nothing wider than the line. */
+/**
+ * The live region: every live block on its side of the prompt, in order, nothing wider than the line. Above the
+ * prompt it is at most `LIVE_REGION_MAX_ROWS` rows, then any menu the person opened; below the prompt it is as tall as
+ * its blocks.
+ */
 export class LiveRegionComponent implements Component {
-	constructor(private readonly surface: ChatSurface) {}
+	constructor(
+		private readonly surface: ChatSurface,
+		private readonly place: "above" | "below" = "above",
+	) {}
 
 	render(width: number): string[] {
-		const lines: string[] = [];
-		for (const block of this.surface.liveBlocks()) {
-			let rendered: string[];
-			try {
-				rendered = block.component.render(width);
-			} catch {
-				continue;
+		const cap = this.place === "above" ? LIVE_REGION_MAX_ROWS : Number.POSITIVE_INFINITY;
+		const draw = (blocks: readonly LiveBlock[], limit: number): string[] => {
+			const lines: string[] = [];
+			for (const block of blocks) {
+				try {
+					lines.push(...block.component.render(width));
+				} catch {
+					continue;
+				}
+				if (lines.length >= limit) break;
 			}
-			lines.push(...rendered);
-			if (lines.length >= LIVE_REGION_MAX_ROWS) break;
-		}
-		return lines.slice(0, LIVE_REGION_MAX_ROWS).map((line) => truncateToWidth(line, width, ""));
+			return lines.slice(0, limit);
+		};
+		const blocks = this.surface.liveBlocks(this.place);
+		const out = [
+			...draw(
+				blocks.filter((block) => !block.menu),
+				cap,
+			),
+			...draw(
+				blocks.filter((block) => block.menu),
+				Number.POSITIVE_INFINITY,
+			),
+		].map((line) => truncateToWidth(line, width, ""));
+		return out;
 	}
 
 	invalidate(): void {
-		for (const block of this.surface.liveBlocks()) block.component.invalidate();
+		for (const block of this.surface.liveBlocks(this.place)) block.component.invalidate();
 	}
 }
