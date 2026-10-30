@@ -256,6 +256,8 @@ export interface ProofView {
 		change?: { added: number; removed: number };
 		note: string;
 		suggestion?: string;
+		/** The word in the line the note is about: P4's "60". */
+		token?: string;
 	};
 	/** Added 30 Oct 2026 (results). Why this attempt was picked: P4 "claude's diff was smaller". */
 	pickReason?: string;

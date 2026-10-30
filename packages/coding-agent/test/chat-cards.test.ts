@@ -17,6 +17,7 @@ import {
 	type KeyContext,
 } from "../src/modes/interactive/components/chat-surface.js";
 import { CHAT_SURFACE_PARTS } from "../src/modes/interactive/components/chat-surface-parts.js";
+import { MergeCheckCard } from "../src/modes/interactive/components/merge-check-card.js";
 import { ProvenCard } from "../src/modes/interactive/components/proven-card.js";
 import { QuestionCard } from "../src/modes/interactive/components/question-card.js";
 import { RedMainCard } from "../src/modes/interactive/components/red-main-card.js";
@@ -210,6 +211,44 @@ describe("the part: one card per transition", () => {
 		expect(calls.verbs).toEqual(["answer upload-limits 1"]);
 		// The answer printed after the card: it is still now, and takes no more keys.
 		expect(surface.dispatchKey("\r", EMPTY)).toBe(false);
+		surface.dispose();
+	});
+});
+
+describe("the part: the status line's keys, and /merge shows the proof first (P4)", () => {
+	test("the asking card's key hint is on the status line while it asks", () => {
+		const { host } = fakeHost();
+		const surface = new ChatSurface();
+		surface.attach(host, [taskCardsPart]);
+		surface.publishBoard(boardOf([uploadLimitsRacing]));
+		const hint = () =>
+			surface
+				.statusSegments("left")
+				.map((segment) => segment.render({ columns: 140, board: undefined }))
+				.filter((text) => text)
+				.map((text) => stripAnsi(text ?? ""));
+		expect(hint()).toEqual([]);
+		surface.publishBoard(boardOf([question]));
+		expect(hint()).toEqual(["↑↓ or 1–4 choose · enter answer · esc answer later"]);
+		surface.dispatchKey("\x1b", EMPTY);
+		expect(hint()).toEqual([]);
+		surface.dispose();
+	});
+
+	test("Enter on /merge <task> for a proven task shows the proof card instead of merging", () => {
+		const fake = fakeHost();
+		const board = boardOf([uploadLimitsProven]);
+		const host: ChatSurfaceHost = { ...fake.host, board: () => board };
+		const surface = new ChatSurface();
+		surface.attach(host, [taskCardsPart]);
+		host.setEditorText("/merge upload-limits");
+		expect(surface.dispatchKey("\r", { editorFocused: true, editorEmpty: false, streaming: false })).toBe(true);
+		expect(fake.calls.editor).toBe("");
+		expect(fake.chat.at(-1)).toBeInstanceOf(MergeCheckCard);
+		expect(fake.calls.verbs).toEqual([]);
+		// Anything else, or a task that is not proven, goes to the prompt as typed.
+		host.setEditorText("/merge 214");
+		expect(surface.dispatchKey("\r", { editorFocused: true, editorEmpty: false, streaming: false })).toBe(false);
 		surface.dispose();
 	});
 });

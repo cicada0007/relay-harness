@@ -509,3 +509,65 @@ export const c06View: TaskView = {
 	},
 	times: { createdAt: at(9, 10), startedAt: at(9, 14), updatedAt: at(9, 21) },
 };
+
+/** P4 · PR #231 proven L2 after the person's CI passed: check the proof, then merge. */
+export const p4View: TaskView = {
+	...c08View,
+	requirements: [
+		{ id: "R1", text: "11th upload in a minute gets a 429" },
+		{ id: "R2", text: "the 429 says when to retry" },
+		{ id: "R3", text: "one user doesn't block another" },
+		{ id: "R4", text: "anonymous uploads limited by IP" },
+	],
+	arms: [
+		{ ...codexProven, ended: { ending: "finished", proven: true, picked: false } },
+		{
+			name: "claude",
+			model: "opus-5.5",
+			sandbox: "b",
+			plan: { provider: "claude" },
+			ended: { ending: "finished", proven: true, picked: true },
+		},
+	],
+	proof: {
+		level: "L2",
+		by: "claude",
+		commit: "a4c9e12",
+		checks: [
+			{ name: "pnpm test", kind: "project", passed: true },
+			{ name: "pnpm lint", kind: "project", passed: true },
+			{ name: "pnpm typecheck", kind: "project", passed: true },
+			...R.map((requirement, index) => ({
+				name: requirement.id,
+				kind: "requirement" as const,
+				passed: true,
+				requirement: requirement.id,
+				test: TESTS[index],
+			})),
+		],
+		notVerified: [
+			"behaviour against your production Redis",
+			"traffic above 50 requests/second",
+			"your approval (L3)",
+		],
+		testsTouched: 0,
+		tests: { passed: 14, failed: 0, added: 4 },
+		scope: { files: 4, added: 74, removed: 2, allInPlan: true, newPackages: 0 },
+		ci: { state: "passed" },
+		pickReason: "claude's diff was smaller",
+		approver: "@api-team",
+		flag: {
+			file: "src/middleware/rateLimit.ts",
+			line: 16,
+			// The flagged line's own text, a template literal in the code it comes from.
+			// biome-ignore lint/suspicious/noTemplateCurlyInString: this is source text shown on screen, not a template.
+			text: "const { count, retryAfter } = await hit(`rl:${id}`, 60)",
+			token: "60",
+			before: 15,
+			after: 22,
+			change: { added: 41, removed: 2 },
+			note: "The 60-second window is hard-coded. Your other limits live in config/limits.ts.",
+			suggestion: "move it to config/limits.ts",
+		},
+	},
+};
