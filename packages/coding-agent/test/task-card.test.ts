@@ -11,7 +11,8 @@ import { join } from "node:path";
 import { QueueStore } from "@relay/supervisor";
 import { type Component, visibleWidth } from "@relay/tui";
 import stripAnsi from "strip-ansi";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { onlyAgents } from "../src/core/meta/queue-runner.js";
 import { readUnderstanding } from "../src/core/meta/understand/understanding.js";
 import { taskText } from "../src/core/queue/task-text.js";
 import {
@@ -184,8 +185,8 @@ describe("the draft", () => {
 			{ name: "codex" as const, plan: "ChatGPT Pro" },
 		];
 		expect(draftRoute("hard", agents, true)).toEqual([
-			{ agent: "codex", plan: { provider: "codex", name: "ChatGPT Pro" }, estimatePct: 10 },
-			{ agent: "claude", plan: { provider: "claude", name: "Claude Max" }, estimatePct: 15 },
+			{ agent: "codex", plan: { provider: "codex", name: "ChatGPT Pro" }, estimatePct: 10, minutes: 8 },
+			{ agent: "claude", plan: { provider: "claude", name: "Claude Max" }, estimatePct: 15, minutes: 9 },
 		]);
 		expect(draftRoute("easy", agents, true).map((row) => row.agent)).toEqual(["codex"]);
 		expect(draftRoute("hard", agents, false)).toEqual([{ agent: "relay" }]);
@@ -305,9 +306,10 @@ describe("the card in the chat", () => {
 				.statusSegments("left")
 				.map((segment) => stripAnsi(segment.render({ columns: 137, board: undefined }) ?? ""))
 				.join("");
-		expect(left()).toBe("not started, your call");
+		// A task said first, at 137 columns: T06's fields and its status words.
+		expect(left()).toBe("add-rate-limiting-to-src-api-upload-ts · not started, your call");
 		opened.card!.handleInput("e");
-		expect(left()).toBe("editing requirements");
+		expect(left()).toBe("add-rate-limiting-to-src-api-upload-ts · not started · editing requirements");
 		opened.card!.handleInput("\x1b");
 		opened.card!.handleInput("\x1b");
 		expect(left()).toBe("");
@@ -326,34 +328,71 @@ describe("the card in the chat", () => {
 		expect(surface.dispatchKey(ENTER, { editorFocused: true, editorEmpty: false, streaming: false })).toBe(false);
 	});
 
-	test("the card at 137 columns: C03/T06's fields, inferred mark with file:line, plan % route, the one question", async () => {
+	test("below 139 columns: T06's fields, inferred mark with file:line, plan % route, the one question", async () => {
 		const { card } = await openCard();
-		const lines = plain(card!.render(137));
+		const lines = plain(card!.render(110));
 		const text = lines.join("\n");
-		expect(text).toContain("● That's a task. Here's how I read it — Relay itself will test exactly these 4 things");
 		expect(text).toContain("Understood in 3s · Read src/api/upload.ts");
-		expect(text).toContain("Task add-rate-limiting-to-src-api-upload-ts");
 		expect(text).toMatch(/Kind\s+feature/u);
-		expect(text).toMatch(/History\s+2 similar tasks in this repo · 1 proven/u);
+		expect(text).toMatch(/History\s+2 similar tasks in this repo/u);
 		expect(text).toMatch(/Lesson\s+Redis only through lib\/redis/u);
 		expect(text).toMatch(/R4\s+anonymous uploads are limited by IP\s+inferred · src\/api\/upload\.ts:4/u);
 		expect(text).toMatch(/Assumed\s+store is Redis/u);
 		expect(text).toMatch(/Route\s+codex\s+~\d+% of 5h\s+ChatGPT Pro/u);
-		expect(text).toContain("up to 25% of a 5-hour window");
-		expect(text).toContain("keeps 20% of each weekly limit for you");
+		expect(text).toContain("up to 25% of a 5-hour window, then it pauses");
 		expect(text).not.toContain("$");
 		const question = lines.find((line) => line.startsWith("?"));
-		expect(question).toMatch(/Y yes {3}n keep chatting {3}e edit requirements {3}r change route {3}q queue it/u);
-		for (const line of card!.render(137)) expect(visibleWidth(line)).toBeLessThanOrEqual(137);
+		expect(question).toMatch(/Y yes {3}n no {3}e edit requirements {3}r change route {3}q queue it/u);
+		for (const line of card!.render(110)) expect(visibleWidth(line)).toBeLessThanOrEqual(110);
 	});
 
-	test("at 80 columns nothing is wider than the terminal, requirements wrap rather than cut, the keys are shorter", async () => {
+	test("a task said first is P1's hand-off; after a question in this chat it is C03's card, at 140 columns", async () => {
+		const first = await openCard();
+		const handoff = plain(first.card!.render(139)).join("\n");
+		expect(handoff).toContain("● Done means all four pass in tests that Relay runs itself, on a clean copy:");
+		expect(handoff).toContain("❯ 1. Go — I'll be away");
+		expect(handoff).toContain('2. Change what "done" means');
+
+		const surface = new ChatSurface();
+		const { host, chat, calls } = fakeHost();
+		const { start } = fakeStart();
+		surface.attach(host, [
+			taskCardPart({ understand: (request) => understandRequest(request, ports()), start: () => start }),
+		]);
+		calls.editor = "why does upload.ts accept anonymous uploads at all?";
+		expect(surface.dispatchKey(ENTER, { editorFocused: true, editorEmpty: false, streaming: false })).toBe(false);
+		calls.editor = REQUEST;
+		surface.dispatchKey(ENTER, { editorFocused: true, editorEmpty: false, streaming: false });
+		await flush();
+		await flush();
+		const card = chat.find((each): each is TaskCard => each instanceof TaskCard)!;
+		expect(card.layout(145)).toBe("card");
+		const text = plain(card.render(145)).join("\n");
+		expect(text).toContain(
+			"● That's a task. Here's how I read it — Relay itself will test exactly these four things",
+		);
+		expect(text).toContain("╭─Task add-rate-limiting-to-src-api-upload-ts");
+		expect(text).toContain("❯ 1. Yes, start it");
+		expect(text).toContain("2. Edit the requirements first");
+		expect(text).toContain("3. Queue it and keep chatting");
+		// ↓ ↓ then ↵ queues it; nothing started.
+		card.handleInput("\x1b[B");
+		card.handleInput("\x1b[B");
+		card.handleInput(ENTER);
+		await flush();
+		await flush();
+		expect(card.state()).toBe("settled");
+		// Typing on the card goes to the prompt as a change to the requirements.
+		expect(card.layout(150)).toBe("card");
+		expect(card.layout(120)).toBe("fields");
+	});
+
+	test("at 80 columns nothing is wider than the terminal and the keys are shorter", async () => {
 		const { card } = await openCard();
 		const raw = card!.render(80);
 		for (const line of raw) expect(visibleWidth(line)).toBeLessThanOrEqual(80);
 		const text = plain(raw).join("\n");
-		expect(text).toContain("inferred · src/api/upload.ts:4");
-		expect(text).toContain("11th POST /api/upload in 60s from one user returns 429");
+		expect(text).toContain("R4  anonymous uploads are limited by IP");
 		expect(plain(raw).find((line) => line.startsWith("?"))).toMatch(/Y yes {3}n no {3}e edit {3}r route {3}q queue/u);
 	});
 
@@ -426,11 +465,13 @@ describe("the card in the chat", () => {
 		surface.dispatchKey(ENTER, { editorFocused: true, editorEmpty: false, streaming: false });
 		await flush();
 		const card = chat[0] as TaskCard;
-		const text = plain(card.render(137)).join("\n");
+		const text = plain(card.render(110)).join("\n");
 		expect(text).toMatch(/Route\s+codex\s+~10% of 5h\s+ChatGPT Pro/u);
 		expect(text).toMatch(/\s+claude\s+~15% of 5h\s+Claude Max/u);
-		expect(text).toContain("up to 25% of a 5-hour window each, then it pauses · the first proven stops the other");
+		expect(text).toContain("up to 25% of a 5-hour window each, then it pauses · first proven stops the other");
 		expect(text).toContain("? Start 2 agents with these requirements?");
+		const handoff = plain(card.render(139)).join("\n");
+		expect(handoff).toContain("2 agents try it separately · about 9 minutes · the better proven result wins");
 		card.handleInput(ENTER);
 		await flush();
 		await flush();
@@ -475,10 +516,15 @@ describe("the card in the chat", () => {
 		]);
 		// A changed inferred line is the person's.
 		expect(draft.requirements[2]?.inferred).toBeUndefined();
-		text = plain(card!.render(137)).join("\n");
-		expect(text).toContain("● Your requirements. Relay itself will test exactly these 4 things");
-		expect(text).toMatch(/changed\s+R3 {2}now: anonymous uploads are limited by IP, 5 per minute/u);
 		card!.handleInput("e");
+		text = plain(card!.render(137)).join("\n");
+		expect(text).toContain("? Start it with these requirements? e");
+		card!.handleInput("\x1b[B");
+		card!.handleInput("\x7f");
+		expect(plain(card!.render(137)).join("\n")).toMatch(
+			/changed {3}R2 {2}now the 429 carries Retry-After between 1 and 60 second$/mu,
+		);
+		card!.handleInput("s");
 		card!.handleInput(ENTER);
 		await flush();
 		await flush();
@@ -557,5 +603,138 @@ describe("the queue ports, on a scratch repository", () => {
 		expect(started).toBeUndefined();
 		// The sign-in rule (D-71/D-81) holds a run on a machine nobody signed in on; adding was never refused.
 		await start.run().catch((error: unknown) => expect(String(error)).toMatch(/sign/iu));
+	});
+});
+
+describe("the card's choices behind the canvas (C03, T07)", () => {
+	test("3. Just codex starts the first agent alone: the choice is kept for the run, which cuts the plan to it", async () => {
+		const agents = [
+			{ name: "claude" as const, plan: "Claude Max" },
+			{ name: "codex" as const, plan: "ChatGPT Pro" },
+		];
+		const surface = new ChatSurface();
+		const { host, chat, calls } = fakeHost();
+		const choices: Array<{ only?: string[] } | undefined> = [];
+		const start: TaskStartPorts = {
+			add: async (_draft, choice) => {
+				choices.push(choice);
+				return { taskId: "t1", name: "upload-limits" };
+			},
+			run: async () => "started",
+		};
+		const understand = async (request: string) => ({
+			...(await understandRequest(request, ports())),
+			route: draftRoute("hard", agents, true),
+		});
+		surface.attach(host, [taskCardPart({ understand, start: () => start })]);
+		calls.editor = "what does upload.ts do?";
+		surface.dispatchKey(ENTER, { editorFocused: true, editorEmpty: false, streaming: false });
+		calls.editor = REQUEST;
+		surface.dispatchKey(ENTER, { editorFocused: true, editorEmpty: false, streaming: false });
+		await flush();
+		await flush();
+		const card = chat.find((each): each is TaskCard => each instanceof TaskCard)!;
+		const text = plain(card.render(145)).join("\n");
+		expect(text).toContain("❯ 1. Yes, start both");
+		expect(text).toContain("3. Just codex");
+		card.handleInput("3");
+		card.handleInput(ENTER);
+		await flush();
+		await flush();
+		expect(choices).toEqual([{ only: ["codex"] }]);
+		expect(plain(card.render(145)).join("\n")).toContain("● Started upload-limits · codex · attached to this chat");
+		const plan = {
+			arms: [
+				{
+					id: "a1",
+					harness: "codex" as const,
+					model: "default",
+					strategy: "direct" as const,
+					budgetUsd: 4,
+					where: "local" as const,
+				},
+				{
+					id: "a2",
+					harness: "claude-code" as const,
+					model: "default",
+					strategy: "direct" as const,
+					budgetUsd: 4,
+					where: "local" as const,
+				},
+			],
+			budgetUsd: 10,
+			reason: "A hard feature.",
+		};
+		const cut = onlyAgents(plan, ["codex"]);
+		expect(cut.arms.map((arm) => arm.harness)).toEqual(["codex"]);
+		expect(cut.reason).toContain("You chose codex on the task card, so only it starts.");
+		expect(onlyAgents(plan, ["relay"]).arms).toHaveLength(2);
+	});
+
+	test("C03: words typed on the card go to the prompt; ↵ there reads the task again with the change", async () => {
+		const surface = new ChatSurface();
+		const { host, chat, calls } = fakeHost();
+		const asked: string[] = [];
+		surface.attach(host, [
+			taskCardPart({
+				understand: (request) => {
+					asked.push(request);
+					return understandRequest(request, ports());
+				},
+				start: () => fakeStart().start,
+			}),
+		]);
+		calls.editor = "where is the upload route?";
+		surface.dispatchKey(ENTER, { editorFocused: true, editorEmpty: false, streaming: false });
+		calls.editor = REQUEST;
+		surface.dispatchKey(ENTER, { editorFocused: true, editorEmpty: false, streaming: false });
+		await flush();
+		await flush();
+		const card = chat.find((each): each is TaskCard => each instanceof TaskCard)!;
+		card.render(145);
+		card.handleInput("x");
+		expect(calls.typed).toEqual(["x"]);
+		calls.editor = "files over 10 MB get 413";
+		expect(surface.dispatchKey(ENTER, { editorFocused: true, editorEmpty: false, streaming: false })).toBe(true);
+		await flush();
+		await flush();
+		expect(asked.at(-1)).toBe(`${REQUEST}. files over 10 MB get 413`);
+		expect(card.state()).toBe("gate");
+	});
+
+	test("T07: a changed line is restated as a test, after a pause in typing", async () => {
+		vi.useFakeTimers();
+		try {
+			const surface = new ChatSurface();
+			const { host, chat, calls } = fakeHost();
+			surface.attach(host, [
+				taskCardPart({
+					understand: (request) => understandRequest(request, ports()),
+					start: () => fakeStart().start,
+					check: async (requirement) =>
+						`6th anonymous upload in 60s from one IP returns 429 (${requirement.length})`,
+				}),
+			]);
+			calls.editor = REQUEST;
+			surface.dispatchKey(ENTER, { editorFocused: true, editorEmpty: false, streaming: false });
+			await vi.advanceTimersByTimeAsync(1);
+			const card = chat.find((each): each is TaskCard => each instanceof TaskCard)!;
+			card.handleInput("e");
+			for (let index = 0; index < 3; index++) card.handleInput("\x1b[B");
+			card.handleInput("\x1b[200~, 5 per minute\x1b[201~");
+			expect(plain(card.render(137)).join("\n")).not.toContain("checked");
+			await vi.advanceTimersByTimeAsync(700);
+			const text = plain(card.render(137)).join("\n");
+			expect(text).toMatch(/changed {3}R4 {2}now anonymous uploads are limited by IP, 5 per minute/u);
+			expect(text).toMatch(/checked {3}R4 is still testable: 6th anonymous upload in 60s from one IP returns 429/u);
+			// ctrl+g hands the list to the prompt's editor key; ↵ in the prompt brings it back.
+			card.handleInput("\x07");
+			expect(calls.typed.at(-1)).toBe("\x07");
+			calls.editor = "R1 one\nR2 two";
+			surface.dispatchKey(ENTER, { editorFocused: true, editorEmpty: false, streaming: false });
+			expect(plain(card.render(137)).join("\n")).toMatch(/R2 {2}two/u);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

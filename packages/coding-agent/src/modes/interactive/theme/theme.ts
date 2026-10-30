@@ -5,6 +5,7 @@ import {
 	bestAnsiColor,
 	blendColor,
 	type EditorTheme,
+	type FileListTheme,
 	getDefaultTerminalColors,
 	getTerminalBackgroundKind,
 	isLightColor,
@@ -13,7 +14,6 @@ import {
 	type Rgb,
 	rgbTo256,
 	rgbToHex,
-	type SelectListTheme,
 	setOutputStyle,
 } from "@relay/tui";
 import chalk, { chalkStderr } from "chalk";
@@ -1577,10 +1577,12 @@ export function getMarkdownTheme(): MarkdownTheme {
 	};
 }
 
-export function getSelectListTheme(): SelectListTheme {
+export function getSelectListTheme(): FileListTheme {
 	return {
 		selectedPrefix: (text: string) => theme.fg("accent", text),
 		selectedText: (text: string) => theme.fg("accent", text),
+		// T05: the @ list's selected row, on the selection tint.
+		selectedRow: (text: string) => theme.bg("selectedBg", theme.fg("text", text)),
 		description: (text: string) => theme.fg("muted", text),
 		argumentHint: (text: string) => theme.fg("mdCode", text),
 		sourceTag: (text: string) => theme.fg("dim", text),

@@ -286,7 +286,13 @@ import { BorderedLoader } from "./components/bordered-loader.js";
 import { BranchSummaryMessageComponent } from "./components/branch-summary-message.js";
 import { type FullPaneOverlayOptions, showFullPaneOverlay } from "./components/centered-overlay.js";
 import { ChatHeaderLine, type HeaderAgent, headerText, welcomeKind, whatsNewLines } from "./components/chat-header.js";
-import { ChatSurface, type ChatSurfaceHost, type KeyContext, LiveRegionComponent } from "./components/chat-surface.js";
+import {
+	type ChatAgentEvent,
+	ChatSurface,
+	type ChatSurfaceHost,
+	type KeyContext,
+	LiveRegionComponent,
+} from "./components/chat-surface.js";
 import { CHAT_SURFACE_PARTS } from "./components/chat-surface-parts.js";
 import {
 	CompactionOutcomeMessageComponent,
@@ -7104,6 +7110,8 @@ export class InteractiveMode {
 		this.footer.invalidate();
 		this.loadingAnimation?.markActivity();
 		this.updateConnectionStateFromEvent(event);
+		// C02: the chat's parts are told what its own agent does (the answer line under a reply).
+		this.chatSurface.publishAgentEvent(event as ChatAgentEvent);
 		// A new user message resets the activity tracker to 0, so the in-flight baseline must
 		// reset with it. (agent_start on auto-retry does not reset the tracker.)
 		if (event.type === "message_start") {
