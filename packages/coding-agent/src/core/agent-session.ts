@@ -1233,6 +1233,8 @@ export class AgentSession {
 	private _branchSummaryOperation: Promise<void> | undefined = undefined;
 
 	private _retryAbortController: AbortController | undefined = undefined;
+	/** Ends the wait before the next retry early, without cancelling it (M04's "r retry now"). */
+	private _retrySkipController: AbortController | undefined = undefined;
 	private _retryAttempt = 0;
 	private _retryStreakStartedAt: number | undefined = undefined;
 	private _retryPromise: Promise<void> | undefined = undefined;
@@ -11882,8 +11884,13 @@ export class AgentSession {
 		}
 
 		this._retryAbortController = new AbortController();
+		this._retrySkipController = new AbortController();
+		const skip = this._retrySkipController.signal;
 		try {
-			await sleep(delayMs, this._retryAbortController.signal);
+			await sleep(delayMs, AbortSignal.any([this._retryAbortController.signal, skip])).catch((error: unknown) => {
+				// "Retry now" ends the wait and goes on to the attempt; a cancel still cancels.
+				if (!skip.aborted || this._retryAbortController?.signal.aborted) throw error;
+			});
 		} catch {
 			const attempt = this._retryAttempt;
 			this._markProviderAuthStaleForRetryFailure(message, options);
@@ -11905,6 +11912,13 @@ export class AgentSession {
 			this.agent.continue().catch(() => {});
 		}, 0);
 
+		return true;
+	}
+
+	/** M04's "r retry now": skips the rest of the wait before the next attempt. False when no retry is waiting. */
+	retryNow(): boolean {
+		if (!this._retryAbortController || !this._retrySkipController) return false;
+		this._retrySkipController.abort();
 		return true;
 	}
 

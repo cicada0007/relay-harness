@@ -1,8 +1,10 @@
-Why these agents  upload-limits · feature · hard · scriptonia
+Why these agents  router · feature · scriptonia
 
-  agent    model         plan          result               used
-  codex    gpt-6.1-sol   ChatGPT Pro   working · plan 4/6   4% of 5h
-  claude   opus-5.5      Claude Max    working · plan 3/7   5% of 5h
+  agent    model          plan           proven    usage per proven    median time    decision
+  codex    gpt-6.1-sol    ChatGPT Pro                                                 picked
+  claude   opus-5.5       Claude Max                                                  picked  start rule: hard tasks get a second agent
+
+  budget   each may use up to 25% of its 5-hour window, then it pauses · 20% of each weekly limit kept for you
 
 Why this pick  proven › complete › smallest › least usage
 
@@ -10,6 +12,8 @@ Why this pick  proven › complete › smallest › least usage
 
 What it used
 
-  codex 4% · claude 5% of 5h
+  codex      4% of 5h      claude     5% of 5h      total  codex 4% · claude 5%
+  Relay's checks run on your machine and use no plan usage · both agents ran on their configured models, no fallback
+  each agent ran as its official CLI, signed in as you · Relay never saw or stored your logins
 
-Every line here comes from the task's records.   relay why upload-limits --json for them · relay log upload-limits
+Every line here comes from the task log and arm-outcomes.jsonl.   relay why upload-limits --json for the raw records · relay log upload-limits

@@ -1,0 +1,44 @@
+
+
+
+
+
+
+
+
+
+
+
+
+●  codex  follow-up: 60 moved into config/limits.ts · Relay re-ran the proof on 9d2f4b7 · exit 0 · R1–R4 ✓ · 0 tests changed · PR #231 updated
+● CI on PR #231 passed · build · test · e2e · proven ✓ L2 of 3 · L3 is your approval
+╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ › /  type to filter · fuzzy, so /ex finds /export · runs now, even while agents work                                                          │
+╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  ON THIS TASK · upload-limits
+  /merge               merge PR #231 · proven ✓ L2, CI passed                                                       relay merge 231
+  /diff                review the diff here, hunk by hunk                                                           relay diff 231
+  /why                 why codex was picked, and Relay's checks, with numbers                                       relay why 231
+  /log                 every command each agent and Relay ran                                                       relay log upload-limits
+  /undo                turn: retract last message · files: restore snapshot · effects: what can't be undone         relay undo <scope>
+  /copy                last answer or a picked code block, as raw markdown                                          relay copy
+  TASKS
+  /queue               hand a task to Relay and keep going                                                          relay queue "…"
+  /watch               attach to claude or codex, unmodified · ctrl+] then d detaches                               relay watch
+  /answer              answer a parked question · the task picks up                                                 relay answer
+  /retry               run a stopped task again · #214 ✗ stopped                                                    relay retry 214
+  /stop                stop one agent, or a whole task                                                              relay stop
+  /status              queued ○ · running ⠹ · waiting ◷ · needs your answer ? · stopped ✗ · proven ✓                relay status
+  THIS REPO
+  /lessons             accept or remove what Relay learned · 1 proposed                                             relay lessons
+  /usage               your Claude and ChatGPT plan limits, per task                                                relay usage
+  /export              save a task's transcript as md, html or json                                                 relay export md|html|json
+  /motion              full · reduced · off · reduced freezes the spinner, never timers                             relay config motion
+  /theme               auto, follows your terminal background · colour-blind safe diffs                             relay config theme
+  /config              agents, proof commands, allowed / never, budget, sandbox, notifications                      relay config
+ scriptonia ⎇ main · 0 need you · ↑↓ choose · tab complete · enter run · each works from your shell   claude 5h 44% · wk 54%  │  codex 5h 31% · wk 33%
+
+
+
+
+

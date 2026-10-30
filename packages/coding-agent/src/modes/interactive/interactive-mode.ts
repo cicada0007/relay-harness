@@ -302,7 +302,7 @@ import { CompactionSummaryMessageComponent } from "./components/compaction-summa
 import { ConfigurationMenuComponent, type ConfigurationMenuTab } from "./components/configuration-menu.js";
 import { formatContextTree } from "./components/context-tree-format.js";
 import { isCompactAgentMessageNeighbor } from "./components/conversation-components.js";
-import { CountdownTimer } from "./components/countdown-timer.js";
+import type { CountdownTimer } from "./components/countdown-timer.js";
 import { CustomEditor, promptPlaceholder } from "./components/custom-editor.js";
 import { CustomMessageComponent } from "./components/custom-message.js";
 import { DynamicBorder } from "./components/dynamic-border.js";
@@ -326,6 +326,7 @@ import { OnboardingAgentsPanel } from "./components/onboarding-agents-panel.js";
 import { OnboardingMenuComponent } from "./components/onboarding-menu.js";
 import { OnboardingPrefsPanel } from "./components/onboarding-prefs-panel.js";
 import { OnboardingRepoPanel } from "./components/onboarding-repo-panel.js";
+import { providerRetryHub } from "./components/provider-retry.js";
 import {
 	MalformedRefinementOutcomeMessageComponent,
 	RefinementOutcomeMessageComponent,
@@ -372,6 +373,8 @@ import { UserMessageSelectorComponent } from "./components/user-message-selector
 import { USER_PROMPT_PREFIX } from "./components/user-row.js";
 import { findSessionToContinue, formatContinueHint } from "./continue-hint.js";
 import { CtrlCLadder, LADDER_ARM_MS } from "./control/ctrl-c-ladder.js";
+import { exitLines, runningAgents } from "./control/exit-words.js";
+import { INTERRUPTED_WORDS } from "./control/interrupted.js";
 import { FeatureHintDeck } from "./feature-hints.js";
 import { FirstTaskController } from "./first-task.js";
 import { scopeHeartbeatsToSession } from "./heartbeat-scope.js";
@@ -1139,6 +1142,8 @@ export class InteractiveMode {
 	 */
 	private readonly chatSurface = new ChatSurface();
 	private readonly liveRegion = new LiveRegionComponent(this.chatSurface);
+	/** C11: what a part draws between the prompt and the status line (the / palette while it is open). */
+	private readonly liveRegionBelow = new LiveRegionComponent(this.chatSurface, "below");
 	private taskBoard: TaskBoard | undefined;
 	private taskBoardTimer: NodeJS.Timeout | undefined;
 	private taskBoardReading: Promise<TaskBoard | undefined> | undefined;
@@ -1928,6 +1933,7 @@ export class InteractiveMode {
 		}
 		this.mainContainer.addChild(this.liveRegion);
 		this.mainContainer.addChild(this.editorContainer);
+		this.mainContainer.addChild(this.liveRegionBelow);
 		this.mainContainer.addChild(this.subagentSummaryLine);
 		this.mainContainer.addChild(this.widgetContainerBelow);
 		this.footerSlot.addChild(this.statusLine);
@@ -5093,7 +5099,7 @@ export class InteractiveMode {
 			return;
 		}
 		// Compaction/retry own the status container while active; don't fight them.
-		if (this.autoCompactionLoader || this.retryLoader) {
+		if (this.autoCompactionLoader || this.retryLoader || providerRetryHub.retry) {
 			return;
 		}
 		// Remount the refine loader if another owner (e.g. a compaction) cleared it.
@@ -6505,6 +6511,12 @@ export class InteractiveMode {
 						await this.handleCloneCommand();
 						return;
 					}
+					// M04: "/undo turn" retracts the last message and its reply, with /rewind's own fork.
+					if (commandVerb.word === "last") {
+						this.editor.setText("");
+						await this.rewindLastMessage();
+						return;
+					}
 					if (commandVerb.word === "tree") {
 						this.editor.setText("");
 						restorePromptStashAfterSubmit = false;
@@ -7315,10 +7327,11 @@ export class InteractiveMode {
 							this.workingStartedAt === undefined
 								? ""
 								: ` · ${this.formatWorkingElapsed(Date.now() - this.workingStartedAt)}`;
+						// M04: an interrupt keeps the draft and the chat can carry on: "● Interrupted · resumable".
 						errorMessage =
 							retryAttempt > 0
 								? `Aborted after ${retryAttempt} retry attempt${retryAttempt > 1 ? "s" : ""}${elapsedSuffix}`
-								: `Operation aborted${elapsedSuffix}`;
+								: INTERRUPTED_WORDS;
 						this.streamingMessage.errorMessage = errorMessage;
 					}
 					this.ensureAssistantStreamingComponent(event.message).updateContent(this.streamingMessage, false);
@@ -7474,33 +7487,26 @@ export class InteractiveMode {
 			}
 
 			case "auto_retry_start": {
+				// M04: the provider-retry box in the live region (control-part.ts), a countdown and no spinner.
 				this.stopWorkingLoader();
 				this.statusContainer.clear();
 				this.retryCountdown?.dispose();
-				const retryMessage = (seconds: number) =>
-					`Retrying (${event.attempt}/${event.maxAttempts}) in ${seconds}s... (${keyText("app.clear")} to cancel)`;
-				this.retryLoader = new Loader(
-					this.ui,
-					(spinner) => theme.fg("muted", spinner),
-					(text) => theme.fg("muted", text),
-					retryMessage(Math.ceil(event.delayMs / 1000)),
-				);
-				this.retryCountdown = new CountdownTimer(
-					event.delayMs,
-					this.ui,
-					(seconds) => {
-						this.retryLoader?.setMessage(retryMessage(seconds));
-					},
-					() => {
-						this.retryCountdown = undefined;
-					},
-				);
-				this.statusContainer.addChild(this.retryLoader);
+				const connection = this.agentConnection as { retryNow?: () => Promise<void> };
+				providerRetryHub.retryNow = connection.retryNow ? () => void connection.retryNow?.() : undefined;
+				providerRetryHub.start({
+					who: "relay",
+					provider: this.getCurrentModel()?.provider,
+					errorMessage: event.errorMessage,
+					attempt: event.attempt,
+					maxAttempts: event.maxAttempts,
+					retryAt: Date.now() + event.delayMs,
+				});
 				this.ui.requestRender();
 				break;
 			}
 
 			case "auto_retry_end": {
+				providerRetryHub.end();
 				if (this.retryCountdown) {
 					this.retryCountdown.dispose();
 					this.retryCountdown = undefined;
@@ -7863,8 +7869,9 @@ export class InteractiveMode {
 			   getters here are read by callers that never initialise the theme —
 			   styling at the source made this method throw "Theme not initialized"
 			   for anyone asking what the tray says. */
+			// M04: "ctrl+c again to exit", key names lower case as every hint writes them.
 			const clearKey = keyText("app.clear");
-			return clearKey ? `Press ${clearKey} again to exit` : "Press again to exit";
+			return clearKey ? `${clearKey.toLowerCase()} again to exit` : "again to exit";
 		}
 		const text = this.editor.getExpandedText?.() ?? this.editor.getText();
 		if (!this.isAgentStreaming() || !text.trim()) {
@@ -8794,6 +8801,13 @@ export class InteractiveMode {
 		const resumeHint = formatResumeHint(sessionStats);
 		if (resumeHint) {
 			console.log(resumeHint);
+		}
+		// M04, rung 4: the screen closes, background agents keep running, and the shell is told so.
+		for (const line of exitLines(runningAgents(this.taskBoard?.views), {
+			dim: (text) => theme.fg("muted", text),
+			bright: (text) => theme.bold(theme.fg("text", text)),
+		})) {
+			console.log(line);
 		}
 		process.exit(0);
 	}
@@ -10559,6 +10573,27 @@ export class InteractiveMode {
 			);
 			return { component: selector, focus: selector.getMessageList() };
 		});
+	}
+
+	/** `/rewind last` (M04's `/undo turn`): back to before the last message, which comes back into the prompt. */
+	private async rewindLastMessage(): Promise<void> {
+		try {
+			const userMessages = await this.agentConnection.getUserMessagesForForking();
+			const last = userMessages.at(-1);
+			if (!last) {
+				this.showStatus("No messages to fork from");
+				return;
+			}
+			const result = await this.agentConnection.fork(last.entryId);
+			if (result.cancelled) {
+				this.ui.requestRender();
+				return;
+			}
+			await this.renderCurrentSessionState();
+			this.editor.setText(result.selectedText ?? last.text);
+		} catch (error: unknown) {
+			this.showError(error instanceof Error ? error.message : String(error));
+		}
 	}
 
 	private async handleCloneCommand(): Promise<void> {
@@ -12361,8 +12396,9 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 			// rows here would push the page past one screen.
 			addLabel("more");
 			const names = help.more.map((row) => `/${row.name}`);
-			const half = Math.ceil(names.length / 2);
-			for (const line of [names.slice(0, half), names.slice(half)]) {
+			// Three lines since the canvas's palette brought /queue, /undo, /theme, /open and /snapshot (30 Oct 2026).
+			const third = Math.ceil(names.length / 3);
+			for (const line of [names.slice(0, third), names.slice(third, 2 * third), names.slice(2 * third)]) {
 				if (line.length > 0) list.addChild(new TruncatedText(theme.fg("muted", line.join("  "))));
 			}
 			list.addChild(new Spacer(1));

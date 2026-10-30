@@ -90,3 +90,23 @@ export function markRemovedWord(text: string): string {
 export function markAddedWord(text: string): string {
 	return `{+${text}+}`;
 }
+
+/**
+ * A state word and what follows it on a board row, as M05 draws it in each mode:
+ * "stopped · needs a package" with Unicode, "[stopped] needs a package" under --ascii, where the brackets already
+ * set the state apart. The bracket word is the state's own (`stateWordFor`): "needs your answer" is "[needs answer]".
+ * A running row joins its time with a space ("Working 2m 10s"): pass `separator: " "`.
+ */
+export function markedState(
+	state: GlyphState,
+	word: string,
+	detail?: string,
+	options: { ascii?: boolean; theme?: Theme; separator?: string } = {},
+): string {
+	if (asciiMode(options.ascii)) {
+		const marked = stateWord(stateWordFor(state) ?? word, { ...options, ascii: true });
+		return detail ? `${marked} ${detail}` : marked;
+	}
+	const plain = stateWord(word, { ...options, ascii: false });
+	return detail ? `${plain}${options.separator ?? " · "}${detail}` : plain;
+}

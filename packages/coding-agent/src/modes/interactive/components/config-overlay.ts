@@ -1,32 +1,54 @@
 /**
- * T24 · CONFIG (`/config`; wave 2 of the redesign, C-f, 30 Oct 2026). An Esc overlay over this repository's
- * `.relay/config.toml`, the file first run writes (O08) and a team commits to share:
+ * T24 · CONFIG (`/config`; match the canvas, 30 Oct 2026). This repository's settings, printed into the chat under the
+ * command, with the keyboard on them until Esc:
+ *
+ *     › /config
  *
  *     Config · scriptonia  saved to .relay/config.toml · commit it to share with your team
- *     ──────────────────────────────────────────────────────────────────────────────────────
- *     BUDGET  now: claude 5h 34% · wk 52% │ codex 5h 18% · wk 30%
- *     › task five hour pct     25            ←→ change
- *       weekly reserve pct     20
- *       buy extra usage        off
- *     NOTIFY
- *       bell                   on            space on / off
- *     LOOK
- *       motion                 full          enter change
- *     ──────────────────────────────────────────────────────────────────────────────────────
- *     ↑↓ move   space on / off   enter change   ←→ change a number   esc back · changes are saved as you go
  *
- * - **Changes are saved as you go**, one line at a time: only the value on that line changes, so the file's comments
- *   and order stay as the team wrote them. Lists (rules, proof commands) are shown, and changed in the file.
- * - Budgets are plan % (decision 4), never dollars. A motion change applies to this session at once as well.
- * - With no file yet it says so and how one is made; it never writes a file that is not there.
+ *     AGENTS  the official CLIs on this machine, signed in as you · Relay never reads, stores or proxies your logins
+ *       › codex            on     gpt-6.1-sol        Codex CLI · your ChatGPT Pro plan       6 of 7 proven here
+ *     BUDGETS  now: claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%
+ *         per task         up to 25% of a 5-hour window per agent, then it pauses
+ *     TASKS · GITHUB · TERMINAL · LEARNING …
+ *
+ *     ↑↓ move   space on / off   ↵ change   m choose model   esc back · changes are saved as you go
+ *
+ * - **Every value is real state**: the agent CLIs found on this machine (first run's detection, and the CLIs the person
+ *   declared), the model each last ran on here, the plan each runs on, how often each was proven in this repository
+ *   (the router's outcomes), the plan meter, `.relay/config.toml`, the lessons, the diff colours and the leader key.
+ *   Labels, order and words are the canvas's.
+ * - **Changes are saved as you go**, one line of `.relay/config.toml` at a time (`setConfigValue`), so the file's
+ *   comments and order stay as the team wrote them; a setting the file does not have yet is added under its section.
+ *   ↑↓ moves between the settings that change here, ←→ or ↵ steps a share, space or ↵ changes a choice. A motion change
+ *   applies to this session at once as well. With no file yet it says so and writes nothing.
+ * - Budgets are plan % (decision 4), never dollars. "notify" lists the bell and the desktop; the phone appears once
+ *   phone push exists (decision 11).
+ * - It is a block in the chat, not an overlay (the canvas draws it so): the key row is its last row while it has the
+ *   keyboard; Esc gives the keyboard back to the prompt and the block stays in the chat as it was, without the key row.
+ *
+ * Amended 30 Oct 2026 (match the canvas): it was an Esc overlay over the raw file's sections; the canvas draws the
+ * sections AGENTS, BUDGETS, TASKS, GITHUB, TERMINAL and LEARNING.
  */
 
-import { matchesKey, setMotionMode } from "@relay/tui";
+import { type Component, type Focusable, getKeybindings, matchesKey, setMotionMode, truncateToWidth } from "@relay/tui";
+import { repoOutcomes } from "../../../cli/task-ports.js";
 import { planUsageLine } from "../../../cli/task-words.js";
+import type { WhyRole } from "../../../cli/why-words.js";
+import { getAgentDir } from "../../../config.js";
+import { probeDeclaredHarness, readDeclaredHarnesses } from "../../../core/meta/arms/declared.js";
+import { githubTasksEnabled } from "../../../core/meta/github/switch.js";
+import { armProvenIn } from "../../../core/meta/router/store.js";
+import type { ArmOutcome } from "../../../core/meta/types.js";
+import { PLAN_TASK_SHARE_PCT, PLAN_WEEK_RESERVE_PCT } from "../../../core/plan-usage/budget.js";
+import { SettingsManager } from "../../../core/settings-manager.js";
+import { armName } from "../../../core/tasks/from-records.js";
+import type { PlanUsage, TaskView } from "../../../core/tasks/view.js";
+import { AGENT_NAMES, defaultAgentsPorts } from "../onboarding-agents.js";
 import { theme } from "../theme/theme.js";
-import type { ChatSurfaceHost } from "./chat-surface.js";
-import { bodyRows, EscOverlay, frame, hints, keyChar, overlayHeight, scrollTop } from "./overlay-frame.js";
-import type { OverlayPorts } from "./overlay-ports.js";
+import { keyChar } from "./overlay-frame.js";
+import type { ChatViewContext } from "./overlay-ports.js";
+import { paintWhy } from "./why-overlay.js";
 
 /** One `key = value` line of the file. */
 export interface ConfigRow {
@@ -75,6 +97,26 @@ export function setConfigValue(text: string, row: ConfigRow, raw: string): strin
 	return lines.join("\n");
 }
 
+/**
+ * The file with `section.key` set to `raw`: its line changed when it has one, else a line added at the end of its
+ * section, else the section added at the end. Nothing else moves.
+ */
+export function setOrAddConfigValue(text: string, section: string, key: string, raw: string): string {
+	const row = parseConfig(text).find((each) => each.section === section && each.key === key);
+	if (row) return setConfigValue(text, row, raw);
+	const lines = text.split("\n");
+	const header = lines.findIndex((line) => line.trim() === `[${section}]`);
+	if (header < 0) {
+		const body = text.replace(/\n*$/u, "");
+		return `${body}${body ? "\n\n" : ""}[${section}]\n${key} = ${raw}\n`;
+	}
+	let end = header + 1;
+	while (end < lines.length && !/^\s*\[/u.test(lines[end]!)) end++;
+	while (end > header + 1 && lines[end - 1]!.trim() === "") end--;
+	lines.splice(end, 0, `${key} = ${raw}`);
+	return lines.join("\n");
+}
+
 /** What a value becomes on space or enter: a flipped boolean, the next choice; undefined when it does not change so. */
 export function nextValue(row: ConfigRow): string | undefined {
 	if (row.raw === "true") return "false";
@@ -94,7 +136,7 @@ export function steppedValue(row: ConfigRow, direction: 1 | -1): string | undefi
 	return String(Math.max(NUMBER_STEP, Math.min(100, Number(row.raw) + direction * NUMBER_STEP)));
 }
 
-/** A value as the overlay shows it: on/off, a bare word, a list joined with " · ". */
+/** A value as it reads: on/off, a bare word, a list joined with " · ". */
 export function shownValue(raw: string): string {
 	if (raw === "true") return "on";
 	if (raw === "false") return "off";
@@ -109,143 +151,609 @@ export function shownValue(raw: string): string {
 	return raw.replace(/^"|"$/gu, "");
 }
 
-export class ConfigOverlay extends EscOverlay {
-	private text: string | undefined;
-	private loaded = false;
-	private failure: string | undefined;
-	private selected = 0;
-	private top = 0;
-	private notice: string | undefined;
+// ── What /config shows besides the file ─────────────────────────────────────────────────────────────────────────────
 
-	constructor(
-		host: ChatSurfaceHost,
-		private readonly ports: OverlayPorts,
-	) {
-		super(host);
+/** One agent CLI on this machine. */
+export interface ConfigAgent {
+	/** As rows name it: "codex", "claude", a declared CLI's name. */
+	name: string;
+	/** "Codex CLI", "Claude Code", a declared CLI's label. */
+	label: string;
+	/** Installed and signed in here. */
+	on: boolean;
+	/** Not installed (else: installed, not signed in). */
+	missing?: boolean;
+	/** The model it last ran on in this repository. */
+	model?: string;
+	/** The plan it runs on: "ChatGPT Pro". */
+	plan?: string;
+	/** How often Relay proved its work in this repository, and how often it ran. */
+	record?: { proven: number; runs: number };
+	/** What connects it: "relay agents add gemini-cli". */
+	add?: string;
+}
+
+/** Everything /config shows that is not in `.relay/config.toml`. */
+export interface ConfigFacts {
+	agents: ConfigAgent[];
+	/** A pay-per-use API key is used on top of the plans. Off unless the person turned it on. */
+	apiKey: boolean;
+	planUsage?: readonly PlanUsage[];
+	lessons?: { active: number; proposed: number };
+	diffColours: "default" | "colour-blind";
+	/** The leader key while attached to an agent: "ctrl+]". */
+	leader: string;
+	/** Relay's GitHub app works the repository's issues. */
+	github: boolean;
+}
+
+/** How the official CLIs are named (T24). A declared CLI is named by its own label. */
+const AGENT_LABELS: Record<string, string> = { claude: "Claude Code", codex: "Codex CLI" };
+
+/** How often each agent's work was proven here, from the router's outcomes. A run a person stopped does not count. */
+export function agentRecords(outcomes: readonly ArmOutcome[]): Map<string, { proven: number; runs: number }> {
+	const records = new Map<string, { proven: number; runs: number }>();
+	for (const outcome of outcomes) {
+		if (outcome.ending === "cancelled" || outcome.ending === "paused") continue;
+		const name = armName(outcome.arm.harness);
+		const record = records.get(name) ?? { proven: 0, runs: 0 };
+		record.runs++;
+		if (armProvenIn(outcome)) record.proven++;
+		records.set(name, record);
+	}
+	return records;
+}
+
+/** The model an agent last ran on, from the board's tasks (newest first). */
+function lastModel(views: readonly TaskView[], name: string): string | undefined {
+	const newest = [...views].sort((left, right) => right.times.updatedAt - left.times.updatedAt);
+	for (const view of newest) {
+		const arm = view.arms.find((each) => each.name === name && each.model && each.model !== "default");
+		if (arm) return arm.model;
+	}
+	return undefined;
+}
+
+/** Reads the facts from this machine and repository. Never throws; what it cannot read it leaves out. */
+export async function readConfigFacts(context: ChatViewContext): Promise<ConfigFacts> {
+	const { host, ports } = context;
+	const agentDir = getAgentDir();
+	const board = host.board();
+	const views = board?.views ?? [];
+	let settings: SettingsManager | undefined;
+	try {
+		settings = SettingsManager.create(host.cwd(), agentDir);
+	} catch {
+		settings = undefined;
+	}
+	const agentPorts = defaultAgentsPorts({
+		agentDir,
+		// /config only looks: nothing here installs an agent or runs its login.
+		runInTerminal: async () => null,
+		runOnTerminal: async () => null,
+	});
+	const [found, declared, outcomes, lessons] = await Promise.all([
+		Promise.all(AGENT_NAMES.map((name) => agentPorts.detect(name).catch(() => undefined))),
+		(async () => {
+			const { harnesses } = readDeclaredHarnesses({ agentDir, settings: settings?.getMetaHarnesses() ?? [] });
+			return Promise.all(
+				harnesses.map(async (harness) => ({
+					harness,
+					probe: await probeDeclaredHarness(harness, process.env).catch(() => ({
+						installed: false,
+						signedIn: false,
+					})),
+				})),
+			);
+		})().catch(() => []),
+		repoOutcomes(host.cwd()),
+		ports.lessons().catch(() => undefined),
+	]);
+	const records = agentRecords(outcomes);
+	const usage = board?.planUsage;
+	const agents: ConfigAgent[] = [];
+	for (const status of found) {
+		if (!status) continue;
+		const plan = usage?.find((each) => each.provider === status.name)?.plan ?? status.plan;
+		const model = lastModel(views, status.name);
+		const record = records.get(status.name);
+		agents.push({
+			name: status.name,
+			label: AGENT_LABELS[status.name] ?? status.name,
+			on: status.installed && status.signedIn,
+			...(status.installed ? {} : { missing: true }),
+			...(model ? { model } : {}),
+			...(plan ? { plan } : {}),
+			...(record ? { record } : {}),
+			add: `relay agents add ${status.name}`,
+		});
+	}
+	for (const { harness, probe } of declared) {
+		const record = records.get(harness.name);
+		agents.push({
+			name: harness.name,
+			label: harness.label,
+			on: probe.installed && probe.signedIn,
+			...(probe.installed ? {} : { missing: true }),
+			...(record ? { record } : {}),
+			add: `relay agents add ${harness.name}`,
+		});
+	}
+	let leader = "ctrl+]";
+	try {
+		leader = getKeybindings().getKeys("app.leader" as never)[0] ?? leader;
+	} catch {
+		// The default leader.
+	}
+	return {
+		agents,
+		apiKey: false,
+		...(usage && usage.length > 0 ? { planUsage: usage } : {}),
+		...(lessons ? { lessons: { active: lessons.active.length, proposed: lessons.proposed.length } } : {}),
+		diffColours: settings?.getDiffColors() ?? "default",
+		leader,
+		github: githubTasksEnabled(),
+	};
+}
+
+// ── The rows ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+interface Run {
+	text: string;
+	role: WhyRole;
+}
+
+/** A setting /config changes, and how. */
+export type ConfigItem =
+	| { kind: "agent"; name: string }
+	| { kind: "number"; section: string; key: string; value: number }
+	| { kind: "choice"; section: string; key: string; value: string; choices: readonly string[] }
+	| { kind: "notify"; bell: boolean; desktop: boolean };
+
+export interface ConfigLine {
+	runs: Run[];
+	/** The settings on this row, in reading order. */
+	items: ConfigItem[];
+	/** A section's heading, at the left edge; every other row is indented under it. */
+	heading?: boolean;
+}
+
+const LABEL = 17;
+const AGENT_ON = 7;
+const AGENT_MODEL = 19;
+const AGENT_PLAN = 40;
+/** TERMINAL's three columns: label and value widths. */
+const TERMINAL = { firstValue: 27, label: 8, secondValue: 26, thirdLabel: 14 } as const;
+
+const r = (text: string, role: WhyRole = "text"): Run => ({ text, role });
+
+/** The file's value for `section.key`, or `fallback` when the file does not say. */
+function settingOf(rows: readonly ConfigRow[], section: string, key: string, fallback: string): string {
+	const row = rows.find((each) => each.section === section && each.key === key);
+	return row ? shownValue(row.raw) : fallback;
+}
+
+function numberOf(rows: readonly ConfigRow[], section: string, key: string, fallback: number): number {
+	const value = Number(settingOf(rows, section, key, String(fallback)));
+	return Number.isFinite(value) ? value : fallback;
+}
+
+/** The agents in the order /config lists them: the ones on first, the best proven here first, then the rest. */
+export function agentOrder(agents: readonly ConfigAgent[]): ConfigAgent[] {
+	const rate = (agent: ConfigAgent) =>
+		agent.record && agent.record.runs > 0 ? agent.record.proven / agent.record.runs : -1;
+	return agents
+		.map((agent, index) => ({ agent, index }))
+		.sort(
+			(left, right) =>
+				Number(right.agent.on) - Number(left.agent.on) ||
+				rate(right.agent) - rate(left.agent) ||
+				left.index - right.index,
+		)
+		.map((each) => each.agent);
+}
+
+function agentLine(agent: ConfigAgent, first: boolean): ConfigLine {
+	const name = agent.name.padEnd(LABEL);
+	if (!agent.on) {
+		const why = agent.missing ? "not installed" : "not signed in";
+		return {
+			runs: [r(name), r(`${"off".padEnd(AGENT_ON)}${why.padEnd(AGENT_MODEL)}${agent.add ?? ""}`, "dim")],
+			items: [{ kind: "agent", name: agent.name }],
+		};
+	}
+	const plan = agent.plan ? `${agent.label} · your ${agent.plan} plan` : agent.label;
+	const record = agent.record ? `${agent.record.proven} of ${agent.record.runs}${first ? " proven here" : ""}` : "";
+	return {
+		runs: [
+			r(
+				`${name}${"on".padEnd(AGENT_ON)}${(agent.model ?? "default").padEnd(AGENT_MODEL)}${record ? plan.padEnd(AGENT_PLAN) : plan}${record}`,
+			),
+		],
+		items: [{ kind: "agent", name: agent.name }],
+	};
+}
+
+/** TERMINAL's three settings on one row. */
+function terminalLine(cells: ReadonlyArray<readonly [string, string]>, items: ConfigItem[]): ConfigLine {
+	const [first, second, third] = cells;
+	return {
+		runs: [
+			r(
+				`${first![0].padEnd(LABEL)}${first![1].padEnd(TERMINAL.firstValue)}${second![0].padEnd(TERMINAL.label)}${second![1].padEnd(TERMINAL.secondValue)}${third![0].padEnd(TERMINAL.thirdLabel)}${third![1]}`,
+			),
+		],
+		items,
+	};
+}
+
+function heading(...runs: Run[]): ConfigLine {
+	return { runs, items: [], heading: true };
+}
+
+/** Every row of /config under its title, from the file's text (undefined: there is none) and the facts. */
+export function configLines(text: string | undefined, facts: ConfigFacts | undefined): ConfigLine[] {
+	const rows = text === undefined ? [] : parseConfig(text);
+	const out: ConfigLine[] = [];
+	const blank = (): ConfigLine => ({ runs: [], items: [] });
+	const labelled = (label: string, ...runs: Run[]): ConfigLine => ({
+		runs: [r(label.padEnd(LABEL)), ...runs],
+		items: [],
+	});
+
+	// AGENTS
+	out.push(
+		heading(
+			r(
+				"AGENTS  the official CLIs on this machine, signed in as you · Relay never reads, stores or proxies your logins",
+				"dim",
+			),
+		),
+	);
+	if (!facts) out.push({ runs: [r("looking for the agent CLIs on this machine…", "dim")], items: [] });
+	else {
+		let first = true;
+		for (const agent of agentOrder(facts.agents)) {
+			out.push(agentLine(agent, first && agent.record !== undefined));
+			if (agent.record) first = false;
+		}
+		out.push({
+			runs: [
+				r("API key".padEnd(LABEL)),
+				r(
+					facts.apiKey
+						? `${"on".padEnd(AGENT_ON)}pay-per-use on top of your plans`
+						: `${"off".padEnd(AGENT_ON)}not used by default · turn on only if you want pay-per-use on top of your plans`,
+					"dim",
+				),
+			],
+			items: [],
+		});
 	}
 
+	// BUDGETS
+	const share = numberOf(rows, "budget", "task_five_hour_pct", PLAN_TASK_SHARE_PCT);
+	const reserve = numberOf(rows, "budget", "weekly_reserve_pct", PLAN_WEEK_RESERVE_PCT);
+	const neverBuys =
+		settingOf(rows, "budget", "buy_extra_usage", "off") === "off" &&
+		settingOf(rows, "budget", "weaker_model_fallback", "off") === "off";
+	const now = facts?.planUsage && facts.planUsage.length > 0 ? `  now: ${planUsageLine(facts.planUsage)}` : "";
+	out.push(
+		blank(),
+		heading(r(`BUDGETS${now}`, "dim")),
+		{
+			...labelled(
+				"per task",
+				r("up to "),
+				r(`${share}%`, "white"),
+				r(" of a 5-hour window per agent, then it pauses"),
+			),
+			items: [{ kind: "number", section: "budget", key: "task_five_hour_pct", value: share }],
+		},
+		{
+			...labelled(
+				"weekly reserve",
+				r("keep "),
+				r(`${reserve}%`, "white"),
+				r(" of each weekly limit for your own work"),
+			),
+			items: [{ kind: "number", section: "budget", key: "weekly_reserve_pct", value: reserve }],
+		},
+		labelled(
+			"limit runs out",
+			r("save the work, pause, resume after the reset"),
+			...(neverBuys ? [r(" · never buy extra usage or use a weaker model without asking", "dim")] : []),
+		),
+	);
+
+	// TASKS
+	const racing = facts ? facts.agents.filter((agent) => agent.on).length : 0;
+	const ask = settingOf(rows, "tasks", "ask_to_start", "every");
+	const failures = settingOf(rows, "proof", "known_failures", "none");
+	out.push(
+		blank(),
+		heading(r("TASKS", "dim")),
+		labelled("sandboxes", r("each agent in its own copy of the repo · own port and env · no internet, no ~ or .env")),
+		labelled(
+			"at once",
+			r(`${racing} agent${racing === 1 ? "" : "s"}`),
+			r(" · on this machine · keep it plugged in, Relay keeps it awake", "dim"),
+		),
+		{
+			...labelled(
+				"ask to start",
+				...(ask === "hard"
+					? [r("hard tasks only", "white"), r("     small and medium tasks start without the question", "dim")]
+					: [r("every task", "white")]),
+			),
+			items: [{ kind: "choice", section: "tasks", key: "ask_to_start", value: ask, choices: ["every", "hard"] }],
+		},
+		labelled("questions", r("parked, you're notified, other work continues · nothing waits on you mid-run", "dim")),
+		labelled("allowed failures", r(failures)),
+	);
+
+	// GITHUB
+	out.push(
+		blank(),
+		heading(r("GITHUB", "dim")),
+		labelled("app", r(facts?.github ? "installed · @relay on issues · assign to Relay" : "off")),
+		labelled(
+			"pull requests",
+			r("draft until you mark ready · proof in the body · L1 Relay's tests, L2 your CI, L3 your approval"),
+		),
+	);
+
+	// TERMINAL
+	const screen = settingOf(rows, "look", "screen", "inline");
+	const motion = settingOf(rows, "look", "motion", "full");
+	const look = settingOf(rows, "look", "theme", "auto");
+	const bell = settingOf(rows, "notify", "bell", "on") === "on";
+	const desktop = settingOf(rows, "notify", "desktop", "on") === "on";
+	// Decision 11: the bell and the desktop; the phone appears once phone push exists.
+	const notify = [...(bell ? ["bell"] : []), ...(desktop ? ["desktop"] : [])].join(" · ") || "off";
+	out.push(
+		blank(),
+		heading(r("TERMINAL  notify fires only when a task is proven, stops, has a question, or hits a limit", "dim")),
+		terminalLine(
+			[
+				["screen", screen === "inline" ? "inline (fullscreen off)" : screen],
+				["motion", motion],
+				["theme", look === "auto" ? "auto (follows terminal background)" : look],
+			],
+			[
+				{ kind: "choice", section: "look", key: "screen", value: screen, choices: CONFIG_CHOICES["look.screen"]! },
+				{ kind: "choice", section: "look", key: "motion", value: motion, choices: CONFIG_CHOICES["look.motion"]! },
+				{ kind: "choice", section: "look", key: "theme", value: look, choices: CONFIG_CHOICES["look.theme"]! },
+			],
+		),
+		terminalLine(
+			[
+				["status words", "neutral"],
+				["title", "counts"],
+				["diff colours", facts?.diffColours === "colour-blind" ? "colour-blind safe" : "default"],
+			],
+			[],
+		),
+		terminalLine(
+			[
+				["leader", `${facts?.leader ?? "ctrl+]"}  when attached`],
+				["notify", notify],
+				["colour", "terminal palette · NO_COLOR honoured"],
+			],
+			[{ kind: "notify", bell, desktop }],
+		),
+	);
+
+	// LEARNING
+	const lessons = facts?.lessons;
+	const counts = `${lessons?.active ?? 0} active · ${lessons?.proposed ?? 0} proposed`;
+	out.push(blank(), heading(r("LEARNING", "dim")), {
+		runs: [
+			r("lessons".padEnd(LABEL)),
+			r(counts),
+			r("  "),
+			r("/lessons", "dim"),
+			r(" ".repeat(Math.max(2, 37 - counts.length - 2 - "/lessons".length))),
+			r("share evidence  off  "),
+			r("helps Relay's weekly router; never includes code", "dim"),
+		],
+		items: [],
+	});
+	return out;
+}
+
+/** The key row while /config has the keyboard: keys bright, verbs dim. */
+export function configKeys(): string {
+	const pairs: Array<readonly [string, string]> = [
+		["↑↓", "move"],
+		["space", "on / off"],
+		["↵", "change"],
+		["m", "choose model"],
+	];
+	return `${pairs.map(([key, verb]) => `${paintWhy(key, "white")} ${paintWhy(verb, "dim")}`).join("   ")}   ${paintWhy("esc", "white")} ${paintWhy("back · changes are saved as you go", "dim")}`;
+}
+
+// ── The block ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface ConfigBlockOptions {
+	/** Stands in for `readConfigFacts` in tests. */
+	facts?: (context: ChatViewContext) => Promise<ConfigFacts>;
+}
+
+/** The block `/config` puts in the chat. It has the keyboard until Esc. */
+export class ConfigBlock implements Component, Focusable {
+	focused = false;
+	private text: string | undefined;
+	private facts: ConfigFacts | undefined;
+	private failure: string | undefined;
+	private selected = 0;
+	private live = true;
+
+	constructor(
+		private readonly context: ChatViewContext,
+		private readonly options: ConfigBlockOptions = {},
+	) {}
+
+	/** Reads the file and the facts; draws again when each arrives. */
 	async load(): Promise<void> {
+		const { ports, host } = this.context;
+		const reading = (this.options.facts ?? readConfigFacts)(this.context)
+			.then((facts) => {
+				this.facts = facts;
+			})
+			.catch(() => undefined)
+			.finally(() => host.requestRender());
 		try {
-			this.text = await this.ports.readConfig();
+			this.text = await ports.readConfig();
 		} catch (error) {
 			this.failure = error instanceof Error ? error.message : String(error);
 		}
-		this.loaded = true;
-		this.host.requestRender();
+		host.requestRender();
+		await reading;
 	}
 
-	protected override onOpen(): void {
-		void this.load();
+	get isLive(): boolean {
+		return this.live;
 	}
 
-	rows(): ConfigRow[] {
-		return this.text === undefined ? [] : parseConfig(this.text);
+	/** The settings that change here, in reading order. */
+	items(): ConfigItem[] {
+		return configLines(this.text, this.facts).flatMap((line) => line.items);
 	}
 
-	protected handleKey(data: string): boolean {
-		const rows = this.rows();
-		if (matchesKey(data, "up")) {
+	handleInput(data: string): void {
+		if (!this.live) return;
+		const items = this.items();
+		const item = items[this.selected];
+		if (matchesKey(data, "escape")) {
+			this.close();
+		} else if (matchesKey(data, "up")) {
 			this.selected = Math.max(0, this.selected - 1);
-			return true;
+		} else if (matchesKey(data, "down")) {
+			this.selected = Math.min(Math.max(0, items.length - 1), this.selected + 1);
+		} else if (item && (matchesKey(data, "left") || matchesKey(data, "right"))) {
+			if (item.kind === "number") void this.step(item, matchesKey(data, "right") ? 1 : -1);
+		} else if (item && (matchesKey(data, "enter") || matchesKey(data, "space") || keyChar(data) === " ")) {
+			void this.change(item, matchesKey(data, "enter"));
+		} else if (item && keyChar(data) === "m") {
+			if (item.kind === "agent") {
+				this.context.host.showStatus(
+					`${item.name} runs on the model its own CLI is set to; change it there and Relay uses it from the next task.`,
+				);
+			}
 		}
-		if (matchesKey(data, "down")) {
-			this.selected = Math.min(Math.max(0, rows.length - 1), this.selected + 1);
-			return true;
-		}
-		const row = rows[this.selected];
-		if (!row) return keyChar(data) !== undefined;
-		if (matchesKey(data, "space") || keyChar(data) === " " || matchesKey(data, "enter")) {
-			const next = nextValue(row);
-			if (next !== undefined) void this.save(row, next);
-			else this.notice = theme.fg("dim", `${label(row.key)} is changed in ${this.ports.configPath()}.`);
-			return true;
-		}
-		if (matchesKey(data, "left") || matchesKey(data, "right")) {
-			const next = steppedValue(row, matchesKey(data, "right") ? 1 : -1);
-			if (next !== undefined) void this.save(row, next);
-			return true;
-		}
-		return keyChar(data) !== undefined;
+		this.context.host.requestRender();
 	}
 
-	/** Writes one value now, and says so. */
-	async save(row: ConfigRow, raw: string): Promise<void> {
-		if (this.text === undefined) return;
-		const text = setConfigValue(this.text, row, raw);
-		try {
-			await this.ports.writeConfig(text);
-			this.text = text;
-			if (row.section === "look" && row.key === "motion") {
-				const mode = shownValue(raw);
-				if (mode === "full" || mode === "reduced" || mode === "off") setMotionMode(mode);
+	private close(): void {
+		this.live = false;
+		this.context.host.focusEditor();
+		this.context.host.requestRender();
+	}
+
+	private async step(item: Extract<ConfigItem, { kind: "number" }>, direction: 1 | -1): Promise<void> {
+		const next = Math.max(NUMBER_STEP, Math.min(100, item.value + direction * NUMBER_STEP));
+		await this.save(item.section, item.key, String(next), `${item.key.replace(/_/gu, " ")} is ${next}%`);
+	}
+
+	private async change(item: ConfigItem, enter: boolean): Promise<void> {
+		switch (item.kind) {
+			case "number":
+				await this.step(item, 1);
+				return;
+			case "choice": {
+				const next = item.choices[(item.choices.indexOf(item.value) + 1) % item.choices.length]!;
+				await this.save(item.section, item.key, JSON.stringify(next), `${item.key.replace(/_/gu, " ")} is ${next}`);
+				if (
+					item.section === "look" &&
+					item.key === "motion" &&
+					(next === "full" || next === "reduced" || next === "off")
+				)
+					setMotionMode(next);
+				return;
 			}
-			this.notice = theme.fg("muted", `${label(row.key)} is ${shownValue(raw)} · saved`);
-		} catch (error) {
-			this.notice = theme.fg("warning", error instanceof Error ? error.message : String(error));
+			case "notify": {
+				// Space turns the bell on or off; enter the desktop notification.
+				if (enter)
+					await this.save("notify", "desktop", String(!item.desktop), `desktop is ${item.desktop ? "off" : "on"}`);
+				else await this.save("notify", "bell", String(!item.bell), `bell is ${item.bell ? "off" : "on"}`);
+				return;
+			}
+			case "agent": {
+				const agent = this.facts?.agents.find((each) => each.name === item.name);
+				if (agent && !agent.on && agent.add) this.context.host.showStatus(`${agent.add} connects it.`);
+				return;
+			}
 		}
-		this.host.requestRender();
+	}
+
+	/** Writes one value now, and says so. Never writes a file that is not there. */
+	private async save(section: string, key: string, raw: string, said: string): Promise<void> {
+		const { ports, host } = this.context;
+		if (this.text === undefined) {
+			host.showStatus("This repository has no .relay/config.toml yet; Relay's first run in a repository writes it.");
+			return;
+		}
+		const text = setOrAddConfigValue(this.text, section, key, raw);
+		try {
+			await ports.writeConfig(text);
+			this.text = text;
+			host.showStatus(`${said} · saved`);
+		} catch (error) {
+			host.showStatus(error instanceof Error ? error.message : String(error));
+		}
+		host.requestRender();
 	}
 
 	render(width: number): string[] {
-		const rows = this.rows();
-		const body: string[] = [];
-		let selectedLine = 0;
-		const usage = this.host.board()?.planUsage;
-		if (!this.loaded) body.push(theme.fg("dim", "  Reading .relay/config.toml…"));
-		else if (this.failure) body.push(theme.fg("warning", `  ${this.failure}`));
+		const repo = this.context.host.board()?.repo;
+		const out: string[] = [
+			paintWhy("› /config", "white"),
+			"",
+			`${paintWhy(`Config${repo ? ` · ${repo}` : ""}`, "white")}  ${paintWhy("saved to .relay/config.toml · commit it to share with your team", "dim")}`,
+			"",
+		];
+		if (this.failure) out.push(paintWhy(this.failure, "red"), "");
 		else if (this.text === undefined) {
-			body.push(
-				theme.fg("text", "  This repository has no .relay/config.toml yet."),
-				theme.fg(
+			out.push(
+				paintWhy(
+					"This repository has no .relay/config.toml yet. Relay's first run in a repository writes it.",
 					"dim",
-					"  Relay's first run in a repository writes it, with the safe defaults; commit it to share them.",
 				),
+				"",
 			);
-		} else {
-			let section = "";
-			const keyWidth = Math.min(26, Math.max(12, ...rows.map((row) => label(row.key).length + 2)));
-			rows.forEach((row, index) => {
-				if (row.section !== section) {
-					section = row.section;
-					const now =
-						section === "budget" && usage && usage.length > 0
-							? `  ${theme.fg("dim", `now: ${planUsageLine(usage)}`)}`
-							: "";
-					body.push(`${theme.fg("muted", section.toUpperCase())}${now}`);
-				}
-				const selected = index === this.selected;
-				if (selected) selectedLine = body.length;
-				const mark = selected ? theme.fg("accent", "›") : " ";
-				const editable = nextValue(row) !== undefined || steppedValue(row, 1) !== undefined;
-				const value = theme.fg(editable ? "text" : "muted", shownValue(row.raw));
-				const how =
-					selected && editable
-						? theme.fg("dim", `   ${/^\d+$/u.test(row.raw) ? "←→ change" : "enter change"}`)
-						: "";
-				body.push(`${mark}   ${theme.fg("text", label(row.key).padEnd(keyWidth))}${value}${how}`);
-			});
 		}
-		const height = overlayHeight(this.host, body.length + 6);
-		const room = bodyRows(height, 1);
-		this.top = scrollTop(this.top, selectedLine, room, body.length);
-		const repo = this.host.board()?.repo;
-		return frame({
-			width,
-			title: `${theme.bold(`Config${repo ? ` · ${repo}` : ""}`)}  ${theme.fg("dim", "saved to .relay/config.toml · commit it to share with your team")}`,
-			body: body.slice(this.top, this.top + room),
-			footer: [this.notice ? `  ${this.notice}` : ""],
-			keys: `${hints([
-				["↑↓", "move"],
-				["space", "on / off"],
-				["enter", "change"],
-				["←→", "a number"],
-				["esc", "back"],
-			])}   ${theme.fg("dim", "changes are saved as you go")}`,
-		}).slice(0, height);
+		const lines = configLines(this.text, this.facts);
+		const chosen = this.live ? lines.flatMap((line) => line.items)[this.selected] : undefined;
+		for (const line of lines) {
+			if (line.runs.length === 0) {
+				out.push("");
+				continue;
+			}
+			if (line.heading) {
+				out.push(line.runs.map((run) => paintWhy(run.text, run.role)).join(""));
+				continue;
+			}
+			const selected = chosen !== undefined && line.items.includes(chosen);
+			if (selected) {
+				const plain = `  › ${line.runs.map((run) => run.text).join("")}     `;
+				out.push(theme.bg("selectedBg", theme.fg("text", plain)));
+			} else {
+				out.push(`    ${line.runs.map((run) => paintWhy(run.text, run.role)).join("")}`);
+			}
+		}
+		if (this.live) out.push("", configKeys());
+		return out.map((line) => truncateToWidth(line, width, "…"));
 	}
+
+	invalidate(): void {}
 }
 
-/** "task_five_hour_pct" as a person reads it: "task five hour pct". */
-function label(key: string): string {
-	return key.replace(/_/gu, " ");
+/** Prints `/config` into the chat and gives it the keyboard (the overlays part, and any other part that offers it). */
+export function openConfig(context: ChatViewContext, options: ConfigBlockOptions = {}): ConfigBlock {
+	const block = new ConfigBlock(context, options);
+	context.host.appendToChat(block);
+	context.host.focus(block);
+	void block.load();
+	return block;
 }

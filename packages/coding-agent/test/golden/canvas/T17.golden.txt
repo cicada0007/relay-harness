@@ -1,0 +1,40 @@
+› /why 231
+
+Why these agents  router · feature · TypeScript · scriptonia · from 14 finished tasks
+
+  agent    model          plan           proven    usage per proven    median time    decision
+  codex    gpt-6.1-sol    ChatGPT Pro    5 of 6    ~11% of 5h          8m             picked  best proven rate
+  claude   opus-5.5       Claude Max     5 of 8    ~9% of 5h           10m            picked  start rule: hard tasks get a second agent
+
+  budget   each may use up to 25% of its 5-hour window, then it pauses · 20% of each weekly limit kept for you
+
+Why this pick  proven › complete › smallest › least usage
+
+  codex    proven ✓ L1          Relay's tests on a clean copy · exit 0 · 14 passed · 0 failed   ← settled here
+  claude   proof failed ✗ 1 failing   R4, after one repair · anonymous uploads shared one key
+
+What it used
+
+  understand     claude 1%      codex     11% of 5h      claude     9% of 5h      total  claude 10% · codex 11%
+  Relay's checks run on your machine and use no plan usage · both agents ran on their configured models, no fallback
+  each agent ran as its official CLI, signed in as you · Relay never saw or stored your logins
+
+Every line here comes from the task log and agent-outcomes.jsonl.   /why 231 --json for the raw records · relay log 231
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+›  describe a task, or / for commands                                                         enter send · ctrl+j newline · ctrl+g editor
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+scriptonia main · idle ·  1  needs you ·  claude 5h 44% · wk 55%  │  codex 5h 29% · wk 33%                                         ? keys

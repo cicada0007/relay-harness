@@ -119,7 +119,10 @@ export interface MergedTask {
 	taskId: string;
 	title?: string;
 	request?: string;
-	pr: number;
+	/** The pull request merged; unset for a local merge of the task's branch (C12, 30 Oct 2026). */
+	pr?: number;
+	/** Each agent's share of its 5-hour window on the task, by the name rows use ("codex": 11), when known. */
+	usage?: Readonly<Record<string, number>>;
 	/** The router's lines for the task, as `<queue>/meta/arm-outcomes.jsonl` has them. */
 	outcomes: readonly ArmOutcome[];
 	/** The person's files on top of Relay's commit, when the pull request's head moved on from it. */
@@ -138,7 +141,15 @@ export function afterMerge(input: MergedTask): { evidence: LessonEvidence[]; rec
 	if (run) {
 		appendRepoOutcomes(
 			input.repoDir,
-			run.map((line) => repoOutcomeOf(line, { now, pr: input.pr, merged })),
+			run.map((line) => {
+				const usage5hPct = input.usage?.[agentName(line.arm.harness)];
+				return repoOutcomeOf(line, {
+					now,
+					...(input.pr !== undefined ? { pr: input.pr } : {}),
+					merged,
+					...(usage5hPct !== undefined ? { usage5hPct } : {}),
+				});
+			}),
 		);
 	}
 	const base = {
@@ -146,10 +157,10 @@ export function afterMerge(input: MergedTask): { evidence: LessonEvidence[]; rec
 		taskId: input.taskId,
 		...(input.title ? { title: input.title } : {}),
 		...(input.request ? { request: input.request } : {}),
-		pr: input.pr,
+		...(input.pr !== undefined ? { pr: input.pr } : {}),
 	};
 	const evidence: LessonEvidence[] = [];
-	if (input.edit && input.edit.length > 0) {
+	if (input.pr !== undefined && input.edit && input.edit.length > 0) {
 		const kept = recordEvidence(input.repoDir, {
 			...base,
 			kind: "edit",

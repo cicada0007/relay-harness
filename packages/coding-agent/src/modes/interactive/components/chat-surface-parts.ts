@@ -11,6 +11,7 @@ import { answerLinePart } from "./answer-line.js";
 import { armBlocksPart } from "./arm-blocks.js";
 import { recapPart } from "./away-recap.js";
 import type { ChatSurfacePart } from "./chat-surface.js";
+import { controlPart } from "./control-part.js";
 import { learnedPart } from "./learned-card.js";
 import { overlaysPart } from "./overlays-part.js";
 import { questionNotifyPart } from "./question-notify.js";
@@ -35,6 +36,8 @@ export const CHAT_SURFACE_PARTS: readonly ChatSurfacePart[] = [
 	questionNotifyPart(),
 	// C-f: the Esc overlays: / palette, ? keys, /watch, /diff, /why, /lessons, /keys, /config.
 	overlaysPart(),
+	// M04: the provider-retry box, and the pre-turn snapshot /undo files restores.
+	controlPart(),
 	// C-c: the live arm blocks above the prompt while a task is worked (C04, T08), and C05's transcript on ctrl+o.
 	armBlocksPart(),
 ];

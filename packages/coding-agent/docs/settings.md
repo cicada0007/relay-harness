@@ -239,9 +239,9 @@ own ceilings, and in a queue task they count as the task's spend. Read from the 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
 | `retry.enabled` | boolean | `true` | Enable automatic agent-level retry on transient errors |
-| `retry.maxRetries` | number | `3` | Maximum agent-level retry attempts |
-| `retry.baseDelayMs` | number | `2000` | Base delay for agent-level exponential backoff (2s, 4s, 8s) |
-| `retry.maxDelayMs` | number | `300000` | Longest wait between retries (5 min) |
+| `retry.maxRetries` | number | `10` | Maximum agent-level retry attempts |
+| `retry.baseDelayMs` | number | `8000` | Base delay for agent-level exponential backoff (8s, 16s, then `retry.maxDelayMs`) |
+| `retry.maxDelayMs` | number | `30000` | Longest wait between retries (30 s) |
 | `retry.unattendedBudgetMs` | number | `7200000` | How long an autonomous run or an active goal keeps retrying transient failures (2 h). `0` stops at `retry.maxRetries`, as an attended session does |
 | `retry.provider.timeoutMs` | number | SDK default | Provider/SDK request timeout in milliseconds |
 | `retry.provider.maxRetries` | number | SDK default | Provider/SDK retry attempts |
@@ -258,8 +258,8 @@ An attended session stops retrying after `retry.maxRetries`. A session nobody is
 {
   "retry": {
     "enabled": true,
-    "maxRetries": 3,
-    "baseDelayMs": 2000,
+    "maxRetries": 10,
+    "baseDelayMs": 8000,
     "provider": {
       "timeoutMs": 3600000,
       "maxRetries": 0,

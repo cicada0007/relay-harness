@@ -25,7 +25,7 @@ import type { Clock } from "../../../cli/task-words.js";
 import { metaLessonsEnabled } from "../../../core/meta/lessons/switch.js";
 import type { TaskView } from "../../../core/tasks/view.js";
 import { RELAY_CONFIG_FILE } from "../onboarding-prefs.js";
-import type { ChatSurfaceHost } from "./chat-surface.js";
+import type { ChatSurface, ChatSurfaceHost } from "./chat-surface.js";
 import { watchLineOf } from "./watch-overlay.js";
 
 export interface OverlayPorts {
@@ -51,6 +51,16 @@ export interface OverlayPorts {
 	configPath(): string;
 	readConfig(): Promise<string | undefined>;
 	writeConfig(text: string): Promise<void>;
+}
+
+/**
+ * What a chat view (palette, keys, why, lessons, config) is opened with: the chat, its surface (for the prompt anchor,
+ * the rows below the prompt and the task in focus) when a part has it, and the ports it reads through.
+ */
+export interface ChatViewContext {
+	host: ChatSurfaceHost;
+	surface?: ChatSurface;
+	ports: OverlayPorts;
 }
 
 /** The real ports for the chat at `host.cwd()`. */
