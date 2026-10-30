@@ -23,7 +23,7 @@
  * shows C11's ON THIS TASK.
  */
 
-import { matchesKey } from "@relay/tui";
+import { matchesKey, motionClock, runningGlyph } from "@relay/tui";
 import type { TaskBoard } from "../../../cli/task-verbs.js";
 import { taskRef } from "../../../cli/task-words.js";
 import type { TaskView } from "../../../core/tasks/view.js";
@@ -50,6 +50,18 @@ export function cardKindOf(view: TaskView): TaskCardKind | undefined {
 	if (view.state === "stopped") return "stop";
 	if (view.state === "proven") return "proven";
 	if (verifying(view)) return "verify";
+	return undefined;
+}
+
+/**
+ * The status line's words for the task a card is about while that card is the last thing in the chat (decision 13, the
+ * T-pages form): T12 "upload-limits ⠧ verifying", T15 "#214 stopped", T22 "tests failing on main". A proven task, a
+ * question and a plan-limit wait leave the counts as they are (T13, T21). `tick` is the shared motion clock's.
+ */
+export function cardFocusWords(view: TaskView, tick: number): string | undefined {
+	if (isRedMain(view)) return "tests failing on main";
+	if (view.state === "stopped") return `${view.name} stopped`;
+	if (verifying(view)) return `${view.name} ${runningGlyph(tick)} verifying`;
 	return undefined;
 }
 
@@ -199,6 +211,20 @@ export const taskCardsPart: ChatSurfacePart = {
 				return true;
 			},
 		});
+		// The task the last card is about, in place of the counts (T12, T15, T22).
+		const stopFocus = surface.addStatusSegment({
+			id: "task-cards.focus",
+			side: "left",
+			order: 30,
+			focus: true,
+			render: () => {
+				const card = cards.all().at(-1);
+				if (!card || !host.isLatestInChat(card)) return undefined;
+				const view = host.board()?.views.find((each) => each.id === card.taskId());
+				const words = view ? cardFocusWords(view, motionClock.tick) : undefined;
+				return words ? theme.fg("muted", words) : undefined;
+			},
+		});
 		// The asking card's keys, on the status line (C06, C08, C10, P4, P5).
 		const stopHint = surface.addStatusSegment({
 			id: "task-cards.keys",
@@ -210,6 +236,7 @@ export const taskCardsPart: ChatSurfacePart = {
 			},
 		});
 		return () => {
+			stopFocus();
 			stopHint();
 			stopMerge();
 			stopKeys();

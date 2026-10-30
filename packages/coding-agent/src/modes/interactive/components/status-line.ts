@@ -49,6 +49,8 @@ export interface TaskCounts {
 	waiting: number;
 	queued: number;
 	proven: number;
+	/** Of the running ones, those Relay is checking now (T21's "1 verifying"). */
+	verifying: number;
 }
 
 export function taskCounts(views: readonly TaskView[]): TaskCounts {
@@ -59,6 +61,7 @@ export function taskCounts(views: readonly TaskView[]): TaskCounts {
 		waiting: count(["waiting"]),
 		queued: count(["queued"]),
 		proven: count(["proven"]),
+		verifying: views.filter((view) => view.state === "running" && view.phase === "verifying").length,
 	};
 }
 
@@ -69,7 +72,14 @@ export interface StatusLineData {
 	board: () => TaskBoard | undefined;
 	/** The plan meter, at most `room` columns wide on a line `columns` wide, coloured; "" or undefined when none. */
 	planMeter: (columns: number, room: number) => string | undefined;
+	/** Whether the prompt has something typed in it (T05: the prompt's keys move to the status line). */
+	typing?: () => boolean;
 }
+
+/** T05: while something is typed, the prompt's keys, between the meter and "? keys". */
+export const TYPING_KEYS = "enter send · ctrl+j newline";
+/** Between the typing keys and "? keys" (T05). */
+const TYPING_GAP = 3;
 
 export class StatusLineComponent {
 	constructor(
@@ -100,7 +110,10 @@ export class StatusLineComponent {
 			.statusSegments("right")
 			.map((segment) => safeRender(() => segment.render(context)))
 			.filter((text): text is string => !!text);
-		const keys = theme.fg("muted", "? keys");
+		const typing = this.data.typing?.() === true;
+		const keys = typing
+			? `${theme.fg("muted", TYPING_KEYS)}${" ".repeat(TYPING_GAP)}${theme.fg("muted", "? keys")}`
+			: theme.fg("muted", "? keys");
 		// The meter first; registered segments after it, dropped last first until the meter has its compact room.
 		let room = width - leftWidth() - GAP - visibleWidth(keys) - KEYS_GAP;
 		let kept = [...extras];
@@ -123,13 +136,28 @@ export class StatusLineComponent {
 		const board = context.board;
 		const head = theme.bold(theme.fg("text", board?.repo ?? basename(this.data.cwd())));
 		const branch = this.data.branch();
+		const segments = this.surface.statusSegments("left");
+		const said = (focus: boolean) =>
+			segments
+				.filter((segment) => (segment.focus === true) === focus)
+				.map((segment) => safeRender(() => segment.render(context)))
+				.filter((text): text is string => !!text);
+		const focused = said(true);
+		const others = said(false);
 		const parts: string[] = [];
-		const words = countWords(board, context.columns);
-		if (words) parts.push(words);
-		for (const segment of this.surface.statusSegments("left")) {
-			const text = safeRender(() => segment.render(context));
-			if (text) parts.push(text);
+		if (focused.length > 0) {
+			// T12, T15: the task in front of the person instead of the counts, then what needs the person ("0 need you"
+			// only while something runs, T12; a card not started yet says nothing more, T06).
+			parts.push(...focused);
+			const counts = board ? taskCounts(board.views) : undefined;
+			const going = !!counts && counts.working + counts.waiting > 0;
+			const needs = needYouWords(board, going && context.columns >= COUNTS_FULL_WIDTH);
+			if (needs) parts.push(needs);
+		} else {
+			const words = countWords(board, context.columns, others.length > 0);
+			if (words) parts.push(words);
 		}
+		parts.push(...others);
 		// T03: "scriptonia main · idle": the repository bright, the branch after one space, the rest quiet.
 		const where = branch
 			? `${head} ${branch === "detached" ? theme.fg("warning", branch) : theme.fg("muted", branch)}`
@@ -144,22 +172,41 @@ export const COUNTS_FULL_WIDTH = 100;
 /**
  * "1 running · 1 queued ·  3  need you", "idle", "idle ·  1  needs you"; "" before the first board (or outside a
  * repository). Under `COUNTS_FULL_WIDTH` columns, waiting and queued are left out (T23: the needs-you count first).
+ *
+ * **Amendment, 31 Oct 2026 (canvas round 2).** When nothing needs the person, "0 need you" is said in plain words
+ * while something is going on (T12, T19, T21: a task running, waiting or queued) or another segment follows (T16's
+ * lessons), from 100 columns; a quiet repository is just "idle" (T03).
  */
-export function countWords(board: TaskBoard | undefined, columns = COUNTS_FULL_WIDTH): string {
+export function countWords(board: TaskBoard | undefined, columns = COUNTS_FULL_WIDTH, more = false): string {
 	if (!board) return "";
 	const counts = taskCounts(board.views);
 	const full = columns >= COUNTS_FULL_WIDTH;
 	const words: string[] = [];
-	if (counts.working > 0) words.push(theme.fg("muted", `${counts.working} running`));
+	// T21: a task Relay is checking is "verifying", not "running", from 100 columns.
+	const running = full ? counts.working - counts.verifying : counts.working;
+	if (running > 0) words.push(theme.fg("muted", `${running} running`));
 	if (full && counts.waiting > 0) words.push(theme.fg("muted", `${counts.waiting} waiting`));
+	if (full && counts.verifying > 0) words.push(theme.fg("muted", `${counts.verifying} verifying`));
 	if (full && counts.queued > 0) words.push(theme.fg("muted", `${counts.queued} queued`));
-	if (words.length === 0) words.push(theme.fg("muted", "idle"));
-	if (counts.needYou > 0) {
-		words.push(
-			`${theme.inverse(` ${counts.needYou} `)}${theme.fg("muted", ` ${counts.needYou === 1 ? "needs" : "need"} you`)}`,
-		);
-	}
+	const busy = words.length > 0;
+	if (!busy) words.push(theme.fg("muted", "idle"));
+	const needs = needYouWords(board, full && (busy || more));
+	if (needs) words.push(needs);
 	return words.join(theme.fg("muted", SEP));
+}
+
+/**
+ * The needs-you count: its number inverse (T00: inverse means "waiting for you"), "1 needs you", "3 need you"; with
+ * `zero`, "0 need you" in plain words when nothing does (nothing is waiting, so nothing is inverse); else "".
+ */
+export function needYouWords(board: TaskBoard | undefined, zero = false): string {
+	const needing = board ? board.views.filter((view) => NEEDS_YOU_STATES.includes(view.state)) : [];
+	const count = needing.length;
+	if (count === 0) return zero && board ? theme.fg("muted", "0 need you") : "";
+	// T22: one task, stopped on main's red tests, waiting for the answer to "allow these and continue?".
+	const asks = count === 1 && needing[0]!.stop?.kind === "red-main";
+	const words = asks ? "needs your answer" : count === 1 ? "needs you" : "need you";
+	return `${theme.inverse(` ${count} `)}${theme.fg("muted", ` ${words}`)}`;
 }
 
 function safeRender(render: () => string | undefined): string | undefined {

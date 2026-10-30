@@ -170,6 +170,12 @@ export class TaskCard implements Component, Focusable {
 	}
 
 	/** The status line's words while the card asks (C03, T06, T07, P1). */
+	/** Whether `statusWords` names the task (T06, T07) rather than the card's keys (C03, P1). */
+	statusIsTask(): boolean {
+		if (this.phase.kind === "editing") return true;
+		return this.phase.kind === "gate" && this.layout() !== "card" && this.layout() !== "handoff";
+	}
+
 	statusWords(): string | undefined {
 		if (this.phase.kind === "editing") return `${this.draft?.name ?? "task"} · not started · editing requirements`;
 		if (this.phase.kind !== "gate") return undefined;
@@ -565,15 +571,31 @@ export function taskCardPart(options: TaskCardPartOptions = {}): ChatSurfacePart
 			// C03 or P1: whether something was said in this chat before the task (a question, an answer).
 			let conversation = false;
 			// T06/T07: the status line's left side says the task waits on the person while the card asks.
-			const stopSegment = surface.addStatusSegment({
+			// The task's own words ("upload-limits · not started, your call") stand in for the counts (focus); the card's
+			// keys (C03, P1) follow them as any other segment.
+			const stopFocus = surface.addStatusSegment({
 				id: "task-card.state",
 				side: "left",
 				order: 40,
+				focus: true,
 				render: () => {
-					const words = open?.statusWords();
+					const words = open?.statusIsTask() ? open.statusWords() : undefined;
 					return words ? theme.fg("muted", words) : undefined;
 				},
 			});
+			const stopKeysSegment = surface.addStatusSegment({
+				id: "task-card.keys",
+				side: "left",
+				order: 40,
+				render: () => {
+					const words = open && !open.statusIsTask() ? open.statusWords() : undefined;
+					return words ? theme.fg("muted", words) : undefined;
+				},
+			});
+			const stopSegment = () => {
+				stopFocus();
+				stopKeysSegment();
+			};
 			const stopKeys = surface.addKeyHandler({
 				id: "task-card.detect",
 				handle(data, context) {

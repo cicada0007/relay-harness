@@ -124,6 +124,12 @@ export interface StatusSegment {
 	order: number;
 	/** The segment's text, already coloured, for this width; undefined or "" when it has nothing to say. */
 	render(context: StatusSegmentContext): string | undefined;
+	/**
+	 * A left segment about the one task in front of the person (T06 "upload-limits · not started, your call", T12
+	 * "upload-limits ⠧ verifying", T15 "#214 stopped"). While it says something it stands in for the running, waiting
+	 * and queued counts, right after the branch, and the needs-you count follows it.
+	 */
+	focus?: boolean;
 }
 
 export interface KeyContext {
