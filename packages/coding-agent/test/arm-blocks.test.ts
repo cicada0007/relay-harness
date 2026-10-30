@@ -276,7 +276,8 @@ describe("the live arm blocks", () => {
 			),
 		]);
 		const block = plain(added[0]!.render(140));
-		expect(block[0]).toMatch(/^● Started 2 agents on this (laptop|machine), each in its own sandboxed copy of /u);
+		expect(block[1]).toMatch(/^● Task upload-limits/u);
+		expect(block[2]).toMatch(/^● Started 2 agents on this (laptop|machine), each in its own sandboxed copy of /u);
 		expect(
 			block.some((line) => line.startsWith("│  codex  gpt-6.1-sol · your ChatGPT plan · sandbox a · 4% of 5h")),
 		).toBe(true);

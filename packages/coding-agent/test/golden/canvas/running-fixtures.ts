@@ -28,6 +28,17 @@ export const CLAUDE: ArmView = {
 	sandbox: "b",
 };
 
+/** R1–R4 as the person said yes to them (C03). */
+export const REQUIREMENTS: TaskView["requirements"] = [
+	{ id: "R1", text: "11th upload in a minute from one user gets a 429" },
+	{ id: "R2", text: "the 429 says when to retry (1–60 seconds)" },
+	{ id: "R3", text: "one user hitting the limit doesn't block anyone else" },
+	{ id: "R4", text: "anonymous uploads are limited by IP, 5 a minute" },
+];
+
+/** The repository's runnable snapshot as Understand recorded it (T08 "snap_9f2c · cached"). */
+export const SNAPSHOT = { id: "snap_9f2c", cached: true };
+
 export function view(arms: ArmView[], extra: Partial<TaskView> = {}): TaskView {
 	return {
 		id: ID,
@@ -37,7 +48,7 @@ export function view(arms: ArmView[], extra: Partial<TaskView> = {}): TaskView {
 		branch: "relay/upload-limits",
 		state: "running",
 		profile: { kind: "feature", difficulty: "hard" },
-		requirements: [],
+		requirements: REQUIREMENTS,
 		arms,
 		times: { createdAt: at(-1), startedAt: at(0), updatedAt: at(4, 12) },
 		...extra,

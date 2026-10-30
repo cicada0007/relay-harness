@@ -75,7 +75,7 @@ type Phase =
 	| { kind: "gate"; selected: number; note?: string; fullRead?: boolean }
 	| { kind: "editing"; state: EditingState; original: TaskRequirement[] }
 	| { kind: "starting"; how: "start" | "queue" }
-	| { kind: "settled"; line: string }
+	| { kind: "settled"; line: string; folded?: boolean }
 	| { kind: "failed"; line: string };
 
 export interface TaskCardDeps {
@@ -212,6 +212,9 @@ export class TaskCard implements Component, Focusable {
 			return lines;
 		}
 		if (this.phase.kind === "editing") return ["", ...editingView(draft, this.phase.state, width)];
+		// Started and attached to this chat: the request alone; the race block under it says the rest (T08, C04).
+		if (this.phase.kind === "settled" && this.phase.folded)
+			return ["", cutLine(theme.fg("text", `› ${draft.request}`), width)];
 		const lines = ["", ...this.body(draft, width)];
 		switch (this.phase.kind) {
 			case "gate":
@@ -465,13 +468,18 @@ export class TaskCard implements Component, Focusable {
 						: agents[0] === "relay"
 							? "Relay's own agent"
 							: (agents[0] ?? "one agent");
-				const where =
-					run === "already-running"
-						? "the run already working this repo's queue took it"
-						: "attached to this chat";
-				this.settle(
-					`${theme.fg("working", "●")} ${theme.fg("text", `Started ${added.name}`)} ${theme.fg("dim", `· ${who} · ${where} · /watch ${added.name}`)}`,
-				);
+				if (run === "already-running") {
+					this.settle(
+						`${theme.fg("working", "●")} ${theme.fg("text", `Started ${added.name}`)} ${theme.fg("dim", `· ${who} · the run already working this repo's queue took it · /watch ${added.name}`)}`,
+					);
+				} else {
+					// Attached to this chat: the card folds to the request, and the race block in the chat draws the
+					// steps and the agents (canvas round 2, 31 Oct 2026: T08 "● Understood … ● Started", C04 "● Task …").
+					this.settle(
+						`${theme.fg("working", "●")} ${theme.fg("text", `Started ${added.name}`)} ${theme.fg("dim", `· ${who} · attached to this chat · /watch ${added.name}`)}`,
+						true,
+					);
+				}
 			}
 			void this.host.refreshBoard();
 		} catch (error) {
@@ -489,8 +497,8 @@ export class TaskCard implements Component, Focusable {
 		this.host.setEditorText(this.request);
 	}
 
-	private settle(line: string): void {
-		this.phase = { kind: "settled", line };
+	private settle(line: string, folded = false): void {
+		this.phase = { kind: "settled", line, ...(folded ? { folded } : {}) };
 		this.dispose();
 		if (this.focused) this.host.focusEditor();
 		this.host.requestRender();
