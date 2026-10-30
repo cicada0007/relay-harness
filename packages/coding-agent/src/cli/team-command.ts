@@ -1,61 +1,67 @@
 /**
- * `relay team` (RT07, read-only first; 30 Oct 2026): the team this machine's account is on, from what the machine
- * already asks relayevals.com for.
+ * `relay team` (RT07; 30 Oct 2026): the team this machine's account is on, drawn as the canvas draws it
+ * (`plan-screens/team-sheet.ts`).
+ *
+ *     relay 0.6 · org scriptonia · Team · you are @maya, admin · claude ✓ Claude Max · codex ✓ ChatGPT
  *
  *     Scriptonia · Team · October
- *       Seats         10, paid for by Scriptonia · $20/seat yearly, $25 monthly
- *       Sandbox pool  100h this month · 58h 20m used · resets Nov 1   ████████████░░░░░░░░ 58%   10 h per seat, pooled
- *       Team limits   at most 40 turns a task · autonomy verified · members can't loosen these
- *       People        the roster and each person's sandbox use: https://relayevals.com/control/team
  *
- * WHAT IT READS, AND ONLY THAT. The plan answer (`GET /api/plan`: the team's name, its seats and the pool's minutes this
- * month) and the team policy (`GET /api/policy`: the ceilings every member's machine is held to), the two requests a
- * signed-in machine already sends with its bearer token. No new request, nothing about any other person.
+ *       Seats         8 active of 10 · billed for active seats only · $20/seat yearly
+ *       Cloud pool    100h this month · 58h 20m used · resets Nov 1   ████████████░░░░░░░░ 58%   10h per active seat, pooled
  *
- * THE ROSTER IS THE WEB'S, FOR NOW. RT07's per-person table (proven, sandbox used and cap, plan usage %) needs a roster
- * a machine can read with its own token, and relayevals.com has none yet: `/api/teams/:id/members` is a browser
- * session's. So the people line links to the Team page, and `TeamCommandOptions.roster` is where that answer plugs in
- * when it exists; the table it draws is tested with a stand-in. Changing caps, the policy or invites is the web's too:
- * this command never writes anything.
+ *       person      proven   cloud used / cap       plan usage, % of their own Claude / ChatGPT window
+ *       …
+ *     ╭─ 1. Change cloud caps · 2. Edit policy · 3. Invite someone ─╮
+ *
+ * WHAT IT READS. The plan answer (`GET /api/plan`: the team's name, its seats and the pool's minutes this month), the
+ * team policy (`GET /api/policy`: the ceilings every member's machine is held to), and the roster
+ * (`GET /api/team/roster`, `core/relay-account/team-roster.ts`): who is on the team, each person's proven count, cloud
+ * time and plan usage %, the approvers and the Slack channel. relayevals.com does not answer the roster yet, so until it
+ * does the people table, the approvers and Slack are not drawn and a line links the Team page instead. The agents in
+ * the header are `relay agents`'s own reading.
+ *
+ * THE MENU IS AN ADMIN'S, AND THE WEB DOES THE WRITING. The roster says who is an admin; only they get the menu, and
+ * only at a terminal. Each choice opens the Team page where that change is made (caps, the policy, an invite): this
+ * command never writes anything.
  */
 
+import { spawn } from "node:child_process";
 import { parseArgs } from "node:util";
 import { APP_NAME, getAgentDir } from "../config.js";
+import type { PlanUsage } from "../core/plan-usage/types.js";
 import { relayServerOrigin } from "../core/relay-account/constants.js";
-import { PLAN_LABELS, type PlanState, relayPlan } from "../core/relay-account/plan.js";
-import {
-	dollars,
-	minutesWords,
-	monthName,
-	planOffer,
-	resetsOn,
-	yearAsMonth,
-} from "../core/relay-account/plan-catalogue.js";
+import { type PlanState, relayPlan } from "../core/relay-account/plan.js";
 import { type TeamPolicyState, teamPolicy } from "../core/relay-account/team-policy.js";
-import { WIDE } from "./plans-command.js";
-import { fold, wrap } from "./terminal-choice.js";
-
-/** One person on the team, as a roster would say it. Every field but the login is optional. */
-export interface TeamMember {
-	login: string;
-	role?: "owner" | "admin" | "member";
-	/** Tasks proven this month. */
-	proven?: number;
-	sandboxUsedMinutes?: number;
-	sandboxCapMinutes?: number;
-	/** "claude wk 40% · codex wk 22%": their own plans' usage, as their machines last read it. */
-	planUsage?: string;
-}
+import { type TeamRoster, teamRoster } from "../core/relay-account/team-roster.js";
+import { SettingsManager } from "../core/settings-manager.js";
+import { AGENT_NAMES, type AgentStatus, defaultAgentsPorts } from "../modes/interactive/onboarding-agents.js";
+import { detectNoBrowser } from "../utils/headless.js";
+import { openUrl } from "../utils/open-url.js";
+import { cliPaint, type Line, type Paint, paintLine, whereWords, words } from "./plan-screens/paint.js";
+import { noTeamWords, teamBody, teamMenu, teamMenuUrl, teamSheet } from "./plan-screens/team-sheet.js";
+import { meterUsage, WIDE } from "./plans-command.js";
+import { personAtTerminal } from "./relay-sign-in-here.js";
+import { stdinKeys, type TerminalKeys } from "./relay-sign-in-terminal.js";
+import { chooseInTerminal, wrap } from "./terminal-choice.js";
 
 /** What `relay team` reaches outside itself, so a test can stand in for each. */
 export interface TeamCommandOptions {
 	agentDir?: string;
 	env?: NodeJS.ProcessEnv;
 	log?: (line: string) => void;
+	write?: (text: string) => void;
 	plan?: (options: { refresh: boolean }) => Promise<PlanState>;
 	policy?: (options: { refresh: boolean }) => Promise<TeamPolicyState>;
-	/** The team's roster, when relayevals.com answers one to a machine; undefined today. */
-	roster?: () => Promise<TeamMember[] | undefined>;
+	/** The team's roster, as relayevals.com answers it to an admin's machine; undefined when it does not. */
+	roster?: () => Promise<TeamRoster | undefined>;
+	/** The connected agents for the header: "claude ✓ Claude Max". */
+	agents?: () => Promise<string[]>;
+	usage?: () => PlanUsage[];
+	where?: readonly string[];
+	interactive?: boolean;
+	keys?: TerminalKeys;
+	openUrl?: (url: string) => void;
+	paint?: Paint;
 	columns?: number;
 }
 
@@ -72,164 +78,128 @@ export async function runTeamCommand(args: string[], options: TeamCommandOptions
 	const agentDir = options.agentDir ?? getAgentDir();
 	const log = options.log ?? ((line: string) => console.log(line));
 	const refresh = values.refresh === true;
-	const [state, policy, roster] = await Promise.all([
+	const json = values.json === true;
+	const [state, policy, roster, agents] = await Promise.all([
 		(options.plan ?? ((o) => relayPlan({ ...o, agentDir })))({ refresh }),
 		(options.policy ?? ((o) => teamPolicy({ ...o, agentDir })))({ refresh }),
-		(options.roster ?? (async () => undefined))().catch(() => undefined),
+		(
+			options.roster ??
+			(async () => {
+				const answer = await teamRoster({ agentDir });
+				return answer.kind === "roster" ? answer.roster : undefined;
+			})
+		)().catch(() => undefined),
+		json ? Promise.resolve([]) : (options.agents ?? (() => connectedAgents(agentDir, env)))().catch(() => []),
 	]);
-	if (values.json === true) {
+	if (json) {
 		log(JSON.stringify(teamJson(state, policy, roster), null, 2));
 		return 0;
 	}
 	const columns = options.columns ?? (process.stdout.isTTY ? process.stdout.columns : undefined) ?? WIDE;
-	for (const line of teamLines({ state, policy, roster, origin: relayServerOrigin(env), width: columns })) log(line);
+	const origin = relayServerOrigin(env);
+	const interactive = options.interactive ?? personAtTerminal(env);
+	const paint = options.paint ?? (await cliPaint(env));
+	const sheet = teamSheet({
+		state,
+		policy,
+		roster,
+		agents,
+		usage: (options.usage ?? (() => meterUsage(agentDir, env)))(),
+		where: options.where ?? whereWords(),
+		origin,
+		interactive,
+		columns,
+	});
+	if (!sheet) {
+		for (const words of noTeamWords(state, origin)) for (const line of wrap("", words, columns)) log(line);
+		return 0;
+	}
+	for (const line of teamBody(sheet, columns)) log(paintLine(line, paint));
+	if (sheet.choices.length === 0) {
+		for (const line of teamMenu(sheet, columns)) log(paintLine(line, paint));
+		return 0;
+	}
+	const drawn = (lines: Line[]) => lines.map((line) => paintLine(line, paint));
+	const picked = await chooseInTerminal(sheet.choices, {
+		keys: options.keys ?? stdinKeys(),
+		write: options.write ?? ((text: string) => process.stdout.write(text)),
+		width: columns,
+		render: (selected) => drawn(teamMenu(sheet, columns, selected)),
+		done: (_picked, selected) => drawn(teamMenu(sheet, columns, selected).slice(0, -1)),
+	});
+	if (picked === undefined) return 0;
+	const url = teamMenuUrl(origin, picked);
+	log(
+		paintLine(
+			[
+				{ role: "green", text: "●" },
+				{ role: "text", text: ` Opening the Team page · ${url}` },
+			],
+			paint,
+		),
+	);
+	(options.openUrl ?? (detectNoBrowser(env) === undefined ? openUrl : () => {}))(url);
 	return 0;
 }
 
-/** Every line `relay team` prints. */
+/** Every line `relay team` prints, without colour or menu (the tests', and a script's). */
 export function teamLines(input: {
 	state: PlanState;
 	policy: TeamPolicyState;
-	roster?: readonly TeamMember[] | undefined;
+	roster?: TeamRoster | undefined;
+	agents?: readonly string[];
 	origin: string;
 	width?: number;
 }): string[] {
-	const { state, policy, origin } = input;
 	const width = input.width ?? WIDE;
-	const { plan } = state;
-	const teamPage = `${origin}/control/team`;
-	if (plan.source !== "team" || plan.team === null) {
-		const why =
-			state.freshness === "signed-out"
-				? `This machine is not signed in to Relay, so it knows of no team. ${APP_NAME} login signs it in.`
-				: state.freshness === "offline"
-					? `Relay could not be reached, so this machine cannot say which team it is on. ${APP_NAME} team --refresh asks again.`
-					: `This account is on no team: its plan is ${PLAN_LABELS[plan.plan]}${plan.source === "trial" ? " (trial)" : ""}.`;
-		return [
-			...wrap("", why, width),
-			...fold(
-				"",
-				[`A team: ${APP_NAME} upgrade team`, `an invite from a team's owner arrives on ${teamPage}`],
-				width,
-			),
-		];
-	}
-	const team = plan.team;
-	const sandbox = plan.sandbox;
-	const month = sandbox ? monthName(sandbox.periodStart) : undefined;
-	const lines = [`${team.name} · ${PLAN_LABELS[plan.plan]}${month ? ` · ${month}` : ""}`];
-	const row = (label: string, items: string[]) => fold(`  ${label.padEnd(14)}`, items, width);
-
-	const offer = planOffer(plan.plan);
-	const perSeatMonth = yearAsMonth(offer);
-	const price =
-		perSeatMonth !== null && offer.monthMinor !== null
-			? `${dollars(perSeatMonth)}/seat yearly, ${dollars(offer.monthMinor)} monthly`
-			: "a contract";
-	lines.push(...row("Seats", [`${plan.seats ?? "?"}, paid for by ${team.name}`, price]));
-
-	if (sandbox) {
-		const reset = resetsOn(sandbox.periodStart);
-		const used = sandbox.allowanceMinutes > 0 ? sandbox.usedMinutes / sandbox.allowanceMinutes : 0;
-		lines.push(
-			...row("Sandbox pool", [
-				`${minutesWords(sandbox.allowanceMinutes)} this month`,
-				`${minutesWords(sandbox.usedMinutes)} used${reset ? ` · resets ${reset}` : ""}`,
-				`${bar(used)} ${Math.round(used * 100)}%`,
-				`${minutesWords(offer.sandboxMinutes)} per seat, pooled`,
-			]),
-		);
-	} else {
-		lines.push(...row("Sandbox pool", ["not told yet · relayevals.com counts it once the team runs a check"]));
-	}
-
-	lines.push(...row("Team limits", policyItems(policy)));
-
-	if (input.roster && input.roster.length > 0) {
-		lines.push("", ...rosterLines(input.roster, width));
-	} else {
-		lines.push(
-			...fold(`  ${"People".padEnd(14)}`, ["the roster and each person's sandbox use:", teamPage], width, " "),
-		);
-	}
-	lines.push("", ...fold("  ", ["Change sandbox caps, the team's limits or invite someone:", teamPage], width, " "));
-	return lines;
-}
-
-/** The ceilings the team set, in the words a member reads, or why there are none. */
-function policyItems(policy: TeamPolicyState): string[] {
-	if (policy.awaitingConsentFor) {
-		return [
-			`waiting for your yes to ${policy.awaitingConsentFor}'s limits on relayevals.com`,
-			"nothing applies until then",
-		];
-	}
-	const ceilings = policy.policy?.ceilings;
-	if (!ceilings) return ["none published · each machine keeps its own (relay policy)"];
-	const items: string[] = [];
-	if (ceilings.maxTurnsPerTask !== undefined) items.push(`at most ${ceilings.maxTurnsPerTask} turns a task`);
-	if (ceilings.autonomy !== undefined) items.push(`autonomy ${ceilings.autonomy}`);
-	// Dollars appear only where an API key is in use (decision 4): these hold a key's spend, never a plan's.
-	const usd = [
-		ceilings.maxUsdPerTask === undefined ? undefined : `${dollars(ceilings.maxUsdPerTask * 100)} a task`,
-		ceilings.maxUsdPerDay === undefined ? undefined : `${dollars(ceilings.maxUsdPerDay * 100)} a day`,
-		ceilings.maxUsdPerMonth === undefined ? undefined : `${dollars(ceilings.maxUsdPerMonth * 100)} a month`,
-	].filter((part): part is string => part !== undefined);
-	if (usd.length > 0) items.push(`on an API key: ${usd.join(", ")}`);
-	if (items.length === 0) items.push("published, with no ceilings set");
-	items.push(`version ${policy.policy?.version ?? "?"}`, "members can't loosen these");
-	return items;
-}
-
-/** "████████████░░░░░░░░": 20 cells, filled by the share used. */
-export function bar(share: number, cells = 20): string {
-	const filled = Math.max(0, Math.min(cells, Math.round(share * cells)));
-	return `${"█".repeat(filled)}${"░".repeat(cells - filled)}`;
-}
-
-/** RT07's people table. The plan-usage column drops first at a narrow width; nothing wraps. */
-export function rosterLines(roster: readonly TeamMember[], width: number): string[] {
-	const name = Math.max(6, ...roster.map((member) => member.login.length + 1)) + 2;
-	const cells = roster.map((member) => {
-		const used = member.sandboxUsedMinutes;
-		const cap = member.sandboxCapMinutes;
-		const share = used !== undefined && cap ? used / cap : undefined;
-		return {
-			who: `@${member.login}`,
-			proven: member.proven === undefined ? "" : String(member.proven),
-			sandbox:
-				used === undefined
-					? ""
-					: `${minutesWords(used)}${cap ? ` of ${minutesWords(cap)}` : ""}${share !== undefined && share >= 0.8 ? `  ${Math.round(share * 100)}%` : ""}`,
-			usage: member.planUsage ?? "",
-		};
+	const sheet = teamSheet({
+		state: input.state,
+		policy: input.policy,
+		roster: input.roster,
+		agents: input.agents ?? [],
+		usage: [],
+		where: [],
+		origin: input.origin,
+		interactive: false,
+		columns: width,
 	});
-	const sandboxWidth = Math.max("sandbox used / cap".length, ...cells.map((cell) => cell.sandbox.length)) + 3;
-	const head = {
-		who: "person",
-		proven: "proven",
-		sandbox: "sandbox used / cap",
-		usage: "plan usage, % of their own plan",
-	};
-	const fits = 2 + name + 9 + sandboxWidth + head.usage.length <= width;
-	const line = (cell: typeof head) =>
-		`  ${cell.who.padEnd(name)}${cell.proven.padStart(6)}   ${fits ? cell.sandbox.padEnd(sandboxWidth) + cell.usage : cell.sandbox}`.trimEnd();
-	return [
-		line(head),
-		...cells.map(line),
-		...fold(
-			"  ",
-			["proven = tasks proven this month", "usage is never shown in dollars", "each person uses their own plan"],
-			width,
+	if (!sheet) return noTeamWords(input.state, input.origin).flatMap((each) => wrap("", each, width));
+	return [...teamBody(sheet, width), ...teamMenu(sheet, width)].map(words);
+}
+
+/** "claude ✓ Claude Max · codex ✓ ChatGPT": the agents signed in on this machine, as `relay agents` reads them. */
+async function connectedAgents(agentDir: string, env: NodeJS.ProcessEnv): Promise<string[]> {
+	let npmCommand: string[] | undefined;
+	try {
+		npmCommand = SettingsManager.create(process.cwd(), agentDir).getNpmCommand();
+	} catch {
+		npmCommand = undefined;
+	}
+	const ports = defaultAgentsPorts({
+		env,
+		agentDir,
+		...(npmCommand ? { npmCommand } : {}),
+		runInTerminal: (run) => run(),
+		runOnTerminal: (file, args) =>
+			new Promise((resolve) => {
+				const child = spawn(file, args, { stdio: "inherit", env });
+				child.on("error", () => resolve(null));
+				child.on("close", (code) => resolve(code));
+			}),
+	});
+	const found = await Promise.all(
+		AGENT_NAMES.map((name) =>
+			ports.detect(name).catch((): AgentStatus => ({ name, installed: false, signedIn: false })),
 		),
-	];
+	);
+	return found.filter((each) => each.signedIn).map((each) => `${each.name} ✓${each.plan ? ` ${each.plan}` : ""}`);
 }
 
 /** The JSON form: the team, its seats and pool, the ceilings, and the roster when there is one. */
 export function teamJson(
 	state: PlanState,
 	policy: TeamPolicyState,
-	roster: readonly TeamMember[] | undefined,
+	roster: TeamRoster | undefined,
 ): Record<string, unknown> {
 	const { plan } = state;
 	return {
