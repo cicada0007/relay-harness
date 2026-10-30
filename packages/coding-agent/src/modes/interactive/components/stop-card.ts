@@ -254,7 +254,9 @@ export class StopCard extends ChatCard {
 	}
 
 	protected rows(context: CardContext): string[] {
-		if (this.view.stop?.kind === "needs-package") return this.packageRows(context);
+		// P5 is a package the person's rules don't allow (`package` named). A package Relay's snapshot lacks (T15's
+		// WebKit, `missing`) is the same kind of stop but the honest stop's own rows (canvas round 2, 31 Oct 2026).
+		if (this.view.stop?.kind === "needs-package" && this.view.stop.package) return this.packageRows(context);
 		return boxed(context.width) ? this.boxedRows(context) : this.flatRows(context);
 	}
 
