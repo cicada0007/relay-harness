@@ -74,6 +74,8 @@ describe("P0 · set up once (canvas)", () => {
 
 	it("fits 80 columns", () => {
 		for (const row of renderInitScreen(P0_DATA, 0, 80)) expect(plain(row).length).toBeLessThanOrEqual(80);
+		// Wrapped under the label column, never cut with an ellipsis.
+		for (const row of renderInitScreen(P0_DATA, 0, 80)) expect(plain(row)).not.toContain("…");
 	});
 });
 

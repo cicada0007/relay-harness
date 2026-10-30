@@ -32,7 +32,6 @@
  * Enter goes on.
  */
 
-import { truncateToWidth, visibleWidth } from "@relay/tui";
 import type { PlanUsage } from "../onboarding-agents.js";
 import { RULES_ALLOWED, RULES_NEVER } from "../onboarding-prefs.js";
 import { formatSetupTime } from "../onboarding-stepper.js";
@@ -44,6 +43,7 @@ import {
 	ink,
 	majorMinor,
 	meterLine,
+	rewrap,
 	ruleRow,
 	type ScreenAgent,
 	splitRow,
@@ -235,7 +235,8 @@ export function renderRepoFirstRun(data: RepoFirstRunData, width: number, rows: 
 	const left = `${ink.white(data.repoName)} ${ink.dim(`${data.branch} · setting up · step ${step} of ${of}`)}`;
 	const keys = data.github ? "esc skip, use defaults" : "enter continue · esc skip, use defaults";
 	const foot = [ruleRow(width), splitRow(left, [ink.dim(meterLine(data.usage)), ink.dim(keys)], width)];
-	const fitted = lines.map((line) => (visibleWidth(line) > width ? truncateToWidth(line, width, "…") : line));
+	// A row wider than the screen goes on under its section's column; nothing is cut.
+	const fitted = lines.flatMap((line) => rewrap(line, width, SECTION));
 	return anchorFoot(fitted, foot, rows - 2);
 }
 

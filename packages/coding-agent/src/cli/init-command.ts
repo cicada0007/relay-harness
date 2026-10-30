@@ -288,7 +288,7 @@ export async function runSetUpOnce(
 		motion: prefs.motion,
 		usage,
 	};
-	const inline = new InlineScreen(screen.write);
+	const inline = new InlineScreen(screen.write, () => process.stdout.rows || 24);
 	let selected = 0;
 	inline.draw(renderInitScreen(data, selected, screen.width()));
 	const choice = await new Promise<InitChoice>((resolveChoice) => {

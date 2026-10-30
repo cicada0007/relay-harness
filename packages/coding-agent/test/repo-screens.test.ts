@@ -223,4 +223,17 @@ describe("drawing inline", () => {
 		expect(text).toContain("\u001b[5A\r\u001b[J");
 		expect(withoutFoot(["a", "b", "", "rule", "foot"])).toEqual(["a", "b"]);
 	});
+
+	it("on a terminal shorter than the lines, redraws only what is still on the screen", () => {
+		let text = "";
+		const screen = new InlineScreen(
+			(chunk) => (text += chunk),
+			() => 4,
+		);
+		screen.draw(["1", "2", "3", "4", "5"]);
+		text = "";
+		screen.draw(["1", "2", "3", "4", "6"]);
+		// Two lines scrolled off: the three still on screen are redrawn.
+		expect(text).toBe("\u001b[3A\r\u001b[J3\n4\n6\n");
+	});
 });

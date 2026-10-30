@@ -63,6 +63,8 @@ describe("T02 · first run in a repo (canvas)", () => {
 	it("fits 80×24 with the bottom row last", () => {
 		const rows = renderRepoFirstRun(T02_DATA, 80, 24);
 		for (const row of rows) expect(plain(row).length).toBeLessThanOrEqual(80);
+		// Wrapped under the label column, never cut with an ellipsis.
+		for (const row of rows) expect(plain(row)).not.toContain("…");
 		expect(plain(rows.at(-1) ?? "")).toMatch(/^scriptonia main · setting up · step 6 of 6/);
 	});
 

@@ -39,6 +39,7 @@ import {
 	hanging,
 	ink,
 	meterLine,
+	rewrap,
 	type ScreenAgent,
 	splitRow,
 } from "../modes/interactive/components/repo-screen-parts.js";
@@ -159,7 +160,8 @@ export function initSummaryLines(data: InitScreenData, width: number): string[] 
 		),
 		"",
 	);
-	return lines.map((line) => (visibleWidth(line) > width ? truncateToWidth(line, width, "…") : line));
+	// A row wider than the screen goes on under its label column; nothing is cut.
+	return lines.flatMap((line, index) => rewrap(line, width, index < 2 ? 2 : INDENT));
 }
 
 /** The boxed choice, `selected` green with ❯. */

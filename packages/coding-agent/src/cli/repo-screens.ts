@@ -67,15 +67,30 @@ import { stdinKeys, type TerminalKeys } from "./relay-sign-in-terminal.js";
 
 /* ── drawing inline ─────────────────────────────────────────────────────── */
 
-/** Lines drawn under the command and redrawn in place: up to the first, cleared to the end, written again. */
+/**
+ * Lines drawn under the command and redrawn in place: up to the first, cleared to the end, written again. Only what is
+ * still on the screen can be redrawn: on a terminal shorter than the lines, the ones that scrolled off stay as they
+ * were drawn, and the rest is redrawn under them.
+ */
 export class InlineScreen {
 	private drawn = 0;
-	constructor(private readonly write: (text: string) => void) {}
+	private frozen = 0;
+	constructor(
+		private readonly write: (text: string) => void,
+		/** The terminal's height. */
+		private readonly rows: () => number = () => Number.POSITIVE_INFINITY,
+	) {}
 
 	draw(lines: readonly string[]): void {
-		const up = this.drawn > 0 ? `\u001b[${this.drawn}A\r\u001b[J` : "\u001b[?25l";
-		this.write(`${up}${lines.join("\n")}\n`);
-		this.drawn = lines.length;
+		// The cursor's own row is the one under the last line.
+		const room = Math.max(1, this.rows() - 1);
+		const first = this.drawn === 0 && this.frozen === 0;
+		const region = lines.slice(Math.min(this.frozen, lines.length));
+		const up = first ? "\u001b[?25l" : this.drawn > 0 ? `\u001b[${this.drawn}A\r\u001b[J` : "\r\u001b[J";
+		this.write(`${up}${region.join("\n")}\n`);
+		const scrolled = Math.max(0, region.length - room);
+		this.frozen += scrolled;
+		this.drawn = region.length - scrolled;
 	}
 
 	/** Draws `lines` one last time (the screen without its bottom rows, say) and gives the cursor back. */
@@ -189,7 +204,7 @@ export async function runNotARepo(options: {
 		usage,
 		...(options.home ? { home: options.home } : {}),
 	};
-	const screen = new InlineScreen(options.write);
+	const screen = new InlineScreen(options.write, () => options.size().rows);
 	let state = { selected: 0, leaving: false };
 	const render = () => {
 		const { columns, rows } = options.size();
@@ -346,7 +361,7 @@ export async function runRepoFirstRun(options: {
 		saved: written.written,
 		usage,
 	};
-	const screen = new InlineScreen(options.write);
+	const screen = new InlineScreen(options.write, () => options.size().rows);
 	const started = Date.now();
 	let closed = false;
 	const render = () => {

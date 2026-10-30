@@ -155,3 +155,32 @@ export function anchorFoot(lines: readonly string[], foot: readonly string[], ro
 	const room = rows - lines.length - foot.length;
 	return [...lines, ...Array(Math.max(1, room)).fill(""), ...foot];
 }
+
+/**
+ * A row wider than the screen, wrapped under its own text: its first `indent` columns (a label, or the indent of the
+ * label column) stay, and the rest goes on under them. Never cut with "…".
+ */
+export function rewrap(line: string, width: number, indent: number): string[] {
+	if (visibleWidth(line) <= width) return [line];
+	const [prefix, rest] = splitAtColumn(line, indent);
+	const body = rest.replace(/^((?:\x1b\[[0-9;]*m)*)\s+/u, "$1");
+	const lines = wrapTextWithAnsi(body, Math.max(10, width - indent));
+	return lines.map((each, index) => `${index === 0 ? prefix : " ".repeat(indent)}${each.replace(/^\s+/u, "")}`);
+}
+
+/** `line` cut at `column` into what is left of it and what is right of it, each keeping its escapes. */
+export function splitAtColumn(line: string, column: number): [string, string] {
+	let width = 0;
+	let index = 0;
+	while (index < line.length && width < column) {
+		const sequence = /^\x1b\[[0-9;:?]*[A-Za-z]/u.exec(line.slice(index));
+		if (sequence) {
+			index += sequence[0].length;
+			continue;
+		}
+		const char = String.fromCodePoint(line.codePointAt(index) as number);
+		width += visibleWidth(char);
+		index += char.length;
+	}
+	return [line.slice(0, index), line.slice(index)];
+}
