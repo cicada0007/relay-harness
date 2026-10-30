@@ -305,6 +305,7 @@ A theme in `~/.relay/themes` needs only the colours it changes. It builds on `re
 - **Diff tints.** The background behind a changed line is blended from your terminal's own background (the OSC 11 reply) at about 15%, never a fixed colour. With no reply, or in 256 colours, there is no tint and the line's text takes the diff colour. Relay asks again when the window regains focus, so an OS light/dark switch follows without a restart.
 - **High contrast.** `"theme": "high-contrast"` uses your terminal's own palette with full foreground text, no dim text, and state words in bold.
 - **Large files.** Syntax highlighting stops past about 512 KB or 10,000 lines; the diff keeps its `+`/`-` and colours.
+- **`/theme` in the chat.** `/theme auto`, `light`, `dark` or `high-contrast` switches the palette at once and saves it (`auto` follows your terminal's background); `/theme colour-blind` and `/theme default` switch the diff colours. `/theme` alone says what is in force: `theme = auto · diff colours = default`. Colour off and `--ascii` are your terminal's and the command line's, so `/theme` leaves them alone.
 
 The light theme is checked so every diff, syntax and state colour reads at 4.5:1 or better on its background.
 

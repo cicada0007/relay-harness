@@ -1,0 +1,52 @@
+## snippet 1 · window "M05 · Light, dark, colour-blind, no colour — relay build spec"
+M05 · THEME
+
+DARK · THE TERMINAL'S OWN PALETTE                         LIGHT · OSC 11 REPORTS A LIGHT BACKGROUND                 NO_COLOR · --ascii · WORDS AND GLYPHS ONLY
+╭──────────────────────────────────────────────────────╮  ╭──────────────────────────────────────────────────────╮  ╭──────────────────────────────────────────────────────╮
+│░░░░░░                                                │  │█████                                                 │  │░░░░░                                                 │
+────────────────────────────────────────────────────────  ────────────────────────────────────────────────────────  ────────────────────────────────────────────────────────
+│ ? #230 export tz      needs your answer              │  │ ? #230 export tz      needs your answer              │  │ ? #230 export tz      [needs answer]                 │
+│     "UTC or the viewer's timezone?"                  │  │     "UTC or the viewer's timezone?"                  │  │     "UTC or the viewer's timezone?"                  │
+│ ✗ #224 csv-unicode    stopped · needs a package      │  │ ✗ #224 csv-unicode    stopped · needs a package      │  │ x #224 csv-unicode    [stopped] needs a package      │
+│ ✓ #231 upload-limits  proven · 14 passed             │  │ ✓ #231 upload-limits  proven · 14 passed             │  │ v #231 upload-limits  [proven] 14 passed             │
+│ ⠹ #232 retry-header   Working 2m 10s                 │  │ ⠹ #232 retry-header   Working 2m 10s                 │  │ / #232 retry-header   [working] 2m 10s               │
+│ ○ #233 docs-limits    queued                         │  │ ○ #233 docs-limits    queued                         │  │ o #233 docs-limits    [queued]                       │
+│                                                      │  │                                                      │  │                                                      │
+│  src/lib/ratelimit.ts  +2 −1                         │  │  src/lib/ratelimit.ts  +2 −1                         │  │  src/lib/ratelimit.ts  +2 -1                         │
+│  40   export const limits = {                        │  │  40   export const limits = {                        │  │  40   export const limits = {                        │
+│  41 −   perUser: 5,                                  │  │  41 −   perUser: 5,                                  │  │  41 -   perUser: [-5-],                              │
+│  41 +   perUser: 10,                                 │  │  41 +   perUser: 10,                                 │  │  41 +   perUser: {+10+},                             │
+│  42 +   windowMs: 60_000,                            │  │  42 +   windowMs: 60_000,                            │  │  42 +   windowMs: {+60_000+},                        │
+│                                                      │  │                                                      │  │                                                      │
+│ 1 needs you          claude 34%·52 │ codex 18%·30    │  │ 1 needs you          claude 34%·52 │ codex 18%·30    │  │ 1 needs you          claude 34%.52 | codex 18%.30    │
+╰──────────────────────────────────────────────────────╯  ╰──────────────────────────────────────────────────────╯  ╰──────────────────────────────────────────────────────╯
+                                                                                                                            | / - \
+                                                                                                                             [-old-] {+new+}
+
+DIFF COLOURS · DEFAULT VS COLOUR-BLIND SAFE (BLUE / ORANGE), FOLLOWING LIGHT AND DARK
+
+╭────────────────────────────────────────╮ ╭────────────────────────────────────────╮  ╭───────────────────────────────────────╮  ╭────────────────────────────────────────╮
+│ 41 −   perUser: 5,                     │ │ 41 −   perUser: 5,                     │  │41 −   perUser: 5,                     │  │ 41 −   perUser: 5,                     │
+│ 41 +   perUser: 10,                    │ │ 41 +   perUser: 10,                    │  │41 +   perUser: 10,                    │  │ 41 +   perUser: 10,                    │
+│ 42 +   windowMs: 60_000,               │ │ 42 +   windowMs: 60_000,               │  │42 +   windowMs: 60_000,               │  │ 42 +   windowMs: 60_000,               │
+╰────────────────────────────────────────╯ ╰────────────────────────────────────────╯  ╰───────────────────────────────────────╯  ╰────────────────────────────────────────╯
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ BUILD SPEC                                                                                                                                                               │
+│                                                               COLORTERM=truecolor       diff colours = default | colour-blind safe                                       │
+│                                                                                                                                                                          │
+│                                                                                         theme = high-contrast                                                            │
+│                                                                                         [spec]                                                                           │
+│                            [spec]                                                                               ~/.relay/themes/                /theme diff.added        │
+│   theme = auto                                                                          diff.removed diff.addedWord     diff.removedWord                                 │
+│                      CSI I                                             [spec]           [spec]                                                                           │
+│                 NO_COLOR                       --no-color      TERM=dumb                                                                                                 │
+│                                                                                                                                                                          │
+│   --ascii      | / - \                                                                                                                                                   │
+│           [-old-] {+new+}                                                                                                                                                │
+│                                                                                                                                                                          │
+│                                                                                                                                                                          │
+│                                                                                                                                                                          │
+│                                                                                                                                                                          │
+│                                                                                                                                                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+

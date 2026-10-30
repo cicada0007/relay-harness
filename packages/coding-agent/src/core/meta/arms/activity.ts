@@ -111,6 +111,8 @@ export interface ArmActivityOptions {
 interface PendingCall {
 	name: string;
 	input: Record<string, unknown>;
+	/** Added 30 Oct 2026 (C04): the agent's own words just before the call, its one-line reason for an edit. */
+	note?: string;
 }
 
 /** One arm's activity, from its start to its end. */
@@ -235,15 +237,38 @@ export class ArmActivity implements ArmReport {
 					this.emit({ type: "arm.usage", tokens: this.tokens });
 				}
 			}
+			let said: string | undefined;
 			for (const part of Array.isArray(message.content) ? message.content : []) {
-				if (!isRecord(part) || part.type !== "tool_use" || typeof part.name !== "string") continue;
+				if (!isRecord(part)) continue;
+				// C04, C05, T09: what it says it is thinking, and the words it says before a call.
+				if (part.type === "thinking" && typeof part.thinking === "string") this.thought(part.thinking);
+				if (part.type === "text" && typeof part.text === "string") said = firstLine(part.text);
+				if (part.type !== "tool_use" || typeof part.name !== "string") continue;
 				const input = isRecord(part.input) ? part.input : {};
 				if (part.name === "TodoWrite") this.planned(planOfTodos(input.todos));
-				if (typeof part.id === "string") this.pending.set(part.id, { name: part.name, input });
+				if (typeof part.id === "string") {
+					this.pending.set(part.id, { name: part.name, input, ...(said ? { note: said } : {}) });
+					const live = liveToolOf(part.name, input);
+					if (live) {
+						const lines =
+							part.name === "Write" && typeof input.content === "string"
+								? splitLines(input.content).length
+								: undefined;
+						this.emit({
+							type: "arm.tool",
+							verb: live.verb,
+							target: this.relativeText(live.target),
+							...(lines === undefined ? {} : { lines }),
+						});
+					}
+				}
+				said = undefined;
 			}
 			return;
 		}
 		if (entry.type !== "user") return;
+		// One turn's reads are one line (T09 "Read a, b +3"), said once its results are in.
+		const reads: Array<{ path: string; lines?: number }> = [];
 		for (const part of Array.isArray(message.content) ? message.content : []) {
 			if (!isRecord(part) || part.type !== "tool_result" || typeof part.tool_use_id !== "string") continue;
 			const call = this.pending.get(part.tool_use_id);
@@ -253,10 +278,27 @@ export class ArmActivity implements ArmReport {
 			const output = textOf(part.content);
 			if (call.name === "Bash" && typeof call.input.command === "string") {
 				this.command(call.input.command, failed ? exitCodeIn(output) : 0, output);
-			} else if (!failed) {
-				for (const edit of claudeEdits(call)) this.edited(edit);
+			} else if (failed) {
+			} else if (call.name === "Read") {
+				const path = call.input.file_path ?? call.input.path;
+				if (typeof path === "string") reads.push({ path: this.relative(path), lines: numberedLines(output) });
+			} else if (call.name === "Grep" || call.name === "Glob") {
+				const pattern = call.input.pattern;
+				if (typeof pattern === "string") {
+					const where = typeof call.input.path === "string" ? [this.relative(call.input.path)] : [];
+					this.emit({
+						type: "arm.search",
+						pattern,
+						...(where.length > 0 ? { paths: where } : {}),
+						matches: output.split("\n").filter((line) => line.trim()).length,
+					});
+				}
+			} else {
+				for (const edit of claudeEdits(call, output)) this.edited(edit);
 			}
 		}
+		if (reads.length === 1) this.emit({ type: "arm.read", path: reads[0]!.path, lines: reads[0]!.lines });
+		else if (reads.length > 1) this.emit({ type: "arm.read", paths: reads.map((read) => read.path) });
 	}
 
 	private codexLine(entry: Record<string, unknown>): void {
@@ -276,13 +318,19 @@ export class ArmActivity implements ArmReport {
 			this.planned(planOfChecklist(item.items));
 			return;
 		}
+		// C04, T08: a command it started, until it finishes.
+		if (entry.type === "item.started" && item.type === "command_execution") {
+			const command = codexCommand(item.command);
+			if (command) this.emit({ type: "arm.tool", verb: "Bash", target: unwrapShell(command) });
+			return;
+		}
 		if (entry.type !== "item.completed") return;
+		if (item.type === "reasoning" && typeof item.text === "string") {
+			this.thought(item.text);
+			return;
+		}
 		if (item.type === "command_execution") {
-			const command = Array.isArray(item.command)
-				? item.command.filter((part): part is string => typeof part === "string").join(" ")
-				: typeof item.command === "string"
-					? item.command
-					: "";
+			const command = codexCommand(item.command);
 			if (!command) return;
 			const exitCode =
 				typeof item.exit_code === "number" && Number.isInteger(item.exit_code) ? item.exit_code : null;
@@ -305,7 +353,27 @@ export class ArmActivity implements ArmReport {
 
 	private command(command: string, exitCode: number | null, output: string): void {
 		const summary = testSummary(output);
-		this.emit({ type: "arm.command", command, exitCode, ...(summary ? { summary } : {}) });
+		const said = lastSaying(output);
+		this.emit({
+			type: "arm.command",
+			command,
+			exitCode,
+			...(summary ? { summary } : {}),
+			...(said ? { output: said } : {}),
+		});
+	}
+
+	/** What it says it is thinking: its first sentence or two, as it said them. */
+	private thought(text: string): void {
+		const words = text.trim();
+		if (words) this.emit({ type: "arm.think", text: words });
+	}
+
+	/** A path inside a command or pattern, named from the repository's root. */
+	private relativeText(text: string): string {
+		let out = text;
+		for (const root of this.roots) if (root) out = out.split(`${root}/`).join("");
+		return out;
 	}
 
 	private edited(edit: FileEdit): void {
@@ -335,24 +403,144 @@ export interface FileEdit {
 	deleted?: boolean;
 	added?: number;
 	removed?: number;
+	/** Added 30 Oct 2026 (C04): the agent's one-line reason, said just before the edit. */
+	note?: string;
+	/** Added 30 Oct 2026 (C05, T09): the changed lines, from the line they start at. */
+	hunk?: { start: number; lines: string[] };
 }
 
-/** The files a successful Claude Code edit tool changed, with the lines it added and removed. */
-function claudeEdits(call: PendingCall): FileEdit[] {
+/** At most this many lines of a hunk are kept (`TASK_LOG_HUNK_LINES` in the task log). */
+const HUNK_LINES = 40;
+
+/** The files a successful Claude Code edit tool changed, with the lines it added and removed, and the hunk. */
+function claudeEdits(call: PendingCall, output = ""): FileEdit[] {
 	const path = call.input.file_path ?? call.input.path ?? call.input.notebook_path;
 	if (typeof path !== "string") return [];
+	const note = call.note ? { note: call.note } : {};
 	if (call.name === "Write" && typeof call.input.content === "string") {
-		return [{ path, write: true, added: lineCount(call.input.content) }];
+		const lines = splitLines(call.input.content);
+		return [
+			{
+				path,
+				write: true,
+				added: lines.length,
+				...note,
+				...(lines.length > 0
+					? { hunk: { start: 1, lines: lines.slice(0, HUNK_LINES).map((line) => `+${line}`) } }
+					: {}),
+			},
+		];
 	}
 	if (call.name === "Edit") {
-		return [{ path, ...lineDelta([[call.input.old_string, call.input.new_string]]) }];
+		const hunk = editHunk(call.input.old_string, call.input.new_string, output);
+		return [
+			{ path, ...lineDelta([[call.input.old_string, call.input.new_string]]), ...note, ...(hunk ? { hunk } : {}) },
+		];
 	}
 	if (call.name === "MultiEdit" && Array.isArray(call.input.edits)) {
 		const pairs = call.input.edits.filter(isRecord).map((edit) => [edit.old_string, edit.new_string] as const);
-		return [{ path, ...lineDelta(pairs) }];
+		return [{ path, ...lineDelta(pairs), ...note }];
 	}
 	if (call.name === "NotebookEdit") return [{ path }];
 	return [];
+}
+
+/** The tool call a row shows while it runs: "Bash pnpm test tests/api", "Edit src/lib/ratelimit.ts". */
+function liveToolOf(name: string, input: Record<string, unknown>): { verb: string; target: string } | undefined {
+	const text = (value: unknown) => (typeof value === "string" ? value : undefined);
+	switch (name) {
+		case "Bash":
+			return text(input.command) === undefined ? undefined : { verb: "Bash", target: text(input.command)! };
+		case "Edit":
+		case "MultiEdit":
+		case "Write":
+		case "Read":
+		case "NotebookEdit": {
+			const path = text(input.file_path) ?? text(input.path) ?? text(input.notebook_path);
+			return path === undefined ? undefined : { verb: name === "MultiEdit" ? "Edit" : name, target: path };
+		}
+		case "Grep":
+		case "Glob":
+			return text(input.pattern) === undefined ? undefined : { verb: name, target: `"${text(input.pattern)}"` };
+		default:
+			return undefined;
+	}
+}
+
+/**
+ * An Edit's hunk: the lines both texts share at the start and end as context, the old ones removed and the new ones
+ * added between. It starts at the line Claude Code's own `cat -n` snippet of the edited file gives the new text's
+ * first line ("    12→export function …"); without it there is no start, so no hunk.
+ */
+export function editHunk(oldText: unknown, newText: unknown, output: string): FileEdit["hunk"] {
+	if (typeof oldText !== "string" || typeof newText !== "string") return undefined;
+	const before = splitLines(oldText);
+	const after = splitLines(newText);
+	const first = after[0] ?? before[0];
+	if (first === undefined) return undefined;
+	let start: number | undefined;
+	for (const line of output.split("\n")) {
+		const match = line.match(/^\s*(\d+)(?:→|\t)(.*)$/u);
+		if (match && match[2] === first) {
+			start = Number(match[1]);
+			break;
+		}
+	}
+	if (start === undefined) return undefined;
+	let head = 0;
+	while (head < before.length && head < after.length && before[head] === after[head]) head++;
+	let tail = 0;
+	while (
+		tail < before.length - head &&
+		tail < after.length - head &&
+		before[before.length - 1 - tail] === after[after.length - 1 - tail]
+	)
+		tail++;
+	const lines = [
+		...after.slice(0, head).map((line) => ` ${line}`),
+		...before.slice(head, before.length - tail).map((line) => `-${line}`),
+		...after.slice(head, after.length - tail).map((line) => `+${line}`),
+		...after.slice(after.length - tail).map((line) => ` ${line}`),
+	];
+	return lines.length > 0 ? { start, lines: lines.slice(0, HUNK_LINES) } : undefined;
+}
+
+/** A text's lines, without the empty one after a last newline. */
+function splitLines(text: string): string[] {
+	if (!text) return [];
+	const lines = text.split("\n");
+	return lines.at(-1) === "" ? lines.slice(0, -1) : lines;
+}
+
+/** How many numbered lines a Read printed (Claude Code's `cat -n` form), or undefined when it printed none. */
+function numberedLines(output: string): number | undefined {
+	const count = output.split("\n").filter((line) => /^\s*\d+(?:→|\t)/u.test(line)).length;
+	return count > 0 ? count : undefined;
+}
+
+/** The first line of what an agent said, when it says something. */
+function firstLine(text: string): string | undefined {
+	const line = text
+		.split("\n")
+		.map((each) => each.trim())
+		.find((each) => each.length > 0);
+	return line || undefined;
+}
+
+/** A command's output's last line that says something ("PASS tests/api/upload.test.ts (14 tests) 2.1s"). */
+function lastSaying(output: string): string | undefined {
+	const lines = output
+		.replace(/\x1b\[[0-9;]*m/gu, "")
+		.split("\n")
+		.map((line) => line.trim())
+		.filter((line) => line.length > 0);
+	return lines.find((line) => /^(PASS|FAIL|ok|✓|✗)\b/u.test(line)) ?? lines.at(-1);
+}
+
+/** The command a Codex `command_execution` item ran, joined. */
+function codexCommand(command: unknown): string {
+	if (Array.isArray(command)) return command.filter((part): part is string => typeof part === "string").join(" ");
+	return typeof command === "string" ? command : "";
 }
 
 /**
@@ -520,13 +708,6 @@ function stepOf(
 
 function count(value: unknown): number {
 	return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
-}
-
-/** Lines in a text: "a\nb\n" is 2. */
-function lineCount(text: string): number {
-	if (!text) return 0;
-	const lines = text.split("\n");
-	return lines.at(-1) === "" ? lines.length - 1 : lines.length;
 }
 
 /** The lines a set of replacements added and removed: lines of the new text not in the old, and the other way. */

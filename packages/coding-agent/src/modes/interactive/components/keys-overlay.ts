@@ -1,26 +1,29 @@
 /**
- * T19 · KEYS (`?` on an empty prompt, `/keys`; wave 2 of the redesign, C-f, 30 Oct 2026). An Esc overlay with the keys,
- * grouped by when they apply, built from the person's own bindings (`~/.relay/keys.json`, read with
- * `~/.relay/agent/keybindings.json` as its alias), so a rebound key shows as rebound:
+ * T19 · KEYS (`?` on an empty prompt, `/keys`; match the canvas, 30 Oct 2026). The keys, grouped by when they apply,
+ * drawn just above the prompt (a menu block in the live region), so Home's Running block, the prompt and the status line stay in view:
  *
  *     Keys  the same letter means the same thing on every screen
- *     WRITING                  WHILE A TASK RUNS          ON A RESULT              IN ANY LIST
- *     ↵    send                ↵    steer · end of turn   o    open the PR         ↑↓   move
- *     …
- *     QUESTIONS                CTRL+C, ONE STEP PER PRESS                          ATTACHED TO AN AGENT
- *     Y    the default         ^C   cancel the running work · your draft stays     ^]   leader when attached
- *     ALL BINDINGS             every action, with the keys it has now
  *
- * Four columns from 120 cells, two from 64, one below; nothing wraps. Rows whose key is a letter on a card (o, d, m,
- * w, s) are the cards' own and never rebound; the rest come from the bindings. ↑↓ scrolls when it is taller than the
- * terminal. Esc closes.
+ *     WRITING                     WHILE A TASK RUNS            ON A RESULT                  IN ANY LIST
+ *     ↵    send                   ↵    steer · next tool call  o    open the PR             ↑↓   move
+ *     ^J   new line · ⇧↵ too      ⇥    queue · after the turn  d    review the diff here    ↵    choose
+ *     …
+ *     QUESTIONS                   CTRL+C, ONE STEP PER PRESS                                ATTACHED TO AN AGENT
+ *     Y    the default, always    ^C   cancel the running work · your draft stays           ^]   leader when attached · …
+ *
+ *     ? this list, built from your own ~/.relay/keys.json · edit that file to rebind   esc close
+ *
+ * Built from the person's own bindings (`~/.relay/keys.json`): a rebound key shows as rebound, a second key as
+ * "· ⇧↵ too", and a row whose action has no key in this build is left out rather than promised. The letters on cards
+ * (o, d, m, r, c, w, s) and in questions (Y, n, e) are the cards' own and never rebound. Four columns from 115 cells,
+ * two from 56, one below; nothing wraps. Esc or ? closes.
  */
 
-import { getKeybindings, type Keybinding, matchesKey, truncateToWidth, visibleWidth } from "@relay/tui";
+import { type Component, getKeybindings, type Keybinding, matchesKey, truncateToWidth, visibleWidth } from "@relay/tui";
 import { getKeysAliasPath } from "../../../core/keybindings.js";
 import { theme } from "../theme/theme.js";
-import { formatKeyText } from "./keybinding-hints.js";
-import { bodyRows, EscOverlay, fitLine, frame, hints, keyChar, overlayHeight } from "./overlay-frame.js";
+import { keyChar } from "./overlay-frame.js";
+import type { ChatViewContext } from "./overlay-ports.js";
 
 /** One row: the key as shown, and what it does. */
 export interface KeyRow {
@@ -31,199 +34,258 @@ export interface KeyRow {
 export interface KeySection {
 	title: string;
 	rows: KeyRow[];
+	/** How many of the band's columns it spans (T19's CTRL+C section spans two). */
+	span?: number;
 }
 
-/** The key a binding has now, as the hints write it ("ctrl+g", "alt+enter"); "unbound" when it has none. */
-function bound(binding: string, fallback?: string): string {
+/** A key as T19 writes it: ↵, ^J, ⇧↵, ⌥↵, ⇥, esc, ↑↓. */
+export function keyGlyph(key: string): string {
+	const parts = key.toLowerCase().split("+");
+	const base = parts.at(-1) ?? key;
+	const named: Record<string, string> = {
+		enter: "↵",
+		return: "↵",
+		tab: "⇥",
+		escape: "esc",
+		esc: "esc",
+		up: "↑",
+		down: "↓",
+		left: "←",
+		right: "→",
+		space: "space",
+		backspace: "⌫",
+	};
+	const shown = named[base] ?? (base.length === 1 ? base.toUpperCase() : base);
+	const mods = parts.slice(0, -1);
+	if (mods.length === 1 && mods[0] === "ctrl" && base.length === 1) return `^${shown}`;
+	const prefix = mods.map(
+		(mod) => ({ ctrl: "^", shift: "⇧", alt: "⌥", option: "⌥", meta: "⌘", cmd: "⌘" })[mod] ?? `${mod}+`,
+	);
+	return `${prefix.join("")}${shown}`;
+}
+
+/** The keys a binding has now, ctrl keys first; empty when it has none. */
+function keysOf(binding: string): string[] {
 	try {
-		const keys = getKeybindings().getKeys(binding as Keybinding);
-		if (keys.length > 0) return keys.map((key) => formatKeyText(key)).join("/");
+		const keys = [...getKeybindings().getKeys(binding as Keybinding)];
+		return keys.sort((a, b) => Number(b.startsWith("ctrl+")) - Number(a.startsWith("ctrl+"))).map(keyGlyph);
 	} catch {
-		// A binding this build does not define shows its fallback.
+		return [];
 	}
-	return fallback ?? "unbound";
 }
 
-/** T19's sections, with the person's own keys where a binding sets them. */
-export function keySections(): KeySection[] {
+/** A row for a bound action, or nothing when it has no key here. `also` adds "· ⇧↵ too" for a second key. */
+function bound(binding: string, does: string, also = false): KeyRow[] {
+	const keys = keysOf(binding);
+	if (keys.length === 0) return [];
+	return [{ key: keys[0]!, does: also && keys[1] ? `${does} · ${keys[1]} too` : does }];
+}
+
+/** T19's sections, in its bands, with the person's own keys. */
+export function keyBands(): KeySection[][] {
+	const clear = keysOf("app.clear")[0];
 	return [
-		{
-			title: "WRITING",
-			rows: [
-				{ key: bound("tui.input.submit", "enter"), does: "send" },
-				{ key: bound("tui.input.newLine", "shift+enter"), does: "new line" },
-				{ key: bound("app.editor.external", "ctrl+g"), does: "prompt in $EDITOR" },
-				{ key: "@", does: "file or folder" },
-				{ key: "/", does: "commands" },
-			],
-		},
-		{
-			title: "WHILE A TASK RUNS",
-			rows: [
-				{ key: bound("tui.input.submit", "enter"), does: "steer · end of turn" },
-				{ key: bound("app.message.followUp", "alt+enter"), does: "queue · after the turn" },
-				{ key: bound("app.input.clear", "escape"), does: "interrupt, keep draft" },
-				{ key: "w", does: "watch the log" },
-				{ key: "s", does: "stop an agent" },
-				{ key: bound("app.tools.expand", "ctrl+o"), does: "full transcript" },
-			],
-		},
-		{
-			title: "ON A RESULT",
-			rows: [
-				{ key: "o", does: "open the PR" },
-				{ key: "d", does: "review the diff here" },
-				{ key: "m", does: "merge when CI passes" },
-				{ key: "r", does: "retry" },
-				{ key: "c", does: "comment, as follow-up" },
-			],
-		},
-		{
-			title: "IN ANY LIST",
-			rows: [
-				{ key: "↑↓", does: "move" },
-				{ key: "enter", does: "choose" },
-				{ key: "/", does: "filter" },
-				{ key: "esc", does: "back" },
-			],
-		},
-		{
-			title: "QUESTIONS",
-			rows: [
-				{ key: "Y", does: "the default, always" },
-				{ key: "n", does: "no" },
-				{ key: "e", does: "edit before answering" },
-			],
-		},
-		{
-			title: "CTRL+C, ONE STEP PER PRESS",
-			rows: [
-				{ key: bound("app.clear", "ctrl+c"), does: "cancel the running work · your draft stays" },
-				{ key: bound("app.clear", "ctrl+c"), does: "clear the input · ↑ brings it back" },
-				{ key: bound("app.clear", "ctrl+c"), does: "arm exit · again within 1 s exits" },
-			],
-		},
-		{
-			title: "ATTACHED TO AN AGENT",
-			rows: [
-				{ key: bound("app.leader", "ctrl+]"), does: "leader · d detach, b board" },
-				{ key: "", does: "every other key goes to the agent" },
-			],
-		},
+		[
+			{
+				title: "WRITING",
+				rows: [
+					...bound("tui.input.submit", "send"),
+					...bound("tui.input.newLine", "new line", true),
+					...bound("app.editor.external", "prompt in $EDITOR"),
+					...bound("app.history.search", "search your history"),
+					{ key: "@", does: "file or folder" },
+				],
+			},
+			{
+				title: "WHILE A TASK RUNS",
+				rows: [
+					...bound("tui.input.submit", "steer · next tool call"),
+					...bound("app.message.followUp", "queue · after the turn"),
+					...bound("app.input.clear", "interrupt, keep draft"),
+					{ key: "w", does: "watch the log" },
+					{ key: "s", does: "stop an agent" },
+					...bound("app.tools.expand", "full transcript"),
+				],
+			},
+			{
+				title: "ON A RESULT",
+				rows: [
+					{ key: "o", does: "open the PR" },
+					{ key: "d", does: "review the diff here" },
+					{ key: "m", does: "merge when CI passes" },
+					{ key: "r", does: "retry" },
+					{ key: "c", does: "comment, as follow-up" },
+				],
+			},
+			{
+				title: "IN ANY LIST",
+				rows: [
+					{ key: "↑↓", does: "move" },
+					{ key: "↵", does: "choose" },
+					{ key: "/", does: "filter" },
+					{ key: "esc", does: "back" },
+				],
+			},
+		],
+		[
+			{
+				title: "QUESTIONS",
+				rows: [
+					{ key: "Y", does: "the default, always" },
+					{ key: "n", does: "no" },
+					{ key: "e", does: "edit before answering" },
+				],
+			},
+			{
+				title: "CTRL+C, ONE STEP PER PRESS",
+				span: 2,
+				rows: clear
+					? [
+							{ key: clear, does: "cancel the running work · your draft stays" },
+							{ key: clear, does: "clear the input · ↑ brings it back" },
+							{ key: clear, does: `arm exit · ${clear} again within 1 s exits` },
+						]
+					: [],
+			},
+			{
+				title: "ATTACHED TO AN AGENT",
+				rows: [
+					...bound("app.leader", "leader when attached · d detach, b board"),
+					{ key: "", does: "every other key goes to claude or codex" },
+					...bound("app.screen.clear", "clear the screen · scrollback is kept"),
+				],
+			},
+		],
 	];
 }
 
-/** Every app action with the keys it has now, for the last section: the whole of the bindings file, readable. */
-export function allBindings(): KeyRow[] {
-	const manager = getKeybindings();
-	const resolved = manager.getResolvedBindings() as Record<string, unknown>;
-	return Object.keys(resolved)
-		.filter((id) => id.startsWith("app."))
-		.sort()
-		.map((id) => {
-			let does = id;
-			try {
-				does = manager.getDefinition(id as Keybinding).description ?? id;
-			} catch {
-				// Keep the id.
-			}
-			return { key: bound(id), does };
-		});
+const KEY_WIDTH = 5;
+const pad = (text: string, width: number) => text + " ".repeat(Math.max(0, width - visibleWidth(text)));
+
+/** The column each of four columns starts at, for `width` (T19: 0, 28, 57, 86 at 137). */
+function columnStarts(width: number, columns: number): number[] {
+	if (columns === 4 && width >= 115) return [0, 28, 57, 86];
+	const each = Math.floor(width / columns);
+	return Array.from({ length: columns }, (_, index) => index * each);
 }
 
-/** Lays sections out in `columns` columns, each `width` wide, row by row; nothing wraps. */
-export function layoutSections(sections: readonly KeySection[], columns: number, width: number): string[] {
-	const colWidth = Math.max(16, Math.floor(width / columns));
-	// Each section's key column is as wide as its widest key, up to two fifths of the column; a longer key is cut.
-	const keyWidthOf = (section: KeySection) =>
-		Math.min(
-			Math.max(...section.rows.map((row) => visibleWidth(row.key))) + 1,
-			Math.max(6, Math.floor(colWidth * 0.4)),
-		);
+/** Lays the bands out: four columns from 115 cells, two from 56, one below. Nothing wraps. */
+export function layoutBands(bands: readonly KeySection[][], width: number): string[] {
+	const columns = width >= 115 ? 4 : width >= 56 ? 2 : 1;
+	const starts = columnStarts(width, columns);
 	const lines: string[] = [];
-	for (let start = 0; start < sections.length; start += columns) {
-		const band = sections.slice(start, start + columns);
+	const bandsHere: KeySection[][] =
+		columns === 4
+			? bands.map((band) => [...band])
+			: bands.flat().reduce<KeySection[][]>((out, section, index) => {
+					if (index % columns === 0) out.push([]);
+					out.at(-1)!.push({ ...section, span: 1 });
+					return out;
+				}, []);
+	bandsHere.forEach((band, bandIndex) => {
+		if (bandIndex > 0) lines.push("");
+		const placed: Array<{ section: KeySection; start: number; end: number }> = [];
+		let column = 0;
+		for (const section of band) {
+			const span = Math.min(section.span ?? 1, columns - column);
+			const start = starts[column] ?? 0;
+			const end = column + span < columns ? (starts[column + span] ?? width) : width;
+			placed.push({ section, start, end });
+			column += span;
+		}
 		const height = Math.max(...band.map((section) => section.rows.length)) + 1;
 		for (let row = 0; row < height; row++) {
 			let line = "";
-			for (const section of band) {
-				const cell =
-					row === 0
-						? theme.fg("muted", section.title)
-						: section.rows[row - 1]
-							? `${theme.fg("text", padCells(truncateToWidth(section.rows[row - 1]!.key, keyWidthOf(section) - 1, "…"), keyWidthOf(section) - 1))} ${theme.fg("dim", section.rows[row - 1]!.does)}`
-							: "";
-				// One cell of air between columns, so a cut cell never runs into the next.
-				line += `${fitLine(cell, colWidth - 1)} `;
+			for (const { section, start, end } of placed) {
+				const cellWidth = end - start;
+				let cell = "";
+				if (row === 0) cell = theme.fg("muted", truncateToWidth(section.title, cellWidth - 1, "…"));
+				else {
+					const entry = section.rows[row - 1];
+					if (entry) {
+						const does = truncateToWidth(entry.does, Math.max(1, cellWidth - KEY_WIDTH - 1), "…");
+						cell = `${theme.bold(theme.fg("text", pad(entry.key, KEY_WIDTH)))}${theme.fg("text", does)}`;
+					}
+				}
+				if (!cell) continue;
+				line = pad(line, start) + cell;
 			}
-			lines.push(line.trimEnd());
+			lines.push(line);
 		}
-		lines.push("");
-	}
+	});
 	return lines;
 }
 
-function padCells(text: string, width: number): string {
-	return text + " ".repeat(Math.max(0, width - visibleWidth(text)));
+/** T19's rows, title to the last hint. */
+export function keysLines(width: number): string[] {
+	return [
+		`${theme.bold(theme.fg("text", "Keys"))}  ${theme.fg("muted", "the same letter means the same thing on every screen")}`,
+		"",
+		...layoutBands(keyBands(), width),
+		"",
+		truncateToWidth(
+			`${theme.fg("muted", `? this list, built from your own ${shortHome(getKeysAliasPath())} · edit that file to rebind   esc close`)}`,
+			width,
+			"…",
+		),
+	];
 }
 
-export class KeysOverlay extends EscOverlay {
-	private top = 0;
-
-	private lines(width: number): string[] {
-		const columns = width >= 120 ? 4 : width >= 64 ? 2 : 1;
-		const all = allBindings();
-		return [
-			...layoutSections(keySections(), columns, width),
-			`${theme.fg("muted", "ALL BINDINGS")}  ${theme.fg("dim", "every action, with the keys it has now")}`,
-			...all.map((row) => `${theme.fg("text", padCells(row.key, 18))} ${theme.fg("dim", row.does)}`),
-		];
-	}
-
-	protected handleKey(data: string): boolean {
-		const width = this.host.columns();
-		const total = this.lines(width).length;
-		const rows = bodyRows(overlayHeight(this.host, total + 4));
-		const max = Math.max(0, total - rows);
-		if (matchesKey(data, "up") || keyChar(data) === "k") {
-			this.top = Math.max(0, this.top - 1);
-			return true;
-		}
-		if (matchesKey(data, "down") || keyChar(data) === "j") {
-			this.top = Math.min(max, this.top + 1);
-			return true;
-		}
-		if (matchesKey(data, "pageDown")) {
-			this.top = Math.min(max, this.top + rows);
-			return true;
-		}
-		if (matchesKey(data, "pageUp")) {
-			this.top = Math.max(0, this.top - rows);
-			return true;
-		}
-		// "?" again closes it, as it opened it.
-		if (keyChar(data) === "?") {
-			this.close();
-			return true;
-		}
-		return keyChar(data) !== undefined;
-	}
-
+class KeysRows implements Component {
+	constructor(private readonly rows: () => number) {}
 	render(width: number): string[] {
-		const lines = this.lines(width);
-		const height = overlayHeight(this.host, lines.length + 4);
-		const rows = bodyRows(height);
-		this.top = Math.min(this.top, Math.max(0, lines.length - rows));
-		return frame({
-			width,
-			title: `${theme.bold("Keys")}  ${theme.fg("dim", "the same letter means the same thing on every screen")}`,
-			body: lines.slice(this.top, this.top + rows),
-			keys: `${hints([
-				["↑↓", "scroll"],
-				["esc", "close"],
-			])}   ${theme.fg("dim", `built from your own ${shortHome(getKeysAliasPath())} · edit it to rebind`)}`,
-		}).slice(0, height);
+		const lines = keysLines(width);
+		const room = Math.max(4, this.rows() - 6);
+		return lines.length > room ? lines.slice(0, room - 1).concat(lines.at(-1)!) : lines;
 	}
+	invalidate(): void {}
+}
+
+/** Opens it in the chat (`?` on an empty prompt, `/keys`): above the prompt, Esc or ? closes it. */
+export function openKeys(context: ChatViewContext): { close(): void } {
+	const { host, surface } = context;
+	const disposers: Array<() => void> = [];
+	let closed = false;
+	const close = () => {
+		if (closed) return;
+		closed = true;
+		for (const dispose of disposers.splice(0).reverse()) dispose();
+		host.requestRender();
+	};
+	const component = new KeysRows(() => host.rows());
+	if (surface) {
+		disposers.push(surface.addLiveBlock({ id: "keys", order: 1000, menu: true, component }));
+		disposers.push(
+			surface.addKeyHandler({
+				id: "keys",
+				handle(data) {
+					if (closed) return false;
+					if (matchesKey(data, "escape") || keyChar(data) === "?") {
+						close();
+						return true;
+					}
+					// Anything else closes the list and goes on to the prompt, so typing is never lost.
+					close();
+					return false;
+				},
+			}),
+		);
+	} else {
+		const handle = host.showOverlay(
+			Object.assign(component, {
+				handleInput(data: string) {
+					if (matchesKey(data, "escape") || keyChar(data) === "?") {
+						close();
+						host.focusEditor();
+					}
+				},
+			}),
+			{ width: "100%", anchor: "bottom-left" },
+		);
+		disposers.push(() => handle.hide());
+	}
+	host.requestRender();
+	return { close };
 }
 
 function shortHome(path: string): string {

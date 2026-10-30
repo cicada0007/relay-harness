@@ -1,0 +1,40 @@
+› retry export jobs on storage timeouts, not just on 5xx                                                                                 
+                                                                                                                                         
+● Understood    fix · medium · R1–R2                                                                                                     
+✗ Snapshot      rebuild stopped at test · the lockfile changed in a41e1c → 7c09d2                                                        
+                                                                                                                                         
+    install    44s   ✓                                                                                                                   
+    test       63s   ✗   pnpm test · 7c09d2 · exit 1 · 118 passed · 3 failed   Relay ran it on main in a clean copy · relay log          
+    build      ·    skipped                                                                                                              
+                                                                                                                                         
+✗ Main is red · cause: 3 tests fail on your main, before any agent ran · not the agents' or Relay's                                      
+  No agents started, no plan usage spent. Next: allow them, fix main yourself, or make fixing them a task.                               
+                                                                                                                                         
+  tests/auth.spec.ts › refreshes an expired session         TypeError: cookies() is not a function                                       
+  tests/auth.spec.ts › rejects a revoked token               same error                                                                  
+  tests/auth.spec.ts › signs out on every device             same error                                                                  
+                                                                                                                                         
+  All three started failing with the lockfile change: next 15.3 → 16.0 in 7c09d2.                                                        
+  None of them touch the export worker, so allowing them wouldn't hide anything this task changes.                                       
+                                                                                                                                         
+  Allowed failures are written into the blueprint and listed in the proof of every PR that relies on them.                               
+  ? needs your answer: "Allow these 3 for scriptonia and continue?"  bell + phone sent · your other tasks keep running                   
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? Allow these 3 for scriptonia and continue?   y allow   N stop, I'll fix main   t make fixing them a task first                         
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+scriptonia main · tests failing on main ·  1  needs your answer ·  claude 5h 35% · wk 52%  │  codex 5h 18% · wk 30%                ? keys

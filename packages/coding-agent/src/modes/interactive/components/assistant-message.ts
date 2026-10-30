@@ -12,6 +12,7 @@ import {
 import { LOGIN_RECOVERY_MESSAGE } from "../../../core/auth-guidance.js";
 import { friendlyProviderError } from "../../../core/friendly-errors.js";
 import type { ThinkingDisplay } from "../../../core/settings-manager.js";
+import { INTERRUPTED_WORDS, interruptedLine } from "../control/interrupted.js";
 import { getMarkdownTheme, theme } from "../theme/theme.js";
 import {
 	CollapsibleErrorComponent,
@@ -367,7 +368,17 @@ export class AssistantMessageComponent extends Container {
 
 		const hasToolCalls = message.content.some((c) => c?.type === "toolCall");
 		this.hasToolCalls = hasToolCalls;
-		if (message.stopReason === "aborted") {
+		if (message.stopReason === "aborted" && message.errorMessage === INTERRUPTED_WORDS) {
+			// M04: the person interrupted; not an error, so not in red.
+			this.contentContainer.addChild(new Spacer(1));
+			this.contentContainer.addChild(
+				new Text(
+					interruptedLine({ dim: (text) => theme.fg("muted", text), text: (text) => theme.fg("text", text) }),
+					1,
+					0,
+				),
+			);
+		} else if (message.stopReason === "aborted") {
 			const abortMessage =
 				message.errorMessage && message.errorMessage !== "Request was aborted"
 					? message.errorMessage

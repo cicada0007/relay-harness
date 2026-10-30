@@ -1,0 +1,40 @@
+› /config
+
+Config · scriptonia  saved to .relay/config.toml · commit it to share with your team
+
+AGENTS  the official CLIs on this machine, signed in as you · Relay never reads, stores or proxies your logins
+  › codex            on     gpt-6.1-sol        Codex CLI · your ChatGPT Pro plan       6 of 7 proven here
+    claude           on     opus-5.5           Claude Code · your Claude Max plan      5 of 9
+    gemini-cli       off    not installed      relay agents add gemini-cli
+    API key          off    not used by default · turn on only if you want pay-per-use on top of your plans
+
+BUDGETS  now: claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%
+    per task         up to 25% of a 5-hour window per agent, then it pauses
+    weekly reserve   keep 20% of each weekly limit for your own work
+    limit runs out   save the work, pause, resume after the reset · never buy extra usage or use a weaker model without asking
+
+TASKS
+    sandboxes        each agent in its own copy of the repo · own port and env · no internet, no ~ or .env
+    at once          2 agents · on this machine · keep it plugged in, Relay keeps it awake
+    ask to start     hard tasks only     small and medium tasks start without the question
+    questions        parked, you're notified, other work continues · nothing waits on you mid-run
+    allowed failures none
+
+GITHUB
+    app              installed · @relay on issues · assign to Relay
+    pull requests    draft until you mark ready · proof in the body · L1 Relay's tests, L2 your CI, L3 your approval
+
+TERMINAL  notify fires only when a task is proven, stops, has a question, or hits a limit
+    screen           inline (fullscreen off)    motion  full                      theme         auto (follows terminal background)
+    status words     neutral                    title   counts                    diff colours  colour-blind safe
+    leader           ctrl+]  when attached      notify  bell · desktop · phone    colour        terminal palette · NO_COLOR honoured
+
+LEARNING
+    lessons          3 active · 2 proposed  /lessons      share evidence  off  helps Relay's weekly router; never includes code
+
+
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+↑↓ move   space on / off   ↵ change   m choose model   esc back · changes are saved as you go
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+scriptonia main · idle ·  1  needs you ·  claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%                                         ? keys

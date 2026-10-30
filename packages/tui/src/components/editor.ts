@@ -7,6 +7,7 @@ import { getSlashCommandContext, type SlashCommandContext } from "../slash-comma
 import { type Component, CURSOR_MARKER, type Focusable, type OverlayHandle, type TUI } from "../tui.js";
 import { UndoStack } from "../undo-stack.js";
 import { getSegmenter, isPunctuationChar, isWhitespaceChar, truncateToWidth, visibleWidth } from "../utils.js";
+import { FileCompletionList } from "./file-completion-list.js";
 import { SelectList, type SelectListLayoutOptions, type SelectListTheme } from "./select-list.js";
 
 const baseSegmenter = getSegmenter();
@@ -2221,6 +2222,15 @@ export class Editor implements Component, Focusable {
 			suggestions.kind === "slash-command" || (suggestions.kind === undefined && suggestions.prefix.startsWith("/"))
 				? SLASH_COMMAND_SELECT_LIST_LAYOUT
 				: undefined;
+		if (suggestions.kind === "file" && suggestions.prefix.startsWith("@")) {
+			// T05: the @ list says what each file is.
+			return new FileCompletionList(
+				suggestions.items,
+				this.autocompleteMaxVisible,
+				this.theme.selectList,
+				suggestions.prefix.replace(/^@"?/u, ""),
+			);
+		}
 		return new SelectList(suggestions.items, this.autocompleteMaxVisible, this.theme.selectList, layout);
 	}
 

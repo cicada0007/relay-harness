@@ -32,6 +32,7 @@ import { boardOrder, cut } from "../../../cli/task-words.js";
 import type { TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
 import type { ChatSurfaceHost } from "./chat-surface.js";
+import { statusRow } from "./full-view.js";
 import {
 	bodyRows,
 	EscOverlay,
@@ -44,6 +45,7 @@ import {
 	scrollTop,
 } from "./overlay-frame.js";
 import type { OverlayPorts } from "./overlay-ports.js";
+import { taskCounts } from "./status-line.js";
 
 /** One row of a file's diff. */
 export interface DiffRow {
@@ -320,7 +322,8 @@ export class DiffReviewOverlay extends EscOverlay {
 	render(width: number): string[] {
 		const height = overlayHeight(this.host);
 		const footer = this.composing ? 2 : 0;
-		const rows = bodyRows(height, footer);
+		// Decision 12 (T14): full screen, with the status line as drawn under a rule of its own.
+		const rows = bodyRows(height, footer + 2);
 		const view = this.view();
 		const side = width >= REVIEW_SIDE_MIN_WIDTH;
 		const mainWidth = side ? width - SIDE_WIDTH - 2 : width;
@@ -334,7 +337,25 @@ export class DiffReviewOverlay extends EscOverlay {
 			body,
 			footer: this.composing ? this.composerLines(width) : [],
 			keys: this.keys(width),
-		}).slice(0, height);
+		})
+			.concat([fitLine(theme.fg("dim", "─".repeat(width)), width), fitLine(this.statusLine(view, width), width)])
+			.slice(0, height);
+	}
+
+	/** T14's status line: "scriptonia main · reviewing PR #231 · file 1 of 4 ·  1  needs you", the meter, "? keys". */
+	private statusLine(view: TaskView | undefined, width: number): string {
+		const board = this.host.board();
+		const needYou = board ? taskCounts(board.views).needYou : 0;
+		const name = view?.pullRequest ? `PR #${view.pullRequest.number}` : (view?.name ?? this.taskId);
+		const where = [
+			this.host.branch?.(),
+			`reviewing ${name}`,
+			this.files.length > 0 ? `file ${this.fileIndex + 1} of ${this.files.length}` : "",
+		]
+			.filter(Boolean)
+			.join(" · ");
+		const left = `${theme.fg("text", board?.repo ?? "")} ${theme.fg("muted", `${where} · `)}${theme.inverse(` ${needYou} `)} ${theme.fg("muted", "needs you")}`;
+		return statusRow(this.host, left, width, { suffix: theme.fg("muted", "    ? keys") });
 	}
 
 	private title(view: TaskView | undefined, width: number): string {
@@ -344,11 +365,14 @@ export class DiffReviewOverlay extends EscOverlay {
 		const name = view?.pullRequest ? `PR #${view.pullRequest.number}` : (view?.name ?? this.taskId);
 		const range = this.diff ? `${this.diff.branch} → ${this.diff.base}` : (view?.branch ?? "");
 		const size =
-			this.loaded && !this.failure ? ` · ${files} file${files === 1 ? "" : "s"} +${added} −${removed}` : "";
-		const left = `${theme.bold(name)}  ${theme.fg("muted", `${range}${size}`)}`;
+			this.loaded && !this.failure
+				? `${theme.fg("muted", ` · ${files} file${files === 1 ? "" : "s"} `)}${theme.fg("success", `+${added}`)} ${theme.fg("error", `−${removed}`)}`
+				: "";
+		const left = `${theme.bold(name)}  ${theme.fg("muted", range)}${size}`;
 		const proof = view?.state === "proven" ? provenWords(view) : view ? theme.fg("dim", stateWord(view)) : "";
-		const room = width - visibleWidth(left) - visibleWidth(proof) - 2;
-		return room > 0 ? `${left}${" ".repeat(room)}${proof}` : left;
+		// The proof ends at the right edge (T14), at least two spaces after the change.
+		const room = width - visibleWidth(left) - visibleWidth(proof);
+		return room >= 2 ? `${left}${" ".repeat(room)}${proof}` : left;
 	}
 
 	private mainLines(rows: number, width: number): string[] {
@@ -490,8 +514,8 @@ export class DiffReviewOverlay extends EscOverlay {
 			["] [", "hunk"],
 			["n p", "file"],
 			["c", "comment"],
-			["e", "explain"],
-			...(view?.state === "proven" && view.pullRequest ? ([["m", "merge"]] as const) : []),
+			["e", "explain this hunk"],
+			...(view?.state === "proven" && view.pullRequest ? ([["m", "merge when CI passes"]] as const) : []),
 			...(view?.pullRequest ? ([["o", "open on GitHub"]] as const) : []),
 			...(this.openLog ? ([["l", "log"]] as const) : []),
 			["esc", "back"],
@@ -506,10 +530,13 @@ export class DiffReviewOverlay extends EscOverlay {
 	}
 }
 
+/** T14: "✓ proven L1 · Relay's tests on a clean copy · R1–R4 · by codex". */
 function provenWords(view: TaskView): string {
 	const level = view.proof?.level ? ` ${view.proof.level}` : "";
-	const by = view.proof?.by ? ` · by ${view.proof.by}` : "";
-	return theme.fg("success", `✓ proven${level}`) + theme.fg("dim", by);
+	const ids = view.requirements.map((requirement) => requirement.id);
+	const range = ids.length > 1 ? `${ids[0]}–${ids.at(-1)}` : ids[0];
+	const words = ["Relay's tests on a clean copy", range, view.proof?.by ? `by ${view.proof.by}` : ""].filter(Boolean);
+	return `${theme.fg("success", "✓")} ${theme.fg("muted", `proven${level} · ${words.join(" · ")}`)}`;
 }
 
 function stateWord(view: TaskView): string {

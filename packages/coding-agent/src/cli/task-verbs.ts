@@ -32,12 +32,13 @@ import {
 	formatLog,
 	formatLogLine,
 	formatRows,
-	formatWhy,
 	type LessonRow,
 	taskRef,
 	taskRow,
 	watchEndLine,
 } from "./task-words.js";
+import type { WhyEvidence } from "./why-evidence.js";
+import { formatWhy } from "./why-words.js";
 
 export const TASK_VERBS = [
 	"status",
@@ -124,10 +125,20 @@ export interface TaskVerbPorts {
 	logLines(taskId?: string): Promise<TaskLogLine[]>;
 	/** The raw records a view was built from, for `why --json`. */
 	records?(view: TaskView): Promise<unknown>;
+	/**
+	 * Added 30 Oct 2026 (T17): what the router had to go on for this task, from this repository's outcomes
+	 * (`why-evidence.ts`). Unset, or undefined, when there is nothing to go on: the table keeps its columns, empty.
+	 */
+	whyEvidence?(view: TaskView): Promise<WhyEvidence | undefined>;
 	storeAnswer(answer: TaskAnswer): Promise<void>;
 	openUrl(url: string): void;
 	/** Merges the task's pull request; says into which branch and with which commit. */
 	merge(view: TaskView): Promise<{ base: string; sha?: string }>;
+	/**
+	 * Added 30 Oct 2026 (C12, match the canvas). Merges a proven task that has no pull request on this machine: its
+	 * branch, squashed, into the base branch checked out here. Unset where Relay can only merge through GitHub.
+	 */
+	mergeLocal?(view: TaskView): Promise<{ base: string; sha?: string }>;
 	/** The task's change against the base, or undefined when its branch has nothing yet. */
 	diff(view: TaskView): Promise<TaskDiff | undefined>;
 	/** Puts a stopped task back in the queue; says which try it gets. */
@@ -140,6 +151,11 @@ export interface TaskVerbPorts {
 	startRun?(): Promise<"started" | "already-running">;
 	/** Stops a task: now when nothing is working it, else at the end of the agent's turn. Its branch is kept. */
 	stopTask(view: TaskView): Promise<"now" | "end-of-turn">;
+	/**
+	 * Added 30 Oct 2026 (T10): stops one agent of a running task, by its name ("claude"): it is interrupted, its current
+	 * tool call finishes, its work is kept on `relay/<task>-<agent>`, and the other agents keep running.
+	 */
+	stopArm?(view: TaskView, arm: string): Promise<void>;
 	/** `relay snapshot`: `queue runnable`'s answer, printed through `print`. */
 	snapshot(args: string[]): Promise<number>;
 	lessons(): Promise<TaskLessons>;
@@ -204,7 +220,8 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 				printJson({ task: view, ...(records === undefined ? {} : { records }) });
 				return 0;
 			}
-			for (const line of formatWhy(view)) ports.print(line);
+			const evidence = ports.whyEvidence ? await ports.whyEvidence(view).catch(() => undefined) : undefined;
+			for (const line of formatWhy(view, evidence, { chat: ports.chat === true })) ports.print(line);
 			return 0;
 		}
 		case "watch":
@@ -233,9 +250,23 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 				);
 			}
 			if (!view.pullRequest) {
-				throw new Error(
-					`${view.name} is proven but has no pull request to merge. Its work is on ${view.branch}: ${APP_NAME} diff ${ref}.`,
+				if (!ports.mergeLocal) {
+					throw new Error(
+						`${view.name} is proven but has no pull request to merge. Its work is on ${view.branch}: ${APP_NAME} diff ${ref}.`,
+					);
+				}
+				// No GitHub here (C12): its branch, squashed, into the base branch on this machine.
+				const merged = await ports.mergeLocal(view);
+				const learned = (await ports.afterMerge?.(view, merged).catch(() => undefined)) ?? [];
+				if (json) {
+					printJson({ task: view.id, branch: view.branch, merged: true, local: true, ...merged });
+					return 0;
+				}
+				ports.print(
+					`Merged ${view.branch} into ${merged.base} on this machine (squash)${merged.sha ? ` · ${merged.sha.slice(0, 7)}` : ""}`,
 				);
+				for (const line of learned) ports.print(line);
+				return 0;
 			}
 			const merged = await ports.merge(view);
 			// D-109: what Relay learned from it, while lessons are on: the outcome recorded, and any lesson proposed.
@@ -299,6 +330,19 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 			return 0;
 		}
 		case "stop": {
+			// T10: `stop <task> <agent>` stops one agent; the others keep running.
+			if (positionals.length === 2 && ports.stopArm) {
+				const view = findTask(await boardHere(ports), positionals[0]!);
+				const arm = view.arms.find((each) => each.name === positionals[1] && !each.ended);
+				if (!arm) throw new Error(`${positionals[1]} is not working on ${view.name}.`);
+				await ports.stopArm(view, arm.name);
+				if (json) printJson({ task: view.id, arm: arm.name, stopping: "end-of-turn" });
+				else
+					ports.print(
+						`Stopping ${arm.name} on ${view.name}: it finishes its current tool call, then its work is kept on relay/${view.name}-${arm.name}.`,
+					);
+				return 0;
+			}
 			const view = await oneTask(ports, positionals, "stop <task|agent> [--json]");
 			if (view.state === "stopped" || view.state === "proven") {
 				throw new Error(`${view.name} is already ${view.state}; nothing is working on it.`);

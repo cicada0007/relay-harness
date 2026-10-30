@@ -40,7 +40,7 @@ const GLYPH: Record<TaskState, string> = {
 };
 
 /** Whose plan an agent runs on, before the plan-usage meter (E2) names the plan itself. */
-const PLAN_WORDS: Record<PlanProvider, string> = { claude: "your Claude plan", codex: "your ChatGPT plan" };
+export const PLAN_WORDS: Record<PlanProvider, string> = { claude: "your Claude plan", codex: "your ChatGPT plan" };
 
 const PHASE_GLYPH: Record<TaskPhase, string> = { "said-done": "◇", verifying: "⠼", stalled: "◌" };
 
@@ -262,42 +262,8 @@ export function watchEndLine(view: TaskView): string | undefined {
 	}
 }
 
-/** `relay why <task>` (T17): which agents, what each did, why this pick, what it used, and what was not verified. */
-export function formatWhy(view: TaskView): string[] {
-	const ref = taskRef(view);
-	const profile = view.profile ? `${view.profile.kind} · ${view.profile.difficulty} · ` : "";
-	const lines = [`Why these agents  ${view.name} · ${profile}${view.repo}`, ""];
-	if (view.arms.length === 0) {
-		lines.push("  No agent has started on it yet.");
-	} else {
-		const table = [
-			["agent", "model", "plan", "result", "used"],
-			...view.arms.map((arm) => [
-				arm.name,
-				arm.model,
-				arm.plan?.name ?? (arm.plan ? PLAN_WORDS[arm.plan.provider] : "Relay"),
-				armResult(view, arm),
-				arm.usage5hPct === undefined ? "" : `${arm.usage5hPct}% of 5h`,
-			]),
-		];
-		lines.push(...columns(table).map((line) => `  ${line}`));
-	}
-	lines.push("", "Why this pick  proven › complete › smallest › least usage", "");
-	lines.push(...pickLines(view));
-	const usage = usageWords(view.arms);
-	if (usage) lines.push("", "What it used", "", `  ${usage}`);
-	const notVerified = view.proof?.notVerified ?? [];
-	if (notVerified.length > 0) {
-		lines.push("", "Not verified", "", ...notVerified.map((item) => `  ${item}`));
-	}
-	lines.push(
-		"",
-		`Every line here comes from the task's records.   ${APP_NAME} why ${ref} --json for them · ${APP_NAME} log ${ref}`,
-	);
-	return lines;
-}
-
-function armResult(view: TaskView, arm: ArmView): string {
+/** What one agent's run came to on a task, in the words `relay why` uses: "picked · proven ✓ L1", "proof failed ✗". */
+export function armResult(view: TaskView, arm: ArmView): string {
 	const ended = arm.ended;
 	if (!ended) {
 		if (arm.phase === "verifying") return "being checked";
@@ -312,37 +278,6 @@ function armResult(view: TaskView, arm: ArmView): string {
 	if (ended.proven === false) return `proof failed ✗${ended.why ? ` · ${ended.why}` : ""}`;
 	if (ended.ending === "superseded") return ended.why ?? "stopped when another was proven";
 	return `${ended.ending}${ended.why ? ` · ${ended.why}` : ""}`;
-}
-
-function pickLines(view: TaskView): string[] {
-	const proof = view.proof;
-	if (view.state === "proven" && proof) {
-		const passed = proof.checks.filter((check) => check.passed === true).length;
-		const checks = passed === proof.checks.length ? `all ${passed}` : `${passed} of ${proof.checks.length}`;
-		const lines = [
-			`  ${(proof.by ?? "it").padEnd(8)} proven ✓${proof.level ? ` ${proof.level}` : ""}   ${checks} of Relay's checks passed${proof.commit ? ` on ${proof.commit}` : ""}   ← settled here`,
-		];
-		for (const check of proof.checks) {
-			const mark = check.passed === true ? "✓" : check.passed === false ? "✗" : "…";
-			lines.push(`           ${mark} ${check.name}${check.detail ? `  ${check.detail}` : ""}`);
-		}
-		for (const arm of view.arms) {
-			if (arm.name === proof.by || !arm.ended) continue;
-			lines.push(`  ${arm.name.padEnd(8)} ${armResult(view, arm)}`);
-		}
-		return lines;
-	}
-	if (view.state === "stopped") {
-		const stop = view.stop;
-		const lines = [`  Nothing was proven, so nothing was picked: ${stop?.cause ?? "the task stopped"}.`];
-		for (const check of proof?.checks ?? []) {
-			if (check.passed === false) lines.push(`  ✗ ${check.name}${check.detail ? `  ${check.detail}` : ""}`);
-		}
-		if (stop?.branch) lines.push(`  The closest work is kept on ${stop.branch}.`);
-		if (stop?.next) lines.push(`  To get it proven: ${stop.next}`);
-		return lines;
-	}
-	return ["  Nothing is picked until an agent's work passes Relay's own checks."];
 }
 
 /** `relay diff <task>`: the header, the files, then the patch as git prints it. */
@@ -427,16 +362,6 @@ export function formatLessons(input: {
 			: `Remove one with ${APP_NAME} lessons remove <n>.`,
 	);
 	return lines;
-}
-
-function columns(rows: readonly (readonly string[])[]): string[] {
-	const widths = rows[0]!.map((_, column) => Math.max(...rows.map((row) => (row[column] ?? "").length)));
-	return rows.map((row) =>
-		row
-			.map((cell, column) => (column === row.length - 1 ? cell : cell.padEnd(widths[column] ?? 0)))
-			.join("   ")
-			.trimEnd(),
-	);
 }
 
 /** Cuts text to `width` characters, ending in "…" when it was longer. */

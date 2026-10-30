@@ -1,0 +1,38 @@
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+                                                                                                                                           
+~/code/scriptonia $ relay                                                                                                                  
+relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · ~/code/scriptonia · main                                                           
+                                                                                                                                           
+While you were away · yesterday 17:52 → now                                                                                                
+                                                                                                                                           
+  ? #230 export timezones   needs your answer   "Should exported dates use UTC or the viewer's timezone?"                                  
+                                                 claude · parked at 4% of Claude · nothing else waited on it · bell + phone sent           
+  ✗ #224 CSV unicode        stopped   fix needs a new package (iconv-lite) you haven't allowed                                             
+  ✓ upload-limits           PR #231   proven L2 · Relay's tests + your CI · review from @api-team                                          
+  ✓ #219 dark mode          PR #233   proven L2 · Relay's tests + your CI · ready to merge                                                 
+                                                                                                                                           
+  One agent on #219 repeated the same plan 3 times. Relay stopped it at 2% and restarted it fresh.                                         
+  Used: claude 23% · codex 6%, both reset since · weekly: claude 61%, codex 34%                                                            
+  Nothing pushed to main · no tests were changed to pass · every command is in relay log                                                   
+                                                                                                                                           
+╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ❯ 1. Answer #230                     it picks up in ~1 minute                                                                           │
+│   2. Merge PR #233                                                                                                                      │
+│   3. Read the proof for PR #231                                                                                                         │
+│   4. Decide on #224                                                                                                                     │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+scriptonia · main · 1 needs you · enter choose · esc dismiss · also on each PR and issue           claude 5h 0% · wk 61%  │  codex 5h 0% · wk 34%

@@ -17,9 +17,8 @@ import type { TaskBoard, TaskLessons } from "../src/cli/task-verbs.js";
 import type { TaskView } from "../src/core/tasks/view.js";
 import { ChatSurface, type ChatSurfaceHost } from "../src/modes/interactive/components/chat-surface.js";
 import { CHAT_SURFACE_PARTS } from "../src/modes/interactive/components/chat-surface-parts.js";
-import { CommandPalette, chooseRow, paletteRows } from "../src/modes/interactive/components/command-palette.js";
 import {
-	ConfigOverlay,
+	ConfigBlock,
 	nextValue,
 	parseConfig,
 	setConfigValue,
@@ -27,12 +26,11 @@ import {
 	steppedValue,
 } from "../src/modes/interactive/components/config-overlay.js";
 import { DiffReviewOverlay, parsePatch } from "../src/modes/interactive/components/diff-review-overlay.js";
-import { KeysOverlay, keySections, layoutSections } from "../src/modes/interactive/components/keys-overlay.js";
-import { LessonsOverlay } from "../src/modes/interactive/components/lessons-overlay.js";
+import { LessonsBlock } from "../src/modes/interactive/components/lessons-overlay.js";
 import { chatOverlayPorts, type OverlayPorts } from "../src/modes/interactive/components/overlay-ports.js";
 import { overlayRequest, overlaysPart, withOverlayVerbs } from "../src/modes/interactive/components/overlays-part.js";
 import { WatchOverlay, watchFilters, watchLineOf } from "../src/modes/interactive/components/watch-overlay.js";
-import { WhyOverlay } from "../src/modes/interactive/components/why-overlay.js";
+import { WhyBlock } from "../src/modes/interactive/components/why-overlay.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
 import { issue214, pr231, uploadLimitsRacing } from "./fixtures/task-views.js";
 
@@ -254,10 +252,19 @@ describe("the overlays part", () => {
 		surface.attach(host, [overlaysPart({ ports: () => fakePorts().ports })]);
 		const empty = { editorFocused: true, editorEmpty: true, streaming: false };
 		const typed = { editorFocused: true, editorEmpty: false, streaming: false };
+		// "/" opens the palette (T18 here: no task in focus) just above the prompt; Esc closes it. "?" opens the keys.
+		const menus = () => surface.liveBlocks("above").filter((block) => block.menu).length;
 		expect(surface.dispatchKey("/", empty)).toBe(true);
-		expect(open().at(-1)?.component).toBeInstanceOf(CommandPalette);
+		expect(calls.editor).toBe("/");
+		expect(menus()).toBe(1);
+		expect(surface.dispatchKey(ESC, typed)).toBe(true);
+		expect(calls.editor).toBe("");
+		expect(menus()).toBe(0);
 		expect(surface.dispatchKey("?", empty)).toBe(true);
-		expect(open().at(-1)?.component).toBeInstanceOf(KeysOverlay);
+		expect(menus()).toBe(1);
+		expect(surface.dispatchKey(ESC, empty)).toBe(true);
+		expect(menus()).toBe(0);
+		expect(open()).toHaveLength(0);
 		// Typed text: "/" and "?" stay the prompt's.
 		expect(surface.dispatchKey("/", typed)).toBe(false);
 		expect(surface.dispatchKey("?", typed)).toBe(false);
@@ -277,6 +284,11 @@ describe("the overlays part", () => {
 describe("other parts open the overlays (the wave-2 stack's wiring)", () => {
 	test("watch, diff and why from another part open their overlay; any other verb runs as before", async () => {
 		const { host, calls, open } = fakeHost();
+		// /why prints into the chat (T17, match the canvas): what the host was given is kept.
+		const appended: unknown[] = [];
+		host.appendToChat = (component) => {
+			appended.push(component);
+		};
 		const wrapped = withOverlayVerbs(host, () => fakePorts().ports);
 		// C-c's w on the arm blocks.
 		await wrapped.runTaskVerb("watch", "upload-limits");
@@ -285,7 +297,8 @@ describe("other parts open the overlays (the wave-2 stack's wiring)", () => {
 		await wrapped.runTaskVerb("diff", "231");
 		expect(open().at(-1)?.component).toBeInstanceOf(DiffReviewOverlay);
 		await wrapped.runTaskVerb("why", "214");
-		expect(open().at(-1)?.component).toBeInstanceOf(WhyOverlay);
+		await flush();
+		expect(appended.at(-1)).toBeInstanceOf(WhyBlock);
 		expect(calls.verbs).toEqual([]);
 		// Anything else, or a task the board does not have, is the chat's own verb.
 		await wrapped.runTaskVerb("stop", "upload-limits");
@@ -317,11 +330,6 @@ describe("every overlay closes with Esc and gives the prompt back", () => {
 	const makers: Array<[string, (host: ChatSurfaceHost, ports: OverlayPorts) => { open(tall: boolean): unknown }]> = [
 		["watch", (host, ports) => new WatchOverlay({ host, ports, taskId: "upload-limits", refreshMs: 0 })],
 		["diff", (host, ports) => new DiffReviewOverlay({ host, ports, taskId: proven.id })],
-		["lessons", (host, ports) => new LessonsOverlay(host, ports)],
-		["why", (host, ports) => new WhyOverlay(host, ports, proven.id)],
-		["palette", (host) => new CommandPalette({ host, run: () => {} })],
-		["keys", (host) => new KeysOverlay(host)],
-		["config", (host, ports) => new ConfigOverlay(host, ports)],
 	];
 	for (const [name, make] of makers) {
 		test(name, async () => {
@@ -329,7 +337,9 @@ describe("every overlay closes with Esc and gives the prompt back", () => {
 			make(host, fakePorts().ports).open(true);
 			await flush();
 			expect(open()).toHaveLength(1);
-			press(ESC);
+			// T09: in watch, esc interrupts the agent watched (after asking); ctrl+] then d goes back (decision 12).
+			if (name === "watch") press("\x1d", "d");
+			else press(ESC);
 			expect(open()).toHaveLength(0);
 			expect(calls.focused).toBe("editor");
 		});
@@ -347,11 +357,6 @@ describe("nothing wraps: every line fits 80×24 and 137×40", () => {
 			const overlays: Array<{ render(width: number): string[]; open(tall: boolean): unknown }> = [
 				new WatchOverlay({ host, ports, taskId: "upload-limits", refreshMs: 0 }),
 				new DiffReviewOverlay({ host, ports, taskId: proven.id }),
-				new LessonsOverlay(host, ports),
-				new WhyOverlay(host, ports, proven.id),
-				new CommandPalette({ host, run: () => {} }),
-				new KeysOverlay(host),
-				new ConfigOverlay(host, ports),
 			];
 			for (const overlay of overlays) overlay.open(true);
 			await flush();
@@ -368,21 +373,20 @@ describe("T09 watch", () => {
 	test("numbers the log, filters by agent, and follows the end", async () => {
 		const { host, press } = fakeHost();
 		const overlay = new WatchOverlay({ host, ports: fakePorts().ports, taskId: "upload-limits", refreshMs: 0 });
-		overlay.open(true);
+		overlay.open();
 		await flush();
 		let text = plain(overlay.render(137)).join("\n");
-		expect(text).toContain("0001");
-		expect(text).toContain("claude  Read src/api/upload.ts");
 		expect(text).toMatch(/1 codex\s+2 claude\s+3 relay\s+0 all/u);
-		// Green only on Relay's own command; an agent's own run is not proof.
-		expect(text).toContain("exit 0 · its own run, not proof");
 		expect(watchFilters(racing, LOG)).toEqual(["codex", "claude", "relay"]);
 		press("2");
 		text = plain(overlay.render(137)).join("\n");
+		expect(text).toContain("watch claude");
 		expect(text).not.toContain("plan 2/7");
-		expect(text).toContain("Bash pnpm typecheck");
 		press("0");
-		expect(plain(overlay.render(137)).join("\n")).toContain("plan 2/7");
+		text = plain(overlay.render(137)).join("\n");
+		expect(text).toContain("0001");
+		expect(text).toContain("plan 2/7");
+		expect(text).toContain("□ ······ HEAD · NOW");
 		expect(plain(overlay.render(137)).find((line) => line.startsWith("›"))).toContain("0004");
 	});
 
@@ -410,23 +414,23 @@ describe("T09 watch", () => {
 		);
 	});
 
-	test("the composer steers through the follow-up path, and Esc keeps an unsent draft", async () => {
+	test("the composer steers through the follow-up path, and an unsent draft is kept for next time", async () => {
 		const { host, press } = fakeHost();
 		const fake = fakePorts();
 		const overlay = new WatchOverlay({ host, ports: fake.ports, taskId: "upload-limits", refreshMs: 0 });
-		overlay.open(true);
+		overlay.open();
 		await flush();
 		press(..."use lib/redis");
-		expect(plain(overlay.render(137)).join("\n")).toContain("› to upload-limits  use lib/redis");
+		expect(plain(overlay.render(137)).join("\n")).toContain("use lib/redis");
 		// Digits go into a draft once it has text.
 		press("2");
 		press(ENTER);
 		await flush();
 		expect(fake.sent).toEqual([{ view: "upload-limits", text: "use lib/redis2" }]);
 		expect(plain(overlay.render(137)).join("\n")).toContain("Queued for upload-limits.");
-		press(..."half typed", ESC);
+		press(..."half typed", "\x1d", "d");
 		const again = new WatchOverlay({ host, ports: fake.ports, taskId: "upload-limits", refreshMs: 0 });
-		again.open(true);
+		again.open();
 		await flush();
 		expect(plain(again.render(137)).join("\n")).toContain("half typed");
 		again.close();
@@ -437,7 +441,7 @@ describe("T09 watch", () => {
 		setMotionMode("reduced");
 		try {
 			const overlay = new WatchOverlay({ host, ports: fakePorts().ports, taskId: "upload-limits", refreshMs: 0 });
-			overlay.open(true);
+			overlay.open();
 			await flush();
 			expect(plain(overlay.render(137))[0]).toContain("● Working");
 		} finally {
@@ -512,32 +516,48 @@ describe("T14 / C09 diff review", () => {
 });
 
 describe("T16 lessons", () => {
-	test("Y accepts, x removes an active one, e says when rewording is not here yet", async () => {
-		const { host, press } = fakeHost();
+	/** The lessons block goes into the chat and asks while it is the last thing there. */
+	function chatHost(columns = 137) {
+		const made = fakeHost(columns);
+		let last: Component | undefined;
+		made.host.appendToChat = (component) => {
+			last = component;
+		};
+		made.host.isLatestInChat = (component) => component === last;
+		return made;
+	}
+
+	test("Y accepts, x removes an active one, e says when rewording is not here yet, esc leaves it", async () => {
+		const { host, calls } = chatHost();
 		const fake = fakePorts();
-		const overlay = new LessonsOverlay(host, fake.ports);
-		overlay.open(false);
+		const block = new LessonsBlock(host, fake.ports).start();
+		const press = (...keys: string[]) => {
+			for (const key of keys) block.handleInput(key);
+		};
 		await flush();
-		let text = plain(overlay.render(137)).join("\n");
+		let text = plain(block.render(137)).join("\n");
 		expect(text).toContain("? Accept lesson 1?");
 		expect(text).toContain("Put numeric limits");
 		press("e");
-		expect(plain(overlay.render(137)).join("\n")).toContain("Rewording comes with lessons for arms");
+		expect(plain(block.render(137)).join("\n")).toContain("Rewording comes with lessons for arms");
 		press("Y");
 		await flush();
 		await flush();
 		expect(fake.accepted).toEqual(["p1"]);
-		text = plain(overlay.render(137)).join("\n");
+		text = plain(block.render(137)).join("\n");
 		expect(text).toContain("Accepted p1.");
 		expect(text).toContain("Lesson 1 is active.");
 		press("x");
 		await flush();
 		await flush();
 		expect(fake.removed).toEqual(["prompt:a1"]);
+		press(ESC);
+		expect(calls.focused).toBe("editor");
+		expect(plain(block.render(137)).join("\n")).not.toContain("?");
 	});
 
 	test("rewords where the port can", async () => {
-		const { host, press } = fakeHost();
+		const { host } = chatHost();
 		const accepted: Array<[string, string | undefined]> = [];
 		const fake = fakePorts({
 			canReword: true,
@@ -546,78 +566,33 @@ describe("T16 lessons", () => {
 				return "ok";
 			},
 		});
-		const overlay = new LessonsOverlay(host, fake.ports);
-		overlay.open(false);
+		const block = new LessonsBlock(host, fake.ports).start();
 		await flush();
-		press("e", "\x15", ..."Limits live in config/limits.ts.", ENTER);
+		for (const key of ["e", "\x15", ..."Limits live in config/limits.ts.", ENTER]) block.handleInput(key);
 		await flush();
 		expect(accepted).toEqual([["p1", "Limits live in config/limits.ts."]]);
+	});
+
+	test("nothing wraps at 80 or 137 columns", async () => {
+		for (const columns of [80, 137]) {
+			const { host } = chatHost(columns);
+			const block = new LessonsBlock(host, fakePorts().ports).start();
+			await flush();
+			for (const line of block.render(columns)) expect(visibleWidth(line)).toBeLessThanOrEqual(columns);
+		}
 	});
 });
 
 describe("T17 why", () => {
-	test("shows relay why's own lines, with Relay's ✓", async () => {
-		const { host } = fakeHost();
-		const overlay = new WhyOverlay(host, fakePorts().ports, proven.id);
-		overlay.open(false);
-		const text = plain(overlay.render(137)).join("\n");
+	test("prints relay why's own lines into the chat, with Relay's ✓", () => {
+		const text = plain(new WhyBlock(proven).render(137)).join("\n");
 		expect(text).toContain("Why these agents");
 		expect(text).toContain("Why this pick  proven › complete › smallest › least usage");
 		expect(text).toContain("settled here");
 	});
 });
 
-describe("T18 / C11 palette", () => {
-	test("groups every built-in, with shell equivalents on the task", () => {
-		const rows = paletteRows(BOARD);
-		const names = rows.map((row) => row.name);
-		for (const name of ["new", "resume", "rewind", "compact", "help", "quit", "config", "keys", "watch"]) {
-			expect(names).toContain(name);
-		}
-		const why = rows.find((row) => row.name === "why")!;
-		expect(why.group.startsWith("ON THIS TASK · ")).toBe(true);
-		expect(why.shell).toMatch(/^relay why \S+$/u);
-		expect(chooseRow(why)).toMatchObject({ kind: "run" });
-		expect(chooseRow(rows.find((row) => row.name === "answer")!).kind).toBe("edit");
-		expect(chooseRow(rows.find((row) => row.name === "new")!)).toMatchObject({ kind: "run", text: "/new" });
-	});
-
-	test("filters as you type, runs on enter, and hands unknown words to the prompt", () => {
-		const { host, press, calls, open } = fakeHost();
-		const ran: string[] = [];
-		new CommandPalette({ host, run: (text) => ran.push(text) }).open(false);
-		press(..."lesso");
-		press(ENTER);
-		expect(ran).toEqual(["/lessons"]);
-		new CommandPalette({ host, run: (text) => ran.push(text) }).open(false);
-		press(..."zzqx");
-		expect(open()).toHaveLength(0);
-		expect(calls.editor).toMatch(/^\/z/u);
-		new CommandPalette({ host, run: () => {} }).open(false);
-		press(..."wat", ESC);
-		expect(calls.editor).toBe("/wat");
-	});
-});
-
-describe("T19 keys", () => {
-	test("is built from the bindings and lays out in columns that fit", () => {
-		const sections = keySections();
-		expect(sections.map((section) => section.title)).toEqual([
-			"WRITING",
-			"WHILE A TASK RUNS",
-			"ON A RESULT",
-			"IN ANY LIST",
-			"QUESTIONS",
-			"CTRL+C, ONE STEP PER PRESS",
-			"ATTACHED TO AN AGENT",
-		]);
-		for (const width of [60, 80, 137]) {
-			for (const line of layoutSections(sections, width >= 120 ? 4 : width >= 64 ? 2 : 1, width)) {
-				expect(visibleWidth(line)).toBeLessThanOrEqual(width);
-			}
-		}
-	});
-});
+// T18 / C11 palette and T19 keys: test/golden/canvas/{C11,T18,T19}.test.ts.
 
 describe("T24 config", () => {
 	test("reads, cycles and steps values, and writes only that line", () => {
@@ -644,24 +619,16 @@ describe("T24 config", () => {
 		]);
 	});
 
-	test("space toggles and saves as you go", async () => {
-		const { host, press } = fakeHost();
-		const fake = fakePorts();
-		const overlay = new ConfigOverlay(host, fake.ports);
-		overlay.open(false);
-		await flush();
-		press("\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", " ");
-		await flush();
-		expect(fake.config()).toContain("bell = false");
-		expect(plain(overlay.render(137)).join("\n")).toContain("bell is off · saved");
-	});
-
 	test("with no file it says how one is made", async () => {
 		const { host } = fakeHost();
-		const overlay = new ConfigOverlay(host, fakePorts({ readConfig: async () => undefined }).ports);
-		overlay.open(false);
-		await flush();
-		expect(plain(overlay.render(137)).join("\n")).toContain("no .relay/config.toml yet");
+		const block = new ConfigBlock(
+			{ host, ports: fakePorts({ readConfig: async () => undefined }).ports },
+			{
+				facts: async () => ({ agents: [], apiKey: false, diffColours: "default", leader: "ctrl+]", github: false }),
+			},
+		);
+		await block.load();
+		expect(plain(block.render(137)).join("\n")).toContain("no .relay/config.toml yet");
 	});
 });
 

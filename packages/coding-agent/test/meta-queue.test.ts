@@ -79,11 +79,13 @@ function attempt(id: string, extra: Partial<FinishedAttempt> = {}): FinishedAtte
 }
 
 describe("the switch (D-98)", () => {
-	it("is off unless RELAY_META turns it on", () => {
-		expect(META_DEFAULT).toBe(false);
-		expect(metaEnabled({})).toBe(false);
+	it("is on unless RELAY_META turns it off (decision 10, 30 Oct 2026)", () => {
+		expect(META_DEFAULT).toBe(true);
+		expect(metaEnabled({})).toBe(true);
 		for (const on of ["1", "true", "yes", "on", " ON "]) expect(metaEnabled({ RELAY_META: on })).toBe(true);
-		for (const off of ["0", "false", "no", "off", "maybe"]) expect(metaEnabled({ RELAY_META: off })).toBe(false);
+		for (const off of ["0", "false", "no", "off"]) expect(metaEnabled({ RELAY_META: off })).toBe(false);
+		// A word that is neither yes nor no leaves it at its default.
+		expect(metaEnabled({ RELAY_META: "maybe" })).toBe(true);
 	});
 
 	it("reads meta.attempts as a whole number from 1 to 5, and nothing else", () => {
@@ -289,6 +291,9 @@ describe("queue tasks with the meta-harness on and off (D-98)", () => {
 			relayRunner,
 			worktreesDir,
 			e2b: false,
+			// These runs verify with the stand-in, so the verifier's proof is off for them: the pull request says how the
+			// change was chosen. Unset, the verifier is on with the meta-harness since decision 10 (30 Oct 2026).
+			switches: { RELAY_META_VERIFY: "0" },
 			...extra,
 		};
 	}

@@ -1,0 +1,40 @@
+relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · ~/code/scriptonia · main
+
+Running
+  ⠙ Working on upload-limits · 2 agents    4m 12s · claude 6% · codex 5% of 5h · esc to interrupt
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Keys  the same letter means the same thing on every screen
+
+WRITING                     WHILE A TASK RUNS            ON A RESULT                  IN ANY LIST
+↵    send                   ↵    steer · next tool call  o    open the PR             ↑↓   move
+^J   new line · ⇧↵ too      ⇥    queue · after the turn  d    review the diff here    ↵    choose
+^G   prompt in $EDITOR      esc  interrupt, keep draft   m    merge when CI passes    /    filter
+^R   search your history    w    watch the log           r    retry                   esc  back
+@    file or folder         s    stop an agent           c    comment, as follow-up
+#    pick agents            ^O   full transcript
+
+QUESTIONS                   CTRL+C, ONE STEP PER PRESS                                ATTACHED TO AN AGENT
+Y    the default, always    ^C   cancel the running work · your draft stays           ^]   leader when attached · d detach, b board
+n    no                     ^C   clear the input · ↑ brings it back                        every other key goes to claude or codex
+e    edit before answering  ^C   arm exit · ^C again within 1 s exits                 ^L   clear the screen · scrollback is kept
+
+? this list, built from your own ~/.relay/keys.json · edit that file to rebind   esc close
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+›  describe a task, or / for commands                                                         enter send · ctrl+j newline · ctrl+g editor
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+scriptonia main · 1 running · 2 agents · 0 need you ·  claude 5h 40% · wk 54%  │  codex 5h 23% · wk 31%                            ? keys

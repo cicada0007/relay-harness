@@ -16,7 +16,7 @@
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { readTaskLog } from "@relay/supervisor";
+import { readTaskLog, type TaskLogEntry } from "@relay/supervisor";
 import { type FollowUpSent, type FollowUpWhere, followUpQueue, sendFollowUp } from "../../../cli/task-follow-up.js";
 import type { TaskLogLine } from "../../../cli/task-log.js";
 import { localClock, queueTaskPorts } from "../../../cli/task-ports.js";
@@ -25,7 +25,7 @@ import type { Clock } from "../../../cli/task-words.js";
 import { metaLessonsEnabled } from "../../../core/meta/lessons/switch.js";
 import type { TaskView } from "../../../core/tasks/view.js";
 import { RELAY_CONFIG_FILE } from "../onboarding-prefs.js";
-import type { ChatSurfaceHost } from "./chat-surface.js";
+import type { ChatSurface, ChatSurfaceHost } from "./chat-surface.js";
 import { watchLineOf } from "./watch-overlay.js";
 
 export interface OverlayPorts {
@@ -35,6 +35,8 @@ export interface OverlayPorts {
 	refreshBoard(): Promise<TaskBoard | undefined>;
 	/** One task's log, oldest first: E1's per-task log when it has one, else the queue's run log. */
 	logLines(taskId: string): Promise<TaskLogLine[]>;
+	/** Added 30 Oct 2026 (T09): E1's per-task log itself, every line as written; empty when the task has none. */
+	taskLog?(taskId: string): Promise<TaskLogEntry[]>;
 	/** The task's change against its base, or undefined when its branch has nothing yet. */
 	diff(view: TaskView): Promise<TaskDiff | undefined>;
 	lessons(): Promise<TaskLessons>;
@@ -51,6 +53,16 @@ export interface OverlayPorts {
 	writeConfig(text: string): Promise<void>;
 }
 
+/**
+ * What a chat view (palette, keys, why, lessons, config) is opened with: the chat, its surface (for the prompt anchor,
+ * the rows below the prompt and the task in focus) when a part has it, and the ports it reads through.
+ */
+export interface ChatViewContext {
+	host: ChatSurfaceHost;
+	surface?: ChatSurface;
+	ports: OverlayPorts;
+}
+
 /** The real ports for the chat at `host.cwd()`. */
 export function chatOverlayPorts(host: ChatSurfaceHost): OverlayPorts {
 	const verbs = () => queueTaskPorts(host.cwd(), { chat: true, print: () => {} });
@@ -64,6 +76,10 @@ export function chatOverlayPorts(host: ChatSurfaceHost): OverlayPorts {
 			const queue = await followUpQueue(host.cwd());
 			const entries = queue ? await readTaskLog(queue.dir, taskId).catch(() => []) : [];
 			return entries.length > 0 ? entries.map(watchLineOf) : verbs().logLines(taskId);
+		},
+		async taskLog(taskId) {
+			const queue = await followUpQueue(host.cwd());
+			return queue ? await readTaskLog(queue.dir, taskId).catch(() => []) : [];
 		},
 		diff: (view) => verbs().diff(view),
 		lessons: () => verbs().lessons(),

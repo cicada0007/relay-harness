@@ -17,15 +17,27 @@
  */
 
 import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { defaultBaseBranch, QueueStore, queueDirFor, type RepoIdentity, resolveRepoIdentity } from "@relay/supervisor";
+import {
+	type Blueprint,
+	defaultBaseBranch,
+	loadBlueprint,
+	QueueStore,
+	queueDirFor,
+	type RepoIdentity,
+	resolveRepoIdentity,
+} from "@relay/supervisor";
 import { getAgentDir } from "../../../config.js";
 import { createAgentSessionServices } from "../../../core/agent-session-services.js";
 import { relayArch } from "../../../core/arch/arch.js";
+import { armProvenIn, readOutcomes } from "../../../core/meta/router/store.js";
 import { metaEnabled } from "../../../core/meta/switch.js";
+import type { HarnessId, TaskKind } from "../../../core/meta/types.js";
 import { fastTierModel } from "../../../core/meta/understand/model.js";
 import { gitRepoFacts } from "../../../core/meta/understand/repo-facts.js";
+import { RUNNABLE_FILE } from "../../../core/meta/understand/snapshot.js";
 import { understandEnabled } from "../../../core/meta/understand/switch.js";
 import {
 	type StoredUnderstanding,
@@ -34,18 +46,24 @@ import {
 	UNDERSTANDING_VERSION,
 } from "../../../core/meta/understand/understanding.js";
 import { verifyRules } from "../../../core/meta/verify/switch.js";
+import { PlanUsageStore } from "../../../core/plan-usage/store.js";
+import { toPlanUsage } from "../../../core/plan-usage/types.js";
 import { startUnattendedRun, type UnattendedStart } from "../../../core/queue/control.js";
 import { checkQueuePlan } from "../../../core/queue/plan-gate.js";
 import { taskText } from "../../../core/queue/task-text.js";
 import type { DraftAgent, DraftPorts, TaskDraft } from "../../../core/tasks/draft.js";
+import type { PlanProvider } from "../../../core/tasks/view.js";
 import { AGENT_NAMES, defaultAgentsPorts } from "../onboarding-agents.js";
 
 const execFileAsync = promisify(execFile);
 
 /** How the card adds and starts a task. Real ones are `queueStartPorts`; tests give fakes. */
 export interface TaskStartPorts {
-	/** Adds the task to this repository's queue, not started. Says its id and the name rows give it. */
-	add(draft: TaskDraft): Promise<{ taskId: string; name: string }>;
+	/**
+	 * Adds the task to this repository's queue, not started. Says its id and the name rows give it. `only` is C03's
+	 * "Just codex": the agents the person chose, kept with the task's understanding for the run.
+	 */
+	add(draft: TaskDraft, choice?: { only?: string[] }): Promise<{ taskId: string; name: string }>;
 	/** Starts the queue's run, attached to this chat. "already-running" when a run is working the queue and takes it. */
 	run(): Promise<"started" | "already-running">;
 }
@@ -74,7 +92,7 @@ export function queueStartPorts(cwd: string, options: QueueStartOptions = {}): T
 		return identity;
 	};
 	return {
-		async add(draft) {
+		async add(draft, choice) {
 			const repo = await here();
 			await checkQueuePlan({ agentDir, home, repo, what: "add" });
 			const queueDir = queueDirFor(home, repo);
@@ -100,6 +118,9 @@ export function queueStartPorts(cwd: string, options: QueueStartOptions = {}): T
 				...(draft.writtenBy === "person" ? { editedAt: at } : {}),
 				...(draft.model ? { model: draft.model } : {}),
 				...(draft.costUsd ? { costUsd: draft.costUsd } : {}),
+				...(choice?.only && choice.only.length > 0
+					? { onlyAgents: choice.only.map((agent) => (agent === "claude" ? "claude-code" : agent) as HarnessId) }
+					: {}),
 			};
 			await saveUnderstanding(queueDir, understanding);
 			return { taskId: task.id, name: task.slug };
@@ -136,6 +157,11 @@ export async function chatDraftPorts(
 		baseCommit: commit,
 		...(commit ? { facts: gitRepoFacts(repo.path, commit) } : {}),
 		similar: (kind) => similarTasks(queueDir, "", kind),
+		record: (agent, kind) => agentRecord(queueDir, agent, kind),
+		proof: async () => proofWords((await loadBlueprint(repo.path).catch(() => undefined)) ?? undefined),
+		snapshot: async () => readSnapshot(queueDir),
+		usage: () => new PlanUsageStore(agentDir).list().map(toPlanUsage),
+		baseBranch: await defaultBaseBranch(repo.path).catch(() => undefined),
 	};
 	if (understandEnabled(env)) {
 		const model = fastTierModel({
@@ -165,4 +191,76 @@ async function signedInAgents(agentDir: string, env: NodeJS.ProcessEnv): Promise
 	return found
 		.filter((status) => status?.installed === true && status.signedIn)
 		.map((status) => ({ name: status!.name, ...(status!.plan ? { plan: status!.plan } : {}) }));
+}
+
+/** How an agent did on tasks of a kind here, from the router's outcome store: proven of tried. */
+export function agentRecord(
+	queueDir: string,
+	agent: PlanProvider,
+	kind: TaskKind,
+): { proven: number; of: number } | undefined {
+	const harness = agent === "claude" ? "claude-code" : agent;
+	const runs = readOutcomes(queueDir).filter((each) => each.kind === kind && each.arm.harness === harness);
+	if (runs.length === 0) return undefined;
+	return { proven: runs.filter((each) => armProvenIn(each)).length, of: runs.length };
+}
+
+/**
+ * The blueprint's gates as C03 says them: "pnpm test · lint · typecheck", the runner named once when every command
+ * starts with it.
+ */
+export function proofWords(blueprint: Pick<Blueprint, "test" | "lint" | "build"> | undefined): string[] {
+	if (!blueprint) return [];
+	const commands = [...blueprint.test, ...blueprint.lint, ...blueprint.build]
+		.map((each) => each.trim())
+		.filter(Boolean);
+	const runner = commands[0]?.split(/\s+/u)[0];
+	const shared = runner && commands.length > 1 && commands.every((each) => each.split(/\s+/u)[0] === runner);
+	return commands.map((each, index) =>
+		shared && index > 0
+			? each
+					.slice(runner.length)
+					.trim()
+					.replace(/^run\s+/u, "")
+			: each,
+	);
+}
+
+/** The repository's runnable snapshot as Understand last recorded it (T06's "snap_9f2c · tests pass on main"). */
+async function readSnapshot(queueDir: string): Promise<TaskDraft["snapshot"]> {
+	const text = await readFile(join(queueDir, RUNNABLE_FILE), "utf8").catch(() => undefined);
+	if (!text) return undefined;
+	try {
+		const record = JSON.parse(text) as { ok?: unknown; snapshotId?: unknown };
+		if (typeof record.snapshotId !== "string" || !record.snapshotId) return undefined;
+		return { id: record.snapshotId, green: record.ok === true, cached: true };
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * T07's "checked R4 is still testable: …": the changed line restated as the test Relay would run, by the model that
+ * writes the requirements (Understand's contract call), while one is signed in. Undefined otherwise.
+ */
+export async function checkRequirement(
+	cwd: string,
+	requirement: string,
+	options: { agentDir?: string; env?: NodeJS.ProcessEnv } = {},
+): Promise<string | undefined> {
+	const env = options.env ?? process.env;
+	const agentDir = options.agentDir ?? getAgentDir();
+	if (!understandEnabled(env)) return undefined;
+	const repo = await resolveRepoIdentity(cwd).catch(() => undefined);
+	if (!repo) return undefined;
+	const model = fastTierModel({
+		services: () => createAgentSessionServices({ cwd: repo.path, agentDir }),
+		agentDir,
+		env,
+	});
+	if (!model.requirements) return undefined;
+	const reply = await model
+		.requirements({ request: requirement, lessons: [], files: [], max: 1 })
+		.catch(() => undefined);
+	return reply?.value?.requirements[0]?.text;
 }

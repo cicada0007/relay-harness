@@ -1,0 +1,362 @@
+{
+ "id": "T03",
+ "title": "T03 · Home, nothing going on",
+ "page": "tui",
+ "explanation": false,
+ "font": "JetBrains Mono",
+ "size": {
+  "cols": 137,
+  "rows": 40
+ },
+ "statedSize": "137x40",
+ "windowTitle": "scriptonia — relay — 137×40",
+ "overflowRows": 0,
+ "overflowCols": 0,
+ "rows": [
+  {
+   "row": 0,
+   "text": "~/code/scriptonia $ relay",
+   "runs": [
+    {
+     "col": 0,
+     "text": "~/code/scriptonia $",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    },
+    {
+     "col": 20,
+     "text": "relay",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 1,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 2,
+   "text": "relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · ~/code/scriptonia · main",
+   "runs": [
+    {
+     "col": 0,
+     "text": "relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · ~/code/scriptonia · main",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 3,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 4,
+   "text": "Nothing needs you. Nothing is running.",
+   "runs": [
+    {
+     "col": 0,
+     "text": "Nothing needs you. Nothing is running.",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 5,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 6,
+   "text": "From this repo",
+   "runs": [
+    {
+     "col": 0,
+     "text": "From this repo",
+     "role": "white",
+     "fg": "#F4F4F4",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 7,
+   "text": "  1  TODO      api/export.ts:88      stream large exports instead of buffering      hard     2 agents   ~15% of a 5h window",
+   "runs": [
+    {
+     "col": 2,
+     "text": "1  TODO      api/export.ts:88      stream large exports instead of buffering",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    },
+    {
+     "col": 84,
+     "text": "hard     2 agents   ~15% of a 5h window",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 8,
+   "text": "  2  #219      from GitHub           dark mode flickers light on first load         medium   1 agent    ~6% of a 5h window",
+   "runs": [
+    {
+     "col": 2,
+     "text": "2  #219      from GitHub           dark mode flickers light on first load",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    },
+    {
+     "col": 84,
+     "text": "medium   1 agent    ~6% of a 5h window",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 9,
+   "text": "  3  knip      4 unused deps         remove dependencies nothing imports            small    1 agent    ~2% of a 5h window",
+   "runs": [
+    {
+     "col": 2,
+     "text": "3  knip      4 unused deps         remove dependencies nothing imports",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    },
+    {
+     "col": 84,
+     "text": "small    1 agent    ~2% of a 5h window",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 10,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 11,
+   "text": "1–3 start one   or describe a task below",
+   "runs": [
+    {
+     "col": 0,
+     "text": "1–3 start one   or describe a task below",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 12,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 13,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 14,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 15,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 16,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 17,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 18,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 19,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 20,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 21,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 22,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 23,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 24,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 25,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 26,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 27,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 28,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 29,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 30,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 31,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 32,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 33,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 34,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 35,
+   "text": "",
+   "runs": []
+  },
+  {
+   "row": 36,
+   "text": "─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+   "runs": [
+    {
+     "col": 0,
+     "text": "─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+     "role": "faint",
+     "fg": "#2C2C2C",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 37,
+   "text": "›  describe a task, or / for commands · enter send · ctrl+j newline · ctrl+g editor",
+   "runs": [
+    {
+     "col": 0,
+     "text": "›",
+     "role": "text",
+     "fg": "#D6D6D6",
+     "bg": null
+    },
+    {
+     "col": 2,
+     "text": " ",
+     "role": "text on inverse",
+     "fg": "#101010",
+     "bg": "#E4E4E4"
+    },
+    {
+     "col": 3,
+     "text": "describe a task, or / for commands · enter send · ctrl+j newline · ctrl+g editor",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 38,
+   "text": "─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+   "runs": [
+    {
+     "col": 0,
+     "text": "─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+     "role": "faint",
+     "fg": "#2C2C2C",
+     "bg": null
+    }
+   ]
+  },
+  {
+   "row": 39,
+   "text": "scriptonia main · idle                                                           claude 5h 8% · wk 41%  │  codex 5h 0% · wk 22%    ? keys",
+   "runs": [
+    {
+     "col": 0,
+     "text": "scriptonia",
+     "role": "white",
+     "fg": "#F4F4F4",
+     "bg": null
+    },
+    {
+     "col": 11,
+     "text": "main · idle                                                           claude 5h 8% · wk 41%  │  codex 5h 0% · wk 22%    ? keys",
+     "role": "dim",
+     "fg": "#8A8A8A",
+     "bg": null
+    }
+   ]
+  }
+ ]
+}
