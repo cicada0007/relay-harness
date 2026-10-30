@@ -174,6 +174,12 @@ function spinner(motion: Motion, offset: number): string {
 	return motion.live ? runningGlyph(motion.tick, { offset }) : "●";
 }
 
+/** The one moving cell, in its colour: the frame as `paint` says, the static ● quiet (T00: "● running (static)"). */
+function spinnerIn(motion: Motion, offset: number, paintFrame: (text: string) => string): string {
+	const glyph = spinner(motion, offset);
+	return glyph === "●" ? paint.quiet(glyph) : paintFrame(glyph);
+}
+
 // ── T04: the wide row ──
 
 /** The state word first, then what to know, coloured as T04 draws it. */
@@ -240,7 +246,7 @@ function wideGlyph(view: TaskView, motion: Motion, offset: number): string {
 		case "queued":
 			return paint.quiet("○");
 		case "running":
-			return paint.text(spinner(motion, offset));
+			return spinnerIn(motion, offset, paint.text);
 	}
 	return "·";
 }
@@ -259,14 +265,14 @@ function armLine(view: TaskView, arm: ArmView, now: number, motion: Motion, offs
 	} else if (arm.phase === "said-done") {
 		head = paint.quiet("◇ said done · not verified yet");
 	} else if (arm.phase === "verifying") {
-		head = paint.text(`${spinner(motion, offset)} Verifying`);
+		head = `${spinnerIn(motion, offset, paint.text)}${paint.text(" Verifying")}`;
 		const running = arm.checks?.find((check) => check.passed === null);
 		detail = [
 			"said done · not verified yet",
 			...(running ? [`Relay running ${running.name} on a clean copy`] : []),
 		].join(" · ");
 	} else {
-		head = paint.text(`${spinner(motion, offset)} Working`);
+		head = `${spinnerIn(motion, offset, paint.text)}${paint.text(" Working")}`;
 	}
 	return `      ${name}${head}${detail ? `  ${paint.quiet(detail)}` : ""}`;
 }
@@ -662,7 +668,7 @@ function bannerRunningRow(view: TaskView, now: number, motion: Motion, index: nu
 		...(share ? [share] : []),
 	];
 	return cutTo(
-		`${paint.proven(spinner(motion, index))} ${paint.bright(view.name)}  ${paint.quiet(words.join(" · "))}`,
+		`${spinnerIn(motion, index, paint.proven)} ${paint.bright(view.name)}  ${paint.quiet(words.join(" · "))}`,
 		room,
 	);
 }

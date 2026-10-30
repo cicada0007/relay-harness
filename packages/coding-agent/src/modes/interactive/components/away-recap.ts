@@ -59,7 +59,10 @@ export interface RecapData {
 	since: number;
 	rows: TaskView[];
 	counts: { proven: number; needsYou: number; stopped: number };
-	/** What each plan's 5-hour window gained while away; `reset` when it went down (the window reset meanwhile). */
+	/**
+	 * What each plan's 5-hour window gained while away; `reset` when it went down (the window reset meanwhile), and
+	 * then what the tasks themselves used of it.
+	 */
 	used: Array<{ provider: string; pct: number; reset: boolean }>;
 	week: Array<{ provider: string; pct: number }>;
 	/** Existing tests the proven changes edited, skipped or deleted, when Relay's integrity check ran on all of them. */
@@ -98,12 +101,19 @@ export function recapOf(input: {
 	);
 	const used: RecapData["used"] = [];
 	const week: RecapData["week"] = [];
+	// What the tasks themselves used of each plan meanwhile: the share to say when a window reset in between.
+	const tasksUsed = (provider: string) =>
+		views
+			.filter(changedSince)
+			.flatMap((view) => view.arms)
+			.filter((arm) => (arm.plan?.provider ?? arm.name) === provider)
+			.reduce((sum, arm) => sum + (arm.usage5hPct ?? 0), 0);
 	for (const now of input.board?.planUsage ?? []) {
 		if (now.weekPct !== undefined) week.push({ provider: now.provider, pct: Math.round(now.weekPct) });
 		const before = input.usageBefore?.find((each) => each.provider === now.provider);
 		if (now.fiveHourPct === undefined || before?.fiveHourPct === undefined) continue;
 		const gained = Math.round(now.fiveHourPct - before.fiveHourPct);
-		if (gained < 0) used.push({ provider: now.provider, pct: Math.round(now.fiveHourPct), reset: true });
+		if (gained < 0) used.push({ provider: now.provider, pct: Math.round(tasksUsed(now.provider)), reset: true });
 		else if (gained > 0) used.push({ provider: now.provider, pct: gained, reset: false });
 	}
 	if (rows.length === 0 && used.every((each) => each.reset || each.pct === 0)) return undefined;
@@ -334,6 +344,8 @@ export function recapLines(data: RecapData, width: number, now: number): string[
 		);
 	}
 	if (facts.length > 0) lines.push("", ...facts.map((fact) => cutTo(`  ${theme.fg("muted", fact)}`, width)));
+	// One blank row before the prompt (or P3's choices in its place).
+	lines.push("");
 	return lines;
 }
 

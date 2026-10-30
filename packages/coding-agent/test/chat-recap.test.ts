@@ -141,7 +141,7 @@ describe("the recap's contents", () => {
 		expect(recapOf({ board: undefined, summary: AWAY })).toBeUndefined();
 	});
 
-	test("usage is what each 5-hour window gained since the person left, and says when one reset", () => {
+	test("usage is what each 5-hour window gained since the person left; after a reset, what the tasks used of it", () => {
 		const before = [
 			{ provider: "claude" as const, fiveHourPct: 35, weekPct: 50 },
 			{ provider: "codex" as const, fiveHourPct: 40, weekPct: 30 },
@@ -149,7 +149,8 @@ describe("the recap's contents", () => {
 		const data = recapOf({ board: board([uploadLimitsRacing]), summary: AWAY, usageBefore: before });
 		expect(data?.used).toEqual([
 			{ provider: "claude", pct: 9, reset: false },
-			{ provider: "codex", pct: 29, reset: true },
+			// codex's window reset meanwhile: what its arms on tasks changed since then used (none here).
+			{ provider: "codex", pct: 0, reset: true },
 		]);
 		expect(data?.week).toEqual([
 			{ provider: "claude", pct: 54 },
