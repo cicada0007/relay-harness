@@ -307,7 +307,7 @@ async function writeContract(input: ContractInput): Promise<Contract> {
 	const area =
 		input.area ?? (await touchedArea(task.request, input.facts).catch((): TouchedArea | undefined => undefined));
 	const paths = area?.files ?? [];
-	// D-108: the lessons accepted here since the task's commit, or never committed, count as well.
+	// D-109: the lessons accepted here since the task's commit, or never committed, count as well.
 	const lessons = relevantLessons(
 		[...new Set([...(await repositoryLessons(input.facts)), ...lessonsForArms(task.repoDir)])],
 		task.request,

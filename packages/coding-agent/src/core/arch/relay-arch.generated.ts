@@ -5,8 +5,8 @@ import type { RelayArch } from "./schema.js";
 export const RELAY_ARCH: RelayArch = {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 20,
-	"hash": "44d6db375bd7a2d2e9cc3b894c6d6c3b4073862e469752e9b6955ffac9279617",
+	"version": 21,
+	"hash": "cf5dcc831163275a90effbab9c87677a4398de72e7882564fa33e7470b4a76a3",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -306,7 +306,7 @@ export const RELAY_ARCH: RelayArch = {
 		},
 		{
 			"id": "meta.lessons",
-			"words": "At most two one-sentence lessons about the repository from what happened to a task, proposed for the person to accept (D-108).",
+			"words": "At most two one-sentence lessons about the repository from what happened to a task, proposed for the person to accept (D-109).",
 			"file": "packages/coding-agent/src/core/meta/lessons/propose.ts",
 			"symbol": "LESSON_SYSTEM_PROMPT",
 			"chars": 1008,

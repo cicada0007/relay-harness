@@ -1,5 +1,5 @@
 /**
- * LESSONS GIVEN TO EVERY ARM (D-108).
+ * LESSONS GIVEN TO EVERY ARM (D-109).
  *
  * Claude Code reads CLAUDE.md and Codex and Relay's own agent read AGENTS.md, but an arm works in a fresh copy of the
  * repository at the task's base commit, where a lesson the person accepted after that commit, or never committed, is

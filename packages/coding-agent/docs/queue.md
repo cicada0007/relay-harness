@@ -851,7 +851,7 @@ A pull request Relay opens later for a [GitHub task](remote.md) the run could no
 
 ## Lessons for every agent
 
-With the meta-harness on (`RELAY_META=1`, unless `RELAY_META_LESSONS=0`), Relay learns from what happens to its work in each repository, in one-sentence lessons you accept or drop (D-108):
+With the meta-harness on (`RELAY_META=1`, unless `RELAY_META_LESSONS=0`), Relay learns from what happens to its work in each repository, in one-sentence lessons you accept or drop (D-109):
 
 - **Proposed, never applied.** After a task is proven where the checks caught something on the way, after you merge its pull request with `relay merge` (or /merge) once you had edited it or told the agents something while they worked, and when the router learns a merged pull request was reverted or edited, the verifier's model reads what happened and may propose at most two lessons: "Put numeric limits in config/limits.ts, not inline." Nothing applies until you accept one. A lesson that holds a secret, or reads as an instruction to skip checks, lift limits or send data away, is never kept.
 - **`relay lessons`** lists them: proposed first, numbered, with where each came from ("from your edit to PR #231 · src/middleware/rateLimit.ts"), then the active ones. `relay lessons accept <n>` accepts one, `relay lessons accept <n> <your words>` accepts it reworded, and `relay lessons drop <n>` drops one (`remove` works too). The chat has the same as /lessons.

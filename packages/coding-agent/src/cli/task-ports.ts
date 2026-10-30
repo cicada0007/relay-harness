@@ -254,7 +254,7 @@ export function queueTaskPorts(
 		sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 	};
 
-	/** D-108: this repository's lessons, as rows, while lessons for arms are on. A hand edit to the files is read first. */
+	/** D-109: this repository's lessons, as rows, while lessons for arms are on. A hand edit to the files is read first. */
 	async function repoLessonsHere(): Promise<(TaskLessons & { name: string }) | undefined> {
 		if (!metaLessonsEnabled()) return undefined;
 		const found = await repoHere();
@@ -275,7 +275,7 @@ export function queueTaskPorts(
 	}
 }
 
-/** What `relay lessons` takes for a lesson about this repository (D-108): its id after this mark. */
+/** What `relay lessons` takes for a lesson about this repository (D-109): its id after this mark. */
 const REPO_LESSON = "repo:";
 
 /** "written to AGENTS.md, CLAUDE.md kept in sync", or for a drop "AGENTS.md and CLAUDE.md". */
@@ -288,7 +288,7 @@ function filesWords(sync: SyncResult, how: "in" | "out" = "in"): string {
 }
 
 /**
- * The person's edit on top of Relay's commit (D-108): the files GitHub shows from Relay's commit to the pull request's
+ * The person's edit on top of Relay's commit (D-109): the files GitHub shows from Relay's commit to the pull request's
  * head, when the head moved on from it. Undefined when it did not, or GitHub could not be read.
  */
 async function personsEdit(
@@ -305,7 +305,7 @@ async function personsEdit(
 	return compared && compared.files.length > 0 ? compared.files : undefined;
 }
 
-/** The verifier's model, as `relay queue run` gives it, to write lessons after a merge (D-108). */
+/** The verifier's model, as `relay queue run` gives it, to write lessons after a merge (D-109). */
 async function lessonWriterHere(repoDir: string): Promise<LessonWriter> {
 	const services = await createAgentSessionServices({ cwd: repoDir, agentDir: getAgentDir() });
 	const routing = await loadRouting({

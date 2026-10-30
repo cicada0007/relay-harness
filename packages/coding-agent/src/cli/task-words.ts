@@ -368,7 +368,7 @@ export interface LessonRow {
 }
 
 /**
- * `relay lessons` (T16): proposed lessons first, numbered, then the active ones. With `here` (D-108, lessons for arms
+ * `relay lessons` (T16): proposed lessons first, numbered, then the active ones. With `here` (D-109, lessons for arms
  * on), the headers say where they apply and where the active ones are written.
  */
 export function formatLessons(input: {

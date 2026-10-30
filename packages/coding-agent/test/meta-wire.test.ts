@@ -951,7 +951,7 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 		const verifierUsd = systems.length * CALL_USD;
 		expect(result.task?.history[0]?.costUsd).toBeCloseTo(0.2 + 0.25 + verifierUsd, 6);
 		expect(result.lines).toContain("t0001 understood: bug, hard, no clean checks");
-		// D-108: with lessons on (RELAY_META=1), the repository's own outcomes, one line per agent, stay in its .relay/,
+		// D-109: with lessons on (RELAY_META=1), the repository's own outcomes, one line per agent, stay in its .relay/,
 		// and the verifier's model was asked for a lesson from what the checks caught on Relay's attempt.
 		expect(readRepoOutcomes(repo).map((line) => [line.agent, line.outcome, line.picked])).toEqual([
 			["relay", "not proven", false],

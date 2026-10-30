@@ -2400,7 +2400,7 @@ Decided 24 Oct 2026, the meta-harness's Run arms part, and the switch the whole 
 - **Shared changes.** `run-arms.ts`: `ArmRunInput.ports`, `RunArmsOptions.ports`, `armPrompt`'s `ports`, `repairArm`'s `ports`. `harnesses.ts` (another builder changes it for budget units): `HarnessRun.network`, Claude Code's `--disallowedTools` and `--settings`, Codex's network and web search. `cli-arm.ts` and `declared.ts`: the clean environment, `allowEnv`. `queue-runner.ts`: `MetaTaskRunnerOptions.armEnv`, `armNetwork` and `ports`, which `relay queue run` fills from the settings and a shared `ArmPortBlocks`. Settings gain `meta.armEnv` and `meta.armNetwork` (global only).
 - **Not done.** Codex can read outside its copy, and its dev server cannot listen with the network off. Relay's own arm is neither scrubbed nor sandboxed. The real-CLI checks were run by hand on macOS, not in the test suite; Linux is unchecked.
 
-**Amendment, 30 Oct 2026 (D-108).** Every arm's prompt (a Relay arm's brief) lists the repository's accepted lessons, `MetaTask.lessons`, set by the queue runner once per task while lessons for arms are on; with none, the prompt is as before.
+**Amendment, 30 Oct 2026 (D-109).** Every arm's prompt (a Relay arm's brief) lists the repository's accepted lessons, `MetaTask.lessons`, set by the queue runner once per task while lessons for arms are on; with none, the prompt is as before.
 
 ### D-99 Verify and pick: every attempt is checked, and only a proven one is handed over
 
@@ -2624,7 +2624,7 @@ Decided 24 Oct 2026, the meta-harness's Route and Record parts (`core/meta/types
 - **No permission needed** (`router.startingHarnesses`, new, "set here"). A harness listed there may be started by the router once it is installed and signed in, as one in `provenHarnesses` may, without `relay router allow` (`startingHarnessIds`, read by `route.ts` and `relay router`). Codex is listed, with why. Its probe is the one it already had: on the PATH, and a saved login in `$CODEX_HOME/auth.json`. `relay arch` and `relay router` say both.
 - relay.arch version 19 (on top of version 18, E4/E5's, which already set D-99's `repairMaxFailures` to 1).
 
-**Amendment, 30 Oct 2026 (D-108).** With lessons for arms on, the fill-in also writes each filled pull request's lines to the repository's `.relay/outcomes.jsonl` and keeps a revert, or a merge after edits with the person's edit read from GitHub, as what a lesson may be proposed from. `readQueue` in `learn.ts` passes the repository's path for it. Nothing the router learns changes.
+**Amendment, 30 Oct 2026 (D-109).** With lessons for arms on, the fill-in also writes each filled pull request's lines to the repository's `.relay/outcomes.jsonl` and keeps a revert, or a merge after edits with the person's edit read from GitHub, as what a lesson may be proposed from. `readQueue` in `learn.ts` passes the repository's path for it. Nothing the router learns changes.
 
 ### D-102 The GitHub App: an issue in, a pull request with proof out
 
@@ -2767,7 +2767,7 @@ Decided 30 Oct 2026, slice S0 of the harness redesign (redesign SPEC §5, Wave 0
 
 **Amendment, 30 Oct 2026 (E4, E5).** `taskViewFromRecords` fills the E4 and E5 fields: `TaskRecords` gains the optional `understanding` (Understand's kept list, D-100's amendment of today) and `proofLevel` (the pull request's CI and approval, D-99's amendment of today), and `pick` may carry `notVerified`. The requirements are Understand's list as the person left it, with its inferred marks, ahead of the Decider's done criteria and the verifier's own; a requirement check is matched to its id by its words, then by the id it carries. `TaskView` gains the optional `understanding` (assumptions, similar count and proven, lessons, whether the person edited the list; C03, T06). `ProofView.level` is L1 when proven, L2 or L3 from the pull request's record; `notVerified` is the verifier's list, then what the level still waits for ("your CI hasn't run yet (L2)", "your approval (L3)", "your CI failed: e2e (L2)", "no CI ran on the pull request (L2)"); `testsTouched` is the integrity check's count; `review` is the picked attempt's reviewer (its model id) and its words. Still a TODO(E5): the test counts (`tests`).
 
-**Amendment, 30 Oct 2026 (D-108).** `relay lessons` lists this repository's lessons first while lessons for arms are on, with T16's words ("written to AGENTS.md, CLAUDE.md kept in sync"); `accept <n> <words>` accepts one in the person's words, and `drop <n>` takes one out (`remove` still does). `relay merge` then records the outcome and says any lesson it proposed (`TaskVerbPorts.afterMerge`).
+**Amendment, 30 Oct 2026 (D-109).** `relay lessons` lists this repository's lessons first while lessons for arms are on, with T16's words ("written to AGENTS.md, CLAUDE.md kept in sync"); `accept <n> <words>` accepts one in the person's words, and `drop <n>` takes one out (`remove` still does). `relay merge` then records the outcome and says any lesson it proposed (`TaskVerbPorts.afterMerge`).
 
 ### D-105 The terminal's colour, title, notifications and control keys
 
@@ -2854,7 +2854,7 @@ Decided 30 Oct 2026, the founder's decision 4 for the harness redesign (slices E
 - The router still learns in dollars; T21's "start claude only when the window has room, or route to codex" is not built.
 - Tasks of a queue run one after another in a run, so a waiting task holds its run until the reset; other queues and the chat go on.
 
-### D-108 Lessons for arms: proposed from what happened to a task, accepted by the person, written to AGENTS.md and CLAUDE.md, and given to every agent
+### D-109 Lessons for arms: proposed from what happened to a task, accepted by the person, written to AGENTS.md and CLAUDE.md, and given to every agent
 
 Decided 30 Oct 2026, slice E9 of the harness redesign (the canvas's C12 and T16; the data the chat's learned card, C-h, reads). Built inside the meta-harness, so it is off with it: `RELAY_META_LESSONS`, on with `RELAY_META=1` unless it says `0`.
 

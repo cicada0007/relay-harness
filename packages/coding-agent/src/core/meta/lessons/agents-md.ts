@@ -1,5 +1,5 @@
 /**
- * THE LESSONS SECTION IN AGENTS.md AND CLAUDE.md (D-108).
+ * THE LESSONS SECTION IN AGENTS.md AND CLAUDE.md (D-109).
  *
  * Accepted lessons are written to the repository's AGENTS.md (what Codex and Relay's own agent read) and kept in sync
  * in CLAUDE.md (what Claude Code reads), as one section Relay manages, between two marker lines:

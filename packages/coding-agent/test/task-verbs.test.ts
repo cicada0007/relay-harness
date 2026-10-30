@@ -93,7 +93,7 @@ function fake(options: {
 	diff?: TaskDiff;
 	lessons?: TaskLessons;
 	running?: boolean;
-	/** D-108: what `afterMerge` says Relay learned. */
+	/** D-109: what `afterMerge` says Relay learned. */
 	learned?: string[];
 }): Fake {
 	let step = 0;
@@ -478,7 +478,7 @@ describe("relay open, merge, diff, retry and stop", () => {
 		);
 	});
 
-	it("says what Relay learned from the merge, after it (D-108)", async () => {
+	it("says what Relay learned from the merge, after it (D-109)", async () => {
 		const learned = [
 			"Recorded in .relay/outcomes.jsonl · one line per agent · stays on this machine",
 			'Lesson proposed · from your edit to PR #231: "Put numeric limits in config/limits.ts, not inline."',

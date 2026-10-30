@@ -1,5 +1,5 @@
 /**
- * LESSONS FOR ARMS (D-108), as the rest of Relay reads them. The chat's recap and learned card (C-h, C12, P3) read a
+ * LESSONS FOR ARMS (D-109), as the rest of Relay reads them. The chat's recap and learned card (C-h, C12, P3) read a
  * task's outcomes and the lessons proposed from it with `taskLearned`, offer "Keep this lesson? 1. Yes 2. Yes, but let
  * me reword it 3. No" and answer with `acceptLesson` (with `text` for 2) or `dropLesson`; `relay lessons` (T16) lists
  * and changes the same records.

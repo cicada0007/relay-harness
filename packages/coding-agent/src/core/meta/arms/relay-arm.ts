@@ -22,7 +22,7 @@
  * Amended 29 Oct 2026: its output says the model its session actually ran on (`provider/id`, from the session's
  * replies), not the arm's "default", and the turns the run took, for the router's record and the task's report.
  *
- * Amended 30 Oct 2026 (D-108): its brief lists the lessons the repository's person accepted (`MetaTask.lessons`).
+ * Amended 30 Oct 2026 (D-109): its brief lists the lessons the repository's person accepted (`MetaTask.lessons`).
  *
  * Amended 30 Oct 2026 (E8): its brief says the port that is its own, when it has a block (`ports.ts`). Its tools run in
  * Relay's own worker, so its environment is Relay's and its writes are not held to its copy: the clean environment and
@@ -168,7 +168,7 @@ export function armTask(task: Task, arm: ArmSpec, ports?: ArmPorts, lessons?: re
 	if (strategy) copy.brief = `${copy.brief}\n\n${strategy}`;
 	const port = portWords(ports);
 	if (port) copy.brief = `${copy.brief}\n\n${port}`;
-	// D-108: the lessons the repository's person accepted, as every other arm is told them.
+	// D-109: the lessons the repository's person accepted, as every other arm is told them.
 	const taught = lessonsWords(lessons);
 	if (taught) copy.brief = `${copy.brief}\n\n${taught}`;
 	if (arm.model !== "default" && copy.route) copy.route = { ...copy.route, model: arm.model };

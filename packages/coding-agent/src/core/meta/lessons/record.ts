@@ -1,5 +1,5 @@
 /**
- * WHERE LESSONS ARE SEEN (D-108): the three moments a task's outcome is known, each writing `.relay/outcomes.jsonl` and
+ * WHERE LESSONS ARE SEEN (D-109): the three moments a task's outcome is known, each writing `.relay/outcomes.jsonl` and
  * keeping what lessons may be proposed from.
  *
  * - **Recorded** (`recordWithLessons`), the meta-harness's Record part wrapped: after the verifier picked, every

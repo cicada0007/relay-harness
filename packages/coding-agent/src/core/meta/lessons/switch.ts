@@ -1,5 +1,5 @@
 /**
- * LESSONS FOR ARMS (D-108): the switch.
+ * LESSONS FOR ARMS (D-109): the switch.
  *
  * After a task is proven or merged, Relay proposes one-sentence lessons about the repository; the ones the person
  * accepts are written to its AGENTS.md, with CLAUDE.md kept in sync, and given to every arm of every later task here:

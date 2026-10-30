@@ -1,5 +1,5 @@
 /**
- * A REPOSITORY'S TASK OUTCOMES (D-108): `.relay/outcomes.jsonl`, one line per agent per task, in the repository.
+ * A REPOSITORY'S TASK OUTCOMES (D-109): `.relay/outcomes.jsonl`, one line per agent per task, in the repository.
  *
  * The router keeps every arm's full record beside the queue, `<queue>/meta/arm-outcomes.jsonl` (D-101), for learning
  * which arms win. This file is the same facts said for a person and for the recap's "Relay learned" card (C12): which

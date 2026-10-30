@@ -397,7 +397,7 @@ export class MetaTaskRunner implements TaskRunner {
 			baseCommit,
 			budgetUsd: queueTask.budgets.usd ?? options.ceilingUsd?.() ?? Number.POSITIVE_INFINITY,
 		};
-		// D-108: the lessons the person accepted here, which every arm is told.
+		// D-109: the lessons the person accepted here, which every arm is told.
 		const lessons = lessonsForArms(options.repo);
 		if (lessons.length > 0) task.lessons = lessons;
 		const commands: QueueCommands = { ...options.commands, gates: request.gates };
@@ -502,7 +502,7 @@ export class MetaTaskRunner implements TaskRunner {
 		const machine = this.verifierMachine();
 		const context: MetaContext = {
 			checks: [...request.gates],
-			// D-108: a lesson written from the attempt is the attempt's spend.
+			// D-109: a lesson written from the attempt is the attempt's spend.
 			onLearningCost: (usd) => {
 				spend.usd += finite(usd);
 			},
