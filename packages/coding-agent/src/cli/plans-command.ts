@@ -1,27 +1,19 @@
 /**
  * `relay plans` (RT01, R04's third moment; 30 Oct 2026): the plan this machine is on, this month so far, and the four
- * plans side by side, then one quiet choice.
- *
- *     ● You're on Free · this month so far
- *         queue             1 repository at a time
- *         ...
- *                               Free  ← you        Pro          Team                   Enterprise
- *       queue                   1 repo at a time   any number   any number             any number
- *       ...
- *     ❯ 1. Upgrade          same as relay upgrade · checkout opens in your browser
- *       2. Stay on Free
+ * plans side by side, then one quiet choice in a box with the status line under it. The drawing is the canvas's,
+ * exactly (`plan-screens/plans-sheet.ts`, held to the design by `test/golden/canvas/RT01.test.ts`).
  *
  * QUIET, AND ONLY WHEN ASKED (R04). Nothing else in Relay prints this: it is the answer to a person typing the
  * command. The choice is shown only where a person is at the terminal and there is a plan above theirs to start; a
  * script gets the same lines with the one command to run instead, and `--json` gets the numbers alone.
  *
- * WHAT IT READS. The plan and the month's sandbox minutes are the server's answer (`relayPlan`, the same one `relay
- * plan` prints, at most an hour old); the comparison is `PLAN_LIMITS` and Relay's own prices (`plan-catalogue.ts`); the
- * AI usage line is each person's own Claude and ChatGPT plan as the plan meter last read it (D-107), as %, never
- * dollars. `relay plan` stays as it was, the longer account of the same answer.
+ * WHAT IT READS. The plan and the month's cloud minutes are the server's answer (`relayPlan`, the same one `relay
+ * plan` prints, at most an hour old); the comparison is `PLAN_LIMITS` and Relay's own prices (`plan-catalogue.ts`), as
+ * relayevals.com defines them; the status line's usage is each person's own Claude and ChatGPT plan as the plan meter
+ * last read it (D-107), as %, never dollars. `relay plan` stays as it was, the longer account of the same answer.
  *
  * IT WORKS AT 80 COLUMNS (T00 rule 7). The comparison's columns drop from the right, never the one you are on, and a
- * line says which went; nothing wraps.
+ * line says which went; a row too wide moves its quiet tail under it; nothing wraps.
  */
 
 import { parseArgs } from "node:util";
