@@ -346,7 +346,11 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 			this.keysText(),
 			this.options.getWhere?.() ?? `~ · relay ${this.options.version ?? VERSION}`,
 		);
-		const all = [...this.history, ...body, "", keys];
+		// A box ends right above the keys row, as drawn; anything else has a blank row between.
+		const last = [...body].reverse().find((line) => line.trim() !== "") ?? "";
+		const boxed = /╯\S*$/u.test(last.replace(/\x1b\[[0-9;]*m/gu, "").trimEnd());
+		while (boxed && body.length > 0 && body[body.length - 1]?.trim() === "") body.pop();
+		const all = [...this.history, ...body, ...(boxed ? [] : [""]), keys];
 		const rows = this.options.getRows?.() ?? all.length;
 		if (!Number.isFinite(rows) || rows <= 0) return all;
 		if (all.length >= rows) return all.slice(all.length - rows);

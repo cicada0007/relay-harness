@@ -23,7 +23,8 @@ import { theme } from "./theme/theme.js";
 
 export { ink };
 
-const pad = (text: string, width: number) => text + " ".repeat(Math.max(0, width - visibleWidth(text)));
+/** `text` to `width` columns, and at least `gap` spaces after it when it is as wide or wider (a long name or command). */
+const pad = (text: string, width: number, gap = 0) => text + " ".repeat(Math.max(gap, width - visibleWidth(text)));
 const G2 = "  ";
 
 /* ── frame: the keys row, boxes, the stepper ──────────────────────────── */
@@ -513,7 +514,7 @@ export function proofRows(source: string, commands: readonly ProofCommandView[])
 	return [
 		`${ink.green("●")} ${ink.text("Proof commands")}   ${ink.dim(`found in ${source} · Relay runs these itself, never an agent`)}`,
 		"",
-		...commands.map((command) => `    ${ink.white(pad(command.command, 17))}${ink.dim(command.what)}`),
+		...commands.map((command) => `    ${ink.white(pad(command.command, 17, 3))}${ink.dim(command.what)}`),
 	];
 }
 
@@ -550,7 +551,7 @@ export function baselineRow(view: BaselineRowView, spinner = "⠋"): string {
 				: view.state === "running"
 					? ink.white(spinner)
 					: ink.dim("○");
-	return `    ${mark} ${ink.text(pad(view.command, 17))}${ink.dim(view.detail)}`;
+	return `    ${mark} ${ink.text(pad(view.command, 17, 3))}${ink.dim(view.detail)}`;
 }
 
 /** "✓ main is green · 412 tests passed in 38s · used no AI", or red. */

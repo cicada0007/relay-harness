@@ -12,7 +12,7 @@
 
 import { type Component, type Focusable, getKeybindings } from "@relay/tui";
 import { copyToClipboard } from "../../../utils/clipboard.js";
-import { deviceCodeRows, ink, pressEnterRow, signInIntroRows, waitingRow } from "../onboarding-canvas.js";
+import { deviceCodeRows, firstRunKeys, ink, pressEnterRow, signInIntroRows, waitingRow } from "../onboarding-canvas.js";
 import type { RelaySignInAction, RelaySignInState } from "./relay-sign-in.js";
 import { SIGN_IN_WAYS } from "./relay-sign-in.js";
 
@@ -57,10 +57,9 @@ export class FirstRunSignInBody implements Component, Focusable {
 		return this.options.now?.() ?? Date.now();
 	}
 
+	/** The keys row as drawn: first run's keys, without "s skip" (decision 9); the wait's own keys are on its lines. */
 	keys(): string {
-		if (this.state.phase === "waiting")
-			return "enter open again · c copy link · esc cancel · ctrl+c quit (nothing half-done is kept)";
-		return "enter continue · esc back · ctrl+c quit (nothing half-done is kept)";
+		return firstRunKeys(false);
 	}
 
 	render(width: number): string[] {

@@ -3059,10 +3059,8 @@ export class InteractiveMode {
 					case "sign-in":
 						relayDriver ??= this.createRelaySignInDriver(
 							relayState,
-							(account) => {
-								if (settled) return;
-								this.showStatus(`Signed in to Relay as ${account.githubLogin ?? account.producerId}.`);
-							},
+							// First run keeps "✓ Signed in as …" on its own screen (O04/O05), so the chat says nothing more.
+							() => {},
 							"first-run",
 						);
 						void relayDriver.start(provider);
@@ -3226,7 +3224,8 @@ export class InteractiveMode {
 	 * repository (first-task.ts). A number picks one and runs it as a queue task here; anything typed is a prompt.
 	 */
 	private offerFirstTask(): void {
-		if (this.firstRunConnectedLine) {
+		// First run that reached its end shows the stepper and the starters as drawn (O09), with no extra line above.
+		if (this.firstRunConnectedLine && this.firstRunStartedAt === undefined) {
 			this.chatContainer.addChild(new Spacer(1));
 			this.chatContainer.addChild(
 				new Text(`${theme.fg("success", "✓")} ${theme.fg("text", this.firstRunConnectedLine)}`, 1, 0),

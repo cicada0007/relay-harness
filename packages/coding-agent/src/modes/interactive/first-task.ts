@@ -460,7 +460,7 @@ export class FirstTaskController {
 		for (const component of looking) this.host.container.removeChild(component);
 		this.found = found;
 		this.offerOpen = found.kind !== "nothing";
-		if (found.kind === "suggestions") {
+		if (found.kind === "suggestions" || this.host.context?.setupMs !== undefined) {
 			// As drawn (O09): the stepper's last stage, then the starters with their estimates, flush left.
 			this.host.container.addChild(new Spacer(1));
 			this.host.container.addChild(new FirstTaskOfferBlock(found, this.host.context ?? {}));
@@ -723,7 +723,7 @@ export class FirstTaskController {
 /** The offer of starters as the canvas draws it (O09), from onboarding-canvas.ts. */
 export class FirstTaskOfferBlock implements Component {
 	constructor(
-		private readonly found: Extract<FirstTaskFound, { kind: "suggestions" }>,
+		private readonly found: FirstTaskFound,
 		private readonly context: FirstTaskOfferContext,
 	) {}
 
@@ -731,18 +731,26 @@ export class FirstTaskOfferBlock implements Component {
 
 	render(width: number): string[] {
 		const agents = this.context.agents ?? [];
-		const first = this.found.suggestions[0]?.kind ?? "todo";
+		const found = this.found;
 		const rows: string[] = [];
 		if (this.context.foldedAbove?.length) rows.push(...this.context.foldedAbove, "");
 		if (this.context.setupMs !== undefined) {
 			rows.push(stepperRow(3, `Setup done in ${formatSetupTime(this.context.setupMs)}`, { noteGreen: true }), "");
 		}
+		if (found.kind !== "suggestions") {
+			// Nothing found, or an empty folder: what the offer says, under the stepper (O09's frame).
+			for (const line of formatFirstTaskOffer(found, { ...this.context, setupMs: undefined })) {
+				rows.push(...wrapTextWithAnsi(styleOfferLine(line), Math.max(20, width - 2)).map((row) => `  ${row}`));
+			}
+			return rows;
+		}
+		const first = found.suggestions[0]?.kind ?? "todo";
 		rows.push(
 			...firstTaskRows(width, {
-				repoName: shortName(this.found.name),
+				repoName: shortName(found.name),
 				estimate: `${formatStarterEstimate(first)}${leadShare(first, agents)}`.replace(/^ · /u, ""),
 				selected: 0,
-				starters: this.found.suggestions.map((suggestion) => {
+				starters: found.suggestions.map((suggestion) => {
 					const [minutes, ...usage] = formatStarterEstimate(suggestion.kind, agents).split(" · ");
 					return {
 						title: suggestion.title,

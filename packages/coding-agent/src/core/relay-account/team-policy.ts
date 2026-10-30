@@ -169,22 +169,22 @@ export function readAnswer(value: unknown): TeamPolicyFetch {
 		return { kind: "unreachable", note: "the policy service answered something this version cannot read" };
 	}
 	const answer = value as Record<string, unknown>;
-	const version = answer["version"];
-	const slug = teamSlugOf(answer["team"]);
-	if (version === 0 || answer["policy"] === null || answer["policy"] === undefined) {
-		return answer["reason"] === "awaiting_consent" && slug !== null
+	const version = answer.version;
+	const slug = teamSlugOf(answer.team);
+	if (version === 0 || answer.policy === null || answer.policy === undefined) {
+		return answer.reason === "awaiting_consent" && slug !== null
 			? { kind: "none", awaitingConsentFor: slug }
 			: { kind: "none" };
 	}
 	if (typeof version !== "number" || !Number.isInteger(version) || version < 1) {
 		return { kind: "unreachable", note: "the policy service answered a version this version cannot read" };
 	}
-	const document = answer["policy"];
+	const document = answer.policy;
 	if (typeof document !== "object" || document === null) {
 		return { kind: "unreachable", note: "the policy service answered something this version cannot read" };
 	}
 	const record = document as Record<string, unknown>;
-	if (record["schema"] !== TEAM_POLICY_SCHEMA) {
+	if (record.schema !== TEAM_POLICY_SCHEMA) {
 		/* A document a newer site wrote. Refused rather than trimmed to the
 		   fields this build knows, because a trimmed policy is a ceiling
 		   silently dropped — and the copy already held stands instead. */
@@ -192,16 +192,16 @@ export function readAnswer(value: unknown): TeamPolicyFetch {
 	}
 	return {
 		kind: "policy",
-		policy: { version, teamSlug: slug, ceilings: ceilingsOf(record["ceilings"], record["autonomy"]) },
+		policy: { version, teamSlug: slug, ceilings: ceilingsOf(record.ceilings, record.autonomy) },
 	};
 }
 
 function ceilingsOf(value: unknown, autonomy: unknown): TeamCeilings {
 	const record = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
-	const turns = whole(record["turns_per_task"]);
-	const perTask = dollars(record["usd_per_task"]);
-	const perDay = dollars(record["usd_per_day"]);
-	const perMonth = dollars(record["usd_per_month"]);
+	const turns = whole(record.turns_per_task);
+	const perTask = dollars(record.usd_per_task);
+	const perDay = dollars(record.usd_per_day);
+	const perMonth = dollars(record.usd_per_month);
 	const level = AUTONOMY_LEVELS.find((name) => name === autonomy);
 	return {
 		...(turns === undefined ? {} : { maxTurnsPerTask: turns }),
@@ -222,7 +222,7 @@ function dollars(value: unknown): number | undefined {
 
 function teamSlugOf(value: unknown): string | null {
 	if (typeof value !== "object" || value === null) return null;
-	const slug = (value as Record<string, unknown>)["slug"];
+	const slug = (value as Record<string, unknown>).slug;
 	return typeof slug === "string" && slug.length > 0 && slug.length <= 120 ? slug : null;
 }
 
