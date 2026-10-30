@@ -182,6 +182,8 @@ describe("the agents of a worked task, from its view and its log", () => {
 		const { host } = fakeHost({ columns: 140, rows: 44 });
 		const added: Component[] = [];
 		const blocks = new ArmBlocks({ ...host, appendToChat: (component) => added.push(component) });
+		// The race starts after the chat opened (one already worked then is Home's to show).
+		blocks.setBoard({ repo: "scriptonia", views: [] });
 		blocks.setBoard(
 			board(
 				[routed],
@@ -262,6 +264,8 @@ describe("the live arm blocks", () => {
 			{ ...host, appendToChat: (component) => added.push(component) },
 			{ afterExit: () => {} },
 		);
+		// The race starts after the chat opened (one already worked then is Home's to show).
+		blocks.setBoard({ repo: "scriptonia", views: [] });
 		blocks.setBoard(board());
 		blocks.setBoard(board());
 		expect(added).toHaveLength(1);

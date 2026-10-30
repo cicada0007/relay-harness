@@ -59,6 +59,11 @@ export interface ChatSurfaceHost {
 	 * Optional: a host without it leaves the prompt where it is.
 	 */
 	replacePrompt?(component: Component | undefined): void;
+	/**
+	 * Added 30 Oct 2026 (the canvas stack's wiring): the component in the prompt's place now, if any, so a part does not
+	 * take the place while another part holds it (P3's choices, a card's menu, T10's question).
+	 */
+	promptReplacement?(): Component | undefined;
 	/** Opens a link in the person's browser (a pull request). */
 	openUrl(url: string): void;
 	/** Runs a task verb in the chat exactly as its slash command does: `/why 214` prints into the chat. */
@@ -166,6 +171,7 @@ export class ChatSurface {
 	private readonly disposers: Dispose[] = [];
 	private host: ChatSurfaceHost | undefined;
 	private taskInFocus: string | undefined;
+	private homeLive: (() => boolean) | undefined;
 
 	/** Installs each part once, in order. A part that throws is skipped; the chat never fails for one. */
 	attach(host: ChatSurfaceHost, parts: readonly ChatSurfacePart[]): void {
@@ -253,6 +259,23 @@ export class ChatSurface {
 		return this.taskInFocus;
 	}
 
+	/**
+	 * Added 30 Oct 2026 (the canvas stack's wiring): Home says when it is live at the end of the chat, showing its own
+	 * Running section (T04, T23), so the arm blocks do not draw the same tasks again under it.
+	 */
+	setHomeLive(check: (() => boolean) | undefined): void {
+		this.homeLive = check;
+	}
+
+	/** True while Home is the live block at the end of the chat. */
+	homeShowing(): boolean {
+		try {
+			return this.homeLive?.() ?? false;
+		} catch {
+			return false;
+		}
+	}
+
 	statusSegments(side: StatusSegment["side"]): StatusSegment[] {
 		return this.segments.filter((segment) => segment.side === side);
 	}
@@ -282,6 +305,7 @@ export class ChatSurface {
 		this.keys.length = 0;
 		this.boardListeners.clear();
 		this.taskInFocus = undefined;
+		this.homeLive = undefined;
 		this.agentListeners.clear();
 		this.host = undefined;
 	}

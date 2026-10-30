@@ -376,7 +376,7 @@ import { CtrlCLadder, LADDER_ARM_MS } from "./control/ctrl-c-ladder.js";
 import { exitLines, runningAgents } from "./control/exit-words.js";
 import { INTERRUPTED_WORDS } from "./control/interrupted.js";
 import { FeatureHintDeck } from "./feature-hints.js";
-import { FirstTaskController } from "./first-task.js";
+import { FirstTaskController, FirstTaskKeysHint } from "./first-task.js";
 import { scopeHeartbeatsToSession } from "./heartbeat-scope.js";
 import {
 	collectMarkedImages,
@@ -399,7 +399,7 @@ import {
 	OnboardingAgentsFlow,
 	type OnboardingAgentsPorts,
 } from "./onboarding-agents.js";
-import { rulesFoldedRows, signedInRows, stepperNote } from "./onboarding-canvas.js";
+import { firstTaskPlaceholder, rulesFoldedRows, signedInRows, stepperNote } from "./onboarding-canvas.js";
 import { DEFAULT_PREFS, dontShare, renderRelayConfig, writeRelayConfig } from "./onboarding-prefs.js";
 import {
 	defaultRepoPorts,
@@ -1375,6 +1375,10 @@ export class InteractiveMode {
 	private spendGate: SpendGateController | undefined;
 	/** First run's first task in the chat (D-81, amended 24 Oct 2026); only after a first run that connected an AI. */
 	private firstTask: FirstTaskController | undefined;
+	/** Takes O09's keys row away again. */
+	private firstTaskHint: (() => void) | undefined;
+	/** What stands in the prompt's place now (`ChatSurfaceHost.replacePrompt`), if anything. */
+	private promptReplacement: Component | undefined;
 	private sessionRecap: string | undefined;
 
 	private customFooter: (Component & { dispose?(): void }) | undefined = undefined;
@@ -2443,6 +2447,7 @@ export class InteractiveMode {
 			},
 			replacePrompt: (component) => {
 				// P3's choices take the prompt's place (T00: the prompt is the bottom three rows' first two).
+				this.promptReplacement = component;
 				this.editorContainer.clear();
 				if (component) {
 					this.editorContainer.addChild(component);
@@ -2453,6 +2458,7 @@ export class InteractiveMode {
 				}
 				this.ui.requestRender();
 			},
+			promptReplacement: () => this.promptReplacement,
 			openUrl: (url) => openUrl(url),
 			runTaskVerb: (verb, args) => this.handleTaskVerbCommand(verb, args ?? ""),
 			showOverlay: (component, options) => this.ui.showOverlay(component, options),
@@ -3319,6 +3325,27 @@ export class InteractiveMode {
 				return model ? `${model.provider}/${model.id}` : undefined;
 			},
 			preparePython: (onProgress) => python.wait(onProgress),
+			// O09: while the starters are offered, the prompt says how to pick one, and the keys row says where plan
+			// usage lives from now on (only when the plan's usage is known).
+			onOffer: (open, count) => {
+				this.firstTaskHint?.();
+				this.firstTaskHint = undefined;
+				if (!open) {
+					this.defaultEditor.setPlaceholder(promptPlaceholder);
+					this.ui.requestRender();
+					return;
+				}
+				this.defaultEditor.setPlaceholder(firstTaskPlaceholder(count));
+				if (this.firstRunPlanUsageKnown) {
+					this.firstTaskHint = this.chatSurface.addLiveBlock({
+						id: "first-task.keys",
+						order: 0,
+						place: "below",
+						component: new FirstTaskKeysHint(),
+					});
+				}
+				this.ui.requestRender();
+			},
 		});
 		void python.start();
 		void this.firstTask.offer();

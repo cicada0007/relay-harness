@@ -25,12 +25,14 @@ import { KeybindingsManager } from "../src/core/keybindings.js";
 import {
 	FirstTaskController,
 	type FirstTaskHost,
+	FirstTaskKeysHint,
 	formatFirstTaskOffer,
 	formatFirstTaskPlan,
 	formatFirstTaskReceipt,
 	readFirstTaskPick,
 	readFirstTasks,
 } from "../src/modes/interactive/first-task.js";
+import { firstTaskPlaceholder } from "../src/modes/interactive/onboarding-canvas.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
 
 let root: string;
@@ -301,6 +303,25 @@ describe("the first task in the chat, worked by the queue's supervisor", () => {
 			typed,
 		};
 	}
+
+	it("O09 (canvas stack wiring): tells the chat when the offer opens and when it is put aside", async () => {
+		const repo = repoWithCode();
+		const offers: Array<[boolean, number]> = [];
+		const chat = host(repo, { onOffer: (open, count) => offers.push([open, count]) });
+		const controller = new FirstTaskController(chat.value);
+		await controller.offer();
+		expect(offers).toEqual([[true, 3]]);
+		// Anything typed that is not 1–3 puts the offer aside: the prompt says what it always says again.
+		expect(controller.isPick("add a dark mode")).toBe(false);
+		expect(offers).toEqual([
+			[true, 3],
+			[false, 0],
+		]);
+		expect(stripAnsi(new FirstTaskKeysHint().render(139)[0] ?? "")).toBe(
+			`enter send · ctrl+j newline · ctrl+g editor · esc back · ctrl+c quit${" ".repeat(26)}new: your plan usage lives here from now on ↘`,
+		);
+		expect(firstTaskPlaceholder(3)).toBe("describe a task, or type 1–3 to pick one · @ to mention a file");
+	});
 
 	it("offers, plans, runs and proves the first task in place", async () => {
 		const repo = repoWithCode();

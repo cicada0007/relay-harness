@@ -29,6 +29,10 @@
  *   - `^D` (P2): the first puts the walk-away card in the chat (`walk-away.ts`) and the chat stays open; the second
  *     leaves, and the shell is told the agents keep running and how you will hear (T11, decision 11: bell for now).
  * - It fits the live region (`LIVE_REGION_MAX_ROWS`).
+ * - **The canvas stack's wiring (30 Oct 2026).** While Home is live at the end of the chat (T04, T23), Home's Running
+ *   section is the only one drawn: these rows, and their keys, wait until something follows Home. Tasks already worked
+ *   when the chat opened get no race block (Home has them), so Home stays live. T10's question row ("? Stop claude?
+ *   y stop   N keep running   esc cancel") stands in the prompt's place between two rules, through `replacePrompt`.
  *
  * It reads only the chat surface's board; it never reads the queue itself.
  */
@@ -54,6 +58,7 @@ import { reduceTaskEvents } from "../../../core/tasks/reduce.js";
 import type { ArmView, PlanProvider, TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
 import { ArmTranscript } from "./arm-transcript.js";
+import { rule } from "./card-frame.js";
 import { type ChatSurface, type ChatSurfaceHost, type ChatSurfacePart, LIVE_REGION_MAX_ROWS } from "./chat-surface.js";
 import { withOverlayVerbs } from "./overlays-part.js";
 import { baseBranchOf, machineKind, RaceBlock, raceBlocksAt } from "./race-block.js";
@@ -340,6 +345,26 @@ export interface ArmBlocksOptions {
 	/** The branch the agents' copies come from, and the kind of machine, for C04's started line. */
 	base?: () => string | undefined;
 	machine?: () => string;
+	/** True while another block shows these tasks (Home live at the end of the chat, T04/T23): draw nothing then. */
+	hidden?: () => boolean;
+}
+
+/** T10's question row in the prompt's place: the question between two rules, as the canvas draws it. */
+export class StopQuestionPrompt implements Component {
+	focused = false;
+
+	constructor(private readonly name: () => string | undefined) {}
+
+	render(width: number): string[] {
+		const name = this.name();
+		if (!name) return [];
+		return [rule(width), truncateToWidth(stopQuestion(name), width, ""), rule(width)];
+	}
+
+	/** Its keys are the arm blocks' (they see every key first); nothing else reaches it. */
+	handleInput(_data: string): void {}
+
+	invalidate(): void {}
 }
 
 /** The live arm blocks. One per chat; `armBlocksPart` puts it in the live region and gives it its keys. */
@@ -355,6 +380,10 @@ export class ArmBlocks implements Component {
 	private detaching = false;
 	/** The race blocks put in the chat (C04), by task id. */
 	private readonly raced = new Set<string>();
+	/** False until the first board: tasks worked when the chat opened are Home's to show. */
+	private started = false;
+	/** T10's question, while it stands in the prompt's place. */
+	private question: StopQuestionPrompt | undefined;
 
 	constructor(
 		private readonly host: ChatSurfaceHost,
@@ -368,9 +397,42 @@ export class ArmBlocks implements Component {
 			this.pending = undefined;
 			this.picking = undefined;
 		}
-		for (const task of this.tasks) this.raceBlockFor(task);
+		const first = !this.started;
+		if (board) this.started = true;
+		for (const task of this.tasks) {
+			// Already worked when the chat opened: Home's Running section has it (T04), so no block after Home.
+			if (first && board) this.raced.add(task.view.id);
+			else this.raceBlockFor(task);
+		}
+		this.syncQuestion();
 		this.syncClock();
 		this.host.requestRender();
+	}
+
+	/** True while Home shows these tasks and nothing of this block's is open. */
+	private hidden(): boolean {
+		return !this.picking && !this.pending && (this.options.hidden?.() ?? false);
+	}
+
+	/** T10: the question stands in the prompt's place while the picker is open, and gives it back after. */
+	private syncQuestion(): void {
+		const replace = this.host.replacePrompt;
+		if (!replace) return;
+		if (this.picking && !this.question) {
+			if (this.host.promptReplacement?.() !== undefined) return;
+			this.question = new StopQuestionPrompt(() => {
+				const picking = this.picking;
+				return picking ? picking.arms[picking.selected] : undefined;
+			});
+			replace.call(this.host, this.question);
+			return;
+		}
+		if (!this.picking && this.question) {
+			const question = this.question;
+			this.question = undefined;
+			const now = this.host.promptReplacement?.();
+			if (now === undefined || now === question) replace.call(this.host, undefined);
+		}
 	}
 
 	worked(): WorkedTask[] {
@@ -392,7 +454,7 @@ export class ArmBlocks implements Component {
 
 	render(width: number): string[] {
 		const tasks = this.tasks;
-		if (tasks.length === 0 || this.walkedAway) return [];
+		if (tasks.length === 0 || this.walkedAway || this.hidden()) return [];
 		const now = this.host.now();
 		// The blank row above is dropped while T10's question needs the room.
 		const lines: string[] = this.picking ? [] : [""];
@@ -423,6 +485,7 @@ export class ArmBlocks implements Component {
 	handleKey(data: string, context: { editorFocused: boolean; editorEmpty: boolean; streaming: boolean }): boolean {
 		if (this.tasks.length === 0 || this.transcriptShown) return false;
 		if (this.picking) return this.pickingKey(data);
+		if (this.hidden()) return false;
 		if (this.pending) return this.pendingKey(data);
 		if (matchesKey(data, "ctrl+d")) {
 			if (!context.editorEmpty) return false;
@@ -525,6 +588,7 @@ export class ArmBlocks implements Component {
 		// Working agents first: the one a person most likely means.
 		const ordered = [...arms].sort((left, right) => Number(saidDone(left)) - Number(saidDone(right)));
 		this.picking = { taskId: task.view.id, arms: ordered.map((activity) => activity.arm.name), selected: 0 };
+		this.syncQuestion();
 		this.host.requestRender();
 		return true;
 	}
@@ -534,6 +598,7 @@ export class ArmBlocks implements Component {
 		const close = () => {
 			this.picking = undefined;
 			this.pending = undefined;
+			this.syncQuestion();
 			this.host.requestRender();
 			return true;
 		};
@@ -732,7 +797,8 @@ export class ArmBlocks implements Component {
 					),
 					`${theme.fg("muted", `Kept: sandbox ${chosen.arm.sandbox}'s snapshot (${snapshot}), the transcript and the log. `)}${theme.fg("text", `/resume ${name}`)}${theme.fg("muted", ` picks up from exactly there.${others.length > 0 ? ` ${others.map((each) => each.arm.name).join(" and ")} ${others.length === 1 ? "keeps" : "keep"} running.` : ""}`)}`,
 				);
-				lines.push(stopQuestion(name));
+				// In the prompt's place when the chat has one (T10); else the block's last row.
+				if (!this.question) lines.push(stopQuestion(name));
 			}
 			return lines.map((line) => cutTo(line, width));
 		}
@@ -849,6 +915,7 @@ export function armBlocksPart(options: ArmBlocksOptions = {}): ChatSurfacePart {
 				},
 				machine: machineKind,
 				walkAway: () => new WalkAwayCard({ host }),
+				hidden: () => surface.homeShowing(),
 				...options,
 			});
 			const stopBlock = surface.addLiveBlock({ id: "arm-blocks", order: 20, component: blocks });

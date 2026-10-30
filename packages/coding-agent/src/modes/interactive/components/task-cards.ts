@@ -17,6 +17,10 @@
  *
  * Match the canvas (30 Oct 2026): `/merge <task>` on a proven task shows the proof once more first (P4,
  * `merge-check-card.ts`); its "Fine as is" runs the merge verb itself.
+ *
+ * The canvas stack's wiring (30 Oct 2026): the asking card's box or row of keys stands in the prompt's place
+ * (`card-prompt.ts`), and a card put in the chat turns the chat to its task (`ChatSurface.noteTask`), so the / palette
+ * shows C11's ON THIS TASK.
  */
 
 import { matchesKey } from "@relay/tui";
@@ -25,6 +29,7 @@ import { taskRef } from "../../../cli/task-words.js";
 import type { TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
 import { CapCard } from "./cap-card.js";
+import { CardPromptSlot } from "./card-prompt.js";
 import type { ChatCard } from "./chat-card.js";
 import type { ChatSurface, ChatSurfaceHost, ChatSurfacePart } from "./chat-surface.js";
 import { MergeCheckCard } from "./merge-check-card.js";
@@ -94,7 +99,11 @@ export class TaskCards {
 	private readonly cards: ChatCard[] = [];
 	private started = false;
 
-	constructor(private readonly host: ChatSurfaceHost) {}
+	constructor(
+		private readonly host: ChatSurfaceHost,
+		/** Told each card put into the chat (the part notes its task for the / palette). */
+		private readonly onCard?: (card: ChatCard) => void,
+	) {}
 
 	/** A new board: cards already in the chat follow their tasks, then each new moment gets its card. */
 	setBoard(board: TaskBoard | undefined): void {
@@ -118,6 +127,7 @@ export class TaskCards {
 			const card = cardOf(kind, this.host, view, board);
 			this.cards.push(card);
 			this.host.appendToChat(card);
+			this.onCard?.(card);
 		}
 		// Cards that can never move again let go of their clocks.
 		for (const card of this.cards) if (card.isFrozen()) card.dispose();
@@ -128,6 +138,7 @@ export class TaskCards {
 		const card = new MergeCheckCard(this.host, view, board);
 		this.cards.push(card);
 		this.host.appendToChat(card);
+		this.onCard?.(card);
 	}
 
 	/** The newest card still asking, which takes the menu keys. */
@@ -154,8 +165,15 @@ export const taskCardsPart: ChatSurfacePart = {
 	id: "task-cards",
 	install(surface: ChatSurface, host: ChatSurfaceHost) {
 		// "Review the diff here" and the other watch, diff and why choices open their overlay (C-f).
-		const cards = new TaskCards(withOverlayVerbs(host));
-		const stopBoard = surface.onBoard((board) => cards.setBoard(board));
+		const cardHost = withOverlayVerbs(host);
+		let slot: CardPromptSlot | undefined;
+		const cards = new TaskCards(cardHost, (card) => surface.noteTask(card.taskId()));
+		// The asking card's menu stands in the prompt's place (C08, C10, P4, P5, T13, T15, T21, T22).
+		slot = new CardPromptSlot(cardHost, surface, () => cards.activeCard());
+		const stopBoard = surface.onBoard((board) => {
+			cards.setBoard(board);
+			slot?.sync();
+		});
 		const stopKeys = surface.addKeyHandler({
 			id: "task-cards.menu",
 			handle: (data, context) => cards.activeCard()?.handleKey(data, context) ?? false,
@@ -177,6 +195,7 @@ export const taskCardsPart: ChatSurfacePart = {
 				if (!view || view.state !== "proven" || !view.pullRequest) return false;
 				host.setEditorText("");
 				cards.showProofCheck(view, board);
+				slot?.sync();
 				return true;
 			},
 		});
@@ -195,6 +214,8 @@ export const taskCardsPart: ChatSurfacePart = {
 			stopMerge();
 			stopKeys();
 			stopBoard();
+			slot?.dispose();
+			slot = undefined;
 			cards.dispose();
 		};
 	},

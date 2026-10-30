@@ -430,6 +430,8 @@ export function homePart(options: Omit<HomeBlockOptions, "foldAfter"> = {}): Cha
 		install(surface: ChatSurface, host: ChatSurfaceHost) {
 			const block = new HomeBlock(host, options);
 			host.appendToChat(block);
+			// T04, T23: while Home is live at the end of the chat, its Running section is the only one drawn.
+			surface.setHomeLive(() => !block.isFrozen() && host.isLatestInChat(block));
 			const stopBoard = surface.onBoard((board) => block.setBoard(board));
 			// P3: while its choices hold the prompt's place, the status line says the keys.
 			const stopSegment = surface.addStatusSegment({
@@ -448,6 +450,7 @@ export function homePart(options: Omit<HomeBlockOptions, "foldAfter"> = {}): Cha
 				},
 			});
 			return () => {
+				surface.setHomeLive(undefined);
 				stopKeys();
 				stopSegment();
 				stopBoard();
