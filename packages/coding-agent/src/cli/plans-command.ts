@@ -18,12 +18,12 @@
 
 import { parseArgs } from "node:util";
 import { APP_NAME, getAgentDir } from "../config.js";
+import { planUsageFromEnv } from "../core/plan-usage/readings.js";
 import { PlanUsageStore } from "../core/plan-usage/store.js";
 import { PLAN_PROVIDERS, type PlanUsage, toPlanUsage } from "../core/plan-usage/types.js";
 import { relayServerOrigin } from "../core/relay-account/constants.js";
 import { PLAN_LABELS, type PlanState, relayPlan } from "../core/relay-account/plan.js";
 import { PLAN_OFFERS } from "../core/relay-account/plan-catalogue.js";
-import { planUsageFromEnv } from "../modes/interactive/onboarding-agents.js";
 import { planJson, runUpgradeCommand } from "./plan-command.js";
 import { cliPaint, type Line, type Paint, paintLine, whereWords, words } from "./plan-screens/paint.js";
 import { plansBody, plansChoice, plansSheet, sheetChoices, sheetFooter } from "./plan-screens/plans-sheet.js";

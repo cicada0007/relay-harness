@@ -511,3 +511,20 @@ describe("first run on a plan (D-107, decision 4)", () => {
 		expect(rows(false)?.[2]).toBe("At most   $25 a task · it works while this terminal is open");
 	});
 });
+
+describe("one source for the plan usage on screen", () => {
+	it("the stand-in's numbers win where set, else the meter's reading (status line = first run = relay plans)", async () => {
+		const { planReadingsNow } = await import("../src/core/plan-usage/readings.js");
+		const store = {
+			latest: (provider: "claude" | "codex") =>
+				({ provider, fiveHourPct: 34, weekPct: 52, resetsAt: undefined, at: 1 }) as PlanReading,
+		};
+		const env = { RELAY_PLAN_USAGE_FAKE: JSON.stringify({ claude: { fiveHourPct: 12, weekPct: 30 } }) };
+		const readings = planReadingsNow(store, env, 5);
+		expect(readings.map((each) => [each.provider, each.fiveHourPct, each.weekPct])).toEqual([
+			["claude", 12, 30],
+			["codex", 34, 52],
+		]);
+		expect(planReadingsNow(store, {}, 5).map((each) => each.fiveHourPct)).toEqual([34, 34]);
+	});
+});

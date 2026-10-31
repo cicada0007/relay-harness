@@ -6,3 +6,6 @@
 - The status line ends with the Relay plan's cloud time, "cloud 9h 12m", once some has been used this month.
 - `relay watch` without a terminal (piped, TERM=dumb, CI) prints one plain line per state change and a heartbeat every 60 s, as M01 draws them.
 - The "Update available" hint is one quiet line, shown once per version.
+- After ^D^D the shell is told only T11's "Detached. …" note; the "Resume this session with: …" line is gone (`/resume` still works).
+- No "Continue “…” (←)" tip under the header at rest (H13).
+- The status line, first run's agent check and `relay plans` read plan usage from one source.

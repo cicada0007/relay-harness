@@ -58,6 +58,21 @@ Ranked by how much each hurts a real user. `F` = fixed in this PR, `L` = left, w
     in bold accent at every chat start while a newer version exists (`startup-notices.ts:140`,
     `interactive-mode.ts:2195`).
 
+## Found by the other lanes (coordinator, 1 Nov 2026)
+
+16. **F · "0 need you" from 100 columns while a task runs** (wireframes lane, `status-line.ts:239`): the same K17
+    finding as item 2; `needYouWords` no longer draws a zero anywhere.
+17. **F · After ^D^D the shell got three blocks.** §7 "^D: detach; agents keep running", T11's two lines ("Detached.
+    Both agents keep running …", "You'll hear only when …"), M04 rung 4 ("relay closed · 2 agents running"). Build:
+    `Resume this session with: relay --resume <id>` (on no board), then M04's ladder lines, then T11's note
+    (`interactive-mode.ts:8953`). Now: T11's note alone after ^D^D; M04's lines alone after the ctrl+c ladder; the
+    resume line is gone (`/resume` and `relay --resume` still work).
+18. **F · `Continue "…" (←)` under the header at rest** — a tip (H13); C01 and T03 draw nothing there
+    (`interactive-mode.ts:2430`). Removed; ← still selects that session in the agents view.
+19. **F · Two sources for plan usage** (onboarding lane, O09: the status line said 34%/52% while first run's check said
+    12%/30%). The status line read the meter's store only; first run and `relay plans` let the capture stand-in win.
+    One source now (`core/plan-usage/readings.ts`), used by all three.
+
 ## Behaviour gaps left (with the reason)
 
 11. **L · The selected row can move on a re-sort.** M02/M07 "the selected row never moves under the cursor". Build:
