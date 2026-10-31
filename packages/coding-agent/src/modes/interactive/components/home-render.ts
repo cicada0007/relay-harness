@@ -30,6 +30,7 @@
 import { runningGlyph, STALLED_GLYPH, truncateToWidth, visibleWidth } from "@relay/tui";
 import { durationWords } from "../../../cli/task-words.js";
 import { PLAN_TASK_SHARE_PCT } from "../../../core/plan-usage/budget.js";
+import type { FinishedTask } from "../../../core/tasks/finished.js";
 import type { ArmView, PlanProvider, TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
 import { type HeaderAgent, homeRelative, shortVersion } from "./chat-header.js";
@@ -433,23 +434,35 @@ function weekLine(week: HomeWeek): string {
 }
 
 /**
- * The history read from the board: tasks proven at L3 (approved or merged) since yesterday, and this week's counts.
- * Merges with or without edits and reverts are not in today's records, so they are not said.
+ * The history read from the board: tasks proven at L3 (approved or merged) since yesterday, and this week's counts,
+ * with the finished tasks this machine kept that the board no longer shows (`offBoard`). Merges with or without edits
+ * and reverts are not in today's records, so they are not said.
  */
-export function historyOf(views: readonly TaskView[], now: number): HomeHistory {
+export function historyOf(
+	views: readonly TaskView[],
+	now: number,
+	offBoard: readonly FinishedTask[] = [],
+): HomeHistory {
 	const DAY = 24 * 60 * 60 * 1000;
 	const at = (view: TaskView) => view.times.finishedAt ?? view.times.updatedAt;
-	const sinceYesterday: HomeFinished[] = views
-		.filter((view) => isMerged(view) && now - at(view) <= DAY)
-		.map((view) => ({ proven: true, label: rowLabel(view), what: "merged" }));
+	const sinceYesterday: HomeFinished[] = [
+		...views
+			.filter((view) => isMerged(view) && now - at(view) <= DAY)
+			.map((view) => ({ proven: true, label: rowLabel(view), what: "merged" })),
+		// Tasks cleared from the queue still count, from the finished tasks this machine kept (core/tasks/finished.ts).
+		...offBoard
+			.filter((entry) => entry.merged === true && now - entry.finishedAt <= DAY)
+			.map((entry) => ({ proven: true, label: entry.label, what: "merged" })),
+	];
 	const week = views.filter((view) => now - view.times.createdAt <= 7 * DAY);
-	if (week.length === 0) return { sinceYesterday };
+	const kept = offBoard.filter((entry) => now - entry.createdAt <= 7 * DAY);
+	if (week.length + kept.length === 0) return { sinceYesterday };
 	return {
 		sinceYesterday,
 		week: {
-			tasks: week.length,
-			proven: week.filter((view) => view.state === "proven").length,
-			stopped: week.filter((view) => view.state === "stopped").length,
+			tasks: week.length + kept.length,
+			proven: week.filter((view) => view.state === "proven").length + kept.filter((entry) => entry.proven).length,
+			stopped: week.filter((view) => view.state === "stopped").length + kept.filter((entry) => !entry.proven).length,
 		},
 	};
 }

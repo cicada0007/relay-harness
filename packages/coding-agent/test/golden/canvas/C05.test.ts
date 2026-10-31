@@ -9,7 +9,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { ArmBlocks, workedTasks } from "../../../src/modes/interactive/components/arm-blocks.js";
 import { ArmTranscript } from "../../../src/modes/interactive/components/arm-transcript.js";
 import { theme } from "../../../src/modes/interactive/theme/theme.js";
-import { at, c05Board, liveHost, meter, t10Board } from "./running-fixtures.js";
+import { at, c05Board, ID, liveHost, log, meter, RACE_START_LINES, t10Board } from "./running-fixtures.js";
 import { expectGoldenRows, useRelayTheme } from "./running-golden.js";
 
 beforeAll(() => {
@@ -89,5 +89,32 @@ describe("C05 · inside one agent", () => {
 		const view = overlays[0] as ArmTranscript;
 		// codex said done and waits for Relay's check; claude still writes the test for R2.
 		expect(view.selected()).toBe(1);
+	});
+
+	test("round 2b: when the agent at work has written nothing yet, ctrl+o opens on one that has", () => {
+		const board = t10Board();
+		board.logs = {
+			[ID]: log([
+				...RACE_START_LINES,
+				{ actor: "codex", at: at(3, 0), kind: "edit", path: "src/api/upload.ts", added: 41, removed: 3 },
+				{ actor: "codex", at: at(5, 0), kind: "said", claim: "done", change: { files: 4, added: 72, removed: 2 } },
+				{ actor: "claude", at: at(6, 0), kind: "plan", index: 3, of: 7, text: "writing the test for R2" },
+			]),
+		};
+		const overlays: unknown[] = [];
+		const host = {
+			...liveHost(() => board, at(7, 20)),
+			showOverlay: (component: unknown) => {
+				overlays.push(component);
+				return { hide: () => {}, setHidden: () => {}, isHidden: () => false };
+			},
+		} as never;
+		const blocks = new ArmBlocks(host);
+		blocks.setBoard(board);
+		expect(blocks.handleKey("\x0f", { editorFocused: true, editorEmpty: true, streaming: false })).toBe(true);
+		const view = overlays[0] as ArmTranscript;
+		// claude (tab 1) is still at work but has shown nothing; codex (tab 0) has its edit to show.
+		expect(view.selected()).toBe(0);
+		expect(view.render(140).join("\n")).toContain("Edit");
 	});
 });

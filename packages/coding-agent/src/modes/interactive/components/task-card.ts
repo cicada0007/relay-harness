@@ -111,6 +111,8 @@ export class TaskCard implements Component, Focusable {
 	private readonly startedAt: number;
 	private checkTimer: ReturnType<typeof setTimeout> | undefined;
 	private width = 0;
+	/** What this card put in the prompt's place while P1 asks. */
+	private promptHold: Component | undefined;
 	/** T06, T07 rows 37–39: the question, or the editing keys, in the prompt's place while the card holds it. */
 	private inPrompt: TaskCardPrompt | undefined;
 
@@ -175,6 +177,35 @@ export class TaskCard implements Component, Focusable {
 	/** The layout at the width last drawn. */
 	layout(width = this.width || this.host.columns()): CardLayout {
 		return chooseLayout(width, this.deps.afterConversation === true);
+	}
+
+	/** P1 is asking: the hand-off's own box stands where the prompt would be, with only the status line under it. */
+	private wantsPromptPlace(): boolean {
+		return this.phase.kind === "gate" && this.layout() === "handoff";
+	}
+
+	/**
+	 * Takes the prompt's place while P1 asks (an empty stand-in that passes keys to this card), or gives it back. Only
+	 * when the place is free and the prompt is empty; only what this card put there is given back.
+	 */
+	syncPromptPlace(): void {
+		const replace = this.host.replacePrompt;
+		if (!replace) return;
+		if (this.wantsPromptPlace()) {
+			if (this.promptHold || this.host.promptReplacement?.() !== undefined || this.host.editorText() !== "") return;
+			const hold: Component = {
+				render: () => [],
+				invalidate: () => {},
+				handleInput: (data) => this.handleInput(data),
+			};
+			this.promptHold = hold;
+			replace(hold);
+			return;
+		}
+		const held = this.promptHold;
+		if (!held) return;
+		this.promptHold = undefined;
+		if (this.host.promptReplacement === undefined || this.host.promptReplacement() === held) replace(undefined);
 	}
 
 	/** True while the card waits for the person: it has the keyboard then. */
@@ -246,6 +277,8 @@ export class TaskCard implements Component, Focusable {
 
 	render(width: number): string[] {
 		this.width = width;
+		// P1: while the hand-off asks, its box is the bottom of the screen; the prompt gives way (after this frame).
+		if (this.wantsPromptPlace() !== (this.promptHold !== undefined)) queueMicrotask(() => this.syncPromptPlace());
 		const draft = this.draft;
 		if (this.phase.kind === "understanding" || !draft) {
 			const lines: string[] = [
@@ -301,6 +334,9 @@ export class TaskCard implements Component, Focusable {
 	invalidate(): void {}
 
 	dispose(): void {
+		const held = this.promptHold;
+		this.promptHold = undefined;
+		if (held && this.host.promptReplacement?.() === held) this.host.replacePrompt?.(undefined);
 		this.stopClock?.();
 		this.stopClock = undefined;
 		if (this.checkTimer) clearTimeout(this.checkTimer);

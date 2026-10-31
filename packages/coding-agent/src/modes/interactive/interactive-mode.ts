@@ -210,6 +210,7 @@ import {
 	SLASH_COMMAND_SURFACE,
 	TASK_SLASH_COMMAND_NAMES,
 } from "../../core/slash-commands.js";
+import { finishedFile, finishedOf, finishedOffBoard, noteFinished, readFinished } from "../../core/tasks/finished.js";
 import {
 	captureAgentCommandUsed,
 	captureOnboardingCompleted,
@@ -315,6 +316,7 @@ import { FooterComponent } from "./components/footer.js";
 import { formatClockDuration } from "./components/format-duration.js";
 import { HeartbeatManagerComponent } from "./components/heartbeat-manager.js";
 import { homePart } from "./components/home-block.js";
+import { historyOf, rowLabel } from "./components/home-render.js";
 import { readSeen, writeSeen } from "./components/home-seen.js";
 import { readHomeSuggestions } from "./components/home-suggestions.js";
 import { InjectedPromptMessageComponent, isInjectedPromptMessage } from "./components/injected-prompt-message.js";
@@ -1227,6 +1229,8 @@ export class InteractiveMode {
 	private firstRunConnectedLine: string | undefined;
 	/** This start's first run reached its end, so the chat offers a first task (first-task-offer.ts). */
 	private firstRunCompleted = false;
+	/** Set as first run finishes: its finished steps stay in the terminal above the chat (O09). */
+	private firstRunKeepsHistory = false;
 	/** First run's choices for the first task (O07–O09): the repo picked, the agents connected, when setup began. */
 	private firstRunRepo: RepoOutcome | undefined;
 	private firstRunAgents: AgentName[] = [];
@@ -1505,8 +1509,12 @@ export class InteractiveMode {
 		this.footer = new FooterComponent(this.footerDataProvider);
 		this.footer.setAutoCompactEnabled(this.settingsManager.getCompactionEnabled());
 		this.statusLine = new StatusLineComponent(this.chatSurface, {
-			cwd: () => this.getCurrentCwd(),
-			branch: () => this.footerDataProvider.getGitBranch() ?? undefined,
+			// O09: after first run, the repo it picked (the chat may have started in ~).
+			cwd: () => this.workRepoCwd(),
+			branch: () =>
+				this.firstRunRepo && this.firstRunRepo.repo.path !== this.getCurrentCwd()
+					? this.firstRunRepo.repo.branch
+					: (this.footerDataProvider.getGitBranch() ?? undefined),
 			board: () => this.taskBoard,
 			// D-107 / M03: the plan meter on the right.
 			planMeter: (columns, room) => this.renderPlanMeter(columns, room),
@@ -2230,6 +2238,8 @@ export class InteractiveMode {
 			markCountsNoticeShown();
 		}
 		void this.refreshSpendCapLabel();
+		// The board of the repo first run picked, now, not at the next tick (O09's status line).
+		if (this.firstRunRepo) void this.refreshTaskBoard();
 		// A sign-in during first run changes what the footer says: read the gate again rather than wait out its cache.
 		this.spendGate?.state(true);
 		// D-81 (amended 24 Oct 2026): first run ends in the chat, on a first task.
@@ -2354,8 +2364,13 @@ export class InteractiveMode {
 	private budgetOnPlan(): boolean {
 		const model = this.getCurrentModel();
 		if (this.chatRunsOnPlan() || isPlanModel(model)) return true;
+		const agentsOnPlan =
+			this.firstRunOnPlans || this.headerAgents.some((agent) => agent.ready && agent.plan !== undefined);
+		// Decision 10 (canvas round 2): with the race on, tasks run on claude and codex, so when either is connected on a
+		// plan a task's budget is a share of that plan whatever the chat runs on (O09 has no "cap $25 a task" row).
+		if (agentsOnPlan && metaRouterEnabled()) return true;
 		if (model && this.chatUsesApiKey(model.provider)) return false;
-		return this.firstRunOnPlans || this.headerAgents.some((agent) => agent.ready && agent.plan !== undefined);
+		return agentsOnPlan;
 	}
 
 	/**
@@ -2476,19 +2491,31 @@ export class InteractiveMode {
 			const kind = this.welcome;
 			const news = kind === "updated" ? this.whatsNew() : [];
 			const headerData = this.chatHeaderData();
+			// O09: a first run that just finished in this terminal is the top; the banner waits for the next start.
 			const welcome = kind
-				? () => ({
-						version: this.version,
-						kind,
-						agents: this.headerAgents,
-						cwd: this.getCurrentCwd(),
-						news,
-						nextTop: theme.fg("muted", headerText(headerData, Math.max(20, this.ui.terminal.columns - 2))),
-					})
+				? () =>
+						this.firstRunKeepsHistory
+							? undefined
+							: {
+									version: this.version,
+									kind,
+									agents: this.headerAgents,
+									cwd: this.getCurrentCwd(),
+									news,
+									nextTop: theme.fg(
+										"muted",
+										headerText(headerData, Math.max(20, this.ui.terminal.columns - 2)),
+									),
+								}
 				: undefined;
 			this.chatSurface.attach(host, [
 				homePart({
 					...(welcome ? { welcome } : {}),
+					// T04/T23: the week counts the finished tasks this machine kept, not only those still on the board.
+					history: (views, now) =>
+						historyOf(views, now, finishedOffBoard(readFinished(this.finishedFile()), views, now)),
+					// O09: the first task first run ends on is the screen; Home says nothing under first run's steps.
+					quiet: () => this.firstRunKeepsHistory && this.taskBoard?.views.length === 0,
 					suggestions: () => readHomeSuggestions(this.getCurrentCwd()),
 					// P3: no recap on a banner start; the banner already says what is going on.
 					lastSeen: () => (kind ? undefined : readSeen(this.getCurrentCwd())),
@@ -2522,11 +2549,12 @@ export class InteractiveMode {
 
 	/** Reads this repository's tasks through the task verbs' port, as `relay status` does. One read at a time. */
 	private refreshTaskBoard(): Promise<TaskBoard | undefined> {
-		this.taskBoardReading ??= queueTaskPorts(this.getCurrentCwd(), { chat: true })
+		this.taskBoardReading ??= queueTaskPorts(this.workRepoCwd(), { chat: true })
 			.board()
 			.catch(() => undefined)
 			.then((board) => {
 				this.taskBoard = board;
+				if (board) noteFinished(this.finishedFile(), finishedOf(board.views, rowLabel), Date.now());
 				this.chatSurface.publishBoard(board);
 				this.updateTerminalTitle();
 				return board;
@@ -2711,7 +2739,7 @@ export class InteractiveMode {
 		);
 
 		return new Promise((resolve) => {
-			let handle: OverlayHandle | undefined;
+			let handle: Pick<OverlayHandle, "hide" | "focus"> | undefined;
 			let settled = false;
 			let removed = false;
 			// With sign in first on (D-81, the default), a machine not signed in walks the Relay account first; off, last.
@@ -2767,6 +2795,8 @@ export class InteractiveMode {
 				agentsFlow?.dispose();
 				repoFlow?.dispose();
 				menu.dispose();
+				// Finished, its steps stay above the first task (O09); put off or left, the chat opens on its own.
+				this.firstRunKeepsHistory = end === "completed";
 				hide();
 				countFirstRunEnd(end === "completed" ? "COMPLETED" : end === "not_now" ? "NOT_NOW" : "LEFT");
 				if (end === "not_now") {
@@ -3168,6 +3198,8 @@ export class InteractiveMode {
 					return `${here} · relay ${VERSION}`;
 				},
 				getRows: () => this.ui.terminal.rows,
+				// Drawn under the installer's answered block or the shell's `relay`, not over the screen (O03).
+				inline: true,
 				requestRender: () => this.ui.requestRender(),
 				onSelectProvider: connect,
 				onApiKey: connectWithKey,
@@ -3216,9 +3248,9 @@ export class InteractiveMode {
 			if (initialStep === "agents") openAgents();
 			else if (initialStep === "repo") openRepo();
 			else if (initialStep === "prefs") openPrefs();
-			// Last statement: the overlay must mount synchronously (ENG-4658).
-			// Full width, flush left, as drawn (O03–O08).
-			handle = this.showFullPaneOverlay(menu, { fullWidth: true });
+			// Last statement: first run must mount synchronously (ENG-4658).
+			// Full width, flush left and inline, under what the terminal already shows, as drawn (O03–O08).
+			handle = this.showInlineFirstRun(menu, () => this.firstRunKeepsHistory);
 		});
 	}
 
@@ -4425,6 +4457,19 @@ export class InteractiveMode {
 
 	private getCurrentCwd(): string {
 		return this.connectionState?.cwd ?? this.uiServices.getInitialCwd();
+	}
+
+	/** Where this repository's finished tasks are kept on this machine (T04's week, T23's "… 4 more"). */
+	private finishedFile(): string {
+		return finishedFile(getAgentDir(), this.workRepoCwd());
+	}
+
+	/**
+	 * The repository the chat's tasks are about: the one first run just picked (O09: Relay started in ~, the status line
+	 * says "scriptonia · main"), else where the chat runs.
+	 */
+	private workRepoCwd(): string {
+		return this.firstRunRepo?.repo.path ?? this.getCurrentCwd();
 	}
 
 	private getCurrentSessionName(): string | undefined {
@@ -9648,6 +9693,39 @@ export class InteractiveMode {
 		this.editorContainer.addChild(component);
 		this.ui.setFocus(focus);
 		this.ui.requestRender();
+	}
+
+	/**
+	 * First run drawn inline (O03): in the terminal's own flow, under the installer's answered block or the shell's
+	 * `relay`, in place of the chat (its header, prompt and status line come back when first run ends). Nothing is
+	 * cleared and nothing is padded to the screen's height. When first run finishes, what its finished steps kept stays
+	 * above the chat, as the terminal's history (O09), unless `keep` says otherwise.
+	 */
+	private showInlineFirstRun(
+		menu: OnboardingMenuComponent,
+		keep: () => boolean,
+	): Pick<OverlayHandle, "hide" | "focus"> {
+		const chat = [...this.ui.children];
+		this.ui.clear();
+		this.ui.addChild(menu);
+		this.ui.setFocus(menu);
+		this.ui.requestRender();
+		let shown = true;
+		return {
+			hide: () => {
+				if (!shown) return;
+				shown = false;
+				this.ui.clear();
+				const kept = keep() ? menu.getHistory() : [];
+				if (kept.length > 0) this.ui.addChild(new Text(kept.join("\n"), 0, 0));
+				for (const child of chat) this.ui.addChild(child);
+				if (this.ui.hasOverlay() === false) this.focusEditor();
+				this.ui.requestRender();
+			},
+			focus: () => {
+				if (shown) this.ui.setFocus(menu);
+			},
+		};
 	}
 
 	private showFullPaneOverlay(component: Component, options: number | FullPaneOverlayOptions = 80): OverlayHandle {
