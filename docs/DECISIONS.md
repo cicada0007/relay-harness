@@ -2991,6 +2991,8 @@ Decided 30 Oct 2026, the founder's decision 4 for the harness redesign (slices E
 
 **Amendment, 30 Oct 2026 (the audit's fixes).** The session strip (`session-strip.ts`) was never drawn and is removed; the meter is on the status line (`status.ts`). Not done, and more than a day, so left for its own slice: a Relay arm on the Claude plan held to the plan share, and the router recording and learning in plan %. The router's sets are compared against the task's dollar budget (`learn.ts`, `route.ts`), and one set can mix an arm on a plan with one on an API key, so it needs a decision on how a plan share and dollars compare in one set before the units can change.
 
+**Amendment, 1 Nov 2026 (the written design spec: Foundations §5, R03, K15, K17, decision 14).** The meter ends with the Relay plan's cloud time, "  │  cloud 9h 12m" (under an hour "42m"), bright, amber at 80% used and red at 95% (`cloudSegment`), read from the plan cache at most once a minute. It shows only when the plan has cloud minutes left and some were used this month, since the boards of a Pro user who works locally draw none, and it is the first thing to go when the line is short (where it sits in M03's order is not drawn). On the same line the needs-you count is hidden at 0 (K17), and the window title keeps its static counts with motion off (K15) and says "1 needs you" for one.
+
 ### D-108 Parked questions: an agent asks the person, and nothing waits on the answer
 
 Decided 30 Oct 2026, slice E7 of the harness redesign (redesign SPEC §5, Wave 2; the canvas's C06 and T04). Inside the meta-harness, so off with it (`RELAY_META`). Engine only: the chat's question card is C-d's.
