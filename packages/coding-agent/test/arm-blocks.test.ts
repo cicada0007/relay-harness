@@ -24,7 +24,11 @@ import type { TaskView } from "../src/core/tasks/view.js";
 import {
 	ArmBlocks,
 	armBlocksPart,
+	askerOf,
+	isParked,
 	latestAttemptLines,
+	relayChecking,
+	rowState,
 	workedTaskOf,
 	workedTasks,
 } from "../src/modes/interactive/components/arm-blocks.js";
@@ -37,6 +41,7 @@ import {
 	LiveRegionComponent,
 } from "../src/modes/interactive/components/chat-surface.js";
 import { CHAT_SURFACE_PARTS } from "../src/modes/interactive/components/chat-surface-parts.js";
+import { armBlockRows } from "../src/modes/interactive/components/race-block.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
 import { issue230, pr231, RACE_START, uploadLimitsRacing } from "./fixtures/task-views.js";
 
@@ -225,7 +230,76 @@ describe("the agents of a worked task, from its view and its log", () => {
 	});
 
 	test("a task with a parked question keeps its block while its other agents work (C06)", () => {
-		expect(workedTasks({ repo: "scriptonia", views: [issue230] }).map((task) => task.view.id)).toEqual(["230"]);
+		const both = { ...issue230, arms: [...issue230.arms, { ...issue230.arms[0]!, name: "codex", sandbox: "b" }] };
+		expect(workedTasks({ repo: "scriptonia", views: [both] }).map((task) => task.view.id)).toEqual(["230"]);
+	});
+
+	test("a task whose only agent parked a question is not working: no spinner, no Working (spec §3, C06)", () => {
+		expect(workedTasks({ repo: "scriptonia", views: [issue230] })).toEqual([]);
+		expect(askerOf(issue230)).toBe("claude");
+		expect(isParked(issue230, issue230.arms[0]!)).toBe(true);
+	});
+
+	test("the asker's row says it waits on you, static, while the other agent works (T08, C06)", () => {
+		const both = {
+			...issue230,
+			arms: [...issue230.arms, { ...issue230.arms[0]!, name: "codex", sandbox: "b", plan: undefined }],
+		};
+		const { host } = fakeHost();
+		const blocks = new ArmBlocks(host, { afterExit: () => {} });
+		blocks.setBoard({ repo: "scriptonia", views: [both] });
+		const text = plain(blocks.render(137)).join("\n");
+		expect(text).toContain(`claude         ? needs your answer "${issue230.question!.text}"`);
+		expect(text).toMatch(/codex {10}\S Working/u);
+		// C04 (tall terminals): the line above the prompt counts only the agent still working.
+		const tall = fakeHost({ columns: 140, rows: 44 });
+		const c04 = new ArmBlocks(tall.host, { afterExit: () => {} });
+		c04.setBoard({ repo: "scriptonia", views: [both] });
+		expect(plain(c04.render(140)).join("\n")).toMatch(/\S Working on #230 · 1 agent /u);
+	});
+
+	test("a lane names its model as rows do, and a said-done agent under check reads Verifying, whole (C04, T10)", () => {
+		const task = workedTaskOf(
+			{
+				...uploadLimitsRacing,
+				arms: uploadLimitsRacing.arms.map((arm) =>
+					arm.name === "claude"
+						? { ...arm, model: "claude-opus-5-5" }
+						: {
+								...arm,
+								phase: "said-done" as const,
+								checks: [
+									{ name: "Reproduce", kind: "reproduce" as const, passed: true },
+									{ name: "pnpm test", kind: "project" as const, passed: null },
+								],
+							},
+				),
+			},
+			undefined,
+		);
+		const claude = task.arms.find((activity) => activity.arm.name === "claude")!;
+		expect(plain(armBlockRows(claude, NOW, 0, 0)).join("\n")).toContain("claude  opus-5.5 · ");
+		const codex = task.arms.find((activity) => activity.arm.name === "codex")!;
+		expect(rowState(codex, NOW)).toEqual({ word: "Verifying", moving: true, stalled: false });
+	});
+
+	test("while Relay checks every attempt, the verifying card has the task's only live line (C07, T12)", () => {
+		const checking = {
+			...pr231,
+			state: "running" as const,
+			phase: "verifying" as const,
+			arms: pr231.arms.map((arm) => ({ ...arm, ended: undefined, phase: "said-done" as const })),
+		};
+		expect(relayChecking(checking)).toBe(true);
+		const { host } = fakeHost();
+		const blocks = new ArmBlocks(host, { afterExit: () => {} });
+		blocks.setBoard({ repo: "scriptonia", views: [] });
+		blocks.setBoard({ repo: "scriptonia", views: [checking] });
+		expect(blocks.worked()).toEqual([]);
+		// Already being checked when the chat opened: no card came for it, so its lines stay.
+		const opened = new ArmBlocks(fakeHost().host, { afterExit: () => {} });
+		opened.setBoard({ repo: "scriptonia", views: [checking] });
+		expect(opened.worked().map((task) => task.view.id)).toEqual([checking.id]);
 	});
 
 	test("only tasks being worked have blocks, the newest start first", () => {

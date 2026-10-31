@@ -272,7 +272,44 @@ export class ProvenCard extends ChatCard {
 				`${" ".repeat(9)}${theme.fg("text", `${view.branch} → main`)}${theme.fg("muted", ` · ${words}`)}${this.ciWords(context)}`,
 			);
 		}
-		return box(width, "proven", title, rows);
+		return [...this.claimLines(width), ...box(width, "proven", title, rows)];
+	}
+
+	/**
+	 * C08's lines above the box: each agent's claim and what Relay's check made of it (H5), then that Relay ran the
+	 * proof itself. "●  codex  said done at 07:02 · 4 files · +74 −2 · after Relay's check: proven ✓".
+	 */
+	private claimLines(width: number): string[] {
+		const view = this.view;
+		const said = view.arms.filter((arm) => arm.saidDoneAt !== undefined);
+		if (said.length === 0) return [];
+		const lines = said.map((arm) => {
+			const ended = arm.ended;
+			const proven = ended?.proven === true || (ended?.picked === true && ended.proven !== false);
+			const change = arm.change
+				? [files(arm.change.files), `+${arm.change.added}${arm.change.removed ? ` −${arm.change.removed}` : ""}`]
+				: [];
+			const head = [`said done at ${clockWords(arm.saidDoneAt ?? 0)}`, ...change].join(" · ");
+			const verdict = proven
+				? `${theme.fg("muted", " · after Relay's check: ")}${theme.fg("success", "proven ✓")}`
+				: ended?.proven === false
+					? `${theme.fg("muted", " · after Relay's check: ")}${theme.fg("error", "proof failed ✗")}`
+					: theme.fg(
+							"muted",
+							` · not verified${ended?.ending === "superseded" && view.proof?.by ? ` · its check stopped when ${view.proof.by} was proven` : ""}`,
+						);
+			return cutCells(
+				`${theme.fg("muted", "● ")} ${agentChip(arm.name)}  ${theme.fg("muted", head)}${verdict}`,
+				width,
+			);
+		});
+		lines.push(
+			cutCells(
+				`${theme.fg("success", "●")} ${theme.fg("text", "Relay ran the proof itself, on a clean copy")} ${theme.fg("muted", "(ctrl+o full transcript)")}`,
+				width,
+			),
+		);
+		return lines;
 	}
 
 	/** C08 "· CI ⠧ running 1m 12s": the pull request's CI as last read, moving while it runs. */
@@ -433,7 +470,9 @@ export class ProvenCard extends ChatCard {
 					view.pullRequest ? "this is the PR below" : undefined,
 				]
 			: [
-					ended?.why,
+					// A race loss is not a failure (H5): "stopped · when codex was proven · not verified".
+					ended?.ending === "superseded" && view.proof?.by ? `when ${view.proof.by} was proven` : ended?.why,
+					ended && ended.proven === undefined ? "not verified" : undefined,
 					arm.usage5hPct === undefined ? undefined : `${arm.usage5hPct}% of ${usageName(arm.name)}`,
 					arm.branch ? `kept on ${arm.branch}` : undefined,
 				];

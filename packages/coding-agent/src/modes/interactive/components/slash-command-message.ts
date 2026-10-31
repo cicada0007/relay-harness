@@ -1,7 +1,7 @@
 import { Container, Text } from "@relay/tui";
 import { parseSlashCommand } from "../../../core/slash-commands.js";
 import { theme } from "../theme/theme.js";
-import { renderUserRow, userRowContentWidth } from "./user-row.js";
+import { renderChatUserRow, userRowContentWidth } from "./user-row.js";
 
 const OSC133_ZONE_START = "\x1b]133;A\x07";
 const OSC133_ZONE_END = "\x1b]133;B\x07";
@@ -20,18 +20,17 @@ export function styleSlashCommandText(text: string, styleRest: (rest: string) =>
 
 /** Renders a durable session command with the same layout as a user message. */
 export class SlashCommandMessageComponent extends Container {
-	private readonly timestamp: number | undefined;
-
 	constructor(text: string, timestamp?: number) {
 		super();
-		this.timestamp = timestamp;
+		// The chat row draws no clock time (spec 1 Nov 2026, C12 "› /merge").
+		void timestamp;
 		this.addChild(new Text(styleSlashCommandText(text), 0, 0));
 	}
 
 	setExpanded(_expanded: boolean): void {}
 
 	override render(width: number): string[] {
-		const lines = renderUserRow(super.render(userRowContentWidth(width)), width, { timestamp: this.timestamp });
+		const lines = renderChatUserRow(super.render(userRowContentWidth(width)), width);
 		if (lines.length === 0) return lines;
 		// Upstream prefixed the closing markers onto the last line, which worked
 		// because the padded bar always ended in a blank row: the markers landed

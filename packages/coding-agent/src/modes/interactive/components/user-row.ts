@@ -77,6 +77,17 @@ export function renderUserRow(contentLines: readonly string[], width: number, op
 	return rows;
 }
 
+/**
+ * The chat's own row for what the person said (Chat UI · full, `.um`; spec 1 Nov 2026): `› what you asked` on the
+ * user-message ground, across the width, and no clock time (C02, C03, C04, C10, C12 draw none).
+ */
+export function renderChatUserRow(contentLines: readonly string[], width: number): string[] {
+	return renderUserRow(contentLines, width).map((row) => {
+		const trimmed = trimTrailingSpaces(row);
+		return theme.bg("userMessageBg", trimmed + " ".repeat(Math.max(0, width - visibleWidth(trimmed))));
+	});
+}
+
 /** Drop a run of trailing spaces, keeping any ANSI resets that followed them. */
 function trimTrailingSpaces(line: string): string {
 	return line.replace(/[ \t]+((?:\x1b\[[0-9;]*m)*)$/u, "$1");

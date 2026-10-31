@@ -24,6 +24,7 @@
 
 import { execFileSync } from "node:child_process";
 import { type Component, formatElapsed, runningGlyph, truncateToWidth, visibleWidth } from "@relay/tui";
+import { shortModelName } from "../onboarding-agents.js";
 import { theme } from "../theme/theme.js";
 import { type ArmActivity, racing, TASK_WINDOW_PCT, type WorkedTask } from "./arm-blocks.js";
 import {
@@ -169,7 +170,10 @@ export function stepRows(
 		]
 			.filter(Boolean)
 			.join(" · ");
-		const models = task.arms.map((activity) => activity.arm.model).filter((model) => model && model !== "default");
+		const models = task.arms
+			.map((activity) => activity.arm.model)
+			.filter((model) => model && model !== "default")
+			.map(shortModelName);
 		rows.push(row("Started", where, models.length > 0 ? `· ${andList(models)}, as configured` : undefined));
 	}
 	return rows;
@@ -214,7 +218,7 @@ export function armBlockRows(activity: ArmActivity, now: number, tick: number, o
 	const colour = agentColour(arm.name);
 	const bar = theme.fg(colour, "│");
 	const header = [
-		arm.model && arm.model !== "default" ? arm.model : "",
+		arm.model && arm.model !== "default" ? shortModelName(arm.model) : "",
 		planPhrase(arm) ?? "",
 		`sandbox ${arm.sandbox}`,
 		arm.usage5hPct === undefined ? "" : `${Math.round(arm.usage5hPct)}% of 5h`,

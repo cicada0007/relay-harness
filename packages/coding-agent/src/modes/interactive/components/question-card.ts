@@ -26,13 +26,14 @@
  * prompt instead, for them to finish. Typing anything else stays a chat message: the chat never blocks on a question.
  */
 
+import { matchesKey } from "@relay/tui";
 import type { TaskBoard } from "../../../cli/task-verbs.js";
 import { taskRef } from "../../../cli/task-words.js";
 import type { TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
 import { box, pad } from "./card-frame.js";
 import { type CardChoice, type CardContext, type CardMenu, ChatCard, clockWords } from "./chat-card.js";
-import type { ChatSurfaceHost } from "./chat-surface.js";
+import type { ChatSurfaceHost, KeyContext } from "./chat-surface.js";
 
 /** A choice that wants the person's own words ends in an ellipsis: "No, and tell it what to do instead…". */
 function wantsWords(label: string): boolean {
@@ -73,6 +74,29 @@ export class QuestionCard extends ChatCard {
 		return `No longer waiting on you: ${this.view.question?.arm ?? "the agent"} goes on.`;
 	}
 
+	/**
+	 * C06: "Typing in the composer = tell claude what to do instead" ("or just type below"). While this card asks, a
+	 * sentence sent from the prompt is the answer in the person's own words, through the same `/answer` path; a slash
+	 * command stays a command. Spec 1 Nov 2026.
+	 */
+	override handleKey(data: string, context: KeyContext): boolean {
+		if (
+			context.editorFocused &&
+			!context.editorEmpty &&
+			matchesKey(data, "enter") &&
+			this.isActive() &&
+			this.asking()
+		) {
+			const text = this.host.editorText().trim();
+			if (text && !text.startsWith("/")) {
+				this.host.setEditorText(`/answer ${taskRef(this.view)} ${text}`);
+				this.settle(`Answered in your words: ${text}`);
+			}
+			return false;
+		}
+		return super.handleKey(data, context);
+	}
+
 	override menu(): CardMenu | undefined {
 		const question = this.view.question;
 		if (!question) return undefined;
@@ -92,7 +116,7 @@ export class QuestionCard extends ChatCard {
 		});
 		if (!choices.some((choice) => choice.action.kind === "prefill")) {
 			choices.push({
-				label: "Answer in your own words…",
+				label: "Write my own…", // K22 (spec 1 Nov 2026): the agent's options plus "Write my own…"
 				detail: "or just type below",
 				action: { kind: "prefill", text: `/answer ${ref} ` },
 				done: "Type your answer, then enter.",
