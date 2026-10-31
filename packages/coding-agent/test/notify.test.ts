@@ -222,10 +222,15 @@ describe("window title", () => {
 		);
 	});
 
-	it("is written only when a count changes, and not while motion is off", () => {
+	it("says one task asking in the singular (M01, M02)", () => {
+		expect(formatWindowTitle("scriptonia", { needYou: 1, working: 2 })).toBe(
+			"1 needs you · 2 working — scriptonia — relay",
+		);
+	});
+
+	it("is written only when a count changes, with motion off too (K15)", () => {
 		const setTitle = vi.fn();
-		let motionOff = false;
-		const writer = new TitleWriter({ setTitle, motionOff: () => motionOff });
+		const writer = new TitleWriter({ setTitle });
 		writer.update("scriptonia", { working: 1 });
 		writer.update("scriptonia", { working: 1 });
 		writer.update("scriptonia", { working: 0 });
@@ -233,8 +238,7 @@ describe("window title", () => {
 			"1 working — scriptonia — relay",
 			"scriptonia — relay",
 		]);
-		motionOff = true;
 		writer.update("scriptonia", { working: 2 });
-		expect(setTitle).toHaveBeenCalledTimes(2);
+		expect(setTitle).toHaveBeenCalledTimes(3);
 	});
 });

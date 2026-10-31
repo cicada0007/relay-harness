@@ -318,7 +318,8 @@ export class ArmTranscript extends FullView {
 		const name = activity?.arm.name;
 		const left = [
 			` ${theme.fg("text", repo)}${branch ? theme.fg("muted", ` ⎇ ${branch}`) : ""}`,
-			theme.fg(needYou > 0 ? "warning" : "muted", `${needYou} need you`),
+			// K17: the count is hidden at 0.
+			needYou > 0 ? theme.fg("warning", `${needYou} ${needYou === 1 ? "needs" : "need"} you`) : "",
 			name ? theme.fg("text", `keys go to ${name}`) : "",
 			theme.fg("muted", "ctrl+] then d detach"),
 			theme.fg("muted", "ctrl+] then b board"),

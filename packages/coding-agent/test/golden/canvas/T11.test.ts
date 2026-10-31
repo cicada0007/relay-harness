@@ -34,7 +34,7 @@ describe("T11 · detach and queue from the shell", () => {
 		expect(isQueuedTaskText("ad")).toBe(false);
 	});
 
-	test('`relay queue "…"` says the design\'s ✓ Queued rows 9 and 12: name, what is known, when it starts', () => {
+	test('`relay queue "…"` says the design\'s Queued rows 9 and 12: name, what is known, when it starts (K18 ●)', () => {
 		const task = (id: string, extra: Record<string, unknown>) =>
 			({ id, slug: id, title: id, status: "queued", ...extra }) as unknown as Task;
 		const knip = task("knip-cleanup", {});
@@ -43,7 +43,8 @@ describe("T11 · detach and queue from the shell", () => {
 		expectGoldenRows(
 			"T11",
 			[queuedRow(knip, true, idle, { runAlive: true, understood: ["small", "1 agent", "R1–R2", "~2% of Codex"] })],
-			{ at: 9 },
+			// Decision 14, K18: queuing is not one of Relay's checks, so its ✓ is a quiet ●.
+			{ at: 9, k18Rows: [9] },
 		);
 		const issue = task("t219", {
 			title: "Dark mode flicker",
@@ -58,7 +59,7 @@ describe("T11 · detach and queue from the shell", () => {
 		expectGoldenRows(
 			"T11",
 			[queuedRow(issue, true, busy, { runAlive: true, understood: ["medium", "1 agent", "~6% of Claude"] })],
-			{ at: 12 },
+			{ at: 12, k18Rows: [12] },
 		);
 		// Behind a queued task, it starts after it; with no run, or paused, it says how to start the queue.
 		const behind = { tasks: [running, knip, issue] } as unknown as QueueFile;

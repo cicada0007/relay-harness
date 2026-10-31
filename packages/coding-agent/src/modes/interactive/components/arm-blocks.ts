@@ -359,7 +359,11 @@ function toolColumn(activity: ArmActivity): { tool: string; size: string } | und
 	if (!last) return undefined;
 	if (last.kind === "edit") return { tool: `${last.verb} ${last.path}`, size: sized(last.path) };
 	if (last.kind === "run") return { tool: `Bash ${last.command}`, size: "" };
-	if (last.kind === "read") return { tool: `Read ${pathList(last.paths).shown}`, size: "" };
+	// Foundations §8: the targets, then "+N" for the rest; never a bare count, never the rest dropped.
+	if (last.kind === "read") {
+		const { shown, more } = pathList(last.paths);
+		return { tool: `Read ${shown}${more > 0 ? ` +${more}` : ""}`, size: "" };
+	}
 	if (last.kind === "search") return { tool: `Grep "${last.pattern}"`, size: "" };
 	return undefined;
 }
@@ -645,6 +649,7 @@ export class ArmBlocks implements Component {
 		this.stopClock?.();
 		this.stopClock = undefined;
 		if (this.detaching && this.tasks.length > 0) {
+			detachNoteGiven = true;
 			const note = detachNote(this.tasks);
 			const write =
 				this.options.afterExit ?? ((text: string) => process.once("exit", () => process.stdout.write(text)));
@@ -1006,6 +1011,16 @@ export function stopWords(activity: ArmActivity): string {
 export function stopQuestion(name: string): string {
 	const key = (label: string, verb: string) => `${theme.bold(theme.fg("text", label))} ${theme.fg("muted", verb)}`;
 	return `${theme.bold(theme.fg("text", `? Stop ${name}?`))}   ${key("y", "stop")}   ${key("N", "keep running")}   ${key("esc", "cancel")}`;
+}
+
+let detachNoteGiven = false;
+
+/**
+ * Whether the chat closing now has T11's "Detached. …" note to give (the second ^D while agents work). The chat then
+ * says nothing more on its way out: M04's "relay closed · N agents running" is the ctrl+c ladder's words, not ^D's.
+ */
+export function detachNoteGivenOnExit(): boolean {
+	return detachNoteGiven;
 }
 
 /** T11: what the shell is told after the second ^D while agents work. */

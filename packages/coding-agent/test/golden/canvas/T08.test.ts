@@ -54,11 +54,12 @@ describe("T08 · running, live region", () => {
 });
 
 describe("T10 · stopping an agent (s)", () => {
-	test("once an agent said done, the steps are ticks (rows 1–5)", () => {
+	test("once an agent said done, the steps stay quiet dots (rows 1–5; K18)", () => {
 		expectGoldenRows(
 			"T10",
 			stepsAt(() => t10Board(), at(7, 20)),
-			{ at: 1 },
+			// Decision 14, K18: the design's green ticks on these setup steps are quiet dots; green is for Relay's checks.
+			{ at: 1, k18Rows: [2, 3, 4, 5] },
 		);
 	});
 

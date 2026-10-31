@@ -1,0 +1,11 @@
+- The window title keeps its counts with motion off, and says "1 needs you" for one (design spec K15, M01).
+- "0 need you" is no longer drawn: the status line, the watch view, an agent's transcript and `relay status` hide the needs-you count at 0 (K17).
+- A read or search names its first two targets and "+N" for the rest ("Read src/api/upload.ts, src/lib/redis.ts +3"), in the chat and in the agents' rows; an edit's diff folds unchanged lines as "⋯ 15 unchanged lines".
+- Setup steps, a queued task, a new session and a written debug log are a quiet ● instead of a green ✓: green is only for Relay's own checks (K18).
+- The first task's receipt shows no dollars when the task ran on a Claude or ChatGPT plan (H1).
+- The status line ends with the Relay plan's cloud time, "cloud 9h 12m", once some has been used this month.
+- `relay watch` without a terminal (piped, TERM=dumb, CI) prints one plain line per state change and a heartbeat every 60 s, as M01 draws them.
+- The "Update available" hint is one quiet line, shown once per version.
+- After ^D^D the shell is told only T11's "Detached. …" note; the "Resume this session with: …" line is gone (`/resume` still works).
+- No "Continue “…” (←)" tip under the header at rest (H13).
+- The status line, first run's agent check and `relay plans` read plan usage from one source.
