@@ -64,3 +64,34 @@ Counts: blocking 2 · confusing 4 · wrong rule 7 · copy 2 · cosmetic 2 (16).
 - Status line (foundations): `0 need you` still shown from 100 columns while a task runs (`status-line.ts:239`), K17.
 - Exit (foundations?): `Resume this session with: relay --resume …` and `relay closed · 4 agents running` after ^D^D (T11 shows only `^D` / `Detached. …`).
 - Header (foundations/chat): `Continue "…" (←)` under the header line at rest (T00 rule 6: nothing that isn't news).
+
+## Fixed (this PR)
+
+1, 3–16 fixed, each with a test (`test/golden/canvas/home-spec.test.ts`, T08, T09, T11, T16, T19, T24; spec amendments
+named by K-number through `spec-golden.ts`). Not fixed: **2** (`/chat`, T20) — it needs a read-only chat turn (a
+tool-restricted session through the agent connection, or a CLI's own read-only mode) and the spec leaves open which
+agent answers (T20 "Not specified: ask").
+
+## Match kit, before → after (same stand-ins, 1 Nov 2026)
+
+| Board | before | after | note |
+|---|---|---|---|
+| T01 | 79 | 79 | |
+| T02 | 72 | 72 | step 6 / gemini: no source |
+| T03 | 68 | 64 | the after run's daemon answered late ("did not answer in 5 seconds" line); no code change on T03 |
+| T04 | 85 | 85 | |
+| T05 | 61 | 61 | the kit's fixture has no needs-you task here; the fix is in `home-spec.test.ts` |
+| T06 | 57 | 57 | stand-in Understand |
+| T07 | 67 | 67 | |
+| T08 | 63 | 62 | rows now `⠏ Verifying  said done …`, `◌ no output for 3m54s  3/7 …`; % moves with live times |
+| T09 | 48 | 48 | stand-in log |
+| T10 | 61 | 62 | |
+| T11 | 59 | 69 | the queue row prints; Re-attach block |
+| T14 | 49 | 48 | `2 need you` now right; the rest is the stand-in diff |
+| T16 | 63 | 63 | |
+| T17 | 70 | 70 | |
+| T18 | 80 | 80 | |
+| T19 | 82 | 82 | the before run already had the K19 row (uncommitted tree) |
+| T20 | 20 | 20 | not built (#2) |
+| T23 | 91 | 91 | the fixture's narrow rows have no question; the fix is in `home-spec.test.ts` |
+| T24 | 86 | 86 | key row now in the prompt's place (the kit reads rows, not which component draws them) |
