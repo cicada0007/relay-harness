@@ -24,6 +24,15 @@ describe("O01 · the install's last frame", () => {
 		expect(roleMismatches(designRows("O01"), ansiBlock(screen), { skipRows: [0, 1] })).toEqual([]);
 	});
 
+	it("titles the window with a static count while it works, and drops it once done (Foundations §5)", () => {
+		const working = run.out.indexOf("\x1b]2;1 working\x07");
+		const cleared = run.out.indexOf("\x1b]2;\x07");
+		expect(working).toBeGreaterThanOrEqual(0);
+		expect(cleared).toBeGreaterThan(working);
+		expect(run.out.indexOf("installed")).toBeGreaterThan(cleared);
+		expect(run.out.match(/\x1b\]2;/gu)?.length).toBe(2);
+	});
+
 	it("says nothing about a signature that was not verified", () => {
 		const unsigned = runInstaller(finishedInstall(139, "").replace("relay_signature_ok=1", "relay_signature_ok=0"));
 		const rows = block(installerScreen("", unsigned.out, 139));

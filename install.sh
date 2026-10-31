@@ -556,6 +556,8 @@ relay_c_white=
 relay_c_faint=
 relay_c_ask=
 relay_c_brand=
+relay_c_trail=
+relay_capsule_stopped=
 relay_live_lead=0
 relay_done_elapsed=
 relay_block_rows=0
@@ -667,8 +669,9 @@ relay_ui_colours() {
 	relay_c_ok="${relay_esc}[32m"
 	relay_c_bad="${relay_esc}[31m"
 	relay_c_ask="${relay_esc}[1;33m"
-	relay_c_brand="${relay_esc}[1;38;2;110;86;207m"
-	relay_c_accent="${relay_esc}[38;2;110;86;207m"
+	relay_c_brand="${relay_esc}[1;38;2;139;124;246m"
+	relay_c_accent="${relay_esc}[1;38;2;110;86;207m"
+	relay_c_trail="${relay_esc}[38;2;70;58;138m"
 	relay_c_reset="${relay_esc}[0m"
 }
 
@@ -729,36 +732,123 @@ relay_rows_of() {
 	fi
 }
 
-# ── The capsule (O01) ──
-# 25 columns by 5 rows. The middle row carries arrows that slide right while work runs; reduced motion holds one ●.
-relay_capsule_row() {
-	case "$1" in
-		1) printf '%s   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄    %s' "$relay_c_white" "$relay_c_reset" ;;
-		2) printf '%s ▄▀                  ▀▄  %s' "$relay_c_white" "$relay_c_reset" ;;
-		3) printf '%s█%s%s%s█ %s' "$relay_c_white" "$relay_c_accent" "$(relay_capsule_middle)" "$relay_c_white" "$relay_c_reset" ;;
-		4) printf '%s ▀▄                  ▄▀  %s' "$relay_c_white" "$relay_c_reset" ;;
-		5) printf '%s   ▀▀▀▀▀▀▀ ▀▀ ▀▀▀▀▀▀▀    %s' "$relay_c_white" "$relay_c_reset" ;;
+# ── The capsule (O01; the master logo, K23) ──
+# O01's capsule, 25 columns by 5 rows, on the five rows of O01's dot grid it sits in: 53 columns, a dot on every other
+# column, none against the capsule's outline, and its middle row dotted inside. One arrow runs along that middle row with
+# a two-dot trail, a dot a frame (10 a second) while work runs, and stops where it is when the work is done; under
+# reduced motion it is drawn once, at frame 14, and never moves (O01). A terminal too narrow for the whole grid gets the
+# capsule with a dot either side.
+#
+#    ▄▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄
+#  ▄▀                   ▀▄
+#  █                     █
+#  ▀▄        ▄▄▄        ▄▀
+#    ▀▀▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▀▀
+
+# The capsule's ink that starts at column `$2` (0–24) of row `$1` (1–5), into relay_seg (empty where none starts) and
+# its width into relay_seg_n. No subshell: it runs for every cell of every frame.
+relay_capsule_seg() {
+	relay_seg= relay_seg_n=0
+	case "$1:$2" in
+		1:3|5:3) relay_seg_n=19 ;;
+		2:1|2:22|4:1|4:22) relay_seg_n=2 ;;
+		3:1|3:23) relay_seg_n=1 ;;
+		4:11) relay_seg_n=3 ;;
+	esac
+	case "$1:$2" in
+		1:3) relay_seg='▄▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄' ;;
+		5:3) relay_seg='▀▀▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▀▀' ;;
+		2:1|4:22) relay_seg='▄▀' ;;
+		2:22|4:1) relay_seg='▀▄' ;;
+		3:1|3:23) relay_seg='█' ;;
+		4:11) relay_seg='▄▄▄' ;;
 	esac
 }
 
-# The 22 cells inside the capsule: "→" every fourth cell, shifted by the frame; still when nothing runs.
-relay_capsule_middle() {
-	if [ "$relay_motion" = reduced ] || [ -n "$relay_live_done_line" ]; then
-		printf '          ●           '
-		return
+# The grid's columns drawn: all 53 when the header fits at column 60 beside them, else the capsule and a dot either side.
+relay_capsule_span() {
+	if [ "${relay_screen_cols:-80}" -ge 103 ]; then
+		relay_cs_lo=0 relay_cs_hi=52
+	else
+		relay_cs_lo=12 relay_cs_hi=40
 	fi
-	relay_cm_shift=$((relay_live_frame % 4))
-	relay_cm_out=
-	relay_cm_i=0
-	while [ "$relay_cm_i" -lt 22 ]; do
-		if [ "$relay_cm_i" -ge 1 ] && [ "$relay_cm_i" -le 20 ] && [ $(((relay_cm_i + 4 - relay_cm_shift) % 4)) = 0 ]; then
-			relay_cm_out="${relay_cm_out}→"
-		else
-			relay_cm_out="${relay_cm_out} "
+}
+
+# The arrow's frame: the live frame while work runs, frame 14 under reduced motion, held where it stopped once done.
+relay_capsule_frame() {
+	if [ "$relay_motion" = reduced ]; then
+		relay_cf_at=14
+	elif [ -n "$relay_live_done_line" ]; then
+		relay_cf_at="${relay_capsule_stopped:-$relay_live_frame}"
+	else
+		relay_cf_at="$relay_live_frame"
+		relay_capsule_stopped="$relay_live_frame"
+	fi
+}
+
+# One row (1–5) of the capsule on its grid, into relay_cr_out, coloured: faint dots, the white capsule, the violet arrow
+# and its trail. Rows 1, 2, 4 and 5 never change and are made once; row 3 carries the arrow. Called without a subshell,
+# so the cache and the frame the arrow stopped at are kept.
+relay_capsule_row() {
+	relay_capsule_span
+	if [ "$1" != 3 ]; then
+		eval "relay_cr_cached=\${relay_capsule_cache_$1_$relay_cs_lo:-}"
+		if [ -n "$relay_cr_cached" ]; then
+			relay_cr_out="$relay_cr_cached"
+			return 0
 		fi
-		relay_cm_i=$((relay_cm_i + 1))
+	fi
+	relay_cr_lr=$(($1 - 1))
+	case "$relay_cr_lr" in 0|4) relay_cr_l=17 relay_cr_r=35 ;; *) relay_cr_l=15 relay_cr_r=37 ;; esac
+	relay_cr_arrow=-9 relay_cr_t1=-9 relay_cr_t2=-9
+	if [ "$1" = 3 ]; then
+		relay_capsule_frame
+		relay_cr_pos=$(((relay_cf_at + 2) % 38))
+		if [ "$relay_cr_pos" -lt 27 ]; then
+			relay_cr_arrow=$((relay_cr_pos * 2)) relay_cr_t1=$(((relay_cr_pos - 1) * 2)) relay_cr_t2=$(((relay_cr_pos - 2) * 2))
+		fi
+	fi
+	relay_cr_out= relay_cr_kind= relay_cr_c=$relay_cs_lo
+	while [ "$relay_cr_c" -le "$relay_cs_hi" ]; do
+		relay_cr_ch=' ' relay_cr_k= relay_cr_step=1
+		if [ "$relay_cr_c" -ge 14 ] && [ "$relay_cr_c" -le 38 ]; then
+			relay_capsule_seg "$1" $((relay_cr_c - 14))
+			if [ -n "$relay_seg" ]; then
+				relay_cr_ch="$relay_seg" relay_cr_k=logo relay_cr_step="$relay_seg_n"
+			fi
+		fi
+		if [ -z "$relay_cr_k" ] && [ $((relay_cr_c % 2)) = 0 ]; then
+			if [ "$relay_cr_c" -lt $((relay_cr_l - 1)) ] || [ "$relay_cr_c" -gt $((relay_cr_r + 1)) ] ||
+				{ [ "$relay_cr_lr" = 2 ] && [ "$relay_cr_c" -ge 18 ] && [ "$relay_cr_c" -le 34 ]; }; then
+				if [ "$relay_cr_c" = "$relay_cr_arrow" ]; then
+					relay_cr_ch='→' relay_cr_k=arrow
+				elif [ "$relay_cr_c" = "$relay_cr_t1" ] || [ "$relay_cr_c" = "$relay_cr_t2" ]; then
+					relay_cr_ch='·' relay_cr_k=trail
+				else
+					relay_cr_ch='·' relay_cr_k=dot
+				fi
+			fi
+		fi
+		if [ -n "$relay_cr_k" ] && [ "$relay_cr_k" != "$relay_cr_kind" ]; then
+			case "$relay_cr_k" in
+				logo) relay_cr_out="$relay_cr_out$relay_c_reset$relay_c_white" ;;
+				arrow) relay_cr_out="$relay_cr_out$relay_c_reset$relay_c_accent" ;;
+				trail) relay_cr_out="$relay_cr_out$relay_c_reset$relay_c_trail" ;;
+				dot) relay_cr_out="$relay_cr_out$relay_c_reset$relay_c_faint" ;;
+			esac
+			relay_cr_kind=$relay_cr_k
+		fi
+		relay_cr_out="$relay_cr_out$relay_cr_ch"
+		relay_cr_c=$((relay_cr_c + relay_cr_step))
 	done
-	printf '%s' "$relay_cm_out"
+	relay_cr_out="$relay_cr_out$relay_c_reset"
+	[ "$1" = 3 ] || eval "relay_capsule_cache_$1_$relay_cs_lo=\$relay_cr_out"
+}
+
+# The column the header starts at: 60 beside the whole grid, else two after the capsule's cut.
+relay_capsule_label_col() {
+	relay_capsule_span
+	if [ "$relay_cs_lo" = 0 ]; then printf '60'; else printf '%s' $((2 + relay_cs_hi - relay_cs_lo + 1 + 2)); fi
 }
 
 relay_spinner() {
@@ -817,7 +907,8 @@ relay_header_phase() {
 # The header's third row: "one native binary · no sudo · nothing sent" when the native build is going in and the
 # terminal has room for it (O01), "no sudo · nothing sent" otherwise.
 relay_header_promise() {
-	if [ "$relay_method" = binary ] && [ "$relay_screen_cols" -ge 72 ]; then
+	relay_capsule_span
+	if [ "$relay_method" = binary ] && [ "$relay_screen_cols" -gt $(($(relay_capsule_label_col) + 42)) ]; then
 		printf 'one native binary · no sudo · nothing sent'
 	else
 		printf 'no sudo · nothing sent'
@@ -828,15 +919,25 @@ relay_header_promise() {
 relay_compose_frame() {
 	relay_frame_text=
 	if [ "$relay_live_wide" = 1 ]; then
+		# The header sits at column 60 beside the whole grid (O01: "left: 60ch", its rows level with the capsule's
+		# second to fourth), or two columns after the capsule when the grid is cut to it.
+		relay_capsule_span
+		relay_cf_gap=$(($(relay_capsule_label_col) - 2 - (relay_cs_hi - relay_cs_lo + 1)))
 		for relay_cf_row in 1 2 3 4 5; do
 			case "$relay_cf_row" in
-				1) relay_cf_side="$(relay_header_title)" ;;
-				2) relay_cf_side="$(relay_header_phase)" ;;
-				3) relay_cf_side="${relay_c_dim}$(relay_header_promise)${relay_c_reset}" ;;
+				2) relay_cf_side="$(relay_header_title)" ;;
+				3) relay_cf_side="$(relay_header_phase)" ;;
+				4) relay_cf_side="${relay_c_dim}$(relay_header_promise)${relay_c_reset}" ;;
 				*) relay_cf_side= ;;
 			esac
-			relay_frame_text="${relay_frame_text}  $(relay_capsule_row "$relay_cf_row")  ${relay_cf_side}
+			relay_capsule_row "$relay_cf_row"
+			if [ -n "$relay_cf_side" ]; then
+				relay_frame_text="${relay_frame_text}  ${relay_cr_out}$(printf '%*s' "$relay_cf_gap" '')${relay_cf_side}
 "
+			else
+				relay_frame_text="${relay_frame_text}  ${relay_cr_out}
+"
+			fi
 		done
 		relay_frame_text="${relay_frame_text}
 "
@@ -880,9 +981,21 @@ relay_live_clear() {
 	relay_live_rows=0
 }
 
+# The window title's static count (Foundations §5): "1 working" while the steps run, "1 needs you" while "Set up now?"
+# waits, and nothing once it is answered or the install stops. The terminal adds its own "~ — zsh — 139×42" after it
+# (O01, O02). Never animated; only in a terminal.
+relay_title_now=
+relay_title() {
+	[ "$relay_live" = 1 ] || return 0
+	[ "$relay_title_now" = "$1" ] && return 0
+	relay_title_now="$1"
+	printf '%s]2;%s\007' "$relay_esc" "$1"
+}
+
 # In a terminal: one blank row under the command, then the block. Not a terminal: the two plain lines that say so.
 relay_live_start() {
 	if [ "$relay_live" = 1 ]; then
+		relay_title "1 working"
 		printf '%s\n' "$relay_hide_cursor"
 		relay_live_lead=1
 		relay_live_draw
@@ -1379,11 +1492,14 @@ relay_sig_marks() {
 	fi
 }
 
+# Whether this terminal finds relay (O02). The PATH line reaches new shells only: a shell already open (the one that ran
+# curl | bash) keeps its old PATH, so where it would not find relay the line says how to make it (K25). Setting up now
+# starts relay by its full path, so it works either way.
 relay_this_terminal_line() {
 	if relay_on_current_path; then
 		printf 'new terminals will find %s; this one is ready too' "$relay_cmd"
 	else
-		printf 'new terminals will find %s' "$relay_cmd"
+		printf 'new terminals will find %s; in this one, run exec $SHELL first' "$relay_cmd"
 	fi
 }
 
@@ -1421,7 +1537,7 @@ relay_block_draw() {
 		return 0
 		;;
 	esac
-	relay_emit "  ${relay_c_faint}· · · · · · · · · · · · ·${relay_c_reset} ${relay_c_brand}→  Relay${relay_c_reset} $(relay_d "$version")"
+	relay_emit "  ${relay_c_faint}· · · · · · · · · · · · ·${relay_c_reset} ${relay_c_accent}→${relay_c_reset}  ${relay_c_brand}Relay${relay_c_reset} $(relay_d "$version")"
 	relay_emit "  ${relay_c_ok}✓${relay_c_reset} ${relay_c_bold}${relay_c_white}relay $version installed${relay_c_reset} $(relay_d "in $relay_done_elapsed")"
 	if [ "$relay_bd_form" = asked ]; then
 		relay_emit "    ${relay_c_white}$relay_bd_where${relay_c_reset} $(relay_d "· $relay_bd_sha")$(relay_sig_marks) $(relay_d "· no sudo")"
@@ -1510,6 +1626,7 @@ relay_summary() {
 		relay_live_draw
 		sleep "$relay_hold"
 		relay_live_clear
+		relay_title ""
 		relay_block_rows=0
 		relay_block_draw done
 		return 0
@@ -1549,6 +1666,7 @@ relay_ask_setup() {
 	relay_as_saved=$(stty -g <"$relay_as_tty" 2>/dev/null || :)
 	stty -icanon -echo min 1 time 0 <"$relay_as_tty" 2>/dev/null || :
 	printf '%s' "$relay_hide_cursor"
+	relay_title "1 needs you"
 	# O01's summary stays up a moment, then O02 adds what it knows and asks.
 	sleep "$relay_hold"
 	while :; do
@@ -1580,6 +1698,7 @@ relay_ask_setup() {
 	if [ -n "$relay_as_saved" ]; then
 		stty "$relay_as_saved" <"$relay_as_tty" 2>/dev/null || :
 	fi
+	relay_title ""
 	relay_block_draw "$relay_setup_answer"
 	printf '%s' "$relay_show_cursor"
 }
@@ -2176,6 +2295,7 @@ relay_restore_terminal() {
 	fi
 	if [ "${relay_live:-0}" = 1 ]; then
 		printf '%s[?7h%s%s' "$relay_esc" "$relay_show_cursor" "$relay_reset"
+		[ -z "${relay_title_now:-}" ] || relay_title ""
 	fi
 	if [ "${relay_screen_enabled:-0}" = 1 ]; then
 		if ( : <>/dev/tty ) 2>/dev/null; then
