@@ -79,8 +79,7 @@ export class OnboardingPrefsPanel extends Container implements Focusable {
 	}
 
 	private body(width: number): string[] {
-		const compact = (this.options.getRows?.() ?? 40) < 34;
-		let rules = rulesRows({
+		const rules = rulesRows({
 			repoName: this.options.repoName,
 			allowed: RULES_ALLOWED,
 			never: RULES_NEVER,
@@ -90,8 +89,6 @@ export class OnboardingPrefsPanel extends Container implements Focusable {
 			desktop: this.prefs.desktop,
 			motion: this.prefs.motion,
 		});
-		// A short terminal keeps one blank row between groups, not the canvas's room beside the pairing code.
-		if (compact) rules = rules.filter((row, index) => row !== "" || (index > 0 && rules[index - 1] !== ""));
 		const lines = [...rules];
 		if (this.stage === "rules") return lines;
 		if (this.stage === "saving") return [...lines, `  ${ink.dim("Saving…")}`];

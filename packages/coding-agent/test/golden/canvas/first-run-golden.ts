@@ -11,7 +11,11 @@ export interface Exception {
 	row: number;
 	/** What the row is instead; null when the decision removes the row. */
 	instead: string | null;
-	decision: 9 | 10 | 11 | 12;
+	/**
+	 * The founder's decision that changes the row, or "board" where the board's own copy (design-spec, 1 Nov 2026)
+	 * differs from the kit's golden: a row the kit's sampling put there that the board does not draw.
+	 */
+	decision: 9 | 10 | 11 | 12 | "board";
 }
 
 export interface ScreenOptions {

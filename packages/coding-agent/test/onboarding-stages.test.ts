@@ -20,9 +20,11 @@ import {
 	planUsageFromEnv,
 	shortModelName,
 } from "../src/modes/interactive/onboarding-agents.js";
+import { baselineRow, commandColumn, proofRows, runOnMainRows } from "../src/modes/interactive/onboarding-canvas.js";
 import { renderRelayConfig, writeRelayConfig } from "../src/modes/interactive/onboarding-prefs.js";
 import {
 	formatAge,
+	formatBaselineRow,
 	formatRedLine,
 	OnboardingRepoFlow,
 	type OnboardingRepoPorts,
@@ -40,6 +42,7 @@ import {
 	motionFromEnv,
 	stageOfStep,
 } from "../src/modes/interactive/onboarding-stepper.js";
+import { initTheme } from "../src/modes/interactive/theme/theme.js";
 
 const dirs: string[] = [];
 function scratch(): string {
@@ -274,7 +277,10 @@ describe("pick a repo, check main is green (O07)", () => {
 		// The working tree is dirty and broken; the copy of main is not.
 		writeFileSync(join(repo, "test.js"), "process.exit(9);\n");
 		const { commands } = await readProofCommands(repo);
-		expect(commands).toEqual([expect.objectContaining({ kind: "test", command: "npm run test" })]);
+		// What it runs is the script's own words (O07: "pnpm test        vitest · 64 test files").
+		expect(commands).toEqual([
+			expect.objectContaining({ kind: "test", command: "npm run test", runs: "node test.js" }),
+		]);
 		const seen: string[] = [];
 		const green = await runBaseline(
 			repo,
@@ -283,7 +289,9 @@ describe("pick a repo, check main is green (O07)", () => {
 			new AbortController().signal,
 		);
 		expect(green).toMatchObject({ base: "main", green: true });
-		expect(green.rows[0]).toMatchObject({ state: "passed", exitCode: 0, passed: 3 });
+		// A passing run that counted its tests failed none (O07: "exit 0 · 412 passed · 0 failed · 0 skipped · 38s").
+		expect(green.rows[0]).toMatchObject({ state: "passed", exitCode: 0, passed: 3, failed: 0 });
+		expect(formatBaselineRow(green.rows[0])).toMatch(/^exit 0 · 3 passed · 0 failed · \d+(\.\d)?s$/u);
 		expect(seen[0]).toBe("running");
 		execFileSync("git", ["checkout", "--", "test.js"], { cwd: repo });
 
@@ -320,6 +328,38 @@ describe("pick a repo, check main is green (O07)", () => {
 		});
 		expect(readTestOutput("  12 passing (40ms)\n  1 failing")).toMatchObject({ passed: 12, failed: 1 });
 		expect(readTestOutput("--- FAIL: TestLogin (0.00s)").failing).toEqual(["TestLogin (0.00s)"]);
+		expect(readTestOutput(" Tests  410 passed | 2 skipped (412)")).toMatchObject({ passed: 410, skipped: 2 });
+		expect(
+			formatBaselineRow({
+				command: "pnpm test",
+				kind: "test",
+				state: "passed",
+				exitCode: 0,
+				passed: 412,
+				failed: 0,
+				skipped: 0,
+				ms: 38_000,
+			}),
+		).toBe("exit 0 · 412 passed · 0 failed · 0 skipped · 38s");
+	});
+
+	it("keeps both choices once answered, and lines its columns up past a long command (O07)", () => {
+		initTheme("relay");
+		const plain = (rows: string[]) => rows.map((row) => row.replace(/\x1b\[[0-9;]*m/gu, ""));
+		expect(plain(runOnMainRows(undefined, 0, 0))[1]).toBe("  › 1. Run them now     2. Skip, check on the first task");
+		const proof = plain(
+			proofRows("package.json", [
+				{ command: "npm run test", what: "vitest run" },
+				{ command: "npm run typecheck", what: "tsc --noEmit" },
+			]),
+		);
+		expect(proof.slice(2)).toEqual(["    npm run test        vitest run", "    npm run typecheck   tsc --noEmit"]);
+		const column = commandColumn(["npm run test", "npm run typecheck"]);
+		expect(
+			plain([baselineRow({ command: "npm run test", state: "pass", detail: "exit 0" }, undefined, column)])[0],
+		).toBe("    ✓ npm run test        exit 0");
+		// As drawn: "pnpm typecheck" sets the 17-column width.
+		expect(commandColumn(["pnpm test", "pnpm lint", "pnpm typecheck"])).toBe(17);
 	});
 
 	it("on a red main offers to stop, mark the failures as known, or pick another repo", async () => {

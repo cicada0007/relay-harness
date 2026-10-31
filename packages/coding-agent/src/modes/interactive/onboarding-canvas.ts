@@ -513,23 +513,32 @@ export interface ProofCommandView {
 
 /** "● Proof commands   found in package.json · Relay runs these itself, never an agent" and the commands. */
 export function proofRows(source: string, commands: readonly ProofCommandView[]): string[] {
+	const column = commandColumn(commands.map((command) => command.command));
 	return [
 		`${ink.green("●")} ${ink.text("Proof commands")}   ${ink.dim(`found in ${source} · Relay runs these itself, never an agent`)}`,
 		"",
-		...commands.map((command) => `    ${ink.white(pad(command.command, 17, 3))}${ink.dim(command.what)}`),
+		...commands.map((command) => `    ${ink.white(pad(command.command, column))}${ink.dim(command.what)}`),
 	];
+}
+
+/**
+ * The width of the commands' column in O07's two lists: 17 as drawn ("pnpm typecheck" and three spaces), wider when a
+ * command is longer, so what each one runs, and its result, still start together.
+ */
+export function commandColumn(commands: readonly string[]): number {
+	return Math.max(17, ...commands.map((command) => visibleWidth(command) + 3));
 }
 
 /** "Run them once on main to check they pass?   ~40s · uses no AI" and its two choices on one line. */
 export function runOnMainRows(estimate: string | undefined, selected: number, answered?: number): string[] {
 	const first = "1. Run them now";
 	const second = "2. Skip, check on the first task";
+	// Answered, the choice stays as drawn, with the one taken marked (O07: "› 1. Run them now     2. Skip, …").
+	const at = answered ?? selected;
 	const choices =
-		answered !== undefined
-			? `${G2}${ink.white(`› ${answered === 0 ? first : second}`)}`
-			: selected === 0
-				? `${G2}${ink.white(`› ${first}`)}     ${ink.dim(second)}`
-				: `${G2}${ink.dim(`  ${first}`)}     ${ink.white(`› ${second}`)}`;
+		at === 0
+			? `${G2}${ink.white(`› ${first}`)}     ${ink.dim(second)}`
+			: `${G2}${ink.dim(`  ${first}`)}     ${ink.white(`› ${second}`)}`;
 	return [
 		`${G2}${ink.text("Run them once on main to check they pass?")}   ${ink.dim(`${estimate ? `${estimate} · ` : ""}uses no AI`)}`,
 		choices,
@@ -544,7 +553,7 @@ export interface BaselineRowView {
 }
 
 /** One proof command's run on main. */
-export function baselineRow(view: BaselineRowView, spinner = "⠋"): string {
+export function baselineRow(view: BaselineRowView, spinner = "⠋", column = 17): string {
 	const mark =
 		view.state === "pass"
 			? ink.green("✓")
@@ -553,7 +562,7 @@ export function baselineRow(view: BaselineRowView, spinner = "⠋"): string {
 				: view.state === "running"
 					? ink.white(spinner)
 					: ink.dim("○");
-	return `    ${mark} ${ink.text(pad(view.command, 17, 3))}${ink.dim(view.detail)}`;
+	return `    ${mark} ${ink.text(pad(view.command, column, 3))}${ink.dim(view.detail)}`;
 }
 
 /** "✓ main is green · 412 tests passed in 38s · used no AI", or red. */
@@ -604,8 +613,12 @@ export interface RulesView {
 const label = (text: string) => ink.dim(pad(text, 10));
 
 /**
- * The rules rows (O08), as drawn without the phone (decision 11): the rows stay where the canvas has them, so the
- * blank rows beside the pairing code are kept.
+ * The rules rows (O08), as the board writes them: one block, a blank row between groups only. Without the phone
+ * (decision 11) the "Tell me" group is its first two lines.
+ *
+ * **Amendment, 1 Nov 2026 (the written spec).** The rows no longer keep blank rows "beside the pairing code": those
+ * came from the match kit sampling the board at the QR's 17 px line pitch, not from the board, and with no QR drawn
+ * they only broke the block apart.
  */
 export function rulesRows(view: RulesView): string[] {
 	const tick = (on: boolean) => (on ? ink.green("✓") : ink.dim("○"));
@@ -614,18 +627,14 @@ export function rulesRows(view: RulesView): string[] {
 		"",
 		`${G2}${label("Allowed")}${ink.text(view.allowed.join(" · "))}`,
 		`${G2}${label("Never")}${ink.text(view.never.join(" · "))}`,
-		"",
 		`${G2}${" ".repeat(10)}${ink.dim("each agent works in its own sandboxed copy, with its own port and env")}`,
 		"",
 		`${G2}${label("Budget")}${ink.text("a task may use up to ")}${ink.white(`${view.taskPct}%`)}${ink.text(" of a 5-hour window, then it pauses")}`,
 		`${G2}${" ".repeat(10)}${ink.text("keep ")}${ink.white(`${view.weekPct}%`)}${ink.text(" of each weekly limit for your own work")}`,
-		"",
 		`${G2}${" ".repeat(10)}${ink.dim("never buy extra usage or fall back to a weaker model without asking")}`,
 		"",
 		`${G2}${label("Tell me")}${ink.text("when a task is proven, stopped, has a question, or hits a limit")}`,
 		`${G2}${" ".repeat(10)}${tick(view.bell)} ${ink.text("this terminal")} ${ink.dim("(bell)")}   ${tick(view.desktop)} ${ink.text("desktop")}`,
-		"",
-		"",
 		"",
 		`${G2}${label("Look")}${ink.text(`theme auto · motion ${view.motion} · inline`)}`,
 		`${G2}${" ".repeat(10)}${ink.dim(`follows your terminal · one spinner, /motion reduced or off · your scrollback stays`)}`,

@@ -12,6 +12,7 @@ import {
 	baselineFootRows,
 	baselineRow,
 	choiceBox,
+	commandColumn,
 	firstRunKeys,
 	ink,
 	mainVerdictRow,
@@ -97,7 +98,7 @@ class RepoBody implements Component {
 			lines.push(
 				...proofRows(
 					state.source ?? "the repo's files",
-					state.commands.map((command) => ({ command: command.command, what: command.kind })),
+					state.commands.map((command) => ({ command: command.command, what: command.runs ?? command.kind })),
 				),
 			);
 		}
@@ -106,9 +107,10 @@ class RepoBody implements Component {
 			if (state.stage === "commands") lines.push("", ...runOnMainRows(undefined, state.selected));
 			else lines.push("", ...runOnMainRows(undefined, 0, state.skipped ? 1 : 0));
 		}
+		const column = commandColumn(state.commands.map((command) => command.command));
 		if (state.stage === "running") {
 			lines.push("");
-			for (const row of state.rows) lines.push(baselineRow(baselineView(row)));
+			for (const row of state.rows) lines.push(baselineRow(baselineView(row), undefined, column));
 		}
 		if (state.stage === "result") {
 			const result = state.result;
@@ -118,7 +120,7 @@ class RepoBody implements Component {
 			} else {
 				lines.push(mainVerdictRow(result.green, verdictWords(result)), "");
 				for (const row of result.rows) {
-					lines.push(baselineRow(baselineView(row)));
+					lines.push(baselineRow(baselineView(row), undefined, column));
 					if (row.state === "failed") {
 						for (const name of row.failing ?? []) lines.push(`        ${ink.dim(`✗ ${name}`)}`);
 						if (!row.failing?.length)
