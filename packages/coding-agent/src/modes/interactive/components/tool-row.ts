@@ -120,6 +120,9 @@ function readRow(words: readonly string[], output: string, cwd: string | undefin
 		files = operands(rest, new Set(["-n", "-c"]));
 	}
 	if (files.length === 0) return undefined;
+	// Foundations §8: a read names its targets, two at most, then "+N" ("Read src/api/upload.ts, src/lib/redis.ts +3"),
+	// never "Read 5 files". The line counts follow only while every file is named (C02 "142 + 58 lines").
+	if (files.length > NAMED_TARGETS) return { verb: "Read", target: namedTargets(files) };
 	let summary: string | undefined;
 	if (files.length === 1) summary = plural(lineCount(output), "line", "lines");
 	else {
@@ -127,6 +130,15 @@ function readRow(words: readonly string[], output: string, cwd: string | undefin
 		if (counts.every((count) => count !== undefined)) summary = `${counts.join(" + ")} lines`;
 	}
 	return { verb: "Read", target: files.join(", "), ...(summary ? { summary } : {}) };
+}
+
+/** How many targets a collapsed read or search names before "+N" (Foundations §8). */
+export const NAMED_TARGETS = 2;
+
+/** "src/api/upload.ts, src/lib/redis.ts +3": the first two targets, then how many more. */
+export function namedTargets(targets: readonly string[]): string {
+	const named = targets.slice(0, NAMED_TARGETS).join(", ");
+	return targets.length > NAMED_TARGETS ? `${named} +${targets.length - NAMED_TARGETS}` : named;
 }
 
 function searchRow(words: readonly string[], output: string): ToolRow | undefined {
@@ -142,13 +154,11 @@ function searchRow(words: readonly string[], output: string): ToolRow | undefine
 		const file = /^([^:\n]+):\d+[:-]/u.exec(line)?.[1] ?? /^([^:\n]+):/u.exec(line)?.[1];
 		if (file && !files.includes(file)) files.push(file);
 	}
-	const named = files.slice(0, 2).join(", ");
-	const others = files.length > 2 ? ` +${files.length - 2}` : "";
 	return {
 		verb: "Search",
 		target: `"${pattern}"${where}`,
 		summary: plural(lines.length, "match", "matches"),
-		...(files.length > 0 ? { files: `${named}${others}` } : {}),
+		...(files.length > 0 ? { files: namedTargets(files) } : {}),
 	};
 }
 

@@ -187,7 +187,8 @@ export function cellsOf(line: string): Cells {
 export interface Exception {
 	/** The design row (0-based). */
 	row: number;
-	decision: 9 | 10 | 11 | 12;
+	/** 14 is the design spec's conflict list (K1–K30), named in `why`. */
+	decision: 9 | 10 | 11 | 12 | 14;
 	why: string;
 }
 

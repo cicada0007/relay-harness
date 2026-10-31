@@ -4,8 +4,10 @@
  *   - round 2b: a card's or menu's key hint sits on the left after the needs-you count, in place of the counts and
  *     the task's words, with no "? keys" (C03, C06, C08, C10–C12, P1, P3–P5); only the typing keys (T05) stay on the
  *     right; the meter narrows by M03's steps, then the hint's last items go;
- *   - the task in focus speaks where "1 running" or "idle" would be (T12 "upload-limits ⠧ verifying · 0 need you",
- *     T15 "#214 stopped ·  1  needs you"); T16's lessons say "0 need you" after "idle".
+ *   - the task in focus speaks where "1 running" or "idle" would be (T12 "upload-limits ⠧ verifying", T15 "#214
+ *     stopped ·  1  needs you"); T16's lessons follow "idle".
+ *
+ * Known exception, decision 14 (design spec K17): T12 and T16 draw "0 need you"; the count is hidden at 0.
  */
 
 import { beforeAll, describe, expect, test } from "vitest";
@@ -140,7 +142,7 @@ describe("the status line, T-pages form (decision 13)", () => {
 		);
 	});
 
-	test("T12: verifying in focus with nothing waiting says 0 need you", () => {
+	test("T12: verifying in focus with nothing waiting; no '0 need you' (K17)", () => {
 		const surface = new ChatSurface();
 		surface.addStatusSegment({
 			id: "focus",
@@ -152,11 +154,11 @@ describe("the status line, T-pages form (decision 13)", () => {
 		});
 		const verifying = task({ id: "upload-limits", name: "upload-limits", title: "upload-limits", state: "running" });
 		expect(line(surface, [verifying], 137)).toMatch(
-			/^scriptonia main · upload-limits [\u2800-\u28ff] verifying · 0 need you {2,}claude/u,
+			/^scriptonia main · upload-limits [\u2800-\u28ff] verifying {2,}claude/u,
 		);
 	});
 
-	test("T16: idle, 0 need you, then the lessons", () => {
+	test("T16: idle, then the lessons; no '0 need you' (K17)", () => {
 		const surface = new ChatSurface();
 		surface.addStatusSegment({
 			id: "lessons",
@@ -165,9 +167,7 @@ describe("the status line, T-pages form (decision 13)", () => {
 			zeroNeedYou: true,
 			render: () => "3 active lessons · 2 proposed",
 		});
-		expect(line(surface, [], 137)).toMatch(
-			/^scriptonia main · idle · 0 need you · 3 active lessons · 2 proposed {2,}claude/u,
-		);
+		expect(line(surface, [], 137)).toMatch(/^scriptonia main · idle · 3 active lessons · 2 proposed {2,}claude/u);
 		expect(NOW).toBeGreaterThan(0);
 	});
 });

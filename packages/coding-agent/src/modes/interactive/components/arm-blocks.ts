@@ -323,7 +323,11 @@ function toolColumn(activity: ArmActivity): { tool: string; size: string } | und
 	if (!last) return undefined;
 	if (last.kind === "edit") return { tool: `${last.verb} ${last.path}`, size: sized(last.path) };
 	if (last.kind === "run") return { tool: `Bash ${last.command}`, size: "" };
-	if (last.kind === "read") return { tool: `Read ${pathList(last.paths).shown}`, size: "" };
+	// Foundations §8: the targets, then "+N" for the rest; never a bare count, never the rest dropped.
+	if (last.kind === "read") {
+		const { shown, more } = pathList(last.paths);
+		return { tool: `Read ${shown}${more > 0 ? ` +${more}` : ""}`, size: "" };
+	}
 	if (last.kind === "search") return { tool: `Grep "${last.pattern}"`, size: "" };
 	return undefined;
 }

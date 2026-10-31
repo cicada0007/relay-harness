@@ -1549,8 +1549,6 @@ export class InteractiveMode {
 		installNotifyHub({
 			write: (data) => this.ui.terminal.write(data),
 			setTitle: (title) => this.ui.terminal.setTitle(title),
-			// Until the motion setting lands (M01), RELAY_MOTION=off is the only way to say "off".
-			motionOff: () => process.env.RELAY_MOTION === "off",
 		});
 		this.ui.addInputListener(() => {
 			getNotifyHub()?.noteKey();

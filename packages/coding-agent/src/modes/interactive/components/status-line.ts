@@ -294,13 +294,17 @@ export function countWords(
 }
 
 /**
- * The needs-you count: its number inverse (T00: inverse means "waiting for you"), "1 needs you", "3 need you"; with
- * `zero`, "0 need you" in plain words when nothing does (nothing is waiting, so nothing is inverse); else "".
+ * The needs-you count: its number inverse (T00: inverse means "waiting for you"), "1 needs you", "3 need you"; "" when
+ * nothing needs the person.
+ *
+ * **Amendment, 1 Nov 2026 (design spec K17, decision 14).** The count is hidden at 0, on every screen: "0 need you" is
+ * never drawn, though T09–T12, T16, T19–T21 and C07–C10 draw it. `zero` is kept for the callers that still pass it
+ * and no longer changes anything.
  */
-export function needYouWords(board: TaskBoard | undefined, zero = false): string {
+export function needYouWords(board: TaskBoard | undefined, _zero = false): string {
 	const needing = board ? board.views.filter((view) => NEEDS_YOU_STATES.includes(view.state)) : [];
 	const count = needing.length;
-	if (count === 0) return zero && board ? theme.fg("muted", "0 need you") : "";
+	if (count === 0) return "";
 	// T22: one task, stopped on main's red tests, waiting for the answer to "allow these and continue?".
 	const asks = count === 1 && needing[0]!.stop?.kind === "red-main";
 	const words = asks ? "needs your answer" : count === 1 ? "needs you" : "need you";
