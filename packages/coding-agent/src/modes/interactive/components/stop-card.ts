@@ -25,7 +25,19 @@ import { APP_NAME } from "../../../config.js";
 import { getNotifyHub, type NotifyResult, type TaskTransition } from "../../../core/notify/index.js";
 import type { ArmView, StopWhose, TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
-import { agentChip, BOX_RULE, box, boxed, files, labelled, pad, planWord, taskTook, usageName } from "./card-frame.js";
+import {
+	agentChip,
+	BOX_RULE,
+	box,
+	boxed,
+	CHOICE_BOX_MIN_COLUMNS,
+	files,
+	labelled,
+	pad,
+	planWord,
+	taskTook,
+	usageName,
+} from "./card-frame.js";
 import {
 	type CardChoice,
 	type CardContext,
@@ -203,6 +215,31 @@ export class StopCard extends ChatCard {
 			};
 		}
 		const missing = stop?.missing;
+		// P5 at 139 columns: the flat card, its choices in the accent box (round 2b); T15 at 137 asks in one row of keys.
+		if (!boxed(this.width()) && this.width() >= CHOICE_BOX_MIN_COLUMNS) {
+			return {
+				style: "box",
+				tone: "accent",
+				choices: [
+					{
+						label: missing ? `Add ${missing} and retry` : "Retry",
+						detail: "up to 25% of a 5-hour window again",
+						action: retry,
+						done: stop?.next ? `→ ${stop.next}` : `→ ${APP_NAME} retry ${ref}`,
+					},
+					...(closest
+						? [
+								{
+									label: `Leave it — I'll take it from ${closest}`,
+									action: checkout,
+									done: "Press enter to check it out.",
+								},
+							]
+						: []),
+				],
+				hint: "enter choose · esc decide later",
+			};
+		}
 		if (!boxed(this.width())) {
 			const setup = stop?.estimate?.setupMin;
 			return {

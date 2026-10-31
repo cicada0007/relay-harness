@@ -24,6 +24,14 @@ import { theme } from "../theme/theme.js";
 /** From this many columns up a card is drawn in its box (Chat UI · full is drawn at 140 × 44); below it, flat. */
 export const BOXED_MIN_COLUMNS = 140;
 
+/**
+ * Added 31 Oct 2026 (canvas round 2b): Painkillers only draws its flat cards at 139 columns with the choices in a box
+ * under them (P4, P5: "❯ 1. …" in the accent frame, "enter choose · esc decide later" on the status line), where the
+ * wireframes, at 137, put the question in the prompt's place as one row of keys (T13, T15). From this width up, a flat
+ * card asks in a box.
+ */
+export const CHOICE_BOX_MIN_COLUMNS = 139;
+
 export function boxed(width: number): boolean {
 	return width >= BOXED_MIN_COLUMNS;
 }
