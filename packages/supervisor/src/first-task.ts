@@ -146,6 +146,8 @@ export interface TaskSuggestion {
 	files: string[];
 	score: number;
 	task: SuggestedTask;
+	/** A TODO or FIXME suggestion's one note, where the file has exactly one: where it is and what it says. */
+	note?: TodoNote;
 }
 
 /** An open issue with what its timeline said about linked pull requests. */
@@ -637,6 +639,7 @@ function todoCandidates(inputs: SuggestionInputs): Candidate[] {
 					title,
 					why: `${counts.join(" and ")} ${file.notes.length === 1 ? "note" : "notes"} in a ${file.lines}-line file`,
 					files: [file.path],
+					...(file.notes.length === 1 && file.notes[0] ? { note: file.notes[0] } : {}),
 					score: Math.max(
 						SCORE.todoFloor,
 						SCORE.todo + (fixmes > 0 ? SCORE.fixme : 0) - Math.max(0, file.notes.length - 3),

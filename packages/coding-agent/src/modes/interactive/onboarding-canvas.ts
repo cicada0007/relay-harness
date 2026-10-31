@@ -17,6 +17,7 @@
  */
 
 import { visibleWidth } from "@relay/tui";
+import chalk from "chalk";
 import { APP_NAME } from "../../config.js";
 import { ink } from "./components/repo-screen-parts.js";
 import { BANNER_FRAMES, FIRST_RUN_STAGES, type FirstRunStage, type MotionMode } from "./onboarding-stepper.js";
@@ -127,17 +128,29 @@ export function stepperNote(stage: FirstRunStage, extra?: string): string {
 
 /* ── O03 · the welcome ────────────────────────────────────────────────── */
 
-const LOGO = [
-	"   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄   ",
-	" ▄▀                  ▀▄ ",
-	"█                      █",
-	" ▀▄                  ▄▀ ",
-	"   ▀▀▀▀▀▀▀ ▀▀ ▀▀▀▀▀▀▀   ",
+/**
+ * The master logo (K23: the install's capsule, O01, is the reference): 25 columns by 5 rows. The installer draws the
+ * same rows (install.sh `relay_capsule_seg`).
+ */
+export const LOGO = [
+	"   ▄▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄   ",
+	" ▄▀                   ▀▄ ",
+	" █                     █ ",
+	" ▀▄        ▄▄▄        ▄▀ ",
+	"   ▀▀▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▀▀   ",
 ];
+
+/** Relay's own violets (Foundations §4a): the brand word, the arrows, the arrows' trail. Only the logo and its title. */
+export const brand = {
+	title: (text: string) => chalk.bold.hex("#8B7CF6")(text),
+	arrow: (text: string) => chalk.bold.hex("#6E56CF")(text),
+	trail: (text: string) => chalk.hex("#463A8A")(text),
+};
 
 /**
  * The welcome banner (O03): the capsule on a grid of dots, 11 rows. While it plays (15 frames at 10 a second, full
- * motion only) arrows slide two columns a frame and are handed across the capsule; settled, nothing moves.
+ * motion only) arrows slide two columns a frame, each with the master logo's two-dot trail behind it (O01), and are
+ * handed across the capsule; settled, nothing moves.
  */
 export function welcomeBanner(frame: number, motion: MotionMode): string[] {
 	const W = 60;
@@ -157,7 +170,7 @@ export function welcomeBanner(frame: number, motion: MotionMode): string[] {
 	];
 	const out: string[] = [];
 	for (let r = 0; r < ROWS; r++) {
-		const kind: Array<"" | "dot" | "logo" | "arrow"> = Array(W).fill("");
+		const kind: Array<"" | "dot" | "logo" | "arrow" | "trail"> = Array(W).fill("");
 		const chars: string[] = Array(W).fill(" ");
 		for (let c = inset[r]; c < W - inset[r]; c++) {
 			const onGrid = c % 4 === (r % 2 ? 2 : 0);
@@ -181,13 +194,14 @@ export function welcomeBanner(frame: number, motion: MotionMode): string[] {
 				if (baton.r !== r) continue;
 				let p = baton.s + 2 * t;
 				if (r >= TOP && r < TOP + 5 && p >= L0 - 2) p += 28;
-				for (const [c, ch] of [
-					[p - 1, "─"],
-					[p, "→"],
+				for (const [c, ch, k] of [
+					[p - 4, "·", "trail"],
+					[p - 2, "·", "trail"],
+					[p, "→", "arrow"],
 				] as const) {
-					if (c >= 0 && c < W) {
+					if (c >= 0 && c < W && kind[c] !== "logo") {
 						chars[c] = ch;
-						kind[c] = "arrow";
+						kind[c] = k;
 					}
 				}
 			}
@@ -203,8 +217,10 @@ export function welcomeBanner(frame: number, motion: MotionMode): string[] {
 					: runKind === "logo"
 						? ink.white(run)
 						: runKind === "arrow"
-							? theme.fg("accent", run)
-							: run;
+							? brand.arrow(run)
+							: runKind === "trail"
+								? brand.trail(run)
+								: run;
 			run = "";
 		};
 		const last = chars.map((ch) => ch !== " ").lastIndexOf(true);
@@ -225,7 +241,7 @@ export function welcomeBanner(frame: number, motion: MotionMode): string[] {
 /** "Welcome to Relay" and what it does, under the banner (O03). */
 export function welcomeRows(version: string, playing: boolean): string[] {
 	return [
-		`${G2}${theme.bold(theme.fg("mdLink", "Welcome to Relay"))}`,
+		`${G2}${brand.title("Welcome to Relay")}`,
 		`${G2}${ink.dim(playing ? "any key skips" : `relay ${version} · first run · this banner won't show again`)}`,
 		"",
 		`${G2}${ink.text("Give it a task.")}`,

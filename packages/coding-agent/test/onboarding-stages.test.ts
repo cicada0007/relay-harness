@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import chalk from "chalk";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	type AgentStatus,
@@ -20,7 +21,14 @@ import {
 	planUsageFromEnv,
 	shortModelName,
 } from "../src/modes/interactive/onboarding-agents.js";
-import { baselineRow, commandColumn, proofRows, runOnMainRows } from "../src/modes/interactive/onboarding-canvas.js";
+import {
+	baselineRow,
+	commandColumn,
+	proofRows,
+	runOnMainRows,
+	welcomeBanner,
+	welcomeRows,
+} from "../src/modes/interactive/onboarding-canvas.js";
 import { renderRelayConfig, writeRelayConfig } from "../src/modes/interactive/onboarding-prefs.js";
 import {
 	formatAge,
@@ -84,6 +92,27 @@ describe("the stepper and the banner (O03)", () => {
 		expect(["repo", "prefs"].map(stageOfStep)).toEqual([2, 2]);
 		expect(firstRunKeysHint()).toBe("enter continue · esc back · s skip · ctrl+c quit (nothing half-done is kept)");
 		expect(firstRunKeysHint(false)).not.toContain("s skip");
+	});
+
+	it("draws the master logo (K23) in Relay's violets: the title, the arrows and their trail, never a state's colour", () => {
+		initTheme("relay");
+		const level = chalk.level;
+		chalk.level = 3;
+		try {
+			const playing = welcomeBanner(3, "full").join("\n");
+			expect(playing).toContain("▄▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄");
+			expect(playing).toContain("▀▄        ▄▄▄        ▄▀");
+			expect(playing).toContain("\x1b[38;2;110;86;207m");
+			expect(playing).toContain("\x1b[38;2;70;58;138m");
+			// No green (#4ADE80): green is only for Relay's checks (K18).
+			expect(playing).not.toContain("38;2;74;222;128");
+			const settled = welcomeBanner(15, "full").join("\n");
+			expect(settled).not.toContain("→");
+			expect(welcomeBanner(0, "reduced")).toEqual(welcomeBanner(15, "full"));
+			expect(welcomeRows("0.6.124", false)[0]).toContain("\x1b[38;2;139;124;246m");
+		} finally {
+			chalk.level = level;
+		}
 	});
 
 	it("is a 25×5 capsule whose arrows move, and settles to a still ●; reduced motion is settled from the start", () => {

@@ -344,6 +344,8 @@ describe("rankSuggestions (REPO-11)", () => {
 			now: NOW,
 		});
 		expect(one.suggestions.map((suggestion) => suggestion.title)).toEqual(["Resolve the TODO in src/notes.ts"]);
+		// The one note, for a screen that names where it is (O09).
+		expect(one.suggestions[0]?.note).toEqual({ line: 4, marker: "TODO", text: "" });
 	});
 
 	it("scores small, quiet, newcomer issues above long, busy, old ones, and below failing tests", () => {
