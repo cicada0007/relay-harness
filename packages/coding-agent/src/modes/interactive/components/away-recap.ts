@@ -20,8 +20,9 @@
  *         Nothing pushed to main · no tests were changed to pass · every command is in relay log
  *
  *   and in the prompt's place, a box of choices: ❯ 1. Answer #230 · 2. Merge PR #233 · 3. Read the proof for PR #231 ·
- *   4. Decide on #224. Each runs a slash command the chat already has: answering and merging put the command in the
- *   prompt to send, reading the proof or the stop (`/why`) runs at once. ↑↓ and enter or 1–9 choose; esc dismisses.
+ *   4. Decide on #224. Each runs a slash command the chat already has: answering puts the command in the prompt to
+ *   send; merging (chosen here, the person's own go) merges at once and the chat shows the result; reading the proof
+ *   shows P4's proof card for that pull request; deciding on a stop runs `/why`. ↑↓ and enter or 1–9 choose; esc dismisses.
  *
  * Rows are the tasks that need an answer now, and those proven or stopped while the person was away. Nothing new and no
  * plan used means no recap: a screen at rest shows only news (T00 rule 6). Usage is what each plan's 5-hour window
@@ -36,6 +37,7 @@ import { type AwaySummary, formatAwayDuration, getNotifyHub } from "../../../cor
 import type { PlanUsage, TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
 import type { ChatSurface, ChatSurfaceHost, ChatSurfacePart } from "./chat-surface.js";
+import { showProofCheckFor } from "./task-cards.js";
 
 /** Away this long or more reads "yesterday 17:52 → now" rather than "42m". */
 const LONG_AWAY_MS = 6 * 60 * 60 * 1000;
@@ -44,14 +46,17 @@ const SAMPLES_KEPT = 24 * 60;
 const MAX_CHOICES = 9;
 const WIDE = 100;
 
-/** One choice under the recap: a slash command, put in the prompt (`prefill`) or run now (`run`). */
+/**
+ * One choice under the recap: a slash command, put in the prompt (`prefill`) or run now (`run`), or P4's proof card for
+ * the task (`proof`, "Read the proof for PR #231"; `/why` when no card can show it).
+ */
 export interface RecapChoice {
 	label: string;
 	/** Said beside it, quiet: "it picks up in ~1 minute". */
 	detail?: string;
 	verb: TaskVerb;
 	args: string;
-	kind: "prefill" | "run";
+	kind: "prefill" | "run" | "proof";
 }
 
 export interface RecapData {
@@ -140,10 +145,23 @@ export function recapOf(input: {
 	};
 }
 
+/**
+ * Whether a proven task's pull request can be merged now: it is open and ready, and it waits on nobody's review. One
+ * that waits on a reviewer (P3 "review from @api-team", P4 "merge once @api-team approves") is read, not merged.
+ */
+export function readyToMerge(view: TaskView): boolean {
+	return !!view.pullRequest && !view.pullRequest.draft && !awaitsReview(view);
+}
+
+/** The reviewer a proven pull request still waits on for L3: P3 "@api-team". Undefined once approved (L3) or when none. */
+export function awaitsReview(view: TaskView): string | undefined {
+	return view.proof?.approver && view.proof.level !== "L3" ? view.proof.approver : undefined;
+}
+
 /** P3's order: answer first, then what is ready to merge, then the proofs to read, then the stops to decide on. */
 function choiceRank(view: TaskView): number {
 	if (view.state === "needs-answer") return 0;
-	if (view.state === "proven") return view.pullRequest && !view.pullRequest.draft ? 1 : 2;
+	if (view.state === "proven") return readyToMerge(view) ? 1 : 2;
 	return 3;
 }
 
@@ -162,14 +180,16 @@ export function choiceOf(view: TaskView): RecapChoice {
 		case "stopped":
 			return { label: `Decide on ${view.name}`, verb: "why", args: ref, kind: "run" };
 		default:
-			if (view.pullRequest && !view.pullRequest.draft) {
-				return { label: `Merge PR #${view.pullRequest.number}`, verb: "merge", args: ref, kind: "prefill" };
+			// P3 → P4: choosing "Merge PR #233" in the box is the person's own go, so it merges and P4 opens on the result
+			// ("✓ Merged PR #233 · …"); the merge itself refuses anything not proven.
+			if (view.pullRequest && readyToMerge(view)) {
+				return { label: `Merge PR #${view.pullRequest.number}`, verb: "merge", args: ref, kind: "run" };
 			}
 			return {
 				label: `Read the proof for ${view.pullRequest ? `PR #${view.pullRequest.number}` : view.name}`,
 				verb: "why",
 				args: ref,
-				kind: "run",
+				kind: view.pullRequest ? "proof" : "run",
 			};
 	}
 }
@@ -303,7 +323,12 @@ export function recapLines(data: RecapData, width: number, now: number): string[
 				const pr = view.pullRequest ? `PR #${view.pullRequest.number}` : "";
 				const level = view.proof?.level;
 				const how = level === "L2" || level === "L3" ? "Relay's tests + your CI" : "Relay's tests";
-				const ready = view.pullRequest && !view.pullRequest.draft ? " · ready to merge" : "";
+				const reviewer = awaitsReview(view);
+				const ready = reviewer
+					? ` · review from ${reviewer}`
+					: view.pullRequest && !view.pullRequest.draft
+						? " · ready to merge"
+						: "";
 				lines.push(
 					cutTo(
 						`${lead}${theme.fg("text", padTo(pr, 10))}${theme.fg("success", "proven")}${theme.fg("text", `${level ? ` ${level}` : ""} · ${how}${ready}`)}`,
@@ -412,6 +437,7 @@ export class RecapChoices implements Component, Focusable {
 			this.host.setEditorText(`/${choice.verb} ${choice.args}`);
 			return;
 		}
+		if (choice.kind === "proof" && showProofCheckFor(this.host, choice.args)) return;
 		await this.host.runTaskVerb(choice.verb, choice.args);
 	}
 }

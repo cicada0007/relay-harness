@@ -472,7 +472,7 @@ describe("relay open, merge, diff, retry and stop", () => {
 	it("merges only a proven task's pull request (C12)", async () => {
 		const { printed, merged } = await run("merge", ["231"], { boards: [BOARD] });
 		expect(merged).toEqual(["upload-limits"]);
-		expect(printed).toEqual(["Merged PR #231 into main (squash) · 9d2f4b7"]);
+		expect(printed).toEqual(["✓ Merged PR #231 · Per-user rate limit on POST /api/upload · squash into main"]);
 		await expect(run("merge", ["230"], { boards: [BOARD] })).rejects.toThrow(
 			"#230 is needs-answer, not proven, so Relay won't merge it. relay why 230 says where it is.",
 		);
@@ -484,7 +484,10 @@ describe("relay open, merge, diff, retry and stop", () => {
 			'Lesson proposed · from your edit to PR #231: "Put numeric limits in config/limits.ts, not inline."',
 		];
 		const { printed } = await run("merge", ["231"], { boards: [BOARD], learned });
-		expect(printed).toEqual(["Merged PR #231 into main (squash) · 9d2f4b7", ...learned]);
+		expect(printed).toEqual([
+			"✓ Merged PR #231 · Per-user rate limit on POST /api/upload · squash into main",
+			...learned,
+		]);
 	});
 
 	it("drops a lesson, and accepts one in new words", async () => {

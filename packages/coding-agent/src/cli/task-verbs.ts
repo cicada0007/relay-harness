@@ -275,9 +275,8 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 				printJson({ task: view.id, pullRequest: view.pullRequest, merged: true, ...merged });
 				return 0;
 			}
-			ports.print(
-				`Merged PR #${view.pullRequest.number} into ${merged.base} (squash)${merged.sha ? ` · ${merged.sha.slice(0, 7)}` : ""}`,
-			);
+			// P4's first line: "✓ Merged PR #233 · dark mode flicker · squash into main".
+			ports.print(`✓ Merged PR #${view.pullRequest.number} · ${view.title} · squash into ${merged.base}`);
 			for (const line of learned) ports.print(line);
 			return 0;
 		}

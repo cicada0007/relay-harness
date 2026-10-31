@@ -172,6 +172,28 @@ export class TaskCards {
 	}
 }
 
+/**
+ * P3 → P4: "Read the proof for PR #231" shows P4's card for that task. The cards part registers, per chat host, how to
+ * show it; the recap's choices (another part, the same host) ask here. False when no proven task with a pull request
+ * matches, or no chat installed the cards.
+ */
+const proofChecks = new WeakMap<ChatSurfaceHost, (ref: string) => boolean>();
+
+export function showProofCheckFor(host: ChatSurfaceHost, ref: string): boolean {
+	return proofChecks.get(host)?.(ref) ?? false;
+}
+
+/** The proven task with a pull request that `/merge <ref>` names: its id, name, number or issue ref. */
+function provenWithPullRequest(board: TaskBoard | undefined, asked: string): TaskView | undefined {
+	const view = board?.views.find(
+		(each) =>
+			[each.id, each.name, taskRef(each), each.pullRequest ? String(each.pullRequest.number) : ""].includes(
+				asked.replace(/^#/u, ""),
+			) || each.name === asked,
+	);
+	return view && view.state === "proven" && view.pullRequest ? view : undefined;
+}
+
 /** The part: the cards fed each board, and the newest asking card given the menu keys while the prompt is empty. */
 export const taskCardsPart: ChatSurfacePart = {
 	id: "task-cards",
@@ -198,18 +220,21 @@ export const taskCardsPart: ChatSurfacePart = {
 				const asked = /^\/merge\s+(\S+)\s*$/u.exec(host.editorText().trim())?.[1];
 				if (!asked) return false;
 				const board = host.board();
-				const view = board?.views.find(
-					(each) =>
-						[each.id, each.name, taskRef(each), each.pullRequest ? String(each.pullRequest.number) : ""].includes(
-							asked.replace(/^#/u, ""),
-						) || each.name === asked,
-				);
-				if (!view || view.state !== "proven" || !view.pullRequest) return false;
+				const view = provenWithPullRequest(board, asked);
+				if (!view) return false;
 				host.setEditorText("");
 				cards.showProofCheck(view, board);
 				slot?.sync();
 				return true;
 			},
+		});
+		proofChecks.set(host, (ref) => {
+			const board = host.board();
+			const view = provenWithPullRequest(board, ref);
+			if (!view) return false;
+			cards.showProofCheck(view, board);
+			slot?.sync();
+			return true;
 		});
 		// The asking card's keys, on the status line (C06, C08, C10, P4, P5).
 		const stopHint = surface.addStatusSegment({
@@ -239,6 +264,7 @@ export const taskCardsPart: ChatSurfacePart = {
 			},
 		});
 		return () => {
+			proofChecks.delete(host);
 			stopFocus();
 			stopHint();
 			stopMerge();
