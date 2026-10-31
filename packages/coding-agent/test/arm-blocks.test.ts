@@ -283,6 +283,21 @@ describe("the agents of a worked task, from its view and its log", () => {
 		expect(rowState(codex, NOW)).toEqual({ word: "Verifying", moving: true, stalled: false });
 	});
 
+	test("a stalled agent's word is never cut in the racing rows (M02: no output for 1m30s)", () => {
+		const view = {
+			...uploadLimitsRacing,
+			arms: uploadLimitsRacing.arms.map((arm) =>
+				arm.name === "codex" ? { ...arm, phase: "said-done" as const } : { ...arm, phase: "stalled" as const },
+			),
+		};
+		const { host } = fakeHost();
+		const blocks = new ArmBlocks(host, { afterExit: () => {} });
+		blocks.setBoard({ repo: "scriptonia", views: [view] });
+		const text = plain(blocks.render(137)).join("\n");
+		expect(text).toMatch(/claude +◌ no output( for \S+)? {2}/u);
+		expect(text).not.toContain("no output …");
+	});
+
 	test("while Relay checks every attempt, the verifying card has the task's only live line (C07, T12)", () => {
 		const checking = {
 			...pr231,

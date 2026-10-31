@@ -861,7 +861,8 @@ export class ArmBlocks implements Component {
 			const pad = " ".repeat(Math.max(0, detailWidth(visibleWidth(detailText)) - visibleWidth(detailText)));
 			const tail = [padTo(change, CHANGE_COLUMN), padTo(files, FILES_COLUMN), usage].join("");
 			return cutTo(
-				`${theme.fg("text", `${name}${glyph} ${padTo(state.word, RACE_WORD_COLUMN)}`)}${detail}${pad}${theme.fg("text", tail.trimEnd())}`,
+				// A longer word ("no output for 14m20s", M02) keeps its whole self rather than being cut to the column.
+				`${theme.fg("text", `${name}${glyph} ${padTo(state.word, Math.max(RACE_WORD_COLUMN, visibleWidth(state.word) + 2))}`)}${detail}${pad}${theme.fg("text", tail.trimEnd())}`,
 				width,
 			);
 		}
