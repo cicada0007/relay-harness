@@ -38,3 +38,21 @@ describe("diffs fold unchanged context (Foundations §8)", () => {
 		expect(diff).not.toMatch(/^\s+\.\.\.$/mu);
 	});
 });
+
+describe("H13: the update hint is one quiet line, once per version", () => {
+	it("shows a version's hint the first time only", async () => {
+		const { mkdtempSync, rmSync } = await import("node:fs");
+		const { join } = await import("node:path");
+		const { tmpdir } = await import("node:os");
+		const { shouldShowUpdateHint } = await import("../src/modes/shared/startup-notices.js");
+		const dir = mkdtempSync(join(tmpdir(), "relay-h13-"));
+		const state = join(dir, "terminal-state.json");
+		try {
+			expect(shouldShowUpdateHint("0.6.125", state)).toBe(true);
+			expect(shouldShowUpdateHint("0.6.125", state)).toBe(false);
+			expect(shouldShowUpdateHint("0.6.126", state)).toBe(true);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});

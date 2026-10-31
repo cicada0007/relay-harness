@@ -272,6 +272,7 @@ import {
 	formatUpdateAvailableNotice,
 	formatWithdrawnListWarning,
 	formatWithdrawnNotice,
+	shouldShowUpdateHint,
 } from "../shared/startup-notices.js";
 import { AGENT_ACTIVITY_LABELS, AgentActivityTracker, formatTokenCount } from "./agent-activity.js";
 import {
@@ -2191,7 +2192,8 @@ export class InteractiveMode {
 
 			void newVersionPromise
 				?.then((newVersion) => {
-					if (newVersion) {
+					// H13: the update hint once per version, never at every start.
+					if (newVersion && shouldShowUpdateHint(newVersion)) {
 						this.showNewVersionNotification(newVersion);
 					}
 				})

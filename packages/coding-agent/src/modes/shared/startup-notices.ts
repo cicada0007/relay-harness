@@ -137,11 +137,19 @@ function runTmuxShow(option: string): Promise<string | undefined> {
 	});
 }
 
+/**
+ * The update hint: one quiet line (H13, "upgrade hints appear once, quietly, as one line"). Amended 1 Nov 2026 (design
+ * spec H13): no bold, no accent, and shown once per version (`shouldShowUpdateHint`), never at every start.
+ */
 export function formatUpdateAvailableNotice(newVersion: string): string {
-	return (
-		`${theme.bold(theme.fg("accent", "Update available:"))} ` +
-		`${theme.fg("muted", `v${newVersion}. Run `)}${theme.fg("accent", "/update")}`
-	);
+	return theme.fg("muted", `Update available: v${newVersion}. Run /update`);
+}
+
+/** True the first time a version's update hint is asked for on this machine; it is then remembered (H13). */
+export function shouldShowUpdateHint(newVersion: string, statePath = terminalStatePath()): boolean {
+	if (readTerminalState(statePath).updateHintVersion === newVersion) return false;
+	updateTerminalState({ updateHintVersion: newVersion }, statePath);
+	return true;
 }
 
 /** A withdrawn version's one sentence and the update it offers (D-80). */
