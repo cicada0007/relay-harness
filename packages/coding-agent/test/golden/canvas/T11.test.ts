@@ -4,8 +4,10 @@
  * 14–27) is the task verbs' own board.
  */
 
+import type { QueueFile, Task } from "@relay/supervisor";
 import { beforeAll, describe, expect, test } from "vitest";
 import { isQueuedTaskText } from "../../../src/cli/public-command.js";
+import { queuedRow, startsWords } from "../../../src/cli/queued-row.js";
 import { detachNote, workedTasks } from "../../../src/modes/interactive/components/arm-blocks.js";
 import { t10Board } from "./running-fixtures.js";
 import { expectGoldenRows, useRelayTheme } from "./running-golden.js";
@@ -30,5 +32,40 @@ describe("T11 · detach and queue from the shell", () => {
 		expect(isQueuedTaskText("remove the 4 dependencies knip reports as unused")).toBe(true);
 		expect(isQueuedTaskText("#219")).toBe(true);
 		expect(isQueuedTaskText("ad")).toBe(false);
+	});
+
+	test('`relay queue "…"` says the design\'s ✓ Queued rows 9 and 12: name, what is known, when it starts', () => {
+		const task = (id: string, extra: Record<string, unknown>) =>
+			({ id, slug: id, title: id, status: "queued", ...extra }) as unknown as Task;
+		const knip = task("knip-cleanup", {});
+		const running = task("upload-limits", { status: "running" });
+		const idle = { tasks: [knip] } as unknown as QueueFile;
+		expectGoldenRows(
+			"T11",
+			[queuedRow(knip, true, idle, { runAlive: true, understood: ["small", "1 agent", "R1–R2", "~2% of Codex"] })],
+			{ at: 9 },
+		);
+		const issue = task("t219", {
+			title: "Dark mode flicker",
+			source: {
+				kind: "issue",
+				repo: "relayevals/scriptonia",
+				number: 219,
+				url: "https://github.com/x/y/issues/219",
+			},
+		});
+		const busy = { tasks: [running, issue] } as unknown as QueueFile;
+		expectGoldenRows(
+			"T11",
+			[queuedRow(issue, true, busy, { runAlive: true, understood: ["medium", "1 agent", "~6% of Claude"] })],
+			{ at: 12 },
+		);
+		// Behind a queued task, it starts after it; with no run, or paused, it says how to start the queue.
+		const behind = { tasks: [running, knip, issue] } as unknown as QueueFile;
+		expect(startsWords(issue, behind, true)).toBe("starts after knip-cleanup");
+		expect(startsWords(knip, idle, false)).toBe("not started · relay queue run starts it");
+		expect(startsWords(knip, { ...idle, paused: { at: 1 } } as unknown as QueueFile, true)).toBe(
+			"queue paused · relay queue resume starts it",
+		);
 	});
 });

@@ -34,7 +34,7 @@ import { runPanelCommand } from "./panel-command.js";
 import { runDowngradeCommand, runPlanCommand, runUpgradeCommand } from "./plan-command.js";
 import { runPlansCommand } from "./plans-command.js";
 import { runPolicyCommand } from "./policy-command.js";
-import { queueStatusLines, runQueueCommand } from "./queue-command.js";
+import { queueSaid, queueStatusLines, runQueueCommand } from "./queue-command.js";
 import { personAtTerminal } from "./relay-sign-in-here.js";
 import { runRemoteCommand } from "./remote-command.js";
 import { runRouterCommand } from "./router-command.js";
@@ -382,7 +382,10 @@ async function runQueue(args: string[]): Promise<PublicCommandResult> {
 	// T11: `relay queue "remove the 4 dependencies knip reports as unused"` and `relay queue "#219"` add a task. A
 	// sentence or an issue is a task; one unknown word is still a mistyped command.
 	if (subcommand && !children.includes(subcommand) && isQueuedTaskText(subcommand)) {
-		return runQueue(["add", ...args]);
+		// Said as the canvas's "✓ Queued …" row (T11).
+		const code = await queueSaid(args);
+		if (code !== 0) process.exitCode = code;
+		return HANDLED;
 	}
 	if (!subcommand || !children.includes(subcommand)) {
 		const suggestion = subcommand ? findCommandSuggestion(subcommand, children) : undefined;

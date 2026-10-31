@@ -466,7 +466,10 @@ export function resetDisplayOptions(): void {
  */
 const DIFF_TINT_ALPHA = 0.15;
 const DIFF_BASE: Record<DiffPalette, { added: Rgb; removed: Rgb }> = {
-	default: { added: { r: 46, g: 160, b: 67 }, removed: { r: 248, g: 81, b: 73 } },
+	// Removed is a purer red than GitHub's #f85149 (31 Oct 2026, canvas round 2, C05): at 15% on a dark background
+	// that one blends to a grey-brown, which reads as no tint at all; this one reads red and is darker, so the red
+	// line colour on it holds more contrast, not less.
+	default: { added: { r: 46, g: 160, b: 67 }, removed: { r: 255, g: 40, b: 40 } },
 	"colour-blind": { added: { r: 56, g: 139, b: 253 }, removed: { r: 240, g: 136, b: 62 } },
 };
 const COLOUR_BLIND_LINE: Record<"dark" | "light", { added: string; removed: string }> = {
@@ -536,6 +539,18 @@ export class Theme {
 		if (!background) return undefined;
 		const base = DIFF_BASE[displayOptions.diffPalette][side];
 		return bgAnsi(rgbToHex(blendColor(base, background, DIFF_TINT_ALPHA)), "truecolor");
+	}
+
+	/**
+	 * Added 31 Oct 2026 (canvas round 2, T14): the words that changed inside a changed line, on the line's tint at twice
+	 * its strength, so they read as green or red under the selection. Without truecolor, `diffWord` (reverse).
+	 */
+	diffWordTint(side: DiffSide, text: string): string {
+		if (this.mode !== "truecolor") return this.diffWord(side, text);
+		const background = getDefaultTerminalColors()?.background;
+		if (!background) return this.diffWord(side, text);
+		const base = DIFF_BASE[displayOptions.diffPalette][side];
+		return `${bgAnsi(rgbToHex(blendColor(base, background, DIFF_TINT_ALPHA * 2)), "truecolor")}${text}\x1b[49m`;
 	}
 
 	/** The colour an added or removed line's +/− and text take: the theme's `diff.*` key, the palette, then the role. */

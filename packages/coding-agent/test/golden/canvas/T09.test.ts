@@ -6,6 +6,8 @@
 
 import { setMotionMode } from "@relay/tui";
 import { beforeAll, describe, expect, test } from "vitest";
+import { armBlocksPart } from "../../../src/modes/interactive/components/arm-blocks.js";
+import { ChatSurface } from "../../../src/modes/interactive/components/chat-surface.js";
 import type { OverlayPorts } from "../../../src/modes/interactive/components/overlay-ports.js";
 import { WatchOverlay } from "../../../src/modes/interactive/components/watch-overlay.js";
 import { theme } from "../../../src/modes/interactive/theme/theme.js";
@@ -76,5 +78,26 @@ describe("T09 · watching the task log", () => {
 		expect(view.shown().every((row) => row.who === "relay")).toBe(true);
 		view.handleInput("\x1b0");
 		expect(view.render(137)[0]).toContain("watch upload-limits");
+	});
+
+	test("with the chat open, /stop leaves the view for T10's question in the chat, the watched agent chosen", async () => {
+		const board = t09Board();
+		const surface = new ChatSurface();
+		surface.attach(
+			liveHost(() => board, T09_NOW),
+			[{ id: "arm-blocks-test", install: armBlocksPart({ afterExit: () => {} }).install }],
+		);
+		surface.publishBoard(board);
+		const view = await watch();
+		// esc asks first; a key that is not an answer was typing, and goes on to the composer.
+		view.handleInput("\x1b");
+		for (const key of "/stop upload-limits") view.handleInput(key);
+		view.handleInput("\r");
+		await flush();
+		expect(view.isClosed).toBe(true);
+		const rows = surface.liveBlocks()[0]!.component.render(137).join("\n");
+		expect(rows).toContain("Stop which agent?");
+		expect(rows).toMatch(/› claude /u);
+		surface.dispose();
 	});
 });

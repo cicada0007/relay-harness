@@ -474,9 +474,11 @@ describe("the card in the chat", () => {
 		expect(runs()).toBe(1);
 		expect(card!.state()).toBe("settled");
 		expect(calls.refreshed).toBe(1);
-		const text = plain(card!.render(137)).join("\n");
-		expect(text).toContain("● Started upload-limits · codex · attached to this chat · /watch upload-limits");
-		expect(text).not.toMatch(/^\? Start/mu);
+		// Attached to this chat, the card folds to the request; the race block under it draws the steps (T08).
+		expect(plain(card!.render(137))).toEqual([
+			"",
+			"› add rate limiting to @src/api/upload.ts, 10 req/min per user, 429 with retry-after",
+		]);
 	});
 
 	test("q queues it without starting; n sends the message to the chat as it was; esc puts it back in the prompt", async () => {
@@ -544,9 +546,7 @@ describe("the card in the chat", () => {
 		await flush();
 		await flush();
 		expect(runs()).toBe(1);
-		expect(plain(card.render(137)).join("\n")).toContain(
-			"● Started upload-limits · 2 agents · attached to this chat",
-		);
+		expect(plain(card.render(137)).join("\n")).not.toContain("? Start 2 agents");
 	});
 
 	test("r says how the route is chosen, and nothing starts", async () => {
@@ -710,7 +710,7 @@ describe("the card's choices behind the canvas (C03, T07)", () => {
 		await flush();
 		await flush();
 		expect(choices).toEqual([{ only: ["codex"] }]);
-		expect(plain(card.render(145)).join("\n")).toContain("● Started upload-limits · codex · attached to this chat");
+		expect(plain(card.render(145)).join("\n")).not.toContain("Just codex");
 		const plan = {
 			arms: [
 				{
