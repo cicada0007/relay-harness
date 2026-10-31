@@ -1,6 +1,0 @@
-- When you start a task from the chat, its card folds to your request and the race block shows the rest: on tall terminals "● Task … (ctrl+t to expand)" above the agents (ctrl+t shows its steps), on shorter ones the steps Understood, Snapshot, Route and Started (C04, T08, T10). Agents already racing when the chat opened show up in the chat as soon as you say something.
-- `/stop` in the watch view asks "Stop which agent?" in the chat, with the agent you were watching chosen (T10). Esc's question there no longer swallows the next key you type.
-- ctrl+o opens the agent still at work, not the one waiting for its proof (C05). A removed line's tint now reads red on dark terminals, at higher contrast.
-- `/diff` is drawn as T14: the file column (sizes, what it proves and via which test, scope, what was not verified, the review note's line), one hunk at a time with long unchanged runs folded (`z` unfolds them), the change you are on tinted with its changed words, and the comment written under its hunk.
-- `relay queue "<text>"` says "✓ Queued <name> … starts now in its own sandbox / next / starts after …" (T11).
-- The first ^D's walk-away card says when the board should be done and where each plan will be at its reset, when the board has enough to say it (P2).

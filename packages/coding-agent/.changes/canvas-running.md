@@ -1,3 +1,0 @@
-- While a task runs the chat matches the canvas: the agents race as rows in the chat (C04) with "Working on …" above the prompt, or as one row each on shorter terminals (T08); `s` or esc asks which agent to stop and stops only that one, its work kept on its branch (T10).
-- The first ^D while agents work shows what keeps going without you (P2); the second leaves and says how you will hear (T11). `relay queue "<text>"` and `relay queue "#219"` add a task.
-- `/watch` (T09) and ctrl+o (C05, one agent's transcript with its diffs) are full screen with their own status line; `ctrl+]` then `d` goes back. `relay attach <task> [agent]` follows a task, or opens a stopped agent's own screen in a real PTY with Relay's one row at the bottom (M06).

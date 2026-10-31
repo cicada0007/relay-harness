@@ -1,6 +1,0 @@
-- Changed the asking card's choices to stand where the prompt is, as the design draws them: the "What now?" box, or the row of keys between two rules; typing anything else brings the prompt back with what you typed.
-- Changed the / palette to turn to the task of the latest card in the chat.
-- Fixed the running agents' rows drawing again under Home's own Running section, and Home going still when the chat opens with tasks already running.
-- Changed "Stop which agent?" so its question row stands where the prompt is.
-- Fixed the diff review's status line counting the task under review among those that need you.
-- Changed the first task's offer: the prompt says "describe a task, or type 1–3 to pick one · @ to mention a file", and the row under it says where plan usage lives from now on.
