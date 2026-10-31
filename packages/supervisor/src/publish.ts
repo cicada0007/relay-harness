@@ -1,7 +1,7 @@
 import { pushBranch } from "./git.js";
-import { createPullRequest, ENV_CREDENTIAL_HELPER } from "./github.js";
+import { createPullRequest, ENV_CREDENTIAL_HELPER, markPullRequestReady } from "./github.js";
 import { shortTitle } from "./report/format.js";
-import type { PublishContext, PullRequestRef, Task, TaskPublisher } from "./types.js";
+import type { GateResult, PublishContext, PullRequestRef, Task, TaskPublisher } from "./types.js";
 
 export interface GitHubPublisherOptions {
 	/** Main checkout that owns the task branches. */
@@ -22,6 +22,11 @@ export class PullRequestMovedError extends Error {}
 
 /**
  * Pushes a verified task's branch and opens (or reuses) its pull request.
+ *
+ * K10 (founder, 1 Nov 2026): every pull request opens as a draft, and is marked ready for review once L1 is proven, that
+ * is once Relay's own checks passed on the commit it pushed (`context.gates`). A run that opens drafts (`propose`) or a
+ * workflow that asks for one keeps it a draft. Marking it ready is the last step: if GitHub refuses it, the pull request
+ * is still there, a draft, and says so (`draft: true`), rather than the task losing its pull request.
  *
  * A follow-up on a pull request Relay opened (D-102, `task.followsUp`) is pushed to that pull request's branch instead,
  * a fast-forward of what it started from, and the pull request it names is the answer: no other one is opened. A push
@@ -49,7 +54,7 @@ export class GitHubPublisher implements TaskPublisher {
 			return { ...task.followsUp.pullRequest };
 		}
 		await pushBranch(this.options.repo, task.branch, credential);
-		return createPullRequest(
+		const opened = await createPullRequest(
 			token,
 			this.options.fullName,
 			{
@@ -57,10 +62,17 @@ export class GitHubPublisher implements TaskPublisher {
 				head: task.branch,
 				base: context.baseBranch.replace(/^origin\//u, ""),
 				body: pullRequestBody(task, context, this.options.fullName),
-				...(opensAsDraft(task, this.options.draft === true) ? { draft: true } : {}),
+				draft: true,
 			},
 			this.options.api,
 		);
+		if (opensAsDraft(task, this.options.draft === true) || !provenL1(context.gates)) {
+			return { ...opened, draft: true };
+		}
+		const ready = await markPullRequestReady(token, this.options.fullName, opened.number, this.options.api).catch(
+			() => false,
+		);
+		return ready ? opened : { ...opened, draft: true };
 	}
 }
 
@@ -70,6 +82,11 @@ export class GitHubPublisher implements TaskPublisher {
  */
 export function opensAsDraft(task: Pick<Task, "workflow">, runOpensDrafts: boolean): boolean {
 	return runOpensDrafts || task.workflow?.draft === true;
+}
+
+/** L1 (H6): Relay's own checks ran on the commit and every one passed. No checks is not a proof. */
+export function provenL1(gates: readonly GateResult[]): boolean {
+	return gates.length > 0 && gates.every((gate) => gate.exitCode === 0 && !gate.timedOut);
 }
 
 export function pullRequestTitle(task: Task): string {

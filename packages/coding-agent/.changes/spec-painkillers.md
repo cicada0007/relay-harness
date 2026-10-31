@@ -1,0 +1,1 @@
+- Pull requests open as drafts and are marked ready for review once Relay's own checks prove L1 (K10); a `propose` run or a workflow asking for drafts keeps them drafts.

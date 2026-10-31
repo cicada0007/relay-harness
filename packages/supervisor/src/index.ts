@@ -247,6 +247,7 @@ export {
 	listRevertCommits,
 	listReviewComments,
 	type MergedPullRequest,
+	markPullRequestReady,
 	type PullRequestDetails,
 	type PullRequestReview,
 	priorityFromLabels,
@@ -271,6 +272,7 @@ export {
 	GitHubPublisher,
 	type GitHubPublisherOptions,
 	PullRequestMovedError,
+	provenL1,
 	pullRequestBody,
 	pullRequestTitle,
 } from "./publish.js";
