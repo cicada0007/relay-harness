@@ -6,8 +6,8 @@ Scriptonia · Team · October
   Cloud pool    100h this month · 58h 20m used · resets Nov 1   ████████████░░░░░░░░ 58%   10h per active seat, pooled
 
   person      proven   cloud used / cap       plan usage, % of their own Claude / ChatGPT window
-  @maya           24   14h of 30h             claude wk 40% · codex wk 22%
   @arjun          41   32h of 40h  80%        claude wk 66% · codex wk 38%     ▲ alert sent to you and #relay · 10:14
+  @maya           24   14h of 30h             claude wk 40% · codex wk 22%
   @sam             2    0h of 20h             claude wk 4%                     joined Oct 22
   proven = tasks proven this month · usage is never shown in dollars · each person uses their own plan
 

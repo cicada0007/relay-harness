@@ -434,7 +434,12 @@ export function teamSheet(input: TeamSheetInput): TeamSheet | undefined {
 		title: { name: teamName, about: [PLAN_LABELS[plan.plan], ...(month ? [month] : [])] },
 		rows,
 		...(roster
-			? { people: roster.members.map((member) => personRow(member, sandbox?.periodStart, roster.slack?.channel)) }
+			? {
+					// K13 (founder, 1 Nov 2026): members by name, never by count; no leaderboard (foundations §11).
+					people: [...roster.members]
+						.sort((left, right) => left.login.localeCompare(right.login))
+						.map((member) => personRow(member, sandbox?.periodStart, roster.slack?.channel)),
+				}
 			: {}),
 		after,
 		choices,

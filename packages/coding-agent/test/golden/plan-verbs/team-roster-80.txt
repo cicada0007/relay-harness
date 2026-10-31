@@ -8,8 +8,8 @@ Scriptonia · Team · October
                 10h per active seat, pooled
 
   person      proven   cloud used / cap
-  @maya           24   14h of 30h
   @arjun          41   32h of 40h  80%
+  @maya           24   14h of 30h
   @sam             2    0h of 20h
   proven = tasks proven this month · usage is never shown in dollars
   each person uses their own plan

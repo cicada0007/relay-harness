@@ -492,6 +492,14 @@ describe("relay team (RT07)", () => {
 		for (const line of narrow.printed) expect(line.length).toBeLessThanOrEqual(80);
 	});
 
+	it("K13: the people are listed by name, never by how many tasks they proved", async () => {
+		const wide = await teamRun(team, 137, ROSTER);
+		const order = wide.printed
+			.map((line) => /^ {2}@(\w+)/u.exec(line)?.[1])
+			.filter((login): login is string => login !== undefined);
+		expect(order).toEqual(["arjun", "maya", "sam"]);
+	});
+
 	it("an admin at a terminal gets the menu; each choice opens the Team page where that change is made", async () => {
 		let written = "";
 		const opened: string[] = [];
