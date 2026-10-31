@@ -885,6 +885,30 @@ export class TUI extends Container {
 		this.requestRender();
 	}
 
+	/**
+	 * ^L (T19, "clear the screen · scrollback is kept"): what is on the screen scrolls up into the terminal's scrollback,
+	 * never erased (no CSI 2J or 3J), and the next frame is drawn from the top of an empty screen. The caller takes out
+	 * of the tree what should not be drawn again, or it is drawn again under the scrolled-away copy.
+	 */
+	clearScreen(): void {
+		if (this.stopped || this.fullscreen || this.linear) return;
+		if (this.previousLines.length > 0) {
+			const lineDiff = this.previousLines.length - 1 - this.hardwareCursorRow;
+			if (lineDiff > 0) this.terminal.write(`\x1b[${lineDiff}B`);
+			else if (lineDiff < 0) this.terminal.write(`\x1b[${-lineDiff}A`);
+		}
+		const rows = Math.max(1, this.terminal.rows);
+		this.terminal.write(`\r${"\n".repeat(rows)}\x1b[${rows}A`);
+		this.previousLines = [];
+		this.previousWidth = 0;
+		this.previousHeight = 0;
+		this.cursorRow = 0;
+		this.hardwareCursorRow = 0;
+		this.maxLinesRendered = 0;
+		this.previousViewportTop = 0;
+		this.requestRender();
+	}
+
 	/** Leave append-only output: what is still pending is printed, then the inline renderer starts on a fresh line. */
 	exitLinear(): void {
 		const linear = this.linear;

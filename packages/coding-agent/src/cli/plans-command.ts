@@ -121,6 +121,11 @@ export function plansLines(
 
 /* ── shared ───────────────────────────────────────────────────────────────── */
 
+/** `meterUsage` for later: what `relay upgrade` reads once the plan has changed. */
+export function meterUsageFor(agentDir: string, env: NodeJS.ProcessEnv): () => PlanUsage[] {
+	return () => meterUsage(agentDir, env);
+}
+
 /** What the plan meter last read of each plan, or the stand-in a capture sets (RELAY_PLAN_USAGE_FAKE). */
 export function meterUsage(agentDir: string, env: NodeJS.ProcessEnv): PlanUsage[] {
 	let store: PlanUsageStore | undefined;

@@ -242,6 +242,12 @@ export interface EditorOptions {
 	 * region. Scroll indicators are inlaid into the rules either way.
 	 */
 	frameStyle?: "rules" | "box";
+	/**
+	 * Added 31 Oct 2026 (T05, canvas round 2). The suggestions are drawn as the editor's own first rows, right above
+	 * its top rule and flush with the left edge, so what the chat shows above the prompt stays in view and moves up,
+	 * rather than being covered by an overlay. Off by default.
+	 */
+	autocompleteInline?: boolean;
 }
 
 const SLASH_COMMAND_SELECT_LIST_LAYOUT: SelectListLayoutOptions = {
@@ -295,6 +301,7 @@ export class Editor implements Component, Focusable {
 	private autocompleteStartToken: number = 0;
 	private autocompleteRequestId: number = 0;
 	private autocompleteOverlay?: OverlayHandle;
+	private readonly autocompleteInline: boolean;
 	private readonly autocompleteAnchorMarker = `\x1b_relay:autocomplete:${++autocompleteAnchorId}\x07`;
 	private readonly autocompleteOverlayComponent: Component = {
 		render: (width) => this.renderAutocompleteOverlay(width),
@@ -347,6 +354,7 @@ export class Editor implements Component, Focusable {
 		this.paddingX = Number.isFinite(paddingX) ? Math.max(0, Math.floor(paddingX)) : 0;
 		this.promptPrefix = options.promptPrefix ?? "";
 		this.frameStyle = options.frameStyle ?? "rules";
+		this.autocompleteInline = options.autocompleteInline === true;
 		const maxVisible = options.autocompleteMaxVisible ?? 5;
 		this.autocompleteMaxVisible = Number.isFinite(maxVisible) ? Math.max(3, Math.min(20, Math.floor(maxVisible))) : 5;
 	}
@@ -482,6 +490,32 @@ export class Editor implements Component, Focusable {
 		} else {
 			this.setTextInternal(this.history[this.historyIndex] || "");
 		}
+	}
+
+	/** ^R's search: the words searched for, and the history entry last shown for them. */
+	private historySearch: { query: string; index: number; shown: string } | undefined;
+
+	/**
+	 * ^R (T19, "search your history"): the newest earlier prompt that contains what is typed (any case) replaces it;
+	 * ^R again goes further back with the same words. An empty prompt steps through every earlier prompt. Typing anything
+	 * else starts a new search. Returns false when nothing (further back) matches, and leaves the prompt as it is.
+	 */
+	searchHistory(): boolean {
+		const text = this.getText();
+		const going = this.historySearch && this.historySearch.shown === text ? this.historySearch : undefined;
+		const query = going?.query ?? text.trim();
+		const needle = query.toLowerCase();
+		for (let index = (going?.index ?? -1) + 1; index < this.history.length; index++) {
+			const entry = this.history[index]!;
+			if (entry === text || !entry.toLowerCase().includes(needle)) continue;
+			if (!going) this.pushUndoSnapshot();
+			this.lastAction = null;
+			this.historyIndex = -1;
+			this.setTextInternal(entry);
+			this.historySearch = { query, index, shown: entry };
+			return true;
+		}
+		return false;
 	}
 
 	/** Internal setText that doesn't reset history state - used by navigateHistory */
@@ -663,7 +697,9 @@ export class Editor implements Component, Focusable {
 			result.push(renderSurfaceLine(truncateToWidth(line, frameWidth)));
 		}
 
-		return boxed ? this.closeFrameSides(result, frameWidth) : result;
+		const framed = boxed ? this.closeFrameSides(result, frameWidth) : result;
+		const above = this.inlineAutocompleteRows(width);
+		return above.length > 0 ? [...above, ...framed] : framed;
 	}
 
 	/**
@@ -706,6 +742,23 @@ export class Editor implements Component, Focusable {
 			const padding = " ".repeat(Math.max(0, inner - visibleWidth(line)));
 			return side + line + padding + side;
 		});
+	}
+
+	/**
+	 * With `autocompleteInline`: the suggestions as the editor's first rows, flush left at the full width (T05: the @
+	 * list and its keys right above the prompt's top rule). Empty when there are none, or the editor is not focused.
+	 */
+	inlineAutocompleteRows(width: number): string[] {
+		if (!this.drawsInline() || !this.focused || !this.autocompleteState || !this.autocompleteList) return [];
+		return this.autocompleteList
+			.render(width)
+			.filter((line, index, all) => !(index === all.length - 1 && line.trim() === ""))
+			.map((line) => (visibleWidth(line) > width ? truncateToWidth(line, width, "") : line));
+	}
+
+	/** Inline drawing is for file and folder suggestions; the slash commands keep their overlay. */
+	private drawsInline(): boolean {
+		return this.autocompleteInline && this.autocompleteKind !== "slash-command";
 	}
 
 	private renderAutocompleteOverlay(width: number): string[] {
@@ -2401,13 +2454,13 @@ export class Editor implements Component, Focusable {
 		}
 
 		this.autocompleteState = state;
-		if (!this.autocompleteOverlay) {
+		if (!this.autocompleteOverlay && !this.drawsInline()) {
 			this.autocompleteOverlay = this.tui.showOverlay(this.autocompleteOverlayComponent, {
 				width: "100%",
 				aboveMarker: this.autocompleteAnchorMarker,
 				offsetY: -1,
 				nonCapturing: true,
-				visible: () => this.focused && this.autocompleteState !== null,
+				visible: () => this.focused && this.autocompleteState !== null && !this.drawsInline(),
 			});
 		}
 	}

@@ -137,6 +137,12 @@ export interface ArmRunOutput {
 	 * permission refused, an approval asked for), which the arm runner parks. A question in `QUESTION.md` is read there.
 	 */
 	question?: ArmQuestion;
+	/**
+	 * Added 31 Oct 2026 (canvas round 2, T13/T17 "used 11% of your ChatGPT 5-hour window"). What the task has used of
+	 * the arm's plan's 5-hour window when the arm ended, as the plan meter read it; only for an arm on a Claude or
+	 * ChatGPT plan.
+	 */
+	planUsedPct?: number;
 }
 
 /** Works one arm with one harness. Never throws for the arm's own failure: it ends `failed` with a reason. */
@@ -367,6 +373,7 @@ async function runOneArm(
 			...(output.version ? { harnessVersion: output.version } : {}),
 			...(output.model ? { model: output.model } : {}),
 			...(output.turns !== undefined ? { turns: output.turns } : {}),
+			...(output.planUsedPct !== undefined ? { planUsedPct: output.planUsedPct } : {}),
 		};
 	};
 	const failed = (error: string): Promise<FinishedAttempt> =>
@@ -792,6 +799,10 @@ export async function repairArm(
 		...((output.model ?? attempt.model) ? { model: output.model ?? attempt.model } : {}),
 		...(attempt.turns !== undefined || output.turns !== undefined
 			? { turns: (attempt.turns ?? 0) + (output.turns ?? 0) }
+			: {}),
+		// The task's share is counted across the repair too: the later reading is the whole.
+		...((output.planUsedPct ?? attempt.planUsedPct) !== undefined
+			? { planUsedPct: output.planUsedPct ?? attempt.planUsedPct }
 			: {}),
 	};
 }

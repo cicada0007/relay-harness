@@ -93,7 +93,12 @@ describe("RT07 · relay team (admin), as drawn", () => {
 	it("renders the canvas's rows and colours at 139 columns", () => {
 		// Row 9 is the shell's prompt.
 		expectCanvas("RT07", teamScreen(RT07_SHEET, 139), 10, [
-			{ row: 37, decision: "drawn 11 columns past the window's edge", pastTheEdge: 139 },
+			{
+				row: 37,
+				decision: "drawn 11 columns past the window's edge · decision 13, the T-pages status line",
+				pastTheEdge: 139,
+				tForm: true,
+			},
 		]);
 	});
 });

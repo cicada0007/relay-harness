@@ -121,8 +121,8 @@ export interface StatusSegmentContext {
  * choose · enter answer · esc answer later"). It is drawn where T05 draws one, after the plan meter and before "? keys",
  * and it is the first thing to give way: its items go, last first, before the meter loses a column (M03 never lists a
  * hint among what is never cut). A left segment can also speak for the task in focus (T12 "upload-limits ⠧ verifying",
- * T15 "#214 stopped"): `replacesActivity` puts it where "1 running" or "idle" would be, and `zeroNeedYou` says "0 need
- * you" rather than nothing, as T09, T12 and T16 do.
+ * T15 "#214 stopped"): `focus` puts it where "1 running" or "idle" would be, and `zeroNeedYou` says "0 need you"
+ * rather than nothing, as T09 and T16 do (T12 says it on its own while the task runs).
  */
 export interface StatusSegment {
 	id: string;
@@ -131,9 +131,13 @@ export interface StatusSegment {
 	order: number;
 	/** The segment's text, already coloured, for this width; undefined or "" when it has nothing to say. */
 	render(context: StatusSegmentContext): string | undefined;
-	/** Left only: the words stand where the activity ("1 running", "idle") would be, while they say anything. */
-	replacesActivity?: boolean;
-	/** Left only: while the words say anything, the needs-you count shows even at 0 ("0 need you"). */
+	/**
+	 * A left segment about the one task in front of the person (T06 "upload-limits · not started, your call", T12
+	 * "upload-limits ⠧ verifying", T15 "#214 stopped"). While it says something it stands in for the running, waiting
+	 * and queued counts, right after the branch, and the needs-you count follows it.
+	 */
+	focus?: boolean;
+	/** Left only: while the words say anything, the needs-you count shows even at 0 ("0 need you", T09, T16). */
 	zeroNeedYou?: boolean;
 }
 

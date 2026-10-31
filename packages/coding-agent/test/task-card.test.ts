@@ -20,6 +20,7 @@ import {
 	draftRoute,
 	editDraft,
 	looksLikeTask,
+	readShareOf,
 	requirementChanges,
 	requirementsFromRequest,
 	type TaskDraft,
@@ -166,6 +167,24 @@ describe("the draft", () => {
 		);
 		expect(draft.writtenBy).toBe("criteria");
 		expect(draft.requirements).toHaveLength(3);
+	});
+
+	test("T06's 'under 1% of Claude': what reading used of the plan the contract call ran on, from the plan meter", async () => {
+		let reads = 0;
+		const usage = () => [{ provider: "claude" as const, fiveHourPct: reads++ === 0 ? 21.6 : 22.1, weekPct: 48 }];
+		const onPlan = ports({
+			usage,
+			requirements: async () => ({
+				value: { requirements: [{ id: "R1", text: "11th upload returns 429" }], assumptions: [] },
+				costUsd: 0,
+				model: "claude-plan/claude-haiku-5",
+			}),
+		});
+		const draft = await understandRequest(REQUEST, onPlan);
+		expect(draft.readShare).toEqual({ provider: "claude", pct: 0.5 });
+		// On an API key nothing of a plan was used, so the card says nothing about one.
+		expect((await understandRequest(REQUEST, ports({ usage }))).readShare).toBeUndefined();
+		expect(readShareOf("openai-codex/gpt-6.1-sol", [], [])).toEqual({ provider: "codex", pct: 0 });
 	});
 
 	test("fillers are not requirements; the title is the first clause", () => {

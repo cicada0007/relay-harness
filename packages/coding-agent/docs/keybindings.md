@@ -115,7 +115,9 @@ Only in fullscreen, which is opt-in (`/screen fullscreen`); inline, your termina
 
 | Keybinding id | Default | Description |
 |--------|---------|-------------|
-| `app.model.select` | `ctrl+l` | Open model selector |
+| `app.model.select` | *(none)* | Open model selector (`/model`; ctrl+l clears the screen since 31 Oct 2026) |
+| `app.history.search` | `ctrl+r` | Search your prompt history: the newest earlier prompt with what is typed; again goes further back |
+| `app.screen.clear` | `ctrl+l` | Clear the screen; the scrollback is kept |
 | `app.model.toggleScope` | `alt+s` | Toggle between all and scoped models |
 | `app.thinking.toggle` | `ctrl+t` | Collapse or expand thinking blocks |
 

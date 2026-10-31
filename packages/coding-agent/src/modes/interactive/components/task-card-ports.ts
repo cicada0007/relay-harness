@@ -118,6 +118,7 @@ export function queueStartPorts(cwd: string, options: QueueStartOptions = {}): T
 				...(draft.writtenBy === "person" ? { editedAt: at } : {}),
 				...(draft.model ? { model: draft.model } : {}),
 				...(draft.costUsd ? { costUsd: draft.costUsd } : {}),
+				...(draft.readShare ? { readShare: { ...draft.readShare } } : {}),
 				...(choice?.only && choice.only.length > 0
 					? { onlyAgents: choice.only.map((agent) => (agent === "claude" ? "claude-code" : agent) as HarnessId) }
 					: {}),

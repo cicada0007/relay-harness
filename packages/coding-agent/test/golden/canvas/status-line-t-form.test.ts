@@ -66,7 +66,7 @@ describe("the status line, T-pages form (decision 13)", () => {
 			id: "focus",
 			side: "left",
 			order: 10,
-			replacesActivity: true,
+			focus: true,
 			zeroNeedYou: true,
 			render: () => "#214 stopped",
 		});
@@ -81,7 +81,7 @@ describe("the status line, T-pages form (decision 13)", () => {
 			id: "focus",
 			side: "left",
 			order: 10,
-			replacesActivity: true,
+			focus: true,
 			zeroNeedYou: true,
 			render: () => "upload-limits ⠧ verifying",
 		});

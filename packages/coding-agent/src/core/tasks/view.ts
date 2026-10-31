@@ -424,6 +424,8 @@ export interface TaskView {
 	};
 	/** Added 30 Oct 2026 (results). Plan use while Understand read the task (C08): "understanding the task <1% of Claude". */
 	understandPct?: number;
+	/** Added 31 Oct 2026 (canvas round 2). Whose plan `understandPct` is of: T17's "understand  claude 1%". */
+	understandProvider?: PlanProvider;
 	/** Added 30 Oct 2026 (results). When Relay began verifying (C07 "Verifying upload-limits 1m 02s", T12). */
 	verifyingSince?: number;
 	/** Added 30 Oct 2026 (results). The snapshot the checks run on a clean copy of: T12 "clean copy of snap_9f2c". */

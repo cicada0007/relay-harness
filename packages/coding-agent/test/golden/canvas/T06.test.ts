@@ -4,9 +4,12 @@
  * prompt's and the status line's.
  */
 
+import type { Component } from "@relay/tui";
 import { beforeAll, describe, expect, test } from "vitest";
+import { TaskCard } from "../../../src/modes/interactive/components/task-card.js";
 import { fieldsQuestion, fieldsView } from "../../../src/modes/interactive/components/task-card-views.js";
 import { initTheme } from "../../../src/modes/interactive/theme/theme.js";
+import { canvasHost } from "./canvas-kit.js";
 import { golden, goldenRows, plainRows, roleDiffs, rowDiffs } from "./task-in/golden.js";
 import { uploadLimitsT06 } from "./task-in/samples.js";
 
@@ -35,5 +38,51 @@ describe("T06 · Understood, and the one question", () => {
 		expect(full).toContain(
 			"Read src/api/upload.ts, src/lib/redis.ts, src/lib/share.ts, src/middleware.ts, package.json",
 		);
+	});
+});
+
+describe("T06, T07 · the question and the editing keys stand in the prompt's place (rows 36–38)", () => {
+	const g = golden("T06");
+	const g7 = golden("T07");
+
+	async function opened() {
+		const { host } = canvasHost({ columns: g.size.cols, rows: g.size.rows });
+		let inPrompt: (Component & { handleInput?(data: string): void }) | undefined;
+		const chat = {
+			...host,
+			replacePrompt: (component: Component | undefined) => {
+				inPrompt = component;
+			},
+			promptReplacement: () => inPrompt,
+		};
+		const card = new TaskCard(chat, uploadLimitsT06().request, {
+			understand: async () => uploadLimitsT06(),
+			start: { add: async () => ({ taskId: "t1", name: "upload-limits" }), run: async () => "started" },
+			sendToChat: () => {},
+		});
+		await card.open();
+		const lines = card.render(g.size.cols);
+		await Promise.resolve();
+		return { card, lines, prompt: () => inPrompt };
+	}
+
+	test("the question is in the prompt's place between two rules, and not in the card", async () => {
+		const { card, prompt } = await opened();
+		expect(prompt()).toBeDefined();
+		const rows = plainRows(prompt()!.render(g.size.cols));
+		expect(rows[1]).toBe(goldenRows(g, 37, 37)[0]);
+		expect(rows[0]).toMatch(/^─+$/u);
+		expect(plainRows(card.render(g.size.cols)).join("\n")).not.toContain("? Start 2 agents");
+	});
+
+	test("its keys are the card's: e edits, and the keys of T07 take the place; esc gives the prompt back", async () => {
+		const { card, prompt } = await opened();
+		prompt()!.handleInput!("e");
+		expect(card.state()).toBe("editing");
+		expect(plainRows(prompt()!.render(g7.size.cols))[1]).toBe(goldenRows(g7, 37, 37)[0]);
+		prompt()!.handleInput!("\x1b");
+		expect(card.state()).toBe("gate");
+		prompt()!.handleInput!("\x1b");
+		expect(prompt()).toBeUndefined();
 	});
 });

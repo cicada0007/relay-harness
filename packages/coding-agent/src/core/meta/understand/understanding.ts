@@ -43,6 +43,11 @@ export interface StoredUnderstanding {
 	costUsd?: number;
 	/** The agents the person chose on the task card (C03's "Just codex"); unset, the router's choice stands. */
 	onlyAgents?: HarnessId[];
+	/**
+	 * Added 31 Oct 2026 (canvas round 2). What reading the request used of a plan, when the call ran on one: T06's
+	 * "under 1% of Claude", C08's "understanding the task <1% of Claude" and T17's "understand  claude 1%".
+	 */
+	readShare?: { provider: "claude" | "codex"; pct: number };
 }
 
 /** Where a task's understanding is kept: `<queue>/meta/understanding/<task>.json`. */
@@ -109,6 +114,12 @@ export function parseUnderstanding(value: unknown, taskId?: string): StoredUnder
 		...(typeof value.model === "string" ? { model: value.model } : {}),
 		...(typeof value.costUsd === "number" ? { costUsd: value.costUsd } : {}),
 		...(strings(value.onlyAgents).length > 0 ? { onlyAgents: strings(value.onlyAgents) as HarnessId[] } : {}),
+		...(isRecord(value.readShare) &&
+		(value.readShare.provider === "claude" || value.readShare.provider === "codex") &&
+		typeof value.readShare.pct === "number" &&
+		Number.isFinite(value.readShare.pct)
+			? { readShare: { provider: value.readShare.provider, pct: value.readShare.pct } }
+			: {}),
 	};
 }
 

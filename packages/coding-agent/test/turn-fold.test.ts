@@ -159,7 +159,8 @@ describe("the key that opens folded turns", () => {
 	   why the check below scans both declaration shapes. */
 	test("is alt+u, and takes nothing that was already bound", () => {
 		expect(KEYBINDINGS["app.turns.expand"].defaultKeys).toBe("alt+u");
-		expect(KEYBINDINGS["app.heartbeats.open"].defaultKeys).toBe("ctrl+r");
+		// Since 31 Oct 2026 ctrl+r searches the prompt's history (T19); heartbeats open with /heartbeats.
+		expect(KEYBINDINGS["app.history.search"].defaultKeys).toBe("ctrl+r");
 	});
 
 	test("is the only thing bound to it, in either layer", () => {

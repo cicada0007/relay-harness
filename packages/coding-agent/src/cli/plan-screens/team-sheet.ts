@@ -209,13 +209,15 @@ export function teamBody(sheet: TeamSheet, columns: number): Line[] {
 
 /** The menu in its box and the status line, or the footer for somebody who is not an admin. */
 export function teamMenu(sheet: TeamSheet, columns: number, selected = 0): Line[] {
-	if (sheet.choices.length === 0) return sheet.footer.length > 0 ? [[], ...sheet.footer] : [];
+	// Decision 13: a member, or no roster, still gets the status line under the footer, without keys.
+	const status = statusLine([], sheet.usage, columns, sheet.where);
+	if (sheet.choices.length === 0) return [...(sheet.footer.length > 0 ? [[], ...sheet.footer] : []), status];
 	return [
 		[],
 		...box(choiceLines(sheet.choices, selected, columns - 4, { detailAt: TEAM_DETAIL_AT }), columns, "green").map(
 			trimEnd,
 		),
-		statusLine([...sheet.where, "enter choose", "esc close"], sheet.usage, columns),
+		statusLine(["enter choose", "esc close"], sheet.usage, columns, sheet.where),
 	];
 }
 

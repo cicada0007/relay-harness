@@ -28,6 +28,8 @@ export interface ArmRow {
 	durationMs: number;
 	picked: boolean;
 	error?: string;
+	/** Added 31 Oct 2026. What the task had used of the arm's plan's 5-hour window when it ended, for a plan arm. */
+	usage5hPct?: number;
 	/** The same, in words a person reads. */
 	words: {
 		harness: string;
@@ -59,6 +61,7 @@ export function armRows(attempts: readonly FinishedAttempt[], picked: string | n
 			durationMs: attempt.durationMs,
 			picked: arm.id === picked,
 			...(attempt.error ? { error: attempt.error } : {}),
+			...(attempt.planUsedPct !== undefined ? { usage5hPct: Math.round(attempt.planUsedPct) } : {}),
 			words: {
 				harness: harnessName(arm.harness),
 				model: modelWords(model),

@@ -67,7 +67,7 @@ The Python kernel runtime is set up automatically on first invocation. Set `RELA
 
 ## Providers & Models
 
-For each built-in provider, Relay maintains a list of tool-capable models, updated with every release. Authenticate via subscription (`/login`) or API key, then select any model from that provider via `/model` (or Ctrl+L).
+For each built-in provider, Relay maintains a list of tool-capable models, updated with every release. Authenticate via subscription (`/login`) or API key, then select any model from that provider via `/model`.
 
 **Subscriptions:**
 - OpenAI ChatGPT Plus/Pro (Codex)
@@ -170,7 +170,8 @@ See `/hotkeys` for the full list. Customize via `~/.relay/agent/keybindings.json
 | Ctrl+C twice | Exit while the exit hint is visible |
 | Escape | Clear the input without interrupting active work |
 | Escape twice | Open `/tree` |
-| Ctrl+L | Open model selector |
+| Ctrl+L | Clear the screen, keep the scrollback |
+| Ctrl+R | Search your prompt history |
 | Ctrl+P / Shift+Ctrl+P | Cycle scoped models forward/backward |
 | Ctrl+O | Collapse/expand tool output |
 | Ctrl+T | Collapse/expand thinking blocks |

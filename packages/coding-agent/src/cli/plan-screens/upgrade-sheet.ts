@@ -95,7 +95,7 @@ export function pickerLines(
 	const detailAt = longest + 3 + CHOSEN.length + 3;
 	const lines = box(choiceLines(shown, selected, columns - 4, { detailAt }), columns, "green").map(trimEnd);
 	if (options.chosen === undefined)
-		lines.push(statusLine([...(options.where ?? []), "enter choose", "esc close"], [], columns));
+		lines.push(statusLine(["enter choose", "esc close"], [], columns, options.where ?? []));
 	return lines;
 }
 

@@ -56,6 +56,8 @@ export interface TaskCounts {
 	waiting: number;
 	queued: number;
 	proven: number;
+	/** Of the running ones, those Relay is checking now (T21's "1 verifying"). */
+	verifying: number;
 }
 
 export function taskCounts(views: readonly TaskView[]): TaskCounts {
@@ -66,6 +68,7 @@ export function taskCounts(views: readonly TaskView[]): TaskCounts {
 		waiting: count(["waiting"]),
 		queued: count(["queued"]),
 		proven: count(["proven"]),
+		verifying: views.filter((view) => view.state === "running" && view.phase === "verifying").length,
 	};
 }
 
@@ -76,7 +79,12 @@ export interface StatusLineData {
 	board: () => TaskBoard | undefined;
 	/** The plan meter, at most `room` columns wide on a line `columns` wide, coloured; "" or undefined when none. */
 	planMeter: (columns: number, room: number) => string | undefined;
+	/** Whether the prompt has something typed in it (T05: the prompt's keys move to the status line). */
+	typing?: () => boolean;
 }
+
+/** T05: while something is typed, the prompt's keys, between the meter and "? keys". */
+export const TYPING_KEYS = "enter send · ctrl+j newline";
 
 export class StatusLineComponent {
 	constructor(
@@ -112,7 +120,10 @@ export class StatusLineComponent {
 			.statusSegments("right")
 			.map((segment) => safeRender(() => segment.render(context)))
 			.filter((text): text is string => !!text);
+		const typing = this.data.typing?.() === true;
 		const keys = theme.fg("muted", "? keys");
+		// T05: while something is typed, the prompt's own keys are a hint like any card's, after the others.
+		if (typing) hints = [...hints, ...TYPING_KEYS.split(HINT_SPLIT).map((item) => theme.fg("muted", item))];
 		// Round 2 (decision 13, M03): the meter narrows by M03's own steps (resets, then "34%·52") before a hint item
 		// goes, but it never drops out while a hint is shown: the hint's items go, last first, before that. The registered
 		// right segments go after the hint, last first; only then does the meter take M03's last step.
@@ -158,20 +169,32 @@ export class StatusLineComponent {
 		const board = context.board;
 		const head = theme.bold(theme.fg("text", board?.repo ?? basename(this.data.cwd())));
 		const branch = this.data.branch();
-		const focus: string[] = [];
-		const after: string[] = [];
+		// One rule (canvas round 2, #280 + #281): a `focus` segment (the task in front of the person) speaks where the
+		// counts would be; then the needs-you count; then the other left segments. "0 need you" is said, plain, when a
+		// segment asks for it (`zeroNeedYou`) or, from 100 columns, while something is going on or another segment follows.
+		const focused: string[] = [];
+		const others: string[] = [];
 		let zeroNeedYou = false;
 		for (const segment of this.surface.statusSegments("left")) {
 			const text = safeRender(() => segment.render(context));
 			if (!text) continue;
-			(segment.replacesActivity ? focus : after).push(text);
+			(segment.focus === true ? focused : others).push(text);
 			if (segment.zeroNeedYou) zeroNeedYou = true;
 		}
 		const parts: string[] = [];
-		const words = countWords(board, context.columns, { activity: focus.length === 0, zeroNeedYou });
-		parts.push(...focus);
-		if (words) parts.push(words);
-		parts.push(...after);
+		if (focused.length > 0) {
+			// T12, T15: the task in front of the person instead of the counts, then what needs the person ("0 need you"
+			// only while something runs, T12; a card not started yet says nothing more, T06).
+			parts.push(...focused);
+			const counts = board ? taskCounts(board.views) : undefined;
+			const going = !!counts && counts.working + counts.waiting > 0;
+			const needs = needYouWords(board, zeroNeedYou || (going && context.columns >= COUNTS_FULL_WIDTH));
+			if (needs) parts.push(needs);
+		} else {
+			const words = countWords(board, context.columns, others.length > 0, zeroNeedYou);
+			if (words) parts.push(words);
+		}
+		parts.push(...others);
 		// T03: "scriptonia main · idle": the repository bright, the branch after one space, the rest quiet.
 		const where = branch
 			? `${head} ${branch === "detached" ? theme.fg("warning", branch) : theme.fg("muted", branch)}`
@@ -197,30 +220,46 @@ export const COUNTS_FULL_WIDTH = 100;
 /**
  * "1 running · 1 queued ·  3  need you", "idle", "idle ·  1  needs you"; "" before the first board (or outside a
  * repository). Under `COUNTS_FULL_WIDTH` columns, waiting and queued are left out (T23: the needs-you count first).
- * `activity: false` leaves out "1 running" and "idle" (a task in focus speaks in their place, T12, T15);
- * `zeroNeedYou` says "0 need you", plain, where there is nothing to wait on (T09, T12, T16).
+ *
+ * **Amendment, 31 Oct 2026 (canvas round 2).** When nothing needs the person, "0 need you" is said in plain words
+ * while something is going on (T12, T19, T21: a task running, waiting or queued) or another segment follows (T16's
+ * lessons), from 100 columns, or wherever `zero` asks for it (T09); a quiet repository is just "idle" (T03).
  */
 export function countWords(
 	board: TaskBoard | undefined,
 	columns = COUNTS_FULL_WIDTH,
-	options: { activity?: boolean; zeroNeedYou?: boolean } = {},
+	more = false,
+	zero = false,
 ): string {
 	if (!board) return "";
 	const counts = taskCounts(board.views);
 	const full = columns >= COUNTS_FULL_WIDTH;
 	const words: string[] = [];
-	if (options.activity !== false) {
-		if (counts.working > 0) words.push(theme.fg("muted", `${counts.working} running`));
-		if (full && counts.waiting > 0) words.push(theme.fg("muted", `${counts.waiting} waiting`));
-		if (full && counts.queued > 0) words.push(theme.fg("muted", `${counts.queued} queued`));
-		if (words.length === 0) words.push(theme.fg("muted", "idle"));
-	}
-	if (counts.needYou > 0) {
-		words.push(
-			`${theme.inverse(` ${counts.needYou} `)}${theme.fg("muted", ` ${counts.needYou === 1 ? "needs" : "need"} you`)}`,
-		);
-	} else if (options.zeroNeedYou) words.push(theme.fg("muted", "0 need you"));
+	// T21: a task Relay is checking is "verifying", not "running", from 100 columns.
+	const running = full ? counts.working - counts.verifying : counts.working;
+	if (running > 0) words.push(theme.fg("muted", `${running} running`));
+	if (full && counts.waiting > 0) words.push(theme.fg("muted", `${counts.waiting} waiting`));
+	if (full && counts.verifying > 0) words.push(theme.fg("muted", `${counts.verifying} verifying`));
+	if (full && counts.queued > 0) words.push(theme.fg("muted", `${counts.queued} queued`));
+	const busy = words.length > 0;
+	if (!busy) words.push(theme.fg("muted", "idle"));
+	const needs = needYouWords(board, zero || (full && (busy || more)));
+	if (needs) words.push(needs);
 	return words.join(theme.fg("muted", SEP));
+}
+
+/**
+ * The needs-you count: its number inverse (T00: inverse means "waiting for you"), "1 needs you", "3 need you"; with
+ * `zero`, "0 need you" in plain words when nothing does (nothing is waiting, so nothing is inverse); else "".
+ */
+export function needYouWords(board: TaskBoard | undefined, zero = false): string {
+	const needing = board ? board.views.filter((view) => NEEDS_YOU_STATES.includes(view.state)) : [];
+	const count = needing.length;
+	if (count === 0) return zero && board ? theme.fg("muted", "0 need you") : "";
+	// T22: one task, stopped on main's red tests, waiting for the answer to "allow these and continue?".
+	const asks = count === 1 && needing[0]!.stop?.kind === "red-main";
+	const words = asks ? "needs your answer" : count === 1 ? "needs you" : "need you";
+	return `${theme.inverse(` ${count} `)}${theme.fg("muted", ` ${words}`)}`;
 }
 
 function safeRender(render: () => string | undefined): string | undefined {

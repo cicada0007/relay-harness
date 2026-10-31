@@ -91,7 +91,7 @@ export function whereToRunLines(input: WhereToRun, columns: number, selected = 0
 	];
 	return [
 		...box(inner, columns, "green").map(trimEnd),
-		statusLine([...input.where, "enter go", "esc cancel"], input.usage, columns),
+		statusLine(["enter go", "esc cancel"], input.usage, columns, input.where),
 	];
 }
 

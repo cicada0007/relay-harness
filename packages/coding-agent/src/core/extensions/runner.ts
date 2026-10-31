@@ -66,6 +66,8 @@ const RESERVED_KEYBINDINGS_FOR_EXTENSION_CONFLICTS = [
 	"app.exit",
 	"app.suspend",
 	"app.model.select",
+	"app.history.search",
+	"app.screen.clear",
 	"app.tools.expand",
 	"app.messages.expand",
 	"app.edits.expand",

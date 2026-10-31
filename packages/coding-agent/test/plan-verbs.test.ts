@@ -304,6 +304,8 @@ describe("relay upgrade at a terminal (RT03)", () => {
 			},
 			now: () => clock,
 			askSync: async () => undefined,
+			where: ["scriptonia", "main"],
+			usage: () => USAGE,
 			...input.extra,
 		};
 		return {
@@ -510,9 +512,11 @@ describe("relay team (RT07)", () => {
 	it("a member gets no menu, only where the changes are made", async () => {
 		const member = { ...ROSTER, you: { login: "sam", role: "member" as const } };
 		const result = await teamRun(team, 137, member, [], { interactive: true });
-		expect(result.printed.at(-1)).toBe(
+		expect(result.printed.at(-2)).toBe(
 			"  Cloud caps, the policy and invites are on the Team page: https://relayevals.com/control/team",
 		);
+		// Decision 13: the status line under it, in the T-pages form, with no keys (nothing here takes one).
+		expect(result.printed.at(-1)).toMatch(/^scriptonia main {2,}/u);
 	});
 
 	it("reads the roster defensively: another schema, or a missing login, is no roster", () => {
