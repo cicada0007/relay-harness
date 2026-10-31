@@ -31,13 +31,15 @@
 
 import { type Component, type Focusable, matchesKey, truncateToWidth, visibleWidth } from "@relay/tui";
 import type { TaskBoard, TaskVerb } from "../../../cli/task-verbs.js";
-import { boardOrder, taskRef } from "../../../cli/task-words.js";
+import { awaitsReview, boardOrder, readyToMerge, taskRef } from "../../../cli/task-words.js";
 import { APP_NAME } from "../../../config.js";
 import { type AwaySummary, formatAwayDuration, getNotifyHub } from "../../../core/notify/index.js";
 import type { PlanUsage, TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
 import type { ChatSurface, ChatSurfaceHost, ChatSurfacePart } from "./chat-surface.js";
 import { showProofCheckFor } from "./task-cards.js";
+
+export { awaitsReview, readyToMerge };
 
 /** Away this long or more reads "yesterday 17:52 → now" rather than "42m". */
 const LONG_AWAY_MS = 6 * 60 * 60 * 1000;
@@ -143,19 +145,6 @@ export function recapOf(input: {
 			.slice(0, MAX_CHOICES)
 			.map(choiceOf),
 	};
-}
-
-/**
- * Whether a proven task's pull request can be merged now: it is open and ready, and it waits on nobody's review. One
- * that waits on a reviewer (P3 "review from @api-team", P4 "merge once @api-team approves") is read, not merged.
- */
-export function readyToMerge(view: TaskView): boolean {
-	return !!view.pullRequest && !view.pullRequest.draft && !awaitsReview(view);
-}
-
-/** The reviewer a proven pull request still waits on for L3: P3 "@api-team". Undefined once approved (L3) or when none. */
-export function awaitsReview(view: TaskView): string | undefined {
-	return view.proof?.approver && view.proof.level !== "L3" ? view.proof.approver : undefined;
 }
 
 /** P3's order: answer first, then what is ready to merge, then the proofs to read, then the stops to decide on. */

@@ -171,6 +171,17 @@ export function queueTaskPorts(
 			const base = (await store.read()).baseBranch;
 			return { base, ...(await mergePullRequest(token.token, identity.github, view.pullRequest.number)) };
 		},
+		async mergeWhenApproved(view) {
+			const { identity } = await needRepo();
+			if (!view.pullRequest) throw new Error(`${view.name} has no pull request.`);
+			if (!identity.github)
+				throw new Error(`${identity.path} is not a GitHub repository, so there is nothing to merge.`);
+			const token = await resolveGitHubToken();
+			if (!token) {
+				throw new Error("Merging needs GitHub: sign in with gh auth login, or set GH_TOKEN, then run this again.");
+			}
+			await mergePullRequestWhenApproved(token.token, identity.github, view.pullRequest.number);
+		},
 		async mergeLocal(view) {
 			const { identity, store } = await needRepo();
 			const base = (await store.read()).baseBranch;
@@ -528,6 +539,47 @@ export async function mergePullRequest(
 		throw new Error(`GitHub did not merge PR #${number}: ${reason}.`);
 	}
 	return typeof body.sha === "string" ? { sha: body.sha } : {};
+}
+
+/**
+ * P4 option 2: asks GitHub to squash-merge a pull request once its required reviews and checks pass (auto-merge), so
+ * nothing is merged before the approval. GitHub's own reason when it will not (auto-merge is off for the repository,
+ * or the pull request is already mergeable and needs no wait); nothing is merged then either.
+ */
+export async function mergePullRequestWhenApproved(
+	token: string,
+	fullName: string,
+	number: number,
+	fetchImpl: typeof fetch = fetch,
+): Promise<void> {
+	const headers = {
+		Accept: "application/vnd.github+json",
+		Authorization: `Bearer ${token}`,
+		"User-Agent": "relay-queue",
+		"X-GitHub-Api-Version": "2022-11-28",
+		"Content-Type": "application/json",
+	};
+	const pull = await fetchImpl(`${GITHUB_API}/repos/${fullName}/pulls/${number}`, { headers });
+	const read = (await pull.json().catch(() => ({}))) as { node_id?: unknown; message?: unknown };
+	if (!pull.ok || typeof read.node_id !== "string") {
+		const reason = typeof read.message === "string" ? read.message : `it answered ${pull.status}`;
+		throw new Error(`GitHub did not say which pull request #${number} is: ${reason}.`);
+	}
+	const response = await fetchImpl(`${GITHUB_API}/graphql`, {
+		method: "POST",
+		headers,
+		body: JSON.stringify({
+			query: "mutation($id: ID!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: SQUASH }) { pullRequest { number } } }",
+			variables: { id: read.node_id },
+		}),
+	});
+	const body = (await response.json().catch(() => ({}))) as { errors?: Array<{ message?: unknown }> };
+	if (!response.ok || body.errors?.length) {
+		const reason =
+			body.errors?.map((error) => (typeof error.message === "string" ? error.message : "")).join("; ") ||
+			`it answered ${response.status}`;
+		throw new Error(`GitHub won't merge PR #${number} once it is approved: ${reason}. Nothing was merged.`);
+	}
 }
 
 /** Lessons waiting for the person (D-90's held proposals), then the ones every session uses. */

@@ -1,3 +1,4 @@
 - Pull requests open as drafts and are marked ready for review once Relay's own checks prove L1 (K10); a `propose` run or a workflow asking for drafts keeps them drafts.
 - The return recap (P3) says "review from @api-team" for a proven pull request that waits on a reviewer and offers to read its proof instead of merging it; "Read the proof for PR #…" opens the proof card (P4), and "Merge PR #…" chosen there merges at once.
 - `relay merge` says what P4 draws: "✓ Merged PR #233 · <title> · squash into main".
+- P4's "Fine as is — merge once @api-team approves" no longer merges before the approval: Relay turns on GitHub's auto-merge (squash) and says "PR #231 is waiting on @api-team. Relay will merge it when they approve and CI is green." (P5's first line).

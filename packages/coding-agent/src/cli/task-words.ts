@@ -57,6 +57,21 @@ export function taskRef(view: TaskView): string {
 	return view.name.startsWith("#") ? view.name.slice(1) : view.name;
 }
 
+/** The reviewer a proven pull request still waits on for L3: P3 "review from @api-team". Undefined once approved or when none. */
+export function awaitsReview(view: TaskView): string | undefined {
+	return view.state === "proven" && view.proof?.approver && view.proof.level !== "L3"
+		? view.proof.approver
+		: undefined;
+}
+
+/**
+ * Whether a proven task's pull request can be merged now: open, ready, and waiting on nobody's review. One that waits on
+ * a reviewer (P3 "review from @api-team", P4 "merge once @api-team approves") is merged only once they approve.
+ */
+export function readyToMerge(view: TaskView): boolean {
+	return !!view.pullRequest && !view.pullRequest.draft && !awaitsReview(view);
+}
+
 /** Sorts views into the board's order: by state (M02), then the newest change first. */
 export function boardOrder(views: readonly TaskView[]): TaskView[] {
 	const rank = (state: TaskState) => TASK_STATE_ORDER.indexOf(state);

@@ -23,6 +23,7 @@ import type { TaskAnswer } from "../core/tasks/answers.js";
 import type { PlanUsage, TaskView } from "../core/tasks/view.js";
 import type { TaskLogLine } from "./task-log.js";
 import {
+	awaitsReview,
 	boardOrder,
 	type Clock,
 	cut,
@@ -134,6 +135,12 @@ export interface TaskVerbPorts {
 	openUrl(url: string): void;
 	/** Merges the task's pull request; says into which branch and with which commit. */
 	merge(view: TaskView): Promise<{ base: string; sha?: string }>;
+	/**
+	 * Added 1 Nov 2026 (P4 option 2, P5's first line): asks GitHub to merge the pull request once its reviewer approves
+	 * and CI is green (GitHub's auto-merge, squash), so Relay never merges before the approval. Throws GitHub's reason
+	 * when it will not, and then nothing is merged.
+	 */
+	mergeWhenApproved?(view: TaskView): Promise<void>;
 	/**
 	 * Added 30 Oct 2026 (C12, match the canvas). Merges a proven task that has no pull request on this machine: its
 	 * branch, squashed, into the base branch checked out here. Unset where Relay can only merge through GitHub.
@@ -266,6 +273,24 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 					`Merged ${view.branch} into ${merged.base} on this machine (squash)${merged.sha ? ` · ${merged.sha.slice(0, 7)}` : ""}`,
 				);
 				for (const line of learned) ports.print(line);
+				return 0;
+			}
+			// P4: "Fine as is — merge once @api-team approves" never merges before the approval (L3).
+			const reviewer = awaitsReview(view);
+			if (reviewer) {
+				if (!ports.mergeWhenApproved) {
+					throw new Error(
+						`PR #${view.pullRequest.number} waits on ${reviewer}, so Relay won't merge it before they approve. Merge it on GitHub once they do.`,
+					);
+				}
+				await ports.mergeWhenApproved(view);
+				if (json) {
+					printJson({ task: view.id, pullRequest: view.pullRequest, merged: false, mergesWhenApproved: reviewer });
+					return 0;
+				}
+				ports.print(
+					`● PR #${view.pullRequest.number} is waiting on ${reviewer}. Relay will merge it when they approve and CI is green.`,
+				);
 				return 0;
 			}
 			const merged = await ports.merge(view);
