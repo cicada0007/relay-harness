@@ -12,6 +12,10 @@
  * time it was asked set quietly at the right margin. A long-running session is
  * read by someone who left and came back, and "when did I ask for this" is the
  * first question they have.
+ *
+ * Amended 1 Nov 2026 (the written design spec, Chat UI · full `.um`): the chat's own row for what the person said
+ * (`renderChatUserRow`) is `› what you asked` on the user-message ground across the width, with no clock time, as
+ * C02, C03, C04, C10 and C12 draw it. `renderUserRow` keeps the time for the callers that still ask for it.
  */
 
 import { visibleWidth } from "@relay/tui";
