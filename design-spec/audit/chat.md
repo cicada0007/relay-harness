@@ -101,3 +101,17 @@ sub-steps and error column, C12's return recap and lesson proposed, C07's `You a
   anything") stay a chat message? The board says typing answers; the build follows the board while the card asks.
 - C08/C12 colour of a race loss (`✗ stopped`, quiet on the board vs red in §3): kept quiet as drawn.
 - Page Q1: what "need you" counts (stopped and proven-ready rows vs questions only).
+
+## Result (fix pass, 1 Nov 2026)
+
+Fixed: S1 1–5, S2 6–11 (each with a test: `test/arm-blocks.test.ts`, `test/chat-cards.test.ts`, `test/task-view.test.ts`,
+`test/user-message.test.ts`, goldens `C07`, `C08`, `T12`). Also: a stalled agent's word is no longer cut in the racing
+rows (`◌ no output …` → `◌ no output for 14m20s`). Not fixed: 13 (the merge verb's own line, shared with the shell) and
+the other lanes' items above; C06's placeholder `type to tell claude what to do instead, or ask anything` needs the
+prompt's placeholder hook in interactive-mode (foundations).
+
+Kit, before → after (same fixtures): C01 72→72 · C02 30→30 · C03 65→65 · C04 42→42 · C05 28→28 · C06 40→41 · C07 65→74 ·
+C08 71→71 · C09 26→26 · C10 53→53 · C11 84→85 · C12 36→37 · T12 66→69 · T13 65→64 · T15 54→57 · T21 53→52 · T22 47→47.
+T13 and T21 drop a point because the build now tells the truth the fixtures hold (claude was stopped by the race, not
+failed; a parked agent has no spinner) where the board's sample says otherwise. Most remaining distance is data the
+kit's records do not carry (listed above) and other lanes' parts (status line, home, views).
