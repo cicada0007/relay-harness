@@ -222,7 +222,7 @@ describe("relay status (T11, M02)", () => {
 	it("says how to start when there are no tasks", async () => {
 		const { printed } = await run("status", [], { boards: [[]], now: RACE_START });
 		expect(printed).toEqual([
-			"scriptonia · 0 running · 0 need you",
+			"scriptonia · 0 running",
 			"",
 			'No tasks here yet. Hand one to Relay: relay queue add "<what to do>"',
 		]);

@@ -5,3 +5,4 @@
 - `?` keys: "Y    default · N if risky", since a destructive question defaults to N.
 - Watch, diff and /lessons hide the needs-you count at 0 and draw it as the inverse chip otherwise; watch's stop question spells out "esc cancel".
 - /config's key row stands in the prompt's place while it has the keyboard.
+- `relay status` in a shell ends with how to re-attach to what runs ("Re-attach  relay attach <task> …"), and hides "0 need you".

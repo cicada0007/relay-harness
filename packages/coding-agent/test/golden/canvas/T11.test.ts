@@ -8,6 +8,7 @@ import type { QueueFile, Task } from "@relay/supervisor";
 import { beforeAll, describe, expect, test } from "vitest";
 import { isQueuedTaskText } from "../../../src/cli/public-command.js";
 import { queuedRow, startsWords } from "../../../src/cli/queued-row.js";
+import { reattachLines } from "../../../src/cli/task-words.js";
 import { detachNote, workedTasks } from "../../../src/modes/interactive/components/arm-blocks.js";
 import { t10Board } from "./running-fixtures.js";
 import { expectGoldenRows, golden, useRelayTheme } from "./running-golden.js";
@@ -88,5 +89,11 @@ describe("T11 · detach and queue from the shell", () => {
 		} finally {
 			globals[key] = kept;
 		}
+	});
+
+	test("`relay status` in a shell ends with the design's Re-attach block (rows 26–27), naming the agent still working", () => {
+		const views = workedTasks(t10Board()).map((task) => task.view);
+		expectGoldenRows("T11", reattachLines(views), { at: 26, colours: false });
+		expect(reattachLines([])).toEqual([]);
 	});
 });
