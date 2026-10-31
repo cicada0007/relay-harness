@@ -80,6 +80,7 @@ import {
 	gatePassed,
 	LocalCheckRunner,
 	type QueueCommands,
+	runTestCounts,
 } from "@relay/supervisor";
 import { RELAY_ARCH } from "../../arch/relay-arch.generated.js";
 import type { RelayArchVerify } from "../../arch/schema.js";
@@ -912,6 +913,7 @@ async function projectChecks(
 			const passed = gatePassed(result);
 			const allowed = result.allowed && result.allowed.length > 0 ? result.allowed : undefined;
 			const failing = passed ? undefined : failingTestNames(result.output);
+			const tests = runTestCounts(result.output);
 			checks.push({
 				name: named(gate),
 				kind: "project",
@@ -923,6 +925,7 @@ async function projectChecks(
 						: `${ending(result)} in ${place}:\n${outputOf(result)}`,
 				...(allowed ? { allowed: [...allowed] } : {}),
 				...(failing ? { failing } : {}),
+				...(tests ? { tests } : {}),
 			});
 			if (!passed) stop ??= "a check before it failed";
 		}

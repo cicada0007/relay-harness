@@ -56,7 +56,7 @@ describe("C11 · upload-limits in focus", () => {
 		const palette = new CommandPalette({ host, surface, run: (text) => ran.push(text) }).open();
 		expect(palette.view.layout).toBe("c11");
 		expect(surface.liveBlocks("below")).toHaveLength(1);
-		const status = surface.statusSegments("left").map((segment) => segment.render({ columns: 140, board: BOARD }));
+		const status = surface.statusSegments("keys").map((segment) => segment.render({ columns: 140, board: BOARD }));
 		expect(status).toContain(painted("dim", "↑↓ choose · tab complete · enter run · each works from your shell"));
 		surface.dispatchKey(ENTER, { editorFocused: true, editorEmpty: false, streaming: false });
 		expect(ran).toEqual(["/merge 231"]);

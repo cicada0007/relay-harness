@@ -3,6 +3,7 @@
  * question asked and the chat's answer) and 41 (the status line) are other lanes'.
  */
 
+import stripAnsi from "strip-ansi";
 import { beforeAll, describe, expect, test } from "vitest";
 import { StopCard, setStopBell } from "../../../src/modes/interactive/components/stop-card.js";
 import { at, fakeChat, golden, rolesOf, screenDiffs, truecolorTheme } from "./results-kit.js";
@@ -54,5 +55,14 @@ describe("C10 · the honest stop card", () => {
 		card.handleKey("l", { editorFocused: true, editorEmpty: true, streaming: false });
 		await Promise.resolve();
 		expect(calls.verbs).toEqual(["log 214"]);
+	});
+
+	test("a package missing from Relay's sandbox (needs-package with `missing`) is still C10's red box, not P5's rows", () => {
+		const { host, chat } = fakeChat(at(10, 50));
+		const view = { ...c10View, stop: { ...c10View.stop!, kind: "needs-package" as const, missing: "webkit" } };
+		const card = new StopCard(host, view, undefined);
+		chat.push(card);
+		const lines = card.render(140);
+		expect(stripAnsi(lines[0] ?? "")).toMatch(/^╭─✗ Stopped/u);
 	});
 });

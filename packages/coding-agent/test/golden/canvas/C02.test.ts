@@ -1,12 +1,18 @@
 /**
- * C02 · Asking about the code (140×44). Row 39, the answer line, is drawn by the answer-line part. Rows 10–37 (the
- * question, the reply with its tool lines and the code excerpt) are the chat transcript's own renderers, not yet
- * redrawn to the canvas (see the PR's "not done"); rows 40–43 are the prompt's and the status line's.
+ * C02 · Asking about the code (140×44). Row 39, the answer line, is drawn by the answer-line part. Rows 14–20 are the
+ * chat's tool rows (`tool-row.ts`, a kernel cell of one shell command drawn as a tool call), rows 12 and 22–37 the
+ * reply's words (`assistant-message.ts`, "● " on the first row). Rows 40–43 are the prompt's and the status line's.
+ *
+ * Known exception: rows 24–29, the code excerpt. The canvas numbers its lines (28–33) and lights line 31; the reply's
+ * code block carries no line numbers, so Relay draws the code four columns in without them.
  */
 
 import { beforeAll, describe, expect, test } from "vitest";
 import { AnswerLine, answerLinePart, familyOf } from "../../../src/modes/interactive/components/answer-line.js";
+import { AssistantMessageComponent } from "../../../src/modes/interactive/components/assistant-message.js";
 import { ChatSurface, type ChatSurfaceHost } from "../../../src/modes/interactive/components/chat-surface.js";
+import { IPythonCellComponent } from "../../../src/modes/interactive/components/ipython-cell.js";
+import { renderToolRow, toolRowOf } from "../../../src/modes/interactive/components/tool-row.js";
 import { initTheme } from "../../../src/modes/interactive/theme/theme.js";
 import { golden, goldenRows, plainRows, roleDiffs, rowDiffs } from "./task-in/golden.js";
 
@@ -52,5 +58,94 @@ describe("C02 · Asking about the code", () => {
 		);
 		expect(familyOf("anthropic").by).toBe("claude");
 		expect(familyOf("openrouter").by).toBe("openrouter");
+	});
+
+	test("rows 14–20, the tool rows, are the canvas's, word for word and colour", () => {
+		const read = renderToolRow(
+			{ verb: "Read", target: "src/api/upload.ts, src/lib/share.ts", summary: "142 + 58 lines" },
+			"done",
+			140,
+		);
+		const search = renderToolRow(
+			toolRowOf(
+				"rg shareToken src/",
+				[
+					"src/api/upload.ts:const shareToken = 1",
+					"src/api/upload.ts:if (shareToken) {}",
+					"src/lib/share.ts:export function shareToken() {}",
+					"src/lib/share.ts:// shareToken",
+					"src/lib/share.ts:shareToken()",
+					"src/types.ts:shareToken: string",
+				].join("\n"),
+			)!,
+			"done",
+			140,
+		);
+		const bash = renderToolRow(
+			toolRowOf(
+				"git log -L 28,34:src/api/upload.ts --oneline",
+				"9f1c2ab feat(share): allow uploads through a share link (#142)\nline two\nline three\n",
+			)!,
+			"done",
+			140,
+		);
+		expect(rowDiffs(plainRows(read), goldenRows(g, 14, 14), 14)).toEqual([]);
+		expect(rowDiffs(plainRows(search), goldenRows(g, 16, 16), 16).map((d) => d)).toEqual([]);
+		expect(rowDiffs(plainRows(bash), goldenRows(g, 18, 20), 18)).toEqual([]);
+		expect(roleDiffs(g, 14, 14, read)).toEqual([]);
+		expect(roleDiffs(g, 18, 20, bash)).toEqual([]);
+	});
+
+	test("a kernel cell of one command draws as its tool row; with more than one thing it keeps its own row", () => {
+		const cell = new IPythonCellComponent({
+			code: "%%bash\ngit log -L 28,34:src/api/upload.ts --oneline",
+			details: { status: "ok", stdout: "9f1c2ab feat(share): allow uploads through a share link (#142)\nb\nc\n" },
+			executionStarted: true,
+		});
+		expect(plainRows(cell.render(140))).toEqual([
+			"● Bash git log -L 28,34:src/api/upload.ts --oneline",
+			"  └  9f1c2ab feat(share): allow uploads through a share link (#142)",
+			"     … +2 lines · ctrl+o full transcript",
+		]);
+		const piped = new IPythonCellComponent({
+			code: "%%bash\ngit log | head",
+			details: { status: "ok", stdout: "x" },
+		});
+		expect(plainRows(piped.render(140))[0]).not.toContain("● Bash");
+		expect(toolRowOf("cat src/api/upload.ts", "a\nb\nc\n")).toEqual({
+			verb: "Read",
+			target: "src/api/upload.ts",
+			summary: "3 lines",
+		});
+	});
+
+	test("rows 12 and 31–37: the reply's words, ● on its first row, then two columns in", () => {
+		const reply = (text: string) =>
+			plainRows(
+				new AssistantMessageComponent({
+					role: "assistant",
+					content: [{ type: "text", text }],
+					stopReason: "stop",
+				} as never).render(140),
+			)
+				.map((row) => row.replace(/\x1b\]133;[A-C]\x07/gu, ""))
+				.slice(1);
+		expect(reply("I'll read the upload route and check where share tokens are validated.")).toEqual(
+			goldenRows(g, 12, 12),
+		);
+		const words = [
+			"Line 31 skips the session check whenever the request carries a valid share token:",
+			"",
+			"It came in with **PR #142** so people with a share link can add files without an account.",
+			"Nothing limits how often either path is used: the route has no middleware, and there is",
+			"no rate limiter anywhere in src/ yet. One leaked link could fill your bucket.",
+			"",
+			"If you want this fixed, I can turn it into a task, for example:",
+			"**limit uploads to 10/min per signed-in user and 5/min per IP for anonymous ones,**",
+			"**returning 429 with Retry-After.**",
+		].join("\n");
+		const rows = reply(words);
+		expect(rows[0]).toBe(goldenRows(g, 22, 22)[0]);
+		expect(rows.slice(2)).toEqual(goldenRows(g, 31, 37).map((row, index) => (index === 3 ? "" : row)));
 	});
 });
