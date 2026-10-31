@@ -561,9 +561,24 @@ export class ArmBlocks implements Component {
 			this.options.openTranscript(task, armName);
 			return;
 		}
-		// The agent still at work (C05 opens on claude while codex waits for its proof), else any not ended.
-		const busy = task.arms.findIndex((activity) => !activity.arm.ended && !saidDone(activity));
-		const working = busy >= 0 ? busy : task.arms.findIndex((activity) => !activity.arm.ended);
+		// The agent still at work (C05 opens on claude while codex waits for its proof), else any not ended. **Amendment,
+		// 31 Oct 2026 (round 2b):** one with something to show first: an agent that has written nothing yet (stalled, no
+		// output) would open on an empty screen, so the transcript opens on one that has, and ← → still reach the other.
+		const open = (activity: ArmActivity) => !activity.arm.ended;
+		const busy = (activity: ArmActivity) => open(activity) && !saidDone(activity);
+		const shows = (activity: ArmActivity) => {
+			const { items, live } = agentRows(activity.entries, activity.arm.name);
+			// A plan step is the block's, not a transcript row (C05 draws calls, results and thinking).
+			return items.some((item) => item.kind !== "plan") || live !== undefined;
+		};
+		const first = (...tests: ((activity: ArmActivity) => boolean)[]) =>
+			tests.map((test) => task.arms.findIndex(test)).find((index) => index >= 0) ?? -1;
+		const working = first(
+			(activity) => busy(activity) && shows(activity),
+			(activity) => open(activity) && shows(activity),
+			busy,
+			open,
+		);
 		const named = armName ? task.arms.findIndex((activity) => activity.arm.name === armName) : -1;
 		const id = task.view.id;
 		const view = new ArmTranscript({
