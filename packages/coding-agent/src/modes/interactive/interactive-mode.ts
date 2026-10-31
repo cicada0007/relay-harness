@@ -171,7 +171,7 @@ import { parseNewSessionCommand } from "../../core/new-session-command.js";
 import { disposeNotifyHub, formatWindowTitle, getNotifyHub, installNotifyHub } from "../../core/notify/index.js";
 import { isPlanModel } from "../../core/plan-usage/budget.js";
 import { latestCodexReading } from "../../core/plan-usage/codex.js";
-import { formatPlanMeter, type MeterRole } from "../../core/plan-usage/status.js";
+import { type CloudTime, cloudSegment, formatPlanMeter, type MeterRole } from "../../core/plan-usage/status.js";
 import { PlanUsageStore, setPlanUsageSink } from "../../core/plan-usage/store.js";
 import { parseCommandArgs } from "../../core/prompt-templates.js";
 import { checkProviderConnection } from "../../core/provider-check.js";
@@ -179,6 +179,7 @@ import { startUnattendedRun } from "../../core/queue/control.js";
 import { readOrgPolicy, writeOrgPolicy, writeSpendCeilings } from "../../core/queue/policy.js";
 import type { DeviceLoginPorts, DeviceLoginReason, SignInProvider } from "../../core/relay-account/device-login.js";
 import { describeRelayLogout, logOutOfRelay } from "../../core/relay-account/logout.js";
+import { cachedPlan } from "../../core/relay-account/plan.js";
 import { signInFirstEnabled } from "../../core/relay-account/sign-in-first.js";
 import { resolveRelayAccountStatus } from "../../core/relay-account/status.js";
 import {
@@ -2629,16 +2630,44 @@ export class InteractiveMode {
 	}
 
 	/** The status line's right side: "claude 5h 34% · wk 52% │ codex 5h 18% · wk 30%", coloured by M03's rules. */
+	/** The Relay plan's cloud minutes this month, read from the plan cache at most once a minute (no network). */
+	private cloudTime(): CloudTime | undefined {
+		const now = Date.now();
+		if (!this.cloudTimeRead || now - this.cloudTimeRead.at >= 60_000) {
+			let cloud: CloudTime | undefined;
+			try {
+				const sandbox = cachedPlan(undefined, now).plan.sandbox;
+				cloud = sandbox
+					? { availableMinutes: sandbox.availableMinutes, usedMinutes: sandbox.usedMinutes }
+					: undefined;
+			} catch {
+				cloud = undefined;
+			}
+			this.cloudTimeRead = { at: now, cloud };
+		}
+		return this.cloudTimeRead.cloud;
+	}
+
+	private cloudTimeRead: { at: number; cloud: CloudTime | undefined } | undefined;
+
 	private renderPlanMeter(columns: number, room: number): string | undefined {
 		const readings = this.planUsage?.list() ?? [];
-		if (readings.length === 0) return undefined;
-		const roles: Record<MeterRole, "dim" | "muted" | "warning" | "error"> = {
+		// Foundations §5, R03: "  │  cloud 9h 12m" when the person has cloud time.
+		const cloud = this.cloudTime();
+		if (readings.length === 0 && !cloudSegment(cloud)) return undefined;
+		const roles: Record<MeterRole, "dim" | "muted" | "warning" | "error" | "text"> = {
 			quiet: "muted",
 			warn: "warning",
 			alert: "error",
 			dim: "dim",
+			bright: "text",
 		};
-		return formatPlanMeter(readings, { columns, room, paint: (role, text) => theme.fg(roles[role], text) });
+		return formatPlanMeter(readings, {
+			columns,
+			room,
+			cloud,
+			paint: (role, text) => theme.fg(roles[role], text),
+		});
 	}
 
 	/** Reads the per-task cap for the status line: "cap $25 a task", or nothing when there is none. */
@@ -12597,7 +12626,7 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 			await this.renderCurrentSessionState();
 			for (const [id, image] of retainedImages) this.pastedImages.set(id, image);
 			this.chatContainer.addChild(new Spacer(1));
-			this.chatContainer.addChild(new Text(`${theme.fg("success", "✓ New session started")}`, 1, 1));
+			this.chatContainer.addChild(new Text(`${theme.fg("muted", "● New session started")}`, 1, 1));
 			this.ui.requestRender();
 			const images = options.prompt ? this.collectImagesFor(options.prompt) : undefined;
 			if (options.name) await this.agentConnection.setSessionName(options.name);
@@ -12644,7 +12673,7 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 
 			this.chatContainer.addChild(new Spacer(1));
 			this.chatContainer.addChild(
-				new Text(`${theme.fg("success", "✓ Debug log written")}\n${theme.fg("muted", debugLogPath)}`, 1, 1),
+				new Text(`${theme.fg("muted", "● Debug log written")}\n${theme.fg("muted", debugLogPath)}`, 1, 1),
 			);
 			this.ui.requestRender();
 		} catch (error: unknown) {

@@ -60,11 +60,12 @@ export function readings(claude: [number, number], codex: [number, number]): Pla
 	];
 }
 
-const ROLES: Record<MeterRole, "dim" | "muted" | "warning" | "error"> = {
+const ROLES: Record<MeterRole, "dim" | "muted" | "warning" | "error" | "text"> = {
 	quiet: "muted",
 	warn: "warning",
 	alert: "error",
 	dim: "muted",
+	bright: "text",
 };
 
 /** The status line as the chat builds it (interactive-mode's `renderPlanMeter`). */

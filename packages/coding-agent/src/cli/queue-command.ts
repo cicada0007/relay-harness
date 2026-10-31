@@ -440,7 +440,7 @@ async function repositoryForRun(cwd: string, attachedTo: number | undefined): Pr
 
 /**
  * T11: `relay queue "<text>"` and `relay queue "#219"`, a sentence or an issue said to the queue: added as `queue add`
- * adds it, and said as the canvas's "✓ Queued …" row (`queued-row.ts`).
+ * adds it, and said as the canvas's "Queued …" row (`queued-row.ts`).
  */
 export async function queueSaid(args: string[], cwd = process.cwd()): Promise<number> {
 	return queueAdd(args, cwd, true);
