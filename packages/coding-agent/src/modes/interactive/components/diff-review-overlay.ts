@@ -56,7 +56,7 @@ import {
 	scrollTop,
 } from "./overlay-frame.js";
 import type { OverlayPorts } from "./overlay-ports.js";
-import { taskCounts } from "./status-line.js";
+import { needYouWords } from "./status-line.js";
 
 /** One row of a file's diff. */
 export interface DiffRow {
@@ -389,7 +389,9 @@ export class DiffReviewOverlay extends EscOverlay {
 	 */
 	private statusLine(view: TaskView | undefined, width: number): string {
 		const board = this.host.board();
-		const needYou = board ? taskCounts(board.views.filter((other) => other.id !== this.taskId)).needYou : 0;
+		const others = board ? { ...board, views: board.views.filter((other) => other.id !== this.taskId) } : undefined;
+		// "1 needs you", "3 need you", its number inverse; hidden at 0 (design spec K17, 1 Nov 2026).
+		const needs = needYouWords(others);
 		const name = view?.pullRequest ? `PR #${view.pullRequest.number}` : (view?.name ?? this.taskId);
 		const where = [
 			this.host.branch?.(),
@@ -398,7 +400,7 @@ export class DiffReviewOverlay extends EscOverlay {
 		]
 			.filter(Boolean)
 			.join(" · ");
-		const left = `${theme.fg("text", board?.repo ?? "")} ${theme.fg("muted", `${where} · `)}${theme.inverse(` ${needYou} `)} ${theme.fg("muted", "needs you")}`;
+		const left = `${theme.fg("text", board?.repo ?? "")} ${theme.fg("muted", where)}${needs ? `${theme.fg("muted", " · ")}${needs}` : ""}`;
 		return statusRow(this.host, left, width, { suffix: theme.fg("muted", "    ? keys") });
 	}
 

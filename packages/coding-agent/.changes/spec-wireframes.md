@@ -1,0 +1,7 @@
+- Fixed `relay queue "<text>"` in a shell printing "Theme not initialized" after it had already queued the task.
+- Fixed the live rows cutting an agent's state word ("◌ no output …"): a long word is now whole, and an agent Relay is verifying shows "Verifying" with a moving spinner.
+- Home, narrow: a row that needs your answer keeps the question in quotes; with nothing else going on, "Nothing running. Nothing queued." is said in one quiet line.
+- Finished steps (Understood, Snapshot, Route, Started) and "Queued" are a quiet "●", not green: green only ever means Relay's own check passed.
+- `?` keys: "Y    default · N if risky", since a destructive question defaults to N.
+- Watch, diff and /lessons hide the needs-you count at 0 and draw it as the inverse chip otherwise; watch's stop question spells out "esc cancel".
+- /config's key row stands in the prompt's place while it has the keyboard.

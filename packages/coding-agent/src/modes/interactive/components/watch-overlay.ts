@@ -40,7 +40,7 @@ import { FullView, type LeaderAction, statusRow } from "./full-view.js";
 import { keyChar, LineDraft } from "./overlay-frame.js";
 import type { OverlayPorts } from "./overlay-ports.js";
 import { liveWord, providerWord } from "./race-rows.js";
-import { taskCounts } from "./status-line.js";
+import { needYouWords } from "./status-line.js";
 
 /**
  * One line of the per-task log (E1, `<queue>/tasks/<id>/log.jsonl`) as watch shows it: who, then what, with the exit
@@ -625,18 +625,18 @@ export class WatchOverlay extends FullView {
 		].join("   ");
 		const to = watched ?? view?.name ?? "this task";
 		const said = this.asking
-			? `${theme.bold(theme.fg("text", `? Stop ${watched}?`))}   ${key("y", "stop")}   ${key("N", "keep running")}`
+			? `${theme.bold(theme.fg("text", `? Stop ${watched}?`))}   ${key("y", "stop")}   ${key("N", "keep running")}   ${key("esc", "cancel")}`
 			: this.notice
 				? this.notice
 				: `${theme.fg("text", "› ")}${theme.fg("muted", `to ${to}`)}  ${this.draft.text ? theme.fg("text", this.draft.text) : ""}${theme.inverse(" ")}   ${theme.fg("text", "enter")} ${theme.fg("muted", "steer (at the next tool call) · ")}${theme.fg("text", "tab")} ${theme.fg("muted", "queue (after this turn)")}${watched === "claude" ? `${theme.fg("muted", " · ")}${theme.fg("text", "claude: enter queues to the end of this turn")}` : ""}`;
 		const board = this.host.board();
-		const needYou = board ? taskCounts(board.views).needYou : 0;
+		// The needs-you count as everywhere else: its number inverse, "1 needs you", "3 need you", and hidden at 0
+		// (design spec K17, 1 Nov 2026; the canvas's T09 says "0 need you").
+		const needs = needYouWords(board);
 		const left = `${theme.fg("text", board?.repo ?? "")} ${theme.fg(
 			"muted",
-			[this.host.branch?.(), view?.name, watched ? `watching ${watched}` : "watching", `${needYou} need you`]
-				.filter(Boolean)
-				.join(" · "),
-		)}`;
+			[this.host.branch?.(), view?.name, watched ? `watching ${watched}` : "watching"].filter(Boolean).join(" · "),
+		)}${needs ? `${theme.fg("muted", " · ")}${needs}` : ""}`;
 		return [
 			keys,
 			theme.fg("dim", "─".repeat(width)),

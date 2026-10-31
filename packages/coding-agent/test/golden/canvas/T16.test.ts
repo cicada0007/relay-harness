@@ -129,6 +129,8 @@ describe("T16 · /lessons as drawn", () => {
 			.map((segment) => segment.render({ columns: 137, board: undefined }));
 		expect(plainRows(status.map((each) => each ?? ""))).toContain(countWords(listed()));
 		expect(goldenRows("T16")[39]).toContain(`0 need you · ${countWords(listed())}`);
+		// K17 (design spec §12): the needs-you count hides at 0, so this segment no longer asks for "0 need you".
+		expect(surface.statusSegments("left").some((segment) => segment.zeroNeedYou)).toBe(false);
 	});
 
 	test("rows 37–39: in a chat that can, the question stands in the prompt's place between its rules", async () => {
