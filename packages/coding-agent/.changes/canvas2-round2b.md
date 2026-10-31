@@ -1,0 +1,4 @@
+- A card's or menu's keys are back on the left of the status line, after the needs-you count and in place of the counts and the task's own words, with the plan meter whole on the right and no "? keys" (C03, C06, C08, C10–C12, P1, P3–P5 as drawn). The meter still narrows first, then the hint's last items go. Only the prompt's own keys while something is typed stay between the meter and "? keys" (T05).
+- When the counts are too long for even the compact plan meter (lessons beside a busy board, T16), they take their short form ("1 running · 3 need you") instead of the meter dropping off the line.
+- At 139 columns a stop for a package Relay's sandbox lacks asks in an accent box ("Add WebKit and retry", "enter choose · esc decide later", P5); at 137 it keeps its row of keys (T15) and from 140 its boxed card (C10).
+- ctrl+o opens on the agent still at work only once it has something to show; until then it opens on an agent that has, and ← → still reach the other (C05).

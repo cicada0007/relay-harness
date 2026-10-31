@@ -123,6 +123,10 @@ export interface StatusSegmentContext {
  * hint among what is never cut). A left segment can also speak for the task in focus (T12 "upload-limits ⠧ verifying",
  * T15 "#214 stopped"): `focus` puts it where "1 running" or "idle" would be, and `zeroNeedYou` says "0 need you"
  * rather than nothing, as T09 and T16 do (T12 says it on its own while the task runs).
+ *
+ * **Amendment, 31 Oct 2026 (round 2b).** From 100 columns a `keys` hint is drawn on the LEFT, after the needs-you
+ * count and in place of the counts and any `focus` words, with no "? keys", as every C and P screen that has one draws
+ * it (C03, C06, P1, P4, P5); its items still go, last first, before the meter would drop. See status-line.ts.
  */
 export interface StatusSegment {
 	id: string;
