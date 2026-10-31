@@ -72,6 +72,15 @@ Ranked by how much each hurts a real user. `F` = fixed in this PR, `L` = left, w
 19. **F · Two sources for plan usage** (onboarding lane, O09: the status line said 34%/52% while first run's check said
     12%/30%). The status line read the meter's store only; first run and `relay plans` let the capture stand-in win.
     One source now (`core/plan-usage/readings.ts`), used by all three.
+20. **F (rule written down) · What the needs-you count counts** (painkillers lane: P3 "1 needs you" vs the status line
+    "3 need you"). The boards disagree: T04, T05, T13, T15, T16, T23, C01, C05, C06 count the Needs you section's rows
+    (needs your answer + stopped + proven); M01, M02, P3 and M03's Data table count only the open question. Rule used:
+    **the Needs you section's rows** (`NEEDS_YOU_STATES`), because Foundations §3 makes those the three states that
+    notify, decision 13 puts the T-pages status line on every screen, and nine canonical boards draw it. It is what the
+    status line, window title, `relay status`, the watch view and the agent transcript already count, so no code
+    changed; P3's, M01's and M02's "1 needs you" are the exceptions (the recap's "? 1 needs you · ✗ 1 stopped" is a
+    breakdown by state, not this count). Tried the other rule: it broke 17 golden rows across nine boards. **Ask** the
+    founder to confirm.
 
 ## Behaviour gaps left (with the reason)
 
