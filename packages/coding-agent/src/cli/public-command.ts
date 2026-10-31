@@ -1,3 +1,4 @@
+import { isPlainOutput } from "@relay/tui";
 import chalk from "chalk";
 import { APP_NAME, SELF_UPDATE_INTERACTIVE_CHILD_ENV } from "../config.js";
 import { AuthStorage } from "../core/auth-storage.js";
@@ -534,6 +535,8 @@ async function runTest(args: string[]): Promise<PublicCommandResult> {
 async function runTaskCommand(verb: TaskVerb, args: string[]): Promise<PublicCommandResult> {
 	const ports = queueTaskPorts(process.cwd(), {
 		...(process.stdout.isTTY && process.stdout.columns ? { width: process.stdout.columns } : {}),
+		// M01: not a TTY, TERM=dumb or CI: plain log lines.
+		...(isPlainOutput() ? { plain: true } : {}),
 	});
 	const code = await runTaskVerb(verb, args, ports);
 	if (verb === "status" && !args.includes("--json")) {
