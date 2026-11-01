@@ -49,3 +49,20 @@ rows 3%). Spec: `design-spec/09b-terminal-wireframes-2.md` T20 and T18, `01-foun
 - Chat history persistence (the /chat turns are not written to the session) and what `esc` does with an unanswered
   task proposal (the card's own Esc: the words go back to the prompt as a draft).
 - T20 at widths other than 137 (Page Q11) and "agent unavailable" (Page Q13).
+
+## Results (1 Nov 2026)
+
+Counts: 2 blocking · 5 confusing · 3 missing behaviour · 1 cosmetic. All 11 fixed:
+
+- 1, 2: `/chat` mode (`components/chat-mode.ts`), the turn on its own agent with exactly `read`, `grep`, `ls`, `git`
+  (`core/chat-mode/`); D-110. Test: every write tool and writing git form is refused, the repository unchanged
+  (`test/chat-mode-read-only.test.ts`).
+- 3–7: T20's rows (`chat-mode-views.ts`; the task card's `chat` layout). Golden: `test/golden/canvas/T20.test.ts`, rows
+  0–22 and 37 word for word and colour for colour, row 39's words.
+- 8–11: Esc, ctrl+o, `n keep chatting`, the palette row. `test/golden/canvas/T20.behaviour.test.ts`.
+
+Kit (`tools/capture.sh --wt … --out chat-mode T20`, journey now types `/chat`, asks, then says the task):
+**T20 20% → 54%** (design elements 52% → 73%, rows 3% → 43%). What still differs is the stand-in's data: its model is
+"Stand-in model" (not codex on ChatGPT), it makes no tool calls (so no "Read … ctrl+o" row), it drafts requirements
+without a model (the request's clauses), and the quiet journey has no running task. Decision 14 hides "0 need you";
+the plan meter stays on the right of the status line (Page Q1, Foundations §5).
