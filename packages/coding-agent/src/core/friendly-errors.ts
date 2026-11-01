@@ -108,14 +108,10 @@ export function chatConnectionClosedMessage(): string {
 }
 
 /**
- * "I couldn't start it: …" with the cause in plain words (decision 21). A message already written for a person is
- * kept; a raw one (git's "Command failed: git rev-parse …", a stack, a wall of paths) becomes its one meaningful line,
- * and the whole error goes to the client log, where `relay doctor` points.
+ * Keeps the raw detail of a failure (stack, git's stderr) in the client log, so the chat can say one plain sentence
+ * and still point at the whole story. Never throws: the sentence is what matters.
  */
-export function plainFailure(what: string, error: unknown): string {
-	const raw = error instanceof Error ? error.message : String(error);
-	const message = raw.trim().replace(/\.$/u, "");
-	if (!looksLikeRawError(message) && !message.includes("\n")) return `${what}: ${message}.`;
+export function logClientError(what: string, error: unknown): void {
 	try {
 		const detail = error instanceof Error ? (error.stack ?? error.message) : String(error);
 		const stderr = (error as { stderr?: unknown })?.stderr;
@@ -126,6 +122,18 @@ export function plainFailure(what: string, error: unknown): string {
 	} catch {
 		// The sentence is what matters.
 	}
+}
+
+/**
+ * "I couldn't start it: …" with the cause in plain words (decision 21). A message already written for a person is
+ * kept; a raw one (git's "Command failed: git rev-parse …", a stack, a wall of paths) becomes its one meaningful line,
+ * and the whole error goes to the client log, where `relay doctor` points.
+ */
+export function plainFailure(what: string, error: unknown): string {
+	const raw = error instanceof Error ? error.message : String(error);
+	const message = raw.trim().replace(/\.$/u, "");
+	if (!looksLikeRawError(message) && !message.includes("\n")) return `${what}: ${message}.`;
+	logClientError(what, error);
 	const gitLine =
 		`${typeof (error as { stderr?: unknown })?.stderr === "string" ? (error as { stderr: string }).stderr : ""}\n${raw}`
 			.split("\n")

@@ -35,10 +35,12 @@
  * reads a file.
  */
 
+import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { truncateToWidth, visibleWidth } from "@relay/tui";
 import type { TaskBoard } from "../../../cli/task-verbs.js";
 import type { TaskState, TaskView } from "../../../core/tasks/view.js";
+import { displayFolder, findGitPaths } from "../../../utils/git.js";
 import { theme } from "../theme/theme.js";
 import type { ChatSurface, StatusSegmentContext } from "./chat-surface.js";
 
@@ -214,9 +216,34 @@ export class StatusLineComponent {
 		return [this.where(context), ...(needs ? [needs] : []), hintText(hints)].join(theme.fg("muted", SEP));
 	}
 
-	/** "scriptonia main": the repository bright, the branch after one space (T03). */
+	private project: { cwd: string; at: number; root: string | null | undefined } | undefined;
+
+	/**
+	 * The repository folder `cwd` is in; null for a folder that exists and is in none (the home folder, a plain folder);
+	 * undefined when it cannot be told (a folder that does not exist here). Read again every few seconds, so a folder
+	 * made a repository while the chat is open shows as one.
+	 */
+	private projectOf(cwd: string): string | null | undefined {
+		const now = Date.now();
+		if (this.project && this.project.cwd === cwd && now - this.project.at < 5_000) return this.project.root;
+		const root = existsSync(cwd) ? (findGitPaths(cwd)?.repoDir ?? null) : undefined;
+		this.project = { cwd, at: now, root };
+		return root;
+	}
+
+	/**
+	 * "scriptonia main": the repository bright, the branch after one space (T03). **Amendment, 1 Nov 2026
+	 * (developer-grade round).** Outside a repository it names the folder as T01 does, "~ · not a repo", never the
+	 * folder's last name: in ~ that was the person's own name ("scriptonia main" in the founder's home folder, which is
+	 * a git repository with no commits and so was read as one; `findGitPaths` no longer takes the home folder for one).
+	 */
 	private where(context: StatusSegmentContext): string {
-		const head = theme.bold(theme.fg("text", context.board?.repo ?? basename(this.data.cwd())));
+		const cwd = this.data.cwd();
+		const project = context.board ? undefined : this.projectOf(cwd);
+		if (!context.board && project === null) {
+			return `${theme.bold(theme.fg("text", displayFolder(cwd)))}${theme.fg("muted", `${SEP}not a repo`)}`;
+		}
+		const head = theme.bold(theme.fg("text", context.board?.repo ?? basename(project ?? cwd)));
 		const branch = this.data.branch();
 		return branch
 			? `${head} ${branch === "detached" ? theme.fg("warning", branch) : theme.fg("muted", branch)}`

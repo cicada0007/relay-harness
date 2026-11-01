@@ -50,6 +50,7 @@ import type { ProofCommand } from "../modes/interactive/onboarding-repo.js";
 import { readProofCommands } from "../modes/interactive/onboarding-repo.js";
 import { motionFromEnv } from "../modes/interactive/onboarding-stepper.js";
 import { initTheme, theme } from "../modes/interactive/theme/theme.js";
+import { yesNoAnswer } from "../utils/yes-no.js";
 import { type Ask, askAtTerminal } from "./first-task-screen.js";
 import {
 	type AgentRulesFiles,
@@ -175,7 +176,8 @@ export async function runInitCommand(args: string[], options: InitCommandOptions
 			const answer = await ask(
 				`Set it up now? Relay works out how to install, test, lint and build it, and tries each command once on ${baseBranch}. [Y/n] `,
 			);
-			setUp = answer !== undefined && !/^n/iu.test(answer.trim());
+			// Enter is yes, as [Y/n] shows; "yes", "sure", "ok" are yes; "n", "no", "nope" and anything else are no.
+			setUp = answer !== undefined && yesNoAnswer(answer, true);
 		}
 		if (!setUp) {
 			io.out(

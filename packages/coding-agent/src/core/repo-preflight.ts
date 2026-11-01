@@ -14,21 +14,9 @@
  */
 
 import { execFile } from "node:child_process";
-import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
 import { promisify } from "node:util";
-
-function samePath(left: string, right: string): boolean {
-	const real = (path: string) => {
-		try {
-			return realpathSync(path);
-		} catch {
-			return resolve(path);
-		}
-	};
-	return real(left) === real(right);
-}
+import { isHomeFolder } from "../utils/git.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -72,8 +60,9 @@ export async function preflightRepo(
 	git: GitRunner = runGit,
 	home: string = homedir(),
 ): Promise<RepoPreflight> {
-	// The home folder is never a project: no `git init` offered there, even when ~ itself has a .git.
-	if (samePath(cwd, home)) return { issue: { kind: "home" }, notes: [] };
+	// The home folder is never a project (`isHomeFolder`, the one rule the status line and T01 use too): no `git init`
+	// offered there, even when ~ itself has a .git.
+	if (isHomeFolder(cwd, home)) return { issue: { kind: "home" }, notes: [] };
 	const inside = await succeeds(git, cwd, ["rev-parse", "--is-inside-work-tree"]);
 	if (inside?.trim() !== "true") return { issue: { kind: "not-git" }, notes: [] };
 	if ((await succeeds(git, cwd, ["rev-parse", "--verify", "--quiet", "HEAD"])) === undefined) {

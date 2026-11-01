@@ -15,9 +15,9 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import {
 	addDetachedWorktree,
 	defaultBaseBranch,
@@ -61,6 +61,7 @@ import {
 import { type ProofCommand, readProofCommands, readTestOutput } from "../modes/interactive/onboarding-repo.js";
 import { motionFromEnv } from "../modes/interactive/onboarding-stepper.js";
 import { initTheme } from "../modes/interactive/theme/theme.js";
+import { isHomeFolder } from "../utils/git.js";
 import { openUrl } from "../utils/open-url.js";
 import { supervisorHome } from "./queue-command.js";
 import { stdinKeys, type TerminalKeys } from "./relay-sign-in-terminal.js";
@@ -170,9 +171,13 @@ function git(cwd: string, args: string[]): string | undefined {
 	}
 }
 
-/** The repository `cwd` is in, or undefined outside one. */
+/**
+ * The repository `cwd` is in, or undefined outside one. The home folder is never one (`isHomeFolder`, 1 Nov 2026): a
+ * home folder that is a git repository gets T01, as a plain home folder does, not "first run in <your name>".
+ */
 export function repoTop(cwd: string): string | undefined {
-	return git(cwd, ["rev-parse", "--show-toplevel"]) || undefined;
+	const top = git(cwd, ["rev-parse", "--show-toplevel"]) || undefined;
+	return top && !isHomeFolder(top) ? top : undefined;
 }
 
 function branchOf(path: string): string | undefined {
@@ -183,17 +188,6 @@ function branchOf(path: string): string | undefined {
 /* ── T01 ─────────────────────────────────────────────────────────────────── */
 
 export type NotARepoOutcome = { open: string } | { exit: true } | undefined;
-
-function isHomeFolder(cwd: string, home: string = homedir()): boolean {
-	const real = (path: string) => {
-		try {
-			return realpathSync(path);
-		} catch {
-			return resolve(path);
-		}
-	};
-	return real(cwd) === real(home);
-}
 
 /** T01: undefined when there is no recent repo to offer (the chat opens here, as before). */
 export async function runNotARepo(options: {

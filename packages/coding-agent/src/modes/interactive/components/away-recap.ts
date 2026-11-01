@@ -402,6 +402,17 @@ export class RecapChoices implements Component, Focusable {
 		if (digit >= 0 && digit < count) void this.choose(digit);
 	}
 
+	/** Added 1 Nov 2026: the choices' labels, for typed answers ("2", "yes"; `prompt-answers.ts`). */
+	labels(): string[] {
+		return this.choices.map((choice) => choice.label);
+	}
+
+	/** A typed answer: its digit picks and confirms that choice. */
+	answer(key: string): void {
+		const index = /^[1-9]$/u.test(key) ? Number(key) - 1 : -1;
+		if (index >= 0 && index < this.choices.length) void this.choose(index);
+	}
+
 	render(width: number): string[] {
 		const inner = Math.max(4, width - 2);
 		const border = (text: string) => theme.fg("success", text);
