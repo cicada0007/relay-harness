@@ -15,9 +15,9 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { basename, join, resolve } from "node:path";
 import {
 	addDetachedWorktree,
 	defaultBaseBranch,
@@ -184,6 +184,17 @@ function branchOf(path: string): string | undefined {
 
 export type NotARepoOutcome = { open: string } | { exit: true } | undefined;
 
+function isHomeFolder(cwd: string, home: string = homedir()): boolean {
+	const real = (path: string) => {
+		try {
+			return realpathSync(path);
+		} catch {
+			return resolve(path);
+		}
+	};
+	return real(cwd) === real(home);
+}
+
 /** T01: undefined when there is no recent repo to offer (the chat opens here, as before). */
 export async function runNotARepo(options: {
 	cwd: string;
@@ -203,6 +214,7 @@ export async function runNotARepo(options: {
 		repos,
 		usage,
 		...(options.home ? { home: options.home } : {}),
+		...(isHomeFolder(options.cwd, options.home) ? { atHome: true } : {}),
 	};
 	const screen = new InlineScreen(options.write, () => options.size().rows);
 	let state = { selected: 0, leaving: false };
@@ -213,7 +225,7 @@ export async function runNotARepo(options: {
 	screen.draw(render());
 	return new Promise((resolve) => {
 		const stop = options.keys.listen((key) => {
-			const next = notARepoKey(state, key, repos);
+			const next = notARepoKey(state, key, repos, { atHome: data.atHome === true });
 			state = next.state;
 			if (!next.action) {
 				screen.draw(render());

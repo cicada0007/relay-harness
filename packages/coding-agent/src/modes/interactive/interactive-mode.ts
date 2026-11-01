@@ -142,6 +142,7 @@ import {
 	BACKGROUND_SERVICE_RECONNECTED,
 	BACKGROUND_SERVICE_RECONNECTING,
 	chatConnectionClosedMessage,
+	plainFailure,
 } from "../../core/friendly-errors.js";
 import { emptyGoalState, formatGoalUsage, GOAL_CONTEXT_PREVIEW_LABEL, type GoalState } from "../../core/goals.js";
 import { ensureKernelPython } from "../../core/kernel/bootstrap.js";
@@ -10988,6 +10989,7 @@ export class InteractiveMode {
 		options?: Parameters<ExtensionCommandContext["switchSession"]>[1],
 	): Promise<{ cancelled: boolean }> {
 		this.stopWorkingLoader();
+		const cwdBefore = this.getCurrentCwd();
 		try {
 			const result = options?.withSession
 				? await this.getLocalSessionHost().switchSession(sessionPath, {
@@ -10998,7 +11000,16 @@ export class InteractiveMode {
 				return result;
 			}
 			await this.renderCurrentSessionState();
-			this.showStatus("Resumed session");
+			// A chat belongs to the folder it was started in; resuming one from another folder moves this chat there.
+			// Never silently (1 Nov 2026): say where it works now, and how to start fresh where the person was.
+			const cwdAfter = this.getCurrentCwd();
+			if (cwdAfter !== cwdBefore) {
+				this.showWarning(
+					`This chat belongs to ${tildePath(cwdAfter)}, so it now works there, not in ${tildePath(cwdBefore)}. To work in ${tildePath(cwdBefore)}, quit and run relay there.`,
+				);
+			} else {
+				this.showStatus("Resumed session");
+			}
 			return result;
 		} catch (error: unknown) {
 			if (error instanceof MissingSessionCwdError) {
@@ -12508,10 +12519,11 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 	}
 
 	/** V1: a task verb in the chat. It prints what `relay <verb>` prints; /watch shows what is there and does not follow. */
-	private async handleTaskVerbCommand(verb: TaskVerb, args: string): Promise<void> {
+	private async handleTaskVerbCommand(verb: TaskVerb, args: string): Promise<boolean> {
 		const lines: string[] = [];
+		let code: number;
 		try {
-			await runTaskVerb(
+			code = await runTaskVerb(
 				verb,
 				splitSlashArgs(args),
 				queueTaskPorts(this.getCurrentCwd(), {
@@ -12526,12 +12538,14 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 				}),
 			);
 		} catch (error) {
-			this.showError(error instanceof Error ? error.message : String(error));
-			return;
+			// Decision 21: one sentence with the command; a raw error goes to the client log.
+			this.showError(plainFailure(`/${verb} failed`, error));
+			return false;
 		}
 		this.chatContainer.addChild(new Spacer(1));
 		this.chatContainer.addChild(new Text(lines.join("\n"), 1, 0));
 		this.ui.requestRender();
+		return code === 0;
 	}
 
 	/** D-96: learns what a message says about the person, and says so in one dim line. Never in the way. */
@@ -12750,4 +12764,9 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 			this.isInitialized = false;
 		}
 	}
+}
+
+function tildePath(path: string): string {
+	const home = os.homedir();
+	return path === home || path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 }

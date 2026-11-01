@@ -159,9 +159,13 @@ export class StaleDaemonError extends Error {
 		readonly socketPath: string,
 		readonly hello?: DaemonHello,
 	) {
-		const daemonVersion = hello?.appVersion ? `v${hello.appVersion}` : "another version";
+		const daemonVersion = !hello?.appVersion
+			? "another version"
+			: hello.appVersion === VERSION
+				? `another build of v${hello.appVersion}`
+				: `v${hello.appVersion}`;
 		super(
-			`Relay's background service is running ${daemonVersion} and is busy, so this v${VERSION} could not replace it. Run ${formatCurrentCliCommand(["doctor"])} to see it, or ${formatCurrentCliCommand(["shutdown"])} to stop it, then start Relay again.`,
+			`Relay's background service is busy and runs ${daemonVersion}, so this stale service could not be replaced by v${VERSION}. Run ${formatCurrentCliCommand(["doctor"])} to see it, or ${formatCurrentCliCommand(["shutdown"])} to stop it, then start Relay again.`,
 		);
 		this.name = "StaleDaemonError";
 		const client = getDaemonRuntimeIdentity();

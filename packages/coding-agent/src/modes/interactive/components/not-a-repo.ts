@@ -68,7 +68,15 @@ export interface NotARepoData {
 	home?: string;
 	/** Formats a reset time as the clock on this machine says it: "21:00". */
 	clock?: (ms: number) => string;
+	/**
+	 * Relay was started in the home folder (1 Nov 2026): never offer `git init` there (it would make the person's whole
+	 * home a repository); offer to open a repo, or to clone one.
+	 */
+	atHome?: boolean;
 }
+
+/** T01's keys in the home folder: no "set up a repo here". */
+export const NOT_A_REPO_KEYS_AT_HOME = "↑↓ choose   ↵ open   ^C^C exit";
 
 export interface NotARepoState {
 	selected: number;
@@ -142,7 +150,9 @@ export function renderNotARepo(data: NotARepoData, state: NotARepoState, width: 
 		agent.installed && agent.signedIn ? `${agent.name} ✓${agent.plan ? ` ${agent.plan}` : ""}` : `${agent.name} ✗`,
 	);
 	const header = [`relay ${majorMinor(data.version)}`, ...agentWords, data.where, "not a repo"].join(" · ");
-	const sentence = `${data.where} is not a git repository, so Relay has nothing to work on here. Open a repo below, or press i to set one up in ${data.where}.`;
+	const sentence = data.atHome
+		? `${data.where} is your home folder, not a project. Open a repo below, or cd into one (or git clone it) and run relay there.`
+		: `${data.where} is not a git repository, so Relay has nothing to work on here. Open a repo below, or press i to set one up in ${data.where}.`;
 	const lines = [
 		"",
 		ink.dim(truncateToWidth(header, width, "…")),
@@ -153,7 +163,9 @@ export function renderNotARepo(data: NotARepoData, state: NotARepoState, width: 
 		...data.repos.map((repo, index) => repoRow(repo, index === state.selected, width, data)),
 		"",
 		ink.dim(
-			state.leaving ? truncateToWidth("^C again to exit", width) : truncateToWidth(NOT_A_REPO_KEYS, width, "…"),
+			state.leaving
+				? truncateToWidth("^C again to exit", width)
+				: truncateToWidth(data.atHome ? NOT_A_REPO_KEYS_AT_HOME : NOT_A_REPO_KEYS, width, "…"),
 		),
 	];
 	const meter = meterLine(data.usage);
@@ -169,6 +181,7 @@ export function notARepoKey(
 	state: NotARepoState,
 	key: string,
 	repos: readonly RecentRepo[],
+	options: { atHome?: boolean } = {},
 ): { state: NotARepoState; action?: NotARepoAction } {
 	if (key === "\u0003") {
 		if (state.leaving) return { state, action: { kind: "exit" } };
@@ -185,7 +198,7 @@ export function notARepoKey(
 		const repo = repos[state.selected];
 		return repo ? { state: calm, action: { kind: "open", path: repo.path } } : { state: calm };
 	}
-	if (key === "i") return { state: calm, action: { kind: "init-here" } };
+	if (key === "i" && !options.atHome) return { state: calm, action: { kind: "init-here" } };
 	return { state: calm };
 }
 

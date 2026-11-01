@@ -14,11 +14,26 @@
  */
 
 import { execFile } from "node:child_process";
+import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
 import { promisify } from "node:util";
+
+function samePath(left: string, right: string): boolean {
+	const real = (path: string) => {
+		try {
+			return realpathSync(path);
+		} catch {
+			return resolve(path);
+		}
+	};
+	return real(left) === real(right);
+}
 
 const execFileAsync = promisify(execFile);
 
 export type RepoIssue =
+	| { kind: "home" }
 	| { kind: "not-git" }
 	| { kind: "no-commits" }
 	| { kind: "detached" }
@@ -52,7 +67,13 @@ async function succeeds(git: GitRunner, cwd: string, args: string[]): Promise<st
 	}
 }
 
-export async function preflightRepo(cwd: string, git: GitRunner = runGit): Promise<RepoPreflight> {
+export async function preflightRepo(
+	cwd: string,
+	git: GitRunner = runGit,
+	home: string = homedir(),
+): Promise<RepoPreflight> {
+	// The home folder is never a project: no `git init` offered there, even when ~ itself has a .git.
+	if (samePath(cwd, home)) return { issue: { kind: "home" }, notes: [] };
 	const inside = await succeeds(git, cwd, ["rev-parse", "--is-inside-work-tree"]);
 	if (inside?.trim() !== "true") return { issue: { kind: "not-git" }, notes: [] };
 	if ((await succeeds(git, cwd, ["rev-parse", "--verify", "--quiet", "HEAD"])) === undefined) {
@@ -81,6 +102,11 @@ export interface RepoIssueWords {
 
 export function repoIssueWords(issue: RepoIssue): RepoIssueWords {
 	switch (issue.kind) {
+		case "home":
+			return {
+				sentence:
+					"This is your home folder, not a project. Open the repository you want changed (cd into it, or git clone it) and start the task there.",
+			};
 		case "not-git":
 			return {
 				sentence:

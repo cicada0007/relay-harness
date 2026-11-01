@@ -603,13 +603,14 @@ async function runStatus(args: string[]): Promise<PublicCommandResult> {
 }
 
 async function runDoctor(args: string[]): Promise<PublicCommandResult> {
-	const options = parseBooleanOptions(args, new Set(["--all", "--fix", "--json"]), "doctor");
+	const options = parseBooleanOptions(args, new Set(["--all", "--fix", "--json", "--verbose"]), "doctor");
 	if (!options) return HANDLED;
 	const { runDoctorCommand } = await import("./doctor-command.js");
 	process.exitCode = await runDoctorCommand({
 		fix: options.has("--fix"),
 		all: options.has("--all"),
 		json: options.has("--json"),
+		verbose: options.has("--verbose"),
 	});
 	return HANDLED;
 }

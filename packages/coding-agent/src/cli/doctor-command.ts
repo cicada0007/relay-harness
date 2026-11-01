@@ -30,13 +30,14 @@ import {
 	probeRunningDaemonSessions,
 	shutdownDaemonAndWait,
 } from "./daemon-launch.js";
-import { reapDaemonsInScope } from "./daemon-ps.js";
+import { type ReapResult, reapDaemonsInScope } from "./daemon-ps.js";
 import {
 	type DaemonServiceState,
 	defaultDaemonServiceProbeDeps,
 	readDaemonServiceState,
 	recoverStuckDaemonOwner,
 } from "./daemon-service-state.js";
+import { promptYesNoWithDefault } from "./daemon-stop-confirm.js";
 import {
 	describeInstall,
 	findRelayInstalls,
@@ -284,11 +285,17 @@ export async function gatherDoctorFacts(deps: DoctorDeps): Promise<DoctorFacts> 
 }
 
 /** What `--fix` did, one line each. */
+export interface DoctorFixResult {
+	done: string[];
+	/** The orphan cleanup's own record (what `relay doctor --fix --json` printed before, as `cleanup`). */
+	cleanup?: ReapResult;
+}
+
 export async function applyDoctorFixes(
 	facts: DoctorFacts,
 	problems: readonly DoctorProblem[],
-	options: { all?: boolean } = {},
-): Promise<string[]> {
+	options: { all?: boolean; confirm?: (question: string) => Promise<boolean> } = {},
+): Promise<DoctorFixResult> {
 	const done: string[] = [];
 	const { socketPath } = facts.service;
 	for (const problem of problems) {
@@ -327,6 +334,19 @@ export async function applyDoctorFixes(
 					(candidate) => problem.command === removeCommandFor(candidate) && candidate.kind === "npm",
 				);
 				if (!install) break;
+				// Removing software is asked at a terminal, every time; a script (--json, no terminal) is told the command.
+				if (!options.confirm) {
+					done.push(
+						`Left ${describeInstall(install)} installed (no one to ask). Remove it with: ${removeCommandFor(install)}`,
+					);
+					break;
+				}
+				if (!(await options.confirm(`Remove ${describeInstall(install)} with "${removeCommandFor(install)}"?`))) {
+					done.push(
+						`Left ${describeInstall(install)} installed. Remove it later with: ${removeCommandFor(install)}`,
+					);
+					break;
+				}
 				const result = await removeNpmInstall(install);
 				done.push(
 					result.removed
@@ -352,7 +372,7 @@ export async function applyDoctorFixes(
 	) {
 		await ensureInteractiveDaemonRunning(socketPath).catch(() => undefined);
 	}
-	return done;
+	return { done, ...(reap ? { cleanup: reap } : {}) };
 }
 
 export function defaultDoctorDeps(): DoctorDeps {
@@ -377,26 +397,62 @@ export function defaultDoctorDeps(): DoctorDeps {
 	};
 }
 
-/** `relay doctor [--fix] [--all] [--json]`. Exit code 0 when nothing is left to fix, 1 otherwise. */
+/**
+ * `relay doctor [--fix] [--all] [--json] [--verbose]`. Exit code 0 when nothing on the machine is left to fix. `/doctor`
+ * in the chat calls this with its own `log`, so the chat shows the same lines. `--verbose` adds every background-service
+ * socket on the machine (the old raw table).
+ */
 export async function runDoctorCommand(
-	options: { fix: boolean; all: boolean; json: boolean },
+	options: { fix: boolean; all: boolean; json: boolean; verbose?: boolean },
 	deps: DoctorDeps = defaultDoctorDeps(),
 	log: (line: string) => void = (line) => console.log(line),
 ): Promise<number> {
 	let facts = await gatherDoctorFacts(deps);
 	let problems = diagnose(facts);
 	let done: string[] = [];
+	let cleanup: ReapResult | undefined;
 	if (options.fix) {
-		done = await applyDoctorFixes(facts, problems, { all: options.all });
+		const confirm =
+			!options.json && process.stdin.isTTY === true
+				? (question: string) => promptYesNoWithDefault(question, true)
+				: undefined;
+		({ done, cleanup } = await applyDoctorFixes(facts, problems, {
+			all: options.all,
+			...(confirm ? { confirm } : {}),
+		}));
 		facts = await gatherDoctorFacts(deps);
 		problems = diagnose(facts);
 	}
+	// Sign-in is said, but only the machine's own problems fail the command (a script runs it without an account).
+	const failing = problems.some((problem) => problem.id !== "signed-out");
 	if (options.json) {
-		log(JSON.stringify({ ...facts, problems, ...(options.fix ? { fixed: done } : {}) }, null, 2));
-		return problems.length === 0 ? 0 : 1;
+		log(
+			JSON.stringify(
+				{ ...facts, problems, ...(options.fix ? { fixed: done, ...(cleanup ? { cleanup } : {}) } : {}) },
+				null,
+				2,
+			),
+		);
+		return failing ? 1 : 0;
 	}
 	for (const line of done) log(`${chalk.green("✓")} ${line}`);
-	if (done.length > 0) log("");
+	const others = cleanup?.others ?? 0;
+	if (others > 0) {
+		log(
+			chalk.dim(
+				`Left ${others} background service${others === 1 ? "" : "s"} from other Relay setups alone. Add --all to check ${others === 1 ? "it" : "them"} too.`,
+			),
+		);
+	}
+	if (done.length > 0 || others > 0) log("");
 	for (const line of formatDoctor(facts, problems)) log(line);
-	return problems.length === 0 ? 0 : 1;
+	if (options.verbose) {
+		const { discoverDaemons } = await import("./daemon-ps.js");
+		const { formatDaemonListTable } = await import("./daemon-ps-format.js");
+		const daemons = await discoverDaemons().catch(() => []);
+		log("");
+		log(chalk.dim("Every background service on this machine:"));
+		log(daemons.length > 0 ? formatDaemonListTable(daemons) : chalk.dim("none"));
+	}
+	return failing ? 1 : 0;
 }

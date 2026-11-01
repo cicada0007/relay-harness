@@ -22,6 +22,13 @@ const git = (cwd: string, ...args: string[]) =>
 	execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, stdio: "pipe" }).toString();
 
 describe("preflightRepo", () => {
+	it("never offers git init in the home folder", async () => {
+		const home = folder();
+		const result = await preflightRepo(home, undefined, home);
+		expect(result.issue).toEqual({ kind: "home" });
+		expect(repoIssueWords({ kind: "home" }).key).toBeUndefined();
+	});
+
 	it("finds a folder that is not a repository, and g makes it one", async () => {
 		const dir = folder();
 		expect(await preflightRepo(dir)).toEqual({ issue: { kind: "not-git" }, notes: [] });

@@ -3084,3 +3084,21 @@ Decided 1 Nov 2026 (the written design spec, board T20, and T18's `/chat` row; t
 **Decision: the screen** (`components/chat-mode.ts`, `chat-mode-views.ts`). T20 as drawn: `› /chat`, the header naming the chat's model and "reads the repo, never writes to it", turns in the speaker column (`you` inverse, `relay` quiet), reads collapsed to one line naming the targets with `ctrl+o full transcript`, "chat" and "esc leave chat" on the status line. Esc leaves (an answer still streaming stops first). A message that reads as a task (the task card's own `looksLikeTask`) is not answered: the task card opens in T20's form and asks "? Start it as a task?   Y start   e edit requirements   n keep chatting"; Y starts it through the card's own start, `n` asks /chat instead. Nothing starts by itself.
 
 **Consequence.** "change nothing" holds whatever the model is told or decides; the tests try every write tool and every writing git form and check the repository is unchanged.
+
+### D-111 One background service, one owner: a stop always ends, an older Relay never replaces a newer service, and `relay doctor` repairs the rest
+
+Decided 1 Nov 2026 (the founder's decisions 21 and 22, the developer-grade round).
+
+**Context.** On the founder's Mac 0.6.124's supervisor began its stop for the 0.6.125 update and never finished: it closed its workers and clients, then waited forever for its socket server's close callback (under Bun the callback never came for a connection it had ended), with its socket lock still refreshed every second. Every start of 0.6.125 for the next 13 hours waited 15 s for that lock, failed with "Lock file is already being held", and the chat said "did not answer in 5 seconds". Reproduced with the released binaries in a scratch HOME: a chat attached, then the update coordinator; the predecessor never exited. The same update also closed every open chat with "The Relay daemon shut down while this window was attached …", because the coordinator stops the prepared predecessor with a plain `shutdown`. Separately, an older npm copy (relay-worker 0.6.123 at /opt/homebrew/bin/relay) shared the same socket, so the two installs replaced each other's idle service, cutting off each other's windows.
+
+**Decision: a stop always ends.** The socket server gets 2 s to close, then its remaining connections are destroyed (`modes/daemon/bounded-server-close.ts`); the catalog stop and the owner-record update are bounded; a stop that still overruns 90 s logs the step it was stuck on and exits (the stop marker is already written, so workers read it as a stop). The owner record is marked `stopping` when a stop begins.
+
+**Decision: a stuck owner is ended by the next start** (`cli/daemon-service-state.ts`). When nothing answers on the socket, the lock is fresh, and the owner record names a live process (same pid and start time) past `starting`, checked twice a second apart, the client sends SIGTERM (SIGKILL after 3 s) and starts a new service. A service still starting is never touched. The chat keeps waiting past its 5 s (up to 20 s) while a start it made is still under way.
+
+**Decision: an update keeps its windows.** A `shutdown` received after `prepare_update_restart` closes clients with reason `update`, so they reconnect; a window whose session the successor did not restore (an empty chat is discarded) opens it again itself after 8 s instead of waiting two minutes for an error.
+
+**Decision: versions.** A client never stops or replaces a newer service, busy or idle; it runs in its own terminal and says that two copies are installed. Relay finds every copy on PATH and ~/.relay/bin (`cli/relay-installs.ts`) and says so once per set of copies.
+
+**Decision: `relay doctor` is the one place.** It shows installs, service state, lock owner, socket, versions, sign-ins and log paths, one sentence and one command per problem. `--fix` does only what loses no work: end a stuck service, remove a dead socket, restart an older idle service, remove a second npm copy with `npm uninstall -g` (never by deleting files; when npm cannot run, it prints the command), and the old orphan cleanup.
+
+**Consequence.** Errors about the service in the chat are one sentence with the command that carries on (`relay --continue`, `relay doctor`); session ids, files, log paths and raw errors go to the client log.
