@@ -27,6 +27,7 @@
 import { runningGlyph } from "@relay/tui";
 import { taskRef } from "../../../cli/task-words.js";
 import type { ArmView, PlanProvider, PlanUsage, TaskView } from "../../../core/tasks/view.js";
+import { shortModelName } from "../onboarding-agents.js";
 import { theme } from "../theme/theme.js";
 import { took } from "./card-frame.js";
 import { type CardContext, type CardMenu, ChatCard, clockWords, cutCells, PLAN_WORDS, padCells } from "./chat-card.js";
@@ -188,7 +189,7 @@ export class CapCard extends ChatCard {
 			`  ${theme.fg("muted", `If you don't answer, Relay simply waits for ${at}. Other tasks keep running${first ? ` on ${first}` : ""}. bell sent`)}`,
 			"",
 		);
-		const models = arms.map((arm) => `${arm.name} stays on ${arm.model}.`).join(" ");
+		const models = arms.map((arm) => `${arm.name} stays on ${shortModelName(arm.model)}.`).join(" ");
 		lines.push(
 			`  ${theme.fg("text", "Nothing was bought and nothing was swapped.")}${theme.fg("muted", `${models ? ` ${models}` : ""} Relay never buys extra usage`)}`,
 			`  ${theme.fg("muted", "or falls back to a weaker model unless you turn it on here, for this task only.")}`,

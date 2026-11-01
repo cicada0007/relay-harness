@@ -250,6 +250,14 @@ export function applyEditsToNormalizedContent(
  * Generate a unified diff string with line numbers and context.
  * Returns both the diff string and the first changed line number (in the new file).
  */
+/**
+ * Folded context in a diff: "⋯ 15 unchanged lines" (Foundations §8), under the line-number column, where the diff
+ * used to say only "...".
+ */
+export function foldedLine(lineNumWidth: number, skipped: number): string {
+	return ` ${"".padStart(lineNumWidth, " ")} ⋯ ${skipped} unchanged line${skipped === 1 ? "" : "s"}`;
+}
+
 export function generateDiffString(
 	oldContent: string,
 	newContent: string,
@@ -318,7 +326,7 @@ export function generateDiffString(
 						newLineNum++;
 					}
 
-					output.push(` ${"".padStart(lineNumWidth, " ")} ...`);
+					output.push(foldedLine(lineNumWidth, skippedLines));
 					oldLineNum += skippedLines;
 					newLineNum += skippedLines;
 
@@ -341,14 +349,14 @@ export function generateDiffString(
 				}
 
 				if (skippedLines > 0) {
-					output.push(` ${"".padStart(lineNumWidth, " ")} ...`);
+					output.push(foldedLine(lineNumWidth, skippedLines));
 					oldLineNum += skippedLines;
 					newLineNum += skippedLines;
 				}
 			} else if (hasTrailingChange) {
 				const skippedLines = Math.max(0, raw.length - contextLines);
 				if (skippedLines > 0) {
-					output.push(` ${"".padStart(lineNumWidth, " ")} ...`);
+					output.push(foldedLine(lineNumWidth, skippedLines));
 					oldLineNum += skippedLines;
 					newLineNum += skippedLines;
 				}

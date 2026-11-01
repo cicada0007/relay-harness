@@ -62,8 +62,13 @@ export class RedMainCard extends ChatCard {
 		const view = this.view;
 		const ref = taskRef(view);
 		const failing = view.stop?.mainRed?.failing ?? [];
-		const next = view.stop?.next ?? `${APP_NAME} snapshot --allow-failing && ${APP_NAME} retry ${ref}`;
-		const steps = stepsOfCommand(next);
+		// T22's "y allow" is always offered (spec 1 Nov 2026): the stop's own next step when it is a command chain the
+		// chat can run, else the documented one (docs/queue.md "Main is red").
+		const allow = `${APP_NAME} snapshot --allow-failing && ${APP_NAME} retry ${ref}`;
+		const said = view.stop?.next;
+		const ownSteps = said ? stepsOfCommand(said) : undefined;
+		const next = ownSteps && said ? said : allow;
+		const steps = ownSteps ?? stepsOfCommand(allow);
 		const choices: CardChoice[] = [];
 		if (steps) choices.push({ label: "allow", key: "y", action: { kind: "verbs", steps }, done: `→ ${next}` });
 		choices.push({

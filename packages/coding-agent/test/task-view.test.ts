@@ -430,6 +430,42 @@ describe("taskViewFromRecords", () => {
 		expect(view.stop).toBeUndefined();
 	});
 
+	it("reads an attempt stopped when another was proven as not verified, never as failed (H5, C08, spec 1 Nov 2026)", () => {
+		const line = (armId: string, extra: Partial<ArmOutcome>): ArmOutcome => ({
+			at: "2026-10-25T09:23:04Z",
+			projectKey: "scriptonia",
+			taskId: "upload-limits",
+			kind: "feature",
+			difficulty: "hard",
+			arm: { ...ROUTED_ARMS[armId === "a1" ? 0 : 1]! },
+			armId,
+			ending: "finished",
+			verified: true,
+			picked: false,
+			costUsd: 0,
+			durationMs: 1,
+			...extra,
+		});
+		const records = (a2Checks: VerifierCheck[]) =>
+			taskViewFromRecords({
+				task: fakeTask({ status: "verified", commit: "a4c9e12f00" }),
+				repo: { name: "scriptonia" },
+				events: [routeEvent(), pickEvent("a1")],
+				pick: { picked: "a1", checks: { a1: CODEX_CHECKS, a2: a2Checks } },
+				outcomes: [
+					line("a1", { proven: true, picked: true }),
+					line("a2", { ending: "superseded", verified: false }),
+				],
+			});
+		const stopped = records([CODEX_CHECKS[0]!, { ...CODEX_CHECKS[1]!, passed: null }]);
+		const claude = stopped.arms.find((arm) => arm.name === "claude");
+		expect(claude?.ended?.ending).toBe("superseded");
+		expect(claude?.ended?.proven).toBeUndefined();
+		// A check that ran and failed is a failure, even when the race then stopped it.
+		const failed = records([{ ...CODEX_CHECKS[0]!, passed: false }]);
+		expect(failed.arms.find((arm) => arm.name === "claude")?.ended?.proven).toBe(false);
+	});
+
 	it("reads the verifier's verdicts from the run's log once the runner no longer holds its pick (chat, relay status)", () => {
 		const checks = {
 			type: "meta.checks",

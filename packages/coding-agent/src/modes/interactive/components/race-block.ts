@@ -24,6 +24,7 @@
 
 import { execFileSync } from "node:child_process";
 import { type Component, formatElapsed, runningGlyph, truncateToWidth, visibleWidth } from "@relay/tui";
+import { shortModelName } from "../onboarding-agents.js";
 import { theme } from "../theme/theme.js";
 import { type ArmActivity, racing, TASK_WINDOW_PCT, type WorkedTask } from "./arm-blocks.js";
 import {
@@ -129,9 +130,11 @@ const STEP_TAIL_COLUMN = 64;
 
 /**
  * T08's and T10's steps under the request: Understood, Snapshot, Route, Started. They are quiet dots: these are
- * finished steps, not Relay's checks, and green only ever comes from Relay's own checks (design spec K18, 1 Nov 2026:
- * T10, T11 and T12 drew green ticks here; the spec's resolution is a quiet "●"). While every agent still works the
- * Understood row offers "/why to expand" (T08); once one has said it is done it doesn't (T10, T12).
+ * finished steps, not Relay's checks. While every agent still works the Understood row offers "/why to expand" (T08);
+ * once one has said it is done it doesn't (T10, T12).
+ *
+ * **Amendment, 1 Nov 2026 (design spec K18, decision 14).** T10, T11 and T12 draw these steps as green ticks once an
+ * agent has said it is done. Green is only for Relay's own checks, so a finished setup step stays a quiet ●.
  */
 export function stepRows(
 	task: WorkedTask,
@@ -173,7 +176,10 @@ export function stepRows(
 		]
 			.filter(Boolean)
 			.join(" · ");
-		const models = task.arms.map((activity) => activity.arm.model).filter((model) => model && model !== "default");
+		const models = task.arms
+			.map((activity) => activity.arm.model)
+			.filter((model) => model && model !== "default")
+			.map(shortModelName);
 		rows.push(row("Started", where, models.length > 0 ? `· ${andList(models)}, as configured` : undefined, true));
 	}
 	return rows;
@@ -218,7 +224,7 @@ export function armBlockRows(activity: ArmActivity, now: number, tick: number, o
 	const colour = agentColour(arm.name);
 	const bar = theme.fg(colour, "│");
 	const header = [
-		arm.model && arm.model !== "default" ? arm.model : "",
+		arm.model && arm.model !== "default" ? shortModelName(arm.model) : "",
 		planPhrase(arm) ?? "",
 		`sandbox ${arm.sandbox}`,
 		arm.usage5hPct === undefined ? "" : `${Math.round(arm.usage5hPct)}% of 5h`,

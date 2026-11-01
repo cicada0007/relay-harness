@@ -2,8 +2,8 @@
  * T11 · "✓ QUEUED …" (the canvas match, round 2, 31 Oct 2026). What `relay queue "<text>"` and `relay queue "#219"`
  * say once the task is added, as the canvas draws it in the shell:
  *
- *     ✓ Queued  knip-cleanup  small · 1 agent · R1–R2 · ~2% of Codex · starts now in its own sandbox
- *     ✓ Queued  #219 Dark mode flicker  from GitHub · medium · 1 agent · ~6% of Claude · next
+ *     ● Queued  knip-cleanup  small · 1 agent · R1–R2 · ~2% of Codex · starts now in its own sandbox
+ *     ● Queued  #219 Dark mode flicker  from GitHub · medium · 1 agent · ~6% of Claude · next
  *
  * The name is the task's (an issue's number and title); then what is known when it is added (an issue says it came
  * from GitHub; the size, agents, requirements and plan share are Understand's, and are said only once it has read the
@@ -67,5 +67,6 @@ export function queuedRow(task: Task, created: boolean, queue: QueueFile, facts:
 		...(facts.understood ?? []),
 		startsWords(task, queue, facts.runAlive),
 	].filter(Boolean);
+	// K18 (decision 14): green is only for Relay's checks; a task put in the queue is a quiet ● (T11 draws a green ✓).
 	return `${theme.fg("muted", "●")} ${theme.fg("text", "Queued")}  ${theme.bold(theme.fg("text", name))}  ${theme.fg("text", words.join(" · "))}`;
 }

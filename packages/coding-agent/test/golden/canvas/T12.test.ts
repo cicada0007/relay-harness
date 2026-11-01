@@ -23,13 +23,15 @@ function render(): string[] {
 describe("T12 · the verifying card, flat", () => {
 	beforeAll(truecolorTheme);
 
-	test("rows 22–35 are the canvas's", () => {
+	test("row 6 (both agents' claims, spec 1 Nov 2026) and rows 22–35 are the canvas's", () => {
 		const lines = render();
-		expect(lines).toHaveLength(14);
-		expect(screenDiffs(g, 22, 35, lines)).toEqual({});
+		expect(lines).toHaveLength(15);
+		expect(screenDiffs(g, 6, 6, lines.slice(0, 1))).toEqual({});
+		expect(screenDiffs(g, 22, 35, lines.slice(1))).toEqual({});
 	});
 
 	test("each coloured run takes its role from the theme", () => {
-		expect(rolesOf(g, 22, 35, render())).toEqual([]);
+		expect(rolesOf(g, 6, 6, render().slice(0, 1))).toEqual([]);
+		expect(rolesOf(g, 22, 35, render().slice(1))).toEqual([]);
 	});
 });

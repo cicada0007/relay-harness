@@ -12,7 +12,7 @@
  *                                                                                                     □ ······ HEAD · NOW
  *     ctrl+o full transcript   alt+↑↓ move   alt+0–3 filter   esc interrupt claude   /stop   /attach claude's own screen · ctrl+] then d back
  *     › to claude      enter steer (at the next tool call) · tab queue (after this turn) · claude: enter queues to the end of this turn
- *     scriptonia main · upload-limits · watching claude · 0 need you                 claude 5h 33% · wk 51%  │  codex 5h 18% · wk 30%    ? keys
+ *     scriptonia main · upload-limits · watching claude                              claude 5h 33% · wk 51%  │  codex 5h 18% · wk 30%    ? keys
  *
  * - **One row per thing that happened**: its number in the log, when, who, what and its detail. Reads in a row fold into
  *   one. An agent's own command says "its own run, not proof"; only Relay's checks may be green (T00).

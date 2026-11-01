@@ -130,7 +130,7 @@ describe("the user's chevron means the user spoke", () => {
 				if (statSync(full).isDirectory()) walk(full);
 				else if (entry.endsWith(".ts") && !entry.endsWith(".d.ts")) {
 					const code = readFileSync(full, "utf8").replace(/\/\*[\s\S]*?\*\//gu, " ");
-					if (code.includes("renderUserRow(")) wearers.push(entry);
+					if (code.includes("renderUserRow(") || code.includes("renderChatUserRow(")) wearers.push(entry);
 					if (code.includes("getUserMessageBackgroundColor()")) barWearers.push(entry);
 				}
 			}
@@ -166,19 +166,17 @@ describe("the user's chevron means the user spoke", () => {
 		expect(lines.every((line) => visibleWidth(line) <= 20)).toBe(true);
 	});
 
-	test("sets the time at the right margin, and drops it rather than crowding the words", () => {
+	test("draws no clock time, on the user-message ground across the width (Chat UI · full `.um`, spec 1 Nov 2026)", () => {
 		clearDefaultTerminalColors();
 		initTheme("relay");
 		const at = new Date(2026, 8, 3, 4, 38).getTime();
 		const stamp = formatUserRowTimestamp(at);
 
 		const roomy = new UserMessageComponent("add rate limiting", undefined, undefined, at).render(60);
-		expect(stripAnsi(roomy[0] ?? "")).toContain(stamp);
-		expect(visibleWidth(roomy[0] ?? "")).toBeLessThanOrEqual(60);
-
-		const tight = new UserMessageComponent("add rate limiting to the login endpoint", undefined, undefined, at);
-		const tightFirst = stripAnsi(tight.render(24)[0] ?? "");
-		expect(tightFirst).not.toContain(stamp);
+		expect(stripAnsi(roomy[0] ?? "")).not.toContain(stamp);
+		expect(visibleWidth(roomy[0] ?? "")).toBe(60);
+		const ground = theme.bg("userMessageBg", "x").split("x")[0]!;
+		expect(roomy[0]).toContain(ground);
 	});
 
 	test("keeps the shell's prompt zones so the terminal can still jump between turns", () => {

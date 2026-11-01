@@ -208,9 +208,11 @@ export function formatBoard(input: {
 	const views = boardOrder(input.views);
 	const needYou = views.filter((view) => SECTIONS[0]!.states.includes(view.state)).length;
 	const running = views.filter((view) => view.state === "running").length;
-	// The needs-you count is hidden at 0 (design spec K17, 1 Nov 2026).
+	// K17 (design spec, decision 14, 1 Nov 2026): the needs-you count is hidden at 0.
 	const lines = [
-		`${input.repo} · ${running} running${needYou > 0 ? ` · ${needYou} ${needYou === 1 ? "needs" : "need"} you` : ""}`,
+		[input.repo, `${running} running`, needYou > 0 ? `${needYou} ${needYou === 1 ? "needs" : "need"} you` : ""]
+			.filter(Boolean)
+			.join(" · "),
 	];
 	if (views.length === 0) {
 		lines.push("", `No tasks here yet. Hand one to Relay: ${APP_NAME} queue add "<what to do>"`);

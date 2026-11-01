@@ -31,8 +31,8 @@ import { APP_NAME } from "../../../config.js";
 import type { ArmView, ProofCheck, TaskView } from "../../../core/tasks/view.js";
 import { shortModelName } from "../onboarding-agents.js";
 import { theme } from "../theme/theme.js";
-import { agentChip, box, boxed, pad, requirementRange, took, usageName } from "./card-frame.js";
-import { type CardContext, ChatCard, cutCells } from "./chat-card.js";
+import { agentChip, box, boxed, files, pad, requirementRange, took, usageName } from "./card-frame.js";
+import { type CardContext, ChatCard, clockWords, cutCells } from "./chat-card.js";
 import type { ChatSurfaceHost } from "./chat-surface.js";
 
 /** C07: each candidate's column is this wide inside the box. */
@@ -79,11 +79,50 @@ function leader(view: TaskView): ArmView | undefined {
 	return best;
 }
 
+/** The requirement a check proves: its own field, else the id its name starts with ("R1", "R1 429 on …"). */
+export function requirementOf(check: ProofCheck): string | undefined {
+	if (check.kind !== "requirement") return undefined;
+	return check.requirement ?? /^(R\d+)(?=\s|$)/u.exec(check.name)?.[1];
+}
+
 /** "R1  429 on the 11th request" for a requirement check, else its name. */
 function checkName(view: TaskView, check: ProofCheck): string {
-	if (check.kind !== "requirement" || !check.requirement) return check.name;
-	const text = view.requirements.find((requirement) => requirement.id === check.requirement)?.text;
-	return text ? `${check.requirement}  ${text}` : check.requirement;
+	const id = requirementOf(check);
+	if (!id) return check.name;
+	const text = view.requirements.find((requirement) => requirement.id === id)?.text;
+	return text ? `${id}  ${text}` : check.name;
+}
+
+/**
+ * C07: the checks still to come on a candidate behind the leader, so its column and its count say what is left ("claude
+ * 1 of 7"): the leader's commands and integrity check it has not started, the requirements as one row ("R1–R4"), the
+ * cross-review by the other agent's model, and the one repair (decision 7). Each is ○, not started.
+ */
+function pendingChecks(view: TaskView, arm: ArmView, lead: ArmView | undefined): ProofCheck[] {
+	if (!lead || lead === arm) return [];
+	const own = checksOf(view, arm);
+	if (own.length === 0) return [];
+	const has = (name: string) => own.some((check) => check.name === name);
+	const pending: ProofCheck[] = [];
+	for (const check of checksOf(view, lead)) {
+		if (check.kind === "project" || check.kind === "integrity" || check.kind === "reproduce") {
+			if (!has(check.name)) pending.push({ name: check.name, kind: check.kind, passed: null });
+		}
+	}
+	if (!own.some((check) => check.kind === "requirement")) {
+		const range = requirementRange(view);
+		if (range) pending.push({ name: range, kind: "requirement", passed: null });
+	}
+	if (!own.some((check) => check.kind === "review") && checksOf(view, lead).some((check) => check.kind === "review")) {
+		pending.push({ name: `Cross-review by ${shortModelName(lead.model)}`, kind: "review", passed: null });
+	}
+	if (pending.length > 0) pending.push({ name: "One repair, if anything fails", kind: "project", passed: null });
+	return pending;
+}
+
+/** A candidate's checks with what is still to come: C07's column and its count. */
+function plannedChecks(view: TaskView, arm: ArmView, lead: ArmView | undefined): ProofCheck[] {
+	return [...checksOf(view, arm), ...pendingChecks(view, arm, lead)];
 }
 
 /** The agents that used some of their plan, the most first: "codex 11% · Claude 9%". */
@@ -132,7 +171,7 @@ export class VerifyCard extends ChatCard {
 		const view = this.view;
 		const head = ` ${agentChip(arm.name)}${theme.fg("muted", `  ${shortModelName(arm.model)}${arm.commit ? ` · commit ${arm.commit}` : ""}`)}`;
 		const rows = [head, ""];
-		const checks = checksOf(view, arm);
+		const checks = plannedChecks(view, arm, lead);
 		let moving = offset;
 		for (const check of checks) {
 			const running = check.passed === null && !!check.detail;
@@ -185,7 +224,11 @@ export class VerifyCard extends ChatCard {
 			}
 		}
 		const title = `${theme.bold(theme.fg("text", "Verifying"))}${theme.fg("muted", " · Relay runs the proof itself, not the agent · clean copy of each final commit")}`;
-		return [...box(context.width, "rule", title, rows), this.liveLine(context)];
+		return [
+			...saidDoneLines(view, context.width),
+			...box(context.width, "rule", title, rows),
+			this.liveLine(context),
+		];
 	}
 
 	/** C07's live line: one moving cell, the verify clock, each agent's checks done, and plan usage. */
@@ -195,8 +238,9 @@ export class VerifyCard extends ChatCard {
 		const since = view.verifyingSince ?? view.times.startedAt;
 		const parts: string[] = [];
 		if (since !== undefined) parts.push(took(context.now - since));
+		const lead = leader(view);
 		for (const arm of view.arms) {
-			const checks = checksOf(view, arm);
+			const checks = plannedChecks(view, arm, lead);
 			if (checks.length > 0) parts.push(`${arm.name} ${doneOf(checks)}`);
 		}
 		const used = usage(view, false);
@@ -229,7 +273,13 @@ export class VerifyCard extends ChatCard {
 					.join(""),
 			),
 		].join("");
-		const lines = ["", cutCells(`${theme.fg("text", pad(view.name, 15))}${head}`, width), ""];
+		const said = saidDoneSummary(view);
+		const lines = [
+			...(said ? [cutCells(theme.fg("muted", said), width)] : []),
+			"",
+			cutCells(`${theme.fg("text", pad(view.name, 15))}${head}`, width),
+			"",
+		];
 		// The table: reproduce, checks, each requirement, review, repair.
 		const ids = view.requirements.map((requirement) => requirement.id);
 		const at = [17, 30, ...ids.map((_, index) => 40 + index * 5)];
@@ -265,9 +315,7 @@ export class VerifyCard extends ChatCard {
 						(check) => (check.kind === "project" && !/\btest\b/u.test(check.name)) || check.kind === "integrity",
 					),
 				),
-				...ids.map((id) =>
-					cell(checks.filter((check) => check.kind === "requirement" && check.requirement === id)),
-				),
+				...ids.map((id) => cell(checks.filter((check) => requirementOf(check) === id))),
 				cell(checks.filter((check) => check.kind === "review")),
 				cell(checks.filter((check) => /repair/iu.test(check.name))),
 			];
@@ -306,10 +354,11 @@ export class VerifyCard extends ChatCard {
 			);
 		}
 		const now = checks.find((check) => check.kind === "requirement" && check.passed === null && check.detail);
-		if (now?.requirement) {
-			const text = view.requirements.find((requirement) => requirement.id === now.requirement)?.text ?? "";
+		const nowId = now ? requirementOf(now) : undefined;
+		if (now && nowId) {
+			const text = view.requirements.find((requirement) => requirement.id === nowId)?.text ?? "";
 			const doing = `${context.live ? runningGlyph(context.tick, { offset: 3 }) : "●"} ${now.test ? `Running ${now.test}` : now.detail}`;
-			field(`${now.requirement} now`, `${theme.fg("text", text)}  ${theme.fg("muted", doing)}`);
+			field(`${nowId} now`, `${theme.fg("text", text)}  ${theme.fg("muted", doing)}`);
 		}
 		field(
 			"will show",
@@ -354,6 +403,31 @@ export class VerifyCard extends ChatCard {
 			this.stopClock = undefined;
 		}
 	}
+}
+
+/**
+ * C07's claim lines above the box, one per agent that said done (H5: a claim, quiet, until Relay's check):
+ * "●  codex  said done at 07:02 · 4 files · +74 −2 · not verified yet". The time is the clock's, as T13 reads it.
+ */
+export function saidDoneLines(view: TaskView, width: number): string[] {
+	return view.arms
+		.filter((arm) => arm.saidDoneAt !== undefined)
+		.map((arm) => {
+			const change = arm.change
+				? [files(arm.change.files), `+${arm.change.added}${arm.change.removed ? ` −${arm.change.removed}` : ""}`]
+				: [];
+			const rest = [`said done at ${clockWords(arm.saidDoneAt ?? 0)}`, ...change, "not verified yet"].join(" · ");
+			return cutCells(`${theme.fg("muted", "● ")} ${agentChip(arm.name)}  ${theme.fg("muted", rest)}`, width);
+		});
+}
+
+/** T12's quiet line: "· codex said done 07:02 · claude said done 07:50 · both: said done · not verified yet, until …". */
+export function saidDoneSummary(view: TaskView): string | undefined {
+	const said = view.arms.filter((arm) => arm.saidDoneAt !== undefined);
+	if (said.length === 0) return undefined;
+	const each = said.map((arm) => `${arm.name} said done ${clockWords(arm.saidDoneAt ?? 0)}`);
+	const who = said.length === 2 ? "both: " : said.length > 2 ? "all: " : "";
+	return `· ${[...each, `${who}said done · not verified yet, until Relay's checks pass`].join(" · ")}`;
 }
 
 /** True while Relay checks the task's attempts: C07's moment. */
