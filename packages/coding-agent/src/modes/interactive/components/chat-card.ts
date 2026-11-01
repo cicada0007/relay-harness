@@ -298,6 +298,9 @@ export abstract class ChatCard implements Component {
 			}
 		}
 		for (const extra of menu.extra ?? []) keys.push({ key: extra.key });
+		// A question with no "no" of its own ("Retry login-loops-safari with webkit?" offers yes, a branch, close):
+		// "no" is Esc, leave it for later, the safe answer (K19). The task stays in Needs you.
+		if (!keys.some((each) => each.no)) keys.push({ key: "\x1b", no: true });
 		return keys;
 	}
 

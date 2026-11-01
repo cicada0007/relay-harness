@@ -377,7 +377,7 @@ import {
 import { UserMessageComponent } from "./components/user-message.js";
 import { UserMessageSelectorComponent } from "./components/user-message-selector.js";
 import { USER_PROMPT_PREFIX } from "./components/user-row.js";
-import { findSessionToContinue } from "./continue-hint.js";
+import { findSessionToContinue, formatLastChat } from "./continue-hint.js";
 import { CtrlCLadder, LADDER_ARM_MS } from "./control/ctrl-c-ladder.js";
 import { exitLines, runningAgents } from "./control/exit-words.js";
 import { INTERRUPTED_WORDS } from "./control/interrupted.js";
@@ -1175,7 +1175,7 @@ export class InteractiveMode {
 	/** Set once the editor text moved into the stash for the agents view, so it is not written twice. */
 	private promptDraftEditorInStash = false;
 	/** The folder's last recent session, selected in the agents view that ← opens from this empty chat. */
-	private continueTarget: { id: string } | undefined;
+	private continueTarget: { id: string; name?: string; firstMessage: string; modified: Date } | undefined;
 	private pendingSubmittedPromptStash: PromptStash | undefined;
 	private inputSubmissionGeneration = 0;
 	private inputSubmissionsPending = 0;
@@ -1612,8 +1612,9 @@ export class InteractiveMode {
 
 	/** Looks up, after the first frame, whether this empty chat should offer the folder's last session. */
 	private async loadContinueHint(): Promise<void> {
-		// ← reaches the session through the agents view, which only a daemon-backed chat has.
-		if (!this.options.returnToAgentsView || !this.isNewChat()) return;
+		// ← reaches the session through the agents view, which only a daemon-backed chat has; the line under the header
+		// that says where you left off (1 Nov 2026) shows either way.
+		if (!this.isNewChat()) return;
 		const cwd = this.getCurrentCwd();
 		const info = await findSessionToContinue({
 			sessionDir: this.connectionState?.sessionDir ?? getSessionsDir(),
@@ -2431,9 +2432,11 @@ export class InteractiveMode {
 					? "not a repo"
 					: undefined),
 			agents: () => this.headerAgents,
-			// Design spec H13 (1 Nov 2026): no tips at rest. C01 and T03 draw nothing under the header, so the folder's last
-			// chat is no longer offered there ("Continue “…” (←)"); ← still selects it in the agents view.
-			hint: () => undefined,
+			// Design spec H13 (1 Nov 2026): no tips at rest. **Amendment, 1 Nov 2026 (developer-grade round):** where you
+			// left off is not a tip: reopening Relay in a folder says its last chat, how long ago, and how to pick it up
+			// ("Last chat here: “…” · 2h ago · /resume picks it up"), while this chat is still new. Home shows the tasks.
+			hint: () =>
+				this.continueTarget && this.isNewChat() ? formatLastChat(this.continueTarget, Date.now()) : undefined,
 		};
 	}
 

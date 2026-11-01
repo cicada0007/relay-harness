@@ -15,7 +15,7 @@ import { join } from "node:path";
 import type { Component } from "@relay/tui";
 import stripAnsi from "strip-ansi";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import type { TaskBoard } from "../src/cli/task-verbs.js";
+import { runTaskVerb, type TaskBoard, type TaskVerbPorts } from "../src/cli/task-verbs.js";
 import {
 	checkableRequirement,
 	looksLikeTask,
@@ -543,6 +543,36 @@ describe("every card's menu answers typed words", () => {
 		expect(answerKeyFor("merge", keys)).toBe("2");
 		box.answer("2");
 		expect(box.isActive()).toBe(false);
+
+		// A question with no "no" of its own: "no" leaves it for later, as Esc does.
+		const retry = new AskCard(host, {
+			style: "box",
+			title: "Retry login-loops-safari with webkit?",
+			choices: [
+				{ label: "Yes, add webkit and retry", action: { kind: "later" } },
+				{ label: "Check out the closest branch", action: { kind: "later" } },
+			],
+		});
+		transcript.push(retry);
+		expect(answerKeyFor("yes", retry.answerKeys())).toBe("1");
+		const no = answerKeyFor("no", retry.answerKeys());
+		expect(no).toBe("\x1b");
+		retry.answer(no!);
+		expect(retry.isActive()).toBe(false);
+	});
+});
+
+describe("the stop card's retry", () => {
+	test('"Yes, add webkit and retry" runs `snapshot --add webkit` (was: "Unknown option \'--add\'")', async () => {
+		const seen: string[][] = [];
+		const ports = {
+			snapshot: async (args: string[]) => {
+				seen.push(args);
+				return 0;
+			},
+		} as unknown as TaskVerbPorts;
+		expect(await runTaskVerb("snapshot", ["--add", "webkit"], ports)).toBe(0);
+		expect(seen).toEqual([["--add", "webkit"]]);
 	});
 });
 

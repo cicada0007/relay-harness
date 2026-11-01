@@ -760,7 +760,10 @@ class TaskCardPrompt implements Component, Focusable {
 
 /** A line of the card's own words, wrapped rather than cut: a question is never half shown. */
 function wrapRows(text: string, width: number): string[] {
-	return wrapTextWithAnsi(text, Math.max(10, width - 2));
+	// Continuation rows sit under the words, two columns in, as the card's own rows do.
+	return wrapTextWithAnsi(text, Math.max(10, width - 4)).map((row, index) =>
+		index === 0 ? row : `  ${row.trimStart()}`,
+	);
 }
 
 /**
