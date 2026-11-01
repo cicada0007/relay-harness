@@ -1,3 +1,0 @@
-- New `/chat`: talk about the code, change nothing. The chat's own model answers with read-only tools only (read a file, search, list a folder, git log/show/diff/blame/status/ls-files); it has no tool that edits, writes, runs a command, commits or starts a task, so it cannot change the repository. Reads collapse to one line naming the files (`ctrl+o` lists every call); the status line says `chat` and `esc leave chat`.
-- In `/chat`, a message that reads as a task is offered, not answered: "That's a task, not a question. From this conversation:", its requirements, proof, scope and size, then "? Start it as a task?   Y start   e edit requirements   n keep chatting". Nothing starts until Y.
-- The `/` palette's `/chat` row opens `/chat` instead of waiting for words.
