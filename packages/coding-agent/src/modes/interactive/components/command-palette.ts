@@ -331,7 +331,12 @@ export class CommandPalette {
 		if (this.closed) return;
 		this.closed = true;
 		for (const dispose of this.disposers.splice(0).reverse()) dispose();
-		this.options.host.setEditorText(prompt);
+		// A command handed over for its words ("/why ") gets its last space typed, so the prompt's completion opens on
+		// what it takes right away: the tasks, models or chats (decision 20).
+		if (/^\/\S+ $/u.test(prompt)) {
+			this.options.host.setEditorText(prompt.slice(0, -1));
+			this.options.host.typeIntoEditor(" ");
+		} else this.options.host.setEditorText(prompt);
 		this.options.host.requestRender();
 	}
 

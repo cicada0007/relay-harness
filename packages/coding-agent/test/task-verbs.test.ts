@@ -681,11 +681,15 @@ describe("the same verbs in the chat (C11, T18)", () => {
 		expect([...TASK_SLASH_COMMAND_NAMES].sort()).toEqual([...TASK_SLASH_VERBS].sort());
 		for (const name of TASK_SLASH_VERBS) {
 			expect(isBuiltinSlashCommandName(name), `/${name}`).toBe(true);
-			expect(getSlashCommandHelp().more.map((row) => row.name)).toContain(name);
+			// Decision 20: every task verb but /lessons is on the command set; /lessons is under /help all.
+			const help = getSlashCommandHelp();
+			const listed = [...help.more, ...help.surfaced.flatMap((group) => group.commands)].map((row) => row.name);
+			expect(listed).toContain(name);
+			expect(SLASH_COMMAND_SURFACE.some((row) => row.name === name)).toBe(name !== "lessons");
 		}
 	});
 
-	it("keeps every slash command there was, and the front page as it was (decision 2)", () => {
+	it("keeps every slash command there was, on the command set of decision 20", () => {
 		const names = BUILTIN_SLASH_COMMANDS.map((command) => command.name);
 		for (const name of [
 			"new",
@@ -703,7 +707,7 @@ describe("the same verbs in the chat (C11, T18)", () => {
 			expect(names, `/${name}`).toContain(name);
 		}
 		expect(isBuiltinSlashCommandName("export")).toBe(true);
-		expect(SLASH_COMMAND_SURFACE).toHaveLength(13);
+		expect(SLASH_COMMAND_SURFACE).toHaveLength(25);
 	});
 
 	it("runs a verb with the chat's print, and never follows", async () => {

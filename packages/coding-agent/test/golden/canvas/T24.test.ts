@@ -3,6 +3,11 @@
  * sample data, against the design's rows 1–33 and its key row (38) at 137 columns, each run in its role's theme
  * token; and the keys do what the key row says. Rows 37, 39 and 40 (the rules and the status line) are the home lane's.
  *
+ * Decision 20 (1 Nov 2026): /settings is the one place for settings, and opens this block (/config still does). Its
+ * title says Settings, and THIS MACHINE (the chat's model, the sign-ins, everything else) sits above the design's rows,
+ * each row's Enter running its command; m and Enter on an agent pick its model with /model (no longer "change it
+ * there"). Every row the design draws is checked as before, below those.
+ *
  * Known exceptions:
  * - Decision 11: "notify  bell · desktop · phone" says "bell · desktop" until phone push exists.
  * - Not one of decisions 9–12 (reported for the founder): "ask to start  hard tasks only" shows only when the file says
@@ -112,12 +117,30 @@ describe("T24 · /config", () => {
 	test("rows 1–33 and the key row are the design's, exactly (decision 11 the one exception)", async () => {
 		const { block } = setup();
 		await block.load();
-		const rows = plainRows(block.render(137));
+		const all = plainRows(block.render(137));
 		const golden = goldenRange("T24", 1, 33);
 		// Decision 11: bell only until phone push exists.
 		golden[29] = golden[29]!.replace("bell · desktop · phone", "bell · desktop        ");
+		// Decision 20: the title is /settings', and the first chosen row is THIS MACHINE's, not codex.
+		expect(all.slice(0, 3)).toEqual([
+			"› /settings",
+			"",
+			"Settings · scriptonia  saved as you go · this repo's to .relay/config.toml, commit it to share with your team",
+		]);
+		expect(all.slice(3, 9)).toEqual([
+			"",
+			"THIS MACHINE  every repo on this computer",
+			"  › chat model       none yet   ↵ /model chat",
+			"    sign-ins         Relay ✗ · claude ✓ · codex ✓   ↵ /login",
+			"    everything else  editor, images, skills, transport …   ↵ /settings all",
+			"",
+		]);
+		const rows = [all[0]!, all[1]!, all[2]!, all[3]!, ...all.slice(9)];
+		golden[0] = all[0]!;
+		golden[2] = all[2]!;
+		golden[5] = golden[5]!.replace("  › codex", "    codex");
 		expect(rows.slice(0, 33)).toEqual(golden);
-		expect(rows.at(-1)).toBe(goldenRows("T24")[37]);
+		expect(rows.at(-1)).toBe(goldenRows("T24")[37].replace("m choose model", "m model"));
 	});
 
 	test("each run is drawn in its role's theme token", async () => {
@@ -125,21 +148,28 @@ describe("T24 · /config", () => {
 		await block.load();
 		const lines = block.render(137);
 		const plain = plainRows(lines);
-		expectRole(lines[0], "› /config", "white");
-		expectRole(lines[2], "Config · scriptonia", "white");
-		expectRole(lines[2], "saved to .relay/config.toml · commit it to share with your team", "dim");
-		expectRole(lines[4], plain[4]!, "dim");
+		expectRole(lines[0], "› /settings", "white");
+		expectRole(lines[2], "Settings · scriptonia", "white");
+		expectRole(
+			lines[2],
+			"saved as you go · this repo's to .relay/config.toml, commit it to share with your team",
+			"dim",
+		);
+		expectRole(lines[4], "THIS MACHINE  every repo on this computer", "dim");
 		// The selected row: text on the selected background.
 		expect(lines[5]).toContain(theme.bg("selectedBg", theme.fg("text", `${plain[5]!}     `)));
-		expectRole(lines[7], "off    not installed      relay agents add gemini-cli", "dim");
-		expectRole(lines[10], plain[10]!, "dim");
-		expectRole(lines[11], "25%", "white");
-		expectRole(lines[12], "20%", "white");
-		expectRole(lines[13], " · never buy extra usage or use a weaker model without asking", "dim");
-		expectRole(lines[18], "hard tasks only", "white");
-		expectRole(lines[18], "     small and medium tasks start without the question", "dim");
-		expectRole(lines[32], "/lessons", "dim");
-		expectRole(lines[32], "helps Relay's weekly router; never includes code", "dim");
+		expectRole(lines[6], "   ↵ /login", "dim");
+		const at = 5; // THIS MACHINE's rows push the design's down by five
+		expectRole(lines[4 + at], plain[4 + at]!, "dim");
+		expectRole(lines[7 + at], "off    not installed      relay agents add gemini-cli", "dim");
+		expectRole(lines[10 + at], plain[10 + at]!, "dim");
+		expectRole(lines[11 + at], "25%", "white");
+		expectRole(lines[12 + at], "20%", "white");
+		expectRole(lines[13 + at], " · never buy extra usage or use a weaker model without asking", "dim");
+		expectRole(lines[18 + at], "hard tasks only", "white");
+		expectRole(lines[18 + at], "     small and medium tasks start without the question", "dim");
+		expectRole(lines[32 + at], "/lessons", "dim");
+		expectRole(lines[32 + at], "helps Relay's weekly router; never includes code", "dim");
 		const keys = lines.at(-1)!;
 		for (const key of ["↑↓", "space", "↵", "m", "esc"]) expectRole(keys, key, "white");
 		expectRole(keys, "back · changes are saved as you go", "dim");
@@ -148,11 +178,9 @@ describe("T24 · /config", () => {
 	test("↑↓ move between settings, ←→ and ↵ step a share, space changes a choice, saved as you go", async () => {
 		const { block, text, calls } = setup();
 		await block.load();
-		// codex, claude, gemini-cli, then per task.
-		block.handleInput(DOWN);
-		block.handleInput(DOWN);
-		block.handleInput(DOWN);
-		expect(plainRows(block.render(137))[11]).toMatch(/^ {2}› per task/u);
+		// chat model, sign-ins, everything else, codex, claude, gemini-cli, then per task.
+		for (const _ of [1, 2, 3, 4, 5, 6]) block.handleInput(DOWN);
+		expect(plainRows(block.render(137))[16]).toMatch(/^ {2}› per task/u);
 		block.handleInput("\x1b[C");
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(text()).toContain("task_five_hour_pct = 30");
@@ -169,24 +197,49 @@ describe("T24 · /config", () => {
 		expect(text()).toContain('screen = "fullscreen"');
 	});
 
-	test("m on an agent says where its model is set; esc gives the prompt back and drops the key row", async () => {
-		const { host, block, calls, appended } = setup();
+	test("m and enter on an agent pick its model with /model; THIS MACHINE's rows run their command", async () => {
+		const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+		let { block, calls } = setup();
 		await block.load();
+		// m on a row that is not an agent does nothing; on codex it runs /model codex, closing the block.
 		block.handleInput("m");
-		expect(calls.status.at(-1)).toContain("codex runs on the model its own CLI is set to");
-		block.handleInput(ESC);
-		expect(calls.focused).toBe("editor");
+		expect(calls.typed).toEqual([]);
+		for (const _ of [1, 2, 3]) block.handleInput(DOWN);
+		block.handleInput("m");
+		expect(calls.editor).toBe("/model codex");
+		expect(calls.typed).toEqual(["\r"]);
 		expect(block.isLive).toBe(false);
-		const rows = plainRows(block.render(137));
-		expect(rows.at(-1)).toBe(goldenRows("T24")[32]);
-		expect(rows.join("\n")).not.toContain("›  codex");
-		// openConfig puts it in the chat and gives it the keyboard.
-		const opened = openConfig({ host, ports: setup().ports }, { facts: async () => FACTS });
-		expect(appended.at(-1)).toBe(opened);
-		expect(calls.focused).toBe(opened);
+		expect(plainRows(block.render(137)).at(-1)).toBe(goldenRows("T24")[32]);
+		// Enter on an agent that is off connects it: gemini-cli is no official agent, so it says how.
+		({ block, calls } = setup());
+		await block.load();
+		for (const _ of [1, 2, 3, 4, 5]) block.handleInput(DOWN);
+		block.handleInput(ENTER);
+		expect(calls.status.at(-1)).toBe("relay agents add gemini-cli connects it.");
+		// Enter on THIS MACHINE's rows runs /model chat, /login and /settings all.
+		for (const [downs, command] of [
+			[0, "/model chat"],
+			[1, "/login"],
+			[2, "/settings all"],
+		] as const) {
+			({ block, calls } = setup());
+			await block.load();
+			for (let i = 0; i < downs; i++) block.handleInput(DOWN);
+			block.handleInput(ENTER);
+			expect(calls.editor).toBe(command);
+			expect(calls.typed).toEqual(["\r"]);
+		}
+		// openConfig puts it in the chat, with the keyboard, once the file and the facts are read.
+		const fresh = setup();
+		const opened = openConfig({ host: fresh.host, ports: fresh.ports }, { facts: async () => FACTS });
+		expect(fresh.appended.at(-1)).not.toBe(opened);
+		expect(fresh.calls.status.at(-1)).toBe("Reading settings…");
+		await settle();
+		expect(fresh.appended.at(-1)).toBe(opened);
+		expect(fresh.calls.focused).toBe(opened);
 	});
 
-	test("in a chat that can, the key row stands in the prompt's place (row 37), with the keyboard; esc gives it back", async () => {
+	test("in a chat that can, the key row stands in the prompt's place, with the keyboard; esc gives it back", async () => {
 		const { host, calls, appended } = canvasHost({ board: BOARD });
 		let inPrompt: (Component & { handleInput?(data: string): void }) | undefined;
 		const chat = {
@@ -199,16 +252,16 @@ describe("T24 · /config", () => {
 		};
 		const ports = setup().ports;
 		const opened = openConfig({ host: chat, ports }, { facts: async () => FACTS });
-		await opened.load();
+		await new Promise((resolve) => setTimeout(resolve, 10));
 		expect(appended.at(-1)).toBe(opened);
 		expect(inPrompt).toBeDefined();
 		expect(calls.focused).toBe(inPrompt);
-		expect(plainRows(inPrompt!.render(137))).toEqual([goldenRows("T24")[37]]);
+		expect(plainRows(inPrompt!.render(137))).toEqual([goldenRows("T24")[37].replace("m choose model", "m model")]);
 		// The block no longer draws the key row itself.
 		expect(plainRows(opened.render(137)).join("\n")).not.toContain("esc back · changes are saved as you go");
 		// Keys reach the block through the prompt's place; esc gives the prompt back.
-		inPrompt!.handleInput?.("m");
-		expect(calls.status.at(-1)).toContain("runs on the model its own CLI is set to");
+		inPrompt!.handleInput?.(DOWN);
+		expect(plainRows(opened.render(137))[6]).toMatch(/^ {2}› sign-ins/u);
 		inPrompt!.handleInput?.(ESC);
 		expect(inPrompt).toBeUndefined();
 		expect(calls.focused).toBe("editor");
@@ -229,7 +282,7 @@ describe("T24 · /config", () => {
 	test("with no file it writes nothing and says how one is made", async () => {
 		const { block, text, calls } = setup(null);
 		await block.load();
-		for (const _ of [1, 2, 3]) block.handleInput(DOWN);
+		for (const _ of [1, 2, 3, 4, 5, 6]) block.handleInput(DOWN);
 		block.handleInput(ENTER);
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(text()).toBeUndefined();

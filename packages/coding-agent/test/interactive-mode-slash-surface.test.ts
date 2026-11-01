@@ -1,5 +1,6 @@
 import { CombinedAutocompleteProvider, Container, type SlashCommand } from "@relay/tui";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { SLASH_COMMAND_SURFACE } from "../src/core/slash-commands.js";
 import { InteractiveMode, resolveShareUrl } from "../src/modes/interactive/interactive-mode.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
 
@@ -33,6 +34,8 @@ type ProviderContext = {
 	getThinkingLevelCompletions: (prefix: string) => unknown;
 	getAvailableThinkingLevels: () => string[];
 	getHeartbeatArgumentCompletions: (prefix: string) => unknown;
+	pastChatsForCompletion: () => never[];
+	taskBoard: undefined;
 };
 
 const BUNDLED_SKILL: ConnectionCommand = {
@@ -76,6 +79,8 @@ function makeProvider(
 		getAvailableThinkingLevels: () => prototype.getAvailableThinkingLevels.call(context),
 		getHeartbeatArgumentCompletions: (prefix: string) =>
 			prototype.getHeartbeatArgumentCompletions.call(context, prefix),
+		pastChatsForCompletion: () => [],
+		taskBoard: undefined,
 	};
 	return prototype.createBaseAutocompleteProvider.call(context);
 }
@@ -124,6 +129,11 @@ const HANDLERS = [
 	"showError",
 	"echoLocalCommand",
 	"clearShortcutGuide",
+	"handleModelPlaceCommand",
+	"showResumePicker",
+	"requestAgentsView",
+	"handleLoginCommand",
+	"handleLogoutCommand",
 ] as const;
 
 type HandlerName = (typeof HANDLERS)[number];
@@ -148,6 +158,8 @@ function makeSubmitContext(): SubmitContext & Record<HandlerName, ReturnType<typ
 	for (const handler of HANDLERS) {
 		context[handler] = vi.fn();
 	}
+	// Decision 20: /model's places (none, chat, claude, codex) are its own; any other word is the older model search.
+	context.handleModelPlaceCommand = vi.fn(async (word: string) => ["", "chat", "claude", "codex"].includes(word));
 	prototype.setupEditorSubmitHandler.call(context);
 	return context;
 }
@@ -164,33 +176,19 @@ function renderAll(container: Container, width = 100): string {
 		.replace(/\u001b/g, "");
 }
 
-/** The thirteen rows, in order, with the descriptions the design fixes. */
-const SURFACE_ROWS: Array<[string, string]> = [
-	["new", "Start a new chat"],
-	["resume", "Open a previous chat"],
-	["rewind", "Go back to an earlier message"],
-	["compact", "Shorten this chat to free up room"],
-	["usage", "Tokens, cost, and how full this chat is"],
-	["connect", "Connect AI: Claude, ChatGPT, Copilot, or an API key"],
-	["account", "Your Relay account: sign in, and see who you are"],
-	["logout", "Sign out of a provider or a connected service"],
-	["model", "Pick the model and how hard it thinks"],
-	["mcp", "Connect and manage MCP tools"],
-	["settings", "How Relay looks and behaves"],
-	["help", "What every command does"],
-	["quit", "Leave Relay"],
-];
+/** The command set (decision 20), in order, with its descriptions. */
+const SURFACE_ROWS: Array<[string, string]> = SLASH_COMMAND_SURFACE.map((row) => [row.name, row.description]);
 
-describe("the thirteen rows a bare slash answers with", () => {
+describe("the command set a bare slash answers with (decision 20)", () => {
 	it("puts the surfaced commands first, flat, in order, with the fixed descriptions", () => {
 		const commands = prototype.getBuiltinSlashCommands();
 
-		expect(commands.slice(0, 13).map((command) => [command.name, command.description])).toEqual(SURFACE_ROWS);
+		expect(commands.slice(0, 25).map((command) => [command.name, command.description])).toEqual(SURFACE_ROWS);
 		// Flat surface: no row carries a group, on the front page or off it.
 		for (const command of commands) {
 			expect(command.group).toBeUndefined();
 		}
-		for (const command of commands.slice(13)) {
+		for (const command of commands.slice(25)) {
 			expect(command.offSurface).toBe(true);
 		}
 	});
@@ -203,7 +201,7 @@ describe("the thirteen rows a bare slash answers with", () => {
 		expect(byName.get("rewind")?.aliases).toContain("fork");
 		expect(byName.get("usage")?.aliases).toContain("context");
 		expect(byName.get("resume")?.aliases).toContain("chats");
-		expect(byName.get("connect")?.aliases).toContain("login");
+		expect(byName.get("login")?.aliases).toContain("connect");
 		// Names that carry a verb stay as match keys and argument plumbing, with
 		// no description of their own: nothing renders them as rows.
 		expect(byName.get("fast")).toMatchObject({ completion: "model priority", aliasFor: "model" });
@@ -214,7 +212,7 @@ describe("the thirteen rows a bare slash answers with", () => {
 		}
 	});
 
-	it("answers a bare slash with exactly the thirteen rows: no headings, no alias rows", async () => {
+	it("answers a bare slash with exactly the command set: no headings, no alias rows", async () => {
 		const provider = new CombinedAutocompleteProvider(
 			[
 				...prototype.getBuiltinSlashCommands(),
@@ -233,7 +231,7 @@ describe("the thirteen rows a bare slash answers with", () => {
 		const provider = makeProvider();
 
 		const bare = await verbsAfter(provider, "/");
-		expect(bare).toHaveLength(13);
+		expect(bare).toHaveLength(25);
 		expect(bare?.filter((label) => label.startsWith("skill:"))).toEqual([]);
 		expect(await verbsAfter(provider, "/skill:brain")).toEqual(["skill:brain"]);
 	});
@@ -241,7 +239,7 @@ describe("the thirteen rows a bare slash answers with", () => {
 	// The rows to hide were the bundled ones. A user's own commands are few, they
 	// are the ones this project wrote, and no manual lists them: taking them off
 	// the bare "/" answer would leave them with nowhere to be found at all.
-	it("keeps a user's prompt and extension commands on the list, after the thirteen", async () => {
+	it("keeps a user's prompt and extension commands on the list, after the command set", async () => {
 		const provider = makeProvider([USER_PROMPT_COMMAND, USER_EXTENSION_COMMAND, BUNDLED_SKILL]);
 
 		const suggestions = await provider.getSuggestions(["/"], 0, 1, { signal: new AbortController().signal });
@@ -256,9 +254,25 @@ describe("the thirteen rows a bare slash answers with", () => {
 	it("offers a command's verbs once a space is typed after it", async () => {
 		const provider = makeProvider();
 
-		expect(await verbsAfter(provider, "/resume ")).toEqual(["open", "name", "export", "share", "import"]);
-		expect(await verbsAfter(provider, "/model ")).toEqual(["thinking", "priority", "shortlist"]);
-		expect(await verbsAfter(provider, "/login ")).toEqual(["providers", "tools", "signout", "--device"]);
+		expect(await verbsAfter(provider, "/resume ")).toEqual(["open", "name", "export", "share", "import", "all"]);
+		expect(await verbsAfter(provider, "/model ")).toEqual([
+			"chat",
+			"claude",
+			"codex",
+			"thinking",
+			"priority",
+			"shortlist",
+		]);
+		expect(await verbsAfter(provider, "/login ")).toEqual([
+			"relay",
+			"claude",
+			"codex",
+			"api",
+			"providers",
+			"tools",
+			"signout",
+			"--device",
+		]);
 		expect(await verbsAfter(provider, "/rewind ")).toEqual(["clone", "tree"]);
 		expect(await verbsAfter(provider, "/usage ")).toEqual(["session"]);
 		expect(await verbsAfter(provider, "/login t")).toEqual(["tools"]);
@@ -275,7 +289,7 @@ describe("the thirteen rows a bare slash answers with", () => {
 		expect(await verbsAfter(provider, "/context ")).toEqual(await verbsAfter(provider, "/usage "));
 		expect(await verbsAfter(provider, "/heartbeat ")).toEqual(await verbsAfter(provider, "/repeat "));
 		expect(await verbsAfter(provider, "/chats ")).toEqual(await verbsAfter(provider, "/resume "));
-		expect(await verbsAfter(provider, "/connect ")).toEqual(["providers", "tools", "signout", "--device"]);
+		expect(await verbsAfter(provider, "/connect ")).toEqual(await verbsAfter(provider, "/login "));
 		expect(await verbsAfter(provider, "/connect t")).toEqual(["tools"]);
 
 		// Names that carry a verb continue past it: /effort is /model thinking, so
@@ -308,7 +322,7 @@ describe("the thirteen rows a bare slash answers with", () => {
 			{
 				value: "resume",
 				label: "resume",
-				description: "Open a previous chat",
+				description: "Pick a past chat in this repo and continue it",
 				argumentHint: "[id|open|name|export|share|import]",
 				sourceTag: "also /chats",
 				takesArgument: true,
@@ -320,8 +334,8 @@ describe("the thirteen rows a bare slash answers with", () => {
 			{
 				value: "model",
 				label: "model",
-				description: "Pick the model and how hard it thinks",
-				argumentHint: "[thinking|priority|shortlist|search]",
+				description: "See and switch the model for chat and each agent",
+				argumentHint: "[chat|claude|codex] [model]",
 				sourceTag: "also /scoped-models",
 				takesArgument: true,
 			},
@@ -442,12 +456,15 @@ describe("older slash command names still run", () => {
 		await submit(context, "/usage session");
 		expect(context.handleSessionCommand).toHaveBeenCalledTimes(2);
 
+		// Decision 20: a bare /resume picks one of this repo's past chats inline; /resume all is the agents view.
 		await submit(context, "/resume");
-		expect(context.handleResumeCommand).toHaveBeenCalledWith("");
+		expect(context.showResumePicker).toHaveBeenCalledOnce();
+		await submit(context, "/resume all");
+		expect(context.requestAgentsView).toHaveBeenCalledOnce();
 		await submit(context, "/resume 42");
 		expect(context.handleResumeCommand).toHaveBeenCalledWith("42");
 		await submit(context, "/resume open 42");
-		expect(context.handleResumeCommand).toHaveBeenCalledTimes(3);
+		expect(context.handleResumeCommand).toHaveBeenCalledTimes(2);
 		await submit(context, "/export report.html");
 		expect(context.handleExportCommand).toHaveBeenCalledWith("/export report.html");
 		await submit(context, "/import chat.jsonl");
@@ -455,7 +472,7 @@ describe("older slash command names still run", () => {
 		await submit(context, "/share");
 		expect(context.handleShareCommand).toHaveBeenCalledOnce();
 		await submit(context, "/chats");
-		expect(context.handleResumeCommand).toHaveBeenCalledWith("");
+		expect(context.showResumePicker).toHaveBeenCalledTimes(2);
 		await submit(context, "/chats open 42");
 		expect(context.handleResumeCommand).toHaveBeenCalledWith("42");
 		await submit(context, "/chats name ship it");
@@ -486,7 +503,10 @@ describe("older slash command names still run", () => {
 		await submit(context, "/model haiku");
 		expect(context.handleModelCommand).toHaveBeenCalledWith("haiku");
 		await submit(context, "/model");
-		expect(context.handleModelCommand).toHaveBeenCalledWith(undefined);
+		expect(context.handleModelPlaceCommand).toHaveBeenLastCalledWith("", undefined);
+		await submit(context, "/model claude opus");
+		expect(context.handleModelPlaceCommand).toHaveBeenLastCalledWith("claude", "opus");
+		expect(context.handleModelCommand).toHaveBeenCalledTimes(1);
 
 		await submit(context, "/fast now");
 		expect(context.showError).toHaveBeenCalledWith("Usage: /model priority");
@@ -496,21 +516,24 @@ describe("older slash command names still run", () => {
 	it("routes /login, /account, /logout and /mcp, and every /connect spelling onto them", async () => {
 		const context = makeSubmitContext();
 
+		// Decision 20: /login is one list (Relay, claude, codex, chat AI), or one place by name.
 		await submit(context, "/login");
-		expect(context.showConfigurationMenu).toHaveBeenCalledWith("providers");
+		expect(context.handleLoginCommand).toHaveBeenLastCalledWith(undefined);
 		await submit(context, "/connect");
-		expect(context.showConfigurationMenu).toHaveBeenCalledTimes(2);
+		expect(context.handleLoginCommand).toHaveBeenCalledTimes(2);
+		await submit(context, "/login claude");
+		expect(context.handleLoginCommand).toHaveBeenLastCalledWith("claude");
 		await submit(context, "/connect providers");
-		expect(context.showConfigurationMenu).toHaveBeenCalledTimes(3);
+		expect(context.showConfigurationMenu).toHaveBeenCalledWith("providers");
 		// PROV-06: the same list, as if no browser were here.
 		await submit(context, "/login --device");
 		expect(context.showConfigurationMenu).toHaveBeenLastCalledWith("providers", undefined, { device: true });
-		expect(context.showConfigurationMenu).toHaveBeenCalledTimes(4);
+		expect(context.showConfigurationMenu).toHaveBeenCalledTimes(2);
 
 		await submit(context, "/logout");
-		expect(context.showLogoutSelector).toHaveBeenCalledOnce();
+		expect(context.handleLogoutCommand).toHaveBeenCalledOnce();
 		await submit(context, "/connect signout");
-		expect(context.showLogoutSelector).toHaveBeenCalledTimes(2);
+		expect(context.showLogoutSelector).toHaveBeenCalledOnce();
 
 		await submit(context, "/account");
 		expect(context.handleAccountCommand).toHaveBeenCalledWith("/account", "");
@@ -594,37 +617,34 @@ describe("/help", () => {
 		return renderAll(context.chatContainer, 140);
 	}
 
-	it("answers by default with a page: three headings, the off-surface names, one footer", () => {
+	it("answers by default with the command set: its groups, each row with what it takes and its shell form", () => {
 		const output = renderHelp();
 
 		expect(output).toContain("Commands");
-		for (const group of ["chat", "AI and account", "model", "more"]) {
+		for (const group of ["Chat", "Tasks", "Account and models", "Relay"]) {
 			expect(output).toMatch(new RegExp(`^\\s+${group}\\s*$`, "m"));
 		}
 		expect(output).toMatch(/\/new\s+Start a new chat/);
-		expect(output).toMatch(/\/resume\s+Open a previous chat/);
-		expect(output).toMatch(/\/connect\s+Connect AI: Claude/);
-		expect(output).toMatch(/\/account\s+Your Relay account/);
-		expect(output).toMatch(/\/mcp\s+Connect and manage MCP tools/);
-		// The off-surface names are named, not described: descriptions live in
-		// "/help all".
-		for (const name of ["/goal", "/unattended", "/memory", "/rlm-max-depth", "/copy", "/name"]) {
-			expect(output).toContain(name);
+		expect(output).toMatch(/\/resume \[chat\]\s+Pick a past chat in this repo and continue it/);
+		expect(output).toMatch(/\/why <task>\s+Why this agent, and what was proven\s+relay why/);
+		expect(output).toMatch(/\/login\s+Sign in to Relay, connect Claude, ChatGPT or an API key\s+relay login/);
+		expect(output).toMatch(/\/model \[chat\|claude\|codex\] \[model\]\s+See and switch the model/);
+		expect(output).toMatch(/\/doctor\s+Check Relay's setup and say how to fix what is wrong\s+relay doctor/);
+		// Commands with no customer value are off the page; one line says they still run.
+		for (const name of ["/goal", "/unattended", "/memory", "/rlm-max-depth", "/mcp", "/account", "/queue"]) {
+			expect(output).not.toContain(`${name} `);
 		}
-		expect(output).not.toContain("Copy the last reply to the clipboard");
-		expect(output).toContain("Older names still work — type them and they run. /help all lists everything.");
+		expect(output).toContain("Other commands and older names still run when typed: /help all lists them.");
 		expect(output).not.toContain("Now /");
 	});
 
-	it("fits the default page on one screen", () => {
+	it("fits the default page on one 40-row screen", () => {
 		const output = renderHelp();
 
-		expect(output.split("\n").length).toBeLessThanOrEqual(30);
+		expect(output.split("\n").length).toBeLessThanOrEqual(40);
 	});
 
-	// "What every command does" has to mean every command. Thirteen sit on the
-	// front page; the other sixteen and every older name would appear in no list
-	// anywhere in the product if this table did not carry them.
+	// "What every command does" has to mean every command: the set, everything off it, and every older name.
 	it("lists every command and what it does under /help all", () => {
 		const output = renderHelp(true);
 
@@ -634,6 +654,8 @@ describe("/help", () => {
 		}
 		expect(output).toContain("more");
 		const offSurface: Array<[string, string]> = [
+			["account", "Your Relay account: who is signed in"],
+			["mcp", "Connect and manage MCP tools"],
 			["goal", "Give Relay something to keep working toward"],
 			["unattended", "Let Relay keep working while you are away"],
 			["memory", "Update what Relay remembers"],
@@ -643,14 +665,12 @@ describe("/help", () => {
 			["traces", "Preview, upload, or configure Relay traces"],
 			["system-prompt", "Show the exact system prompt sent to the model"],
 			["changelog", "Show what changed in each release"],
-			["update", "Update"],
 			["reload", "Reload keybindings, extensions, skills, prompts, and themes"],
 			["fullscreen", "Draw over the whole terminal"],
 			["screen", "Inline (the default) or fullscreen"],
 			["motion", "How much moves"],
 			["rlm-max-depth", "Set/view the per-chat persistent RLM max depth"],
 			["btw", "Ask a question on the side"],
-			["copy", "Copy the last reply to the clipboard"],
 			["name", "Set or show the name of this chat"],
 		];
 		for (const [name, description] of offSurface) {
@@ -664,7 +684,6 @@ describe("/help", () => {
 
 		expect(output).toContain("older names");
 		const olderNames: Array<[string, string]> = [
-			["clear", "runs /new"],
 			["chats", "runs /resume"],
 			["fork", "runs /rewind"],
 			["clone", "runs /rewind clone"],
@@ -674,7 +693,7 @@ describe("/help", () => {
 			["export", "runs /resume export"],
 			["import", "runs /resume import"],
 			["share", "runs /resume share"],
-			["login", "runs /connect"],
+			["connect", "runs /login"],
 			["autonomous", "runs /unattended"],
 			["effort", "runs /model thinking"],
 			["thinking", "runs /model thinking"],
@@ -690,6 +709,6 @@ describe("/help", () => {
 		for (const [name, runs] of olderNames) {
 			expect(output).toMatch(new RegExp(`/${name}\\b[^\\n]*${runs}`));
 		}
-		expect(olderNames).toHaveLength(22);
+		expect(olderNames).toHaveLength(21);
 	});
 });

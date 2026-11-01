@@ -32,9 +32,9 @@ const text = (chat: Awaited<ReturnType<typeof t20Chat>>) =>
 	plainRows(chat.appended.flatMap((component) => component.render(137))).join("\n");
 
 describe("T20 · entering and leaving /chat", () => {
-	test("T18: the palette's /chat row opens /chat (it does not wait for words)", () => {
+	test("the palette's /chat row opens /chat (it does not wait for words)", () => {
 		const item = t18Items().find((each) => each.name === "chat");
-		expect(item?.text).toBe("talk about the code, change nothing");
+		expect(item?.text).toBe("Ask about the code; nothing is changed");
 		expect(item?.needsWords).toBeUndefined();
 	});
 

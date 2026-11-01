@@ -222,7 +222,12 @@ export function taskCompletions(verb: string, views: readonly TaskView[], prefix
 		.map(({ view, word: typed }) => ({
 			value: verb === "answer" ? `${typed} ` : typed,
 			label: typed,
-			description: `${STATE_WORDS[view.state]} · ${view.title ?? view.name}`,
+			description:
+				view.title && view.title !== typed && view.title !== view.name
+					? `${STATE_WORDS[view.state]} · ${view.title}`
+					: view.name !== typed
+						? `${STATE_WORDS[view.state]} · ${view.name}`
+						: STATE_WORDS[view.state],
 		}));
 	return matches.length === 0 ? null : matches;
 }

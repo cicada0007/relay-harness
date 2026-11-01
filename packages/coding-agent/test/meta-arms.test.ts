@@ -477,6 +477,27 @@ describe("arms on this machine (D-98)", () => {
 		expect(none[0]?.error).toBe("Codex arms cannot run in this queue run");
 	});
 
+	// Decision 20 (1 Nov 2026): the model /model set for an agent is what a "default" arm of it runs on; an arm that names
+	// its model keeps it.
+	it("runs a default arm on the model /model set for its agent, and an arm that names one on that", async () => {
+		const seen: Array<string | undefined> = [];
+		const original = CLAUDE_CODE.args;
+		CLAUDE_CODE.args = (run) => {
+			seen.push(run.model);
+			return original(run);
+		};
+		try {
+			const { runArms } = runArmsWith(personEnv(), undefined, { defaultModel: "opus" });
+			await runArms(task, PROFILE, plan([arm("a1", "claude-code")]));
+			await runArms(task, PROFILE, plan([arm("a1", "claude-code", { model: "anthropic/claude-sonnet-5-5" })]));
+			const { runArms: unset } = runArmsWith(personEnv());
+			await unset(task, PROFILE, plan([arm("a1", "claude-code")]));
+		} finally {
+			CLAUDE_CODE.args = original;
+		}
+		expect(seen).toEqual(["opus", "claude-sonnet-5-5", undefined]);
+	});
+
 	it("says what the harness said when it fails", async () => {
 		const attempts = await runArmsWith(personEnv({ FAKE_CLAUDE_MODE: "fail", FAKE_CODEX_MODE: "fail" })).runArms(
 			task,

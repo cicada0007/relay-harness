@@ -855,8 +855,14 @@ class ConfigKeysRow implements Component, Focusable {
 /** Prints `/config` into the chat and gives it the keyboard (the overlays part, and any other part that offers it). */
 export function openConfig(context: ChatViewContext, options: ConfigBlockOptions = {}): ConfigBlock {
 	const block = new ConfigBlock(context, options);
-	context.host.appendToChat(block);
-	if (!block.takePrompt()) context.host.focus(block);
-	void block.load();
+	// Printed once the file and the facts are read (1 Nov 2026, decision 20): the block is taller than most terminals,
+	// and a first frame drawn before the read leaves its top in the scrollback, where it is never redrawn ("no
+	// .relay/config.toml yet" stayed on screen in a repository that has one).
+	context.host.showStatus("Reading settings…");
+	void block.load().then(() => {
+		context.host.appendToChat(block);
+		if (!block.takePrompt()) context.host.focus(block);
+		context.host.requestRender();
+	});
 	return block;
 }

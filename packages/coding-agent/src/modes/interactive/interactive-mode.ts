@@ -353,6 +353,8 @@ import { agentsFolded, OnboardingAgentsPanel } from "./components/onboarding-age
 import { OnboardingMenuComponent } from "./components/onboarding-menu.js";
 import { OnboardingPrefsPanel } from "./components/onboarding-prefs-panel.js";
 import { OnboardingRepoPanel, repoFolded } from "./components/onboarding-repo-panel.js";
+import { chatOverlayPorts } from "./components/overlay-ports.js";
+import { openTaskOverlay } from "./components/overlays-part.js";
 import { providerRetryHub } from "./components/provider-retry.js";
 import {
 	MalformedRefinementOutcomeMessageComponent,
@@ -1178,6 +1180,8 @@ export class InteractiveMode {
 	 * region it draws above the prompt, and this repository's tasks as last read (`TaskView`s through `queueTaskPorts`).
 	 */
 	private readonly chatSurface = new ChatSurface();
+	/** The host the chat's parts were attached with, so a command can open one of their views (/settings). */
+	private chatSurfaceHost: ChatSurfaceHost | undefined;
 	private readonly liveRegion = new LiveRegionComponent(this.chatSurface);
 	/** C11: what a part draws between the prompt and the status line (the / palette while it is open). */
 	private readonly liveRegionBelow = new LiveRegionComponent(this.chatSurface, "below");
@@ -2575,6 +2579,7 @@ export class InteractiveMode {
 									),
 								}
 				: undefined;
+			this.chatSurfaceHost = host;
 			this.chatSurface.attach(host, [
 				homePart({
 					...(welcome ? { welcome } : {}),
@@ -6582,8 +6587,13 @@ export class InteractiveMode {
 				// "/settings all" is every other setting, the list /settings showed before. Reached here, the block could not
 				// open (no chat surface), so the list stands in.
 				if (commandName === "settings" && (!commandArgs || commandArgs.trim().toLowerCase() === "all")) {
-					await this.showSettingsSelector();
 					this.editor.setText("");
+					if (!commandArgs && this.chatSurfaceHost) {
+						const host = this.chatSurfaceHost;
+						openTaskOverlay(host, chatOverlayPorts(host), { command: "config" }, this.chatSurface);
+						return;
+					}
+					await this.showSettingsSelector();
 					return;
 				}
 				// Decision 20: Relay's own checks in the chat, the same report as `relay doctor`.
@@ -12887,6 +12897,7 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 			})().catch(() => ({ running: false })),
 		]);
 		const lines = machineLines({ service, signIns });
+		this.chatContainer.addChild(new Spacer(1));
 		this.chatContainer.addChild(
 			new Text([theme.bold(lines[0]!), ...lines.slice(1).map((line) => theme.fg("text", line))].join("\n"), 1, 0),
 		);
@@ -13010,7 +13021,8 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 		};
 		// Decision 20: the command set in its groups, each with what it takes and the shell command that does the same.
 		const usage = (row: { name: string; args?: string }) => `/${row.name}${row.args ? ` ${row.args}` : ""}`;
-		const nameColumn = Math.max(...SLASH_COMMAND_SURFACE.map((row) => usage(row).length)) + 3;
+		// Capped, so the one long usage (/model's) does not push every description right; it takes two spaces instead.
+		const nameColumn = Math.min(26, Math.max(...SLASH_COMMAND_SURFACE.map((row) => usage(row).length)) + 3);
 		const descColumn = Math.max(...SLASH_COMMAND_SURFACE.map((row) => row.description.length)) + 3;
 		for (const group of SLASH_COMMAND_GROUPS) {
 			addLabel(group.label);
@@ -13018,7 +13030,7 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 				list.addChild(
 					new MenuRow({
 						primary:
-							usage(row).padEnd(nameColumn) +
+							(usage(row).length + 2 > nameColumn ? `${usage(row)}  ` : usage(row).padEnd(nameColumn)) +
 							theme.fg("muted", row.shell ? row.description.padEnd(descColumn) : row.description) +
 							(row.shell ? theme.fg("dim", row.shell) : ""),
 						selected: false,

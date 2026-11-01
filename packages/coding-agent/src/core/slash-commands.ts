@@ -273,6 +273,8 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		argumentHint: '[--name "session name" --] [prompt]',
 		takesArgument: true,
 	},
+	// Decision 20: /clear is a command of its own (it was an older name of /new): clears the screen, starts a new chat.
+	{ name: "clear", description: surfaced("clear") },
 	{
 		// The whole chats flow under the word people reach for: its verbs, plus a
 		// direct jump — an argument that is not a verb is a chat id or path to open.
@@ -407,7 +409,6 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
  * under. Nothing here is ever deleted, only moved off the front page.
  */
 const BUILTIN_SLASH_COMMAND_ALIASES: ReadonlyArray<BuiltinSlashCommandAlias> = [
-	{ name: "clear", aliasFor: "new", takesArgument: false },
 	{ name: "fork", aliasFor: "rewind" },
 	{ name: "clone", aliasFor: "rewind", args: "clone", takesArgument: false },
 	{ name: "tree", aliasFor: "rewind", args: "tree", takesArgument: false },
