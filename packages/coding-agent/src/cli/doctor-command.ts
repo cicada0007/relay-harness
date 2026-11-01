@@ -375,6 +375,11 @@ export async function applyDoctorFixes(
 	return { done, ...(reap ? { cleanup: reap } : {}) };
 }
 
+/** A report line as the chat's /doctor shows it: the fix is "/doctor --fix" there, not the shell's command. */
+export function chatDoctorLine(line: string): string {
+	return line.split(`${APP_NAME} doctor --fix`).join("/doctor --fix");
+}
+
 export function defaultDoctorDeps(): DoctorDeps {
 	return {
 		socketPath: normalizeSocketPath(defaultDaemonSocketPath()),

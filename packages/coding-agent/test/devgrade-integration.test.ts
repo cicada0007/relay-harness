@@ -13,7 +13,7 @@ vi.mock("../src/cli/daemon-ps.js", async (importOriginal) => ({
 	reapDaemonsInScope: async () => ({ reaped: [], others: 0 }),
 }));
 
-import { type DoctorDeps, runDoctorCommand } from "../src/cli/doctor-command.js";
+import { chatDoctorLine, type DoctorDeps, runDoctorCommand } from "../src/cli/doctor-command.js";
 import type { RelayInstall } from "../src/cli/relay-installs.js";
 import { errorLine, plainFailure } from "../src/core/friendly-errors.js";
 import { listPastChats } from "../src/modes/interactive/components/command-set.js";
@@ -88,6 +88,15 @@ describe("/doctor --fix in the chat asks its own question", () => {
 		expect(asked[0]).toContain("npm uninstall -g relay-worker");
 		expect(lines.join("\n")).toContain("Left");
 		expect(lines.join("\n")).toContain("installed. Remove it later with:");
+	});
+});
+
+describe("/doctor's report in the chat", () => {
+	it("names /doctor --fix, the command that works there", () => {
+		expect(chatDoctorLine("Run relay doctor --fix to fix it.")).toBe("Run /doctor --fix to fix it.");
+		expect(chatDoctorLine("relay doctor --fix will remove it (npm uninstall -g relay-worker).")).toBe(
+			"/doctor --fix will remove it (npm uninstall -g relay-worker).",
+		);
 	});
 });
 

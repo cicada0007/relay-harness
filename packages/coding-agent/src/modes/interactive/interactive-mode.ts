@@ -12957,7 +12957,7 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 		this.showStatus(fix ? "Checking Relay's setup and fixing what it safely can…" : "Checking Relay's setup…");
 		const lines: string[] = [];
 		try {
-			const { runDoctorCommand, defaultDoctorDeps } = await import("../../cli/doctor-command.js");
+			const { runDoctorCommand, defaultDoctorDeps, chatDoctorLine } = await import("../../cli/doctor-command.js");
 			await runDoctorCommand(
 				{
 					fix,
@@ -12967,7 +12967,8 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 					confirm: (question) => this.showExtensionConfirm("Relay doctor", question),
 				},
 				defaultDoctorDeps(),
-				(line) => lines.push(line),
+				// In the chat the fix is a command here: "/doctor --fix", not the shell's "relay doctor --fix".
+				(line) => lines.push(chatDoctorLine(line)),
 			);
 		} catch (error) {
 			this.showError(plainFailure(`Relay's checks did not finish (${APP_NAME} doctor in a shell runs them)`, error));
@@ -13103,12 +13104,15 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 			}
 		} else {
 			list.addChild(new Spacer(1));
+			// Wrapped, never cut: at 120 columns the cut fell on "relay help lists…" (acceptance run, 1 Nov 2026).
 			list.addChild(
-				new TruncatedText(
+				new Text(
 					theme.fg(
 						"dim",
 						`Type / for this list. Other commands and older names still run when typed: /help all lists them. ${APP_NAME} help lists the shell's.`,
 					),
+					0,
+					0,
 				),
 			);
 		}
