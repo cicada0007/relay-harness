@@ -92,7 +92,7 @@ export function chooseLayout(width: number, afterConversation: boolean): CardLay
 
 type Phase =
 	| { kind: "understanding" }
-	| { kind: "gate"; selected: number; note?: string; fullRead?: boolean }
+	| { kind: "gate"; selected: number; note?: string; problem?: string; fullRead?: boolean }
 	| { kind: "editing"; state: EditingState; original: TaskRequirement[] }
 	| { kind: "starting"; how: "start" | "queue" }
 	| { kind: "settled"; line: string; more?: string[]; folded?: boolean }
@@ -408,6 +408,7 @@ export class TaskCard implements Component, Focusable {
 		switch (this.phase.kind) {
 			case "gate":
 				if (this.phase.note) lines.push(cutLine(`  ${theme.fg("muted", this.phase.note)}`, width));
+				if (this.phase.problem) lines.push("", ...wrapRows(theme.fg("warning", this.phase.problem), width));
 				break;
 			case "starting":
 				lines.push(
@@ -706,10 +707,10 @@ export class TaskCard implements Component, Focusable {
 			}
 			void this.host.refreshBoard();
 		} catch (error) {
-			this.phase = {
-				kind: "failed",
-				line: `I couldn't ${how === "start" ? "start" : "queue"} it: ${messageOf(error)}`,
-			};
+			// Not a dead end (1 Nov 2026): the card asks again with one plain sentence on what went wrong, so the person
+			// can fix it and press y again, and nothing raw (git's own output, a stack) reaches the chat.
+			this.phase = { kind: "gate", selected: 0, problem: startProblem(how, error) };
+			if (this.host.editorText() === "") this.host.focus(this);
 			this.host.requestRender();
 		}
 	}
@@ -820,6 +821,28 @@ function typedText(data: string): string | undefined {
 	if (pasted.includes("\x1b")) return undefined;
 	const text = pasted.replace(/[\r\n\t]+/gu, " ").replace(/\p{Cc}/gu, "");
 	return text.length > 0 ? text : undefined;
+}
+
+/**
+ * Why a start or a queue failed, as one plain sentence with what fixes it (decision 21). A repository with no commits
+ * has nothing to branch from (the founder's case: git's "ambiguous argument 'HEAD'" was shown raw); anything else is
+ * the error's first line, without the command that failed, and where the detail is.
+ */
+export function startProblem(how: "start" | "queue", error: unknown): string {
+	const message = messageOf(error);
+	if (
+		/unknown revision|ambiguous argument 'HEAD'|does not have any commits|bad default revision 'HEAD'/iu.test(message)
+	) {
+		return `I couldn't ${how} it: this repository has no commits yet, so there is nothing to branch from. Make a first commit (git add -A && git commit -m "first commit"), then press y again.`;
+	}
+	const lines = message
+		.split("\n")
+		.map((line) => line.trim())
+		.filter(Boolean);
+	// "Command failed: git …" names the command, not the reason: the line after it says why.
+	const reason = lines.find((line) => !/^Command failed:/u.test(line)) ?? lines[0] ?? "an unknown error";
+	const first = reason.replace(/^(?:fatal|error):\s*/iu, "");
+	return `I couldn't ${how} it: ${first.length > 160 ? `${first.slice(0, 159)}…` : first}. Press y to try again; ${APP_NAME} doctor shows the detail.`;
 }
 
 function messageOf(error: unknown): string {
