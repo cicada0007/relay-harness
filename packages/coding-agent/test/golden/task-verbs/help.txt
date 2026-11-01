@@ -14,7 +14,7 @@ Commands:
   merge   Merge a proven task's pull request, squashed
   retry   Run a stopped task again
   login   Sign in to your Relay account (free)
-  doctor  Check Relay's background service, and clean up after it
+  doctor  Check installs, the background service and sign-ins
   update  Update Relay
 
 Every command and option: relay help --all

@@ -889,6 +889,45 @@ describe("a folder that is not ready for a task (1 Nov 2026: git's raw 'ambiguou
 		expect(added).toHaveLength(1);
 	});
 
+	test("y, yes and Enter after the card's y (the founder's habit) say which key commits, and never commit", async () => {
+		const { card, added, fixed } = await openWith({ kind: "no-commits" });
+		card.handleInput("y");
+		await flush();
+		expect(card.state()).toBe("not-ready");
+		for (const key of ["y", "e", "s", ENTER]) card.handleInput(key);
+		await flush();
+		expect(fixed).toEqual([]);
+		expect(added).toEqual([]);
+		expect(plain(card.render(137)).join("\n")).toContain(
+			"Press c to make a first commit of what's here, or esc to go back.",
+		);
+	});
+
+	test("typed answers reach the not-ready sentence: commit (or c) fixes, no goes back, yes points at the key", async () => {
+		const first = await openWith({ kind: "no-commits" });
+		first.card.handleInput(ENTER);
+		await flush();
+		const keys = first.card.answerKeys();
+		expect(keys).toEqual(
+			expect.arrayContaining([
+				{ key: "c", words: ["commit"] },
+				{ key: "y", yes: true },
+				{ key: "n", no: true },
+			]),
+		);
+		first.card.answer("n");
+		expect(first.card.state()).toBe("gate");
+		expect(first.fixed).toEqual([]);
+		const second = await openWith({ kind: "no-commits" });
+		second.card.handleInput(ENTER);
+		await flush();
+		second.card.answer("c");
+		await flush();
+		await flush();
+		expect(second.fixed).toEqual([{ kind: "no-commits" }]);
+		expect(second.added).toHaveLength(1);
+	});
+
 	test("Esc goes back to the card, untouched", async () => {
 		const { card, added, fixed } = await openWith({ kind: "not-git" });
 		card.handleInput(ENTER);

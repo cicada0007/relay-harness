@@ -11,7 +11,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { createConnection, type Socket } from "node:net";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { APP_NAME, ENV_AGENT_DIR } from "../../../src/config.js";
 import { getProcessStartId } from "../../../src/core/session-lease.js";
@@ -1147,7 +1147,6 @@ describe("ENG-4603 worker recovery convergence", () => {
 		const contracts = [
 			// V1 (30 Oct 2026): `relay status` is the task board; the services' status is `relay service status`.
 			{ args: ["service", "status", "--json"], json: [] },
-			{ args: ["doctor", "--fix", "--json"], json: { reaped: [], skipped: [] } },
 			{ args: ["shutdown", "--force", "--json"], json: { stopped: [], failed: [] } },
 		];
 		for (const contract of contracts) {
@@ -1159,12 +1158,22 @@ describe("ENG-4603 worker recovery convergence", () => {
 		}
 		for (const args of [
 			["service", "status"],
-			["doctor", "--fix"],
 			["shutdown", "--force"],
 		]) {
 			const result = await runCli(paths, args, 60_000, lsofEnvironment);
 			expect(result.code).toBe(0);
 			expect(result.stdout).toBe("No background services found.\n");
 		}
+		// D-111 (1 Nov 2026): `relay doctor --fix --json` is the whole report; the orphan cleanup's record is its
+		// `cleanup`. Run with no other copy of Relay on PATH, so the machine's own installs do not decide the exit code.
+		const hermetic = { ...lsofEnvironment, PATH: `${paths.agentDir}:${dirname(process.execPath)}:/usr/bin:/bin` };
+		const doctor = await runCli(paths, ["doctor", "--fix", "--json"], 60_000, hermetic);
+		if (doctor.code !== 0) throw new Error(`doctor --fix --json exited ${doctor.code}: ${doctor.stderr}`);
+		const report = JSON.parse(doctor.stdout) as { service: { state: string }; cleanup?: unknown };
+		expect(report.service.state).toBe("absent");
+		expect(report.cleanup).toMatchObject({ reaped: [], skipped: [] });
+		const doctorText = await runCli(paths, ["doctor", "--fix"], 60_000, hermetic);
+		expect(doctorText.code).toBe(0);
+		expect(doctorText.stdout).not.toMatch(/Error|stuck|crashed/u);
 	}, 150_000);
 });
