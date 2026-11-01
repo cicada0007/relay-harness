@@ -66,8 +66,12 @@ export interface ChatSurfaceHost {
 	promptReplacement?(): Component | undefined;
 	/** Opens a link in the person's browser (a pull request). */
 	openUrl(url: string): void;
-	/** Runs a task verb in the chat exactly as its slash command does: `/why 214` prints into the chat. */
-	runTaskVerb(verb: TaskVerb, args?: string): Promise<void>;
+	/**
+	 * Runs a task verb in the chat exactly as its slash command does: `/why 214` prints into the chat. Resolves false
+	 * when the verb failed (1 Nov 2026), so a chain of verbs stops there; void or true is success.
+	 */
+	// biome-ignore lint/suspicious/noConfusingVoidType: hosts and fakes that predate the result still resolve void.
+	runTaskVerb(verb: TaskVerb, args?: string): Promise<boolean | void>;
 	/** Shows an overlay (C-f's Esc overlays). The component closes it with the handle. */
 	showOverlay(component: Component, options?: OverlayOptions): OverlayHandle;
 	/** One dim line in the status area, for a moment. */

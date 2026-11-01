@@ -108,6 +108,13 @@ class FakeDaemonClient {
 					success: true,
 					data: { sessions: this.updateRestartSessions },
 				};
+			case "create":
+				return {
+					type: "response",
+					command: command.type,
+					success: true,
+					data: { id: "active-reopened", activeSessionId: "active-reopened" },
+				};
 			case "attach":
 				if (this.attachFailures > 0) {
 					this.attachFailures--;
@@ -1191,7 +1198,7 @@ describe("DaemonAgentConnection", () => {
 		await vi.waitFor(() => expect(events.some((event) => event.type === "closed")).toBe(true));
 
 		expect(events.find((event) => event.type === "closed")).toMatchObject({
-			error: expect.stringContaining("daemon shut down"),
+			error: expect.stringContaining("background service stopped"),
 		});
 		expect(supervisor.reconnectCount).toBe(0);
 		await connection.dispose();
@@ -2010,12 +2017,13 @@ describe("DaemonAgentConnection", () => {
 		expect(closedEvents).toHaveLength(1);
 		expect(closedEvents[0]).toMatchObject({
 			type: "closed",
-			error: expect.stringContaining("The Relay daemon shut down while this window was attached."),
+			error: expect.stringContaining("Relay's background service stopped, so this chat was disconnected."),
 		});
+		// Decision 21: one sentence and the command that carries on; the session file and the log stay in the client log.
 		const closedError = closedEvents[0]?.type === "closed" ? closedEvents[0].error : undefined;
-		expect(closedError).toContain("Session ID: session-current.");
-		expect(closedError).toContain("Session file: /tmp/session-current.jsonl.");
-		expect(closedError).toContain("Diagnostic log:");
+		expect(closedError).toContain("--continue");
+		expect(closedError).not.toContain("/tmp/session-current.jsonl");
+		expect(closedError).not.toContain("Diagnostic log:");
 	});
 
 	it("does not infer an update when shutdown closes the socket before the session notice", async () => {
@@ -2035,7 +2043,7 @@ describe("DaemonAgentConnection", () => {
 		expect(fakeClient.reconnectCount).toBe(0);
 		expect(closedEvents).toHaveLength(1);
 		const closedError = closedEvents[0]?.type === "closed" ? closedEvents[0].error : undefined;
-		expect(closedError).toContain("The Relay daemon shut down while this window was attached.");
+		expect(closedError).toContain("Relay's background service stopped, so this chat was disconnected.");
 	});
 
 	it("shows the shutdown message once when the worker's session notice arrives after the socket closed for shutdown", async () => {
@@ -2059,13 +2067,13 @@ describe("DaemonAgentConnection", () => {
 		expect(fakeClient.reconnectCount).toBe(0);
 		expect(closedEvents).toHaveLength(1);
 		const closedError = closedEvents[0]?.type === "closed" ? closedEvents[0].error : undefined;
-		expect(closedError).toContain("The Relay daemon shut down while this window was attached.");
+		expect(closedError).toContain("Relay's background service stopped, so this chat was disconnected.");
 	});
 
 	it.each([
-		["killed", "The daemon stopped this agent session."],
-		["completed", "The daemon closed this agent session after it completed."],
-		["replaced", "The daemon replaced this agent session with another session."],
+		["killed", "This chat's session was stopped from another window."],
+		["completed", "This chat's session finished and closed."],
+		["replaced", "Another window opened this chat's session, so this one let go."],
 	] as const)("explains a %s session close instead of exposing the raw reason", async (reason, explanation) => {
 		const fakeClient = new FakeDaemonClient();
 		const connection = new DaemonAgentConnection(asDaemonClient(fakeClient), "active-original");
@@ -2084,7 +2092,7 @@ describe("DaemonAgentConnection", () => {
 		const closedError = closedEvents[0]?.type === "closed" ? closedEvents[0].error : undefined;
 		expect(closedError).toContain(explanation);
 		expect(closedError).not.toBe(reason);
-		expect(closedError).toContain("Session ID: session-current.");
+		expect(closedError).not.toContain("session-current");
 	});
 
 	it("adds recovery and diagnostic context to unexpected daemon disconnects", async () => {
@@ -2103,10 +2111,9 @@ describe("DaemonAgentConnection", () => {
 
 		expect(closedEvents).toHaveLength(1);
 		const closedError = closedEvents[0]?.type === "closed" ? closedEvents[0].error : undefined;
-		expect(closedError).toContain("Lost connection to the Relay daemon. Cause: ECONNRESET");
-		expect(closedError).toContain("restart Relay or reopen the session from Agents View");
-		expect(closedError).toContain("Session file: /tmp/session-current.jsonl.");
-		expect(closedError).toContain("Diagnostic log:");
+		expect(closedError).toBe(
+			"This chat lost its connection to Relay's background service. It is saved: run relay --continue to pick it up; relay doctor shows why.",
+		);
 	});
 
 	it("reports an unannounced clean socket close without treating it as an update", async () => {
@@ -2126,7 +2133,7 @@ describe("DaemonAgentConnection", () => {
 		expect(fakeClient.reconnectCount).toBe(0);
 		expect(closedEvents).toHaveLength(1);
 		const closedError = closedEvents[0]?.type === "closed" ? closedEvents[0].error : undefined;
-		expect(closedError).toContain("Lost connection to the Relay daemon.");
+		expect(closedError).toContain("This chat lost its connection to Relay's background service.");
 	});
 
 	it("does not emit a restored session after disposal begins", async () => {
@@ -2171,6 +2178,35 @@ describe("DaemonAgentConnection", () => {
 		expect(fakeClient.requests.at(-1)).toMatchObject({ type: "detach", activeSessionId: "active-restored" });
 	});
 
+	it("opens the chat again itself when the updated service did not restore it (an empty chat is discarded)", async () => {
+		vi.useFakeTimers();
+		try {
+			const fakeClient = new FakeDaemonClient();
+			const config = { cwd: "/tmp/repo" } as never;
+			const connection = new DaemonAgentConnection(asDaemonClient(fakeClient), "active-original", {
+				residentRecoveryConfig: config,
+			});
+			const events: AgentConnectionEvent[] = [];
+			connection.subscribe((event) => {
+				events.push(event);
+			});
+			await connection.attach();
+
+			fakeClient.emitMessage({ type: "session_closed", activeSessionId: "active-original", reason: "update" });
+			// The successor answers, but its list never has this window's session.
+			await vi.advanceTimersByTimeAsync(9000);
+
+			const create = fakeClient.requests.find((request) => request.type === "create");
+			expect(create).toMatchObject({ type: "create", config, lifecycle: "resident" });
+			expect(fakeClient.requests.at(-1)).toMatchObject({ type: "attach", activeSessionId: "active-reopened" });
+			expect(events.some((event) => event.type === "session_resynced")).toBe(true);
+			expect(events.some((event) => event.type === "closed")).toBe(false);
+			await connection.dispose();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("returns to normal close handling after update restoration times out", async () => {
 		vi.useFakeTimers();
 		try {
@@ -2194,12 +2230,9 @@ describe("DaemonAgentConnection", () => {
 
 			expect(closedEvents).toHaveLength(1);
 			const closedError = closedEvents[0]?.type === "closed" ? closedEvents[0].error : undefined;
-			expect(closedError).toContain("The Relay daemon restarted for an update, but this window could not reconnect");
-			expect(closedError).toContain("Last error: daemon unavailable");
-			expect(closedError).toContain("restart Relay and reopen it from Agents View");
-			expect(closedError).toContain("Session ID: session-current.");
-			expect(closedError).toContain("Session file: /tmp/session-current.jsonl.");
-			expect(closedError).toContain("Diagnostic log:");
+			expect(closedError).toBe(
+				"Relay updated, but this window could not reconnect to the restarted background service. Your chat is saved: run relay --continue to pick it up; relay doctor shows why.",
+			);
 			const reconnectCountAfterFailure = fakeClient.reconnectCount;
 			fakeClient.emitClose(new Error("Daemon socket closed"));
 			await Promise.resolve();

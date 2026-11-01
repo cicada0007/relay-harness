@@ -323,7 +323,10 @@ export abstract class ChatCard implements Component {
 	protected async act(action: CardAction): Promise<void> {
 		switch (action.kind) {
 			case "verbs":
-				for (const step of action.steps) await this.host.runTaskVerb(step.verb, step.args);
+				// A chain (`snapshot … && retry`) stops at the first verb that failed, as `&&` does.
+				for (const step of action.steps) {
+					if ((await this.host.runTaskVerb(step.verb, step.args)) === false) break;
+				}
 				// A retry or a snapshot change moves the task: read the board now rather than at the next refresh.
 				void this.host.refreshBoard().catch(() => undefined);
 				return;
