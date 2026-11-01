@@ -94,7 +94,7 @@ describe("secondInstallNotice", () => {
 		const notice = secondInstallNotice(installs);
 		expect(notice).toContain("Two copies of Relay are installed: v0.6.125");
 		expect(notice).toContain("(this one) and v0.6.123 from npm");
-		expect(notice).toContain("Run relay doctor --fix to keep just the native one.");
+		expect(notice).toContain("Type /doctor --fix to keep just the native one (relay doctor --fix in a shell).");
 		expect(secondInstallNotice(installs.slice(0, 1))).toBeUndefined();
 	});
 

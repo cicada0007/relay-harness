@@ -178,7 +178,7 @@ export function installToKeep(installs: readonly RelayInstall[]): RelayInstall |
 	);
 }
 
-/** The one-line notice for two or more copies, or undefined for one. */
+/** The one-line notice for two or more copies, or undefined for one. It is shown in the chat, so it names /doctor --fix. */
 export function secondInstallNotice(installs: readonly RelayInstall[]): string | undefined {
 	if (installs.length < 2) return undefined;
 	const keep = installToKeep(installs);
@@ -187,7 +187,7 @@ export function secondInstallNotice(installs: readonly RelayInstall[]): string |
 		.filter((install): install is RelayInstall => install !== undefined)
 		.map((install) => `${describeInstall(install)}${install.current ? " (this one)" : ""}`)
 		.join(" and ");
-	return `${installs.length === 2 ? "Two" : `${installs.length}`} copies of Relay are installed: ${list}. They share one background service and stop each other's chats. Run ${APP_NAME} doctor --fix to keep just the ${keep?.kind === "native" ? "native" : "first"} one.`;
+	return `${installs.length === 2 ? "Two" : `${installs.length}`} copies of Relay are installed: ${list}. They share one background service and stop each other's chats. Type /doctor --fix to keep just the ${keep?.kind === "native" ? "native" : "first"} one (${APP_NAME} doctor --fix in a shell).`;
 }
 
 interface NoticeRecord {
