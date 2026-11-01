@@ -928,6 +928,17 @@ describe("a folder that is not ready for a task (1 Nov 2026: git's raw 'ambiguou
 		expect(second.added).toHaveLength(1);
 	});
 
+	test('"yes" typed fast while the folder is checked starts the task once, requirements untouched (was: "rows", twice)', async () => {
+		const { card, added } = await openWith(undefined);
+		const before = card.current()?.requirements.map((each) => each.text);
+		for (const key of ["y", "e", "s", ENTER]) card.handleInput(key);
+		await flush();
+		await flush();
+		await flush();
+		expect(added).toHaveLength(1);
+		expect(added[0]?.requirements.map((each) => each.text)).toEqual(before);
+	});
+
 	test("Esc goes back to the card, untouched", async () => {
 		const { card, added, fixed } = await openWith({ kind: "not-git" });
 		card.handleInput(ENTER);

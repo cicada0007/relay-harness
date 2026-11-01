@@ -747,7 +747,12 @@ export class TaskCard implements Component, Focusable {
 
 	private async go(how: "start" | "queue", only?: string, skipPreflight = false): Promise<void> {
 		const draft = this.draft;
-		if (!draft) return;
+		if (!draft || this.phase.kind === "starting") return;
+		// The answer is taken the moment it is given, before the folder is checked (integration, 1 Nov 2026): while
+		// the preflight ran the card still asked, so the "e" and "s" of a typed "yes" reached the card as "edit" and a
+		// letter of the requirement ("header rows"), and the task was added twice.
+		this.phase = { kind: "starting", how };
+		this.host.requestRender();
 		if (!skipPreflight && this.deps.start.preflight) {
 			const ready = await this.deps.start.preflight().catch(() => undefined);
 			if (ready?.issue) {
@@ -757,7 +762,6 @@ export class TaskCard implements Component, Focusable {
 				return;
 			}
 		}
-		this.phase = { kind: "starting", how };
 		this.host.focusEditor();
 		this.host.requestRender();
 		try {
