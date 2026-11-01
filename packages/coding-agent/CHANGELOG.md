@@ -1,5 +1,46 @@
 # Changelog
 
+## [0.6.125] - 2026-11-01
+
+- Pull requests open as drafts and are marked ready for review once Relay's own checks prove L1 (K10); a `propose` run or a workflow asking for drafts keeps them drafts.
+- The return recap (P3) says "review from @api-team" for a proven pull request that waits on a reviewer and offers to read its proof instead of merging it; "Read the proof for PR #…" opens the proof card (P4), and "Merge PR #…" chosen there merges at once.
+- `relay merge` says what P4 draws: "✓ Merged PR #233 · <title> · squash into main".
+- P4's "Fine as is — merge once @api-team approves" no longer merges before the approval: Relay turns on GitHub's auto-merge (squash) and says "PR #231 is waiting on @api-team. Relay will merge it when they approve and CI is green." (P5's first line).
+- `relay team` lists people by name, never by how many tasks they proved (K13).
+- Fixed `relay queue "<text>"` in a shell printing "Theme not initialized" after it had already queued the task.
+- Fixed the live rows cutting an agent's state word ("◌ no output …"): a long word is now whole, and an agent Relay is verifying shows "Verifying" with a moving spinner.
+- Home, narrow: a row that needs your answer keeps the question in quotes; with nothing else going on, "Nothing running. Nothing queued." is said in one quiet line.
+- Finished steps (Understood, Snapshot, Route, Started) and "Queued" are a quiet "●", not green: green only ever means Relay's own check passed.
+- `?` keys: "Y    default · N if risky", since a destructive question defaults to N.
+- Watch, diff and /lessons hide the needs-you count at 0 and draw it as the inverse chip otherwise; watch's stop question spells out "esc cancel".
+- /config's key row stands in the prompt's place while it has the keyboard.
+- `relay status` in a shell ends with how to re-attach to what runs ("Re-attach  relay attach <task> …"), and hides "0 need you".
+- The installer and first run follow the written design spec (O01–O09): the install block draws the master logo, the install's 25×5 capsule on its band of dots with one violet arrow and its trail moving only while work runs (still at frame 14 under reduced motion), and the header beside it; the welcome draws the same capsule, its title and arrows in Relay's violets rather than blue and green. While it installs the window title says "1 working", and "1 needs you" while "Set up now?" waits.
+- When the shell that ran the installer cannot find `relay` yet, the summary now says how: "new terminals will find relay; in this one, run exec $SHELL first".
+- First run's rules (O08) are one block again, with a blank row between groups only. The proof commands (O07) say what each runs, from package.json ("vitest run", "tsc --noEmit"), line up past a long command, keep both choices once answered, and a passing test run says "0 failed" (and how many were skipped, when the runner says).
+- The first-task offer (O09) names a file's one TODO where it is and quotes it: "Finish the TODO in src/api/export.ts:88" over "\"TODO: stream rows instead of buffering the whole file\"".
+- The window title keeps its counts with motion off, and says "1 needs you" for one (design spec K15, M01).
+- "0 need you" is no longer drawn: the status line, the watch view, an agent's transcript and `relay status` hide the needs-you count at 0 (K17).
+- A read or search names its first two targets and "+N" for the rest ("Read src/api/upload.ts, src/lib/redis.ts +3"), in the chat and in the agents' rows; an edit's diff folds unchanged lines as "⋯ 15 unchanged lines".
+- Setup steps, a queued task, a new session and a written debug log are a quiet ● instead of a green ✓: green is only for Relay's own checks (K18).
+- The first task's receipt shows no dollars when the task ran on a Claude or ChatGPT plan (H1).
+- The status line ends with the Relay plan's cloud time, "cloud 9h 12m", once some has been used this month.
+- `relay watch` without a terminal (piped, TERM=dumb, CI) prints one plain line per state change and a heartbeat every 60 s, as M01 draws them.
+- The "Update available" hint is one quiet line, shown once per version.
+- After ^D^D the shell is told only T11's "Detached. …" note; the "Resume this session with: …" line is gone (`/resume` still works).
+- No "Continue “…” (←)" tip under the header at rest (H13).
+- The status line, first run's agent check and `relay plans` read plan usage from one source.
+- Fixed the chat showing a task as working, with a spinner, while its only agent waits on your answer: the agent that parked a question is now drawn still, as `? needs your answer "…"`, and the task leaves the live lines until someone works on it again.
+- Fixed an agent stopped because another was proven first being called "failed" or "proof failed" on the proven card, in the race and in `/why`; it now reads stopped, not verified, unless a check Relay ran on it really failed.
+- Fixed "main is red" losing its `y allow` choice when the stop's next step was not a plain command; allowing the failing tests is always offered.
+- Typing a sentence while a parked question is open now answers it in your own words (`/answer`), as "or just type below" says; the own-words choice reads "Write my own…".
+- While Relay verifies, the chat shows each agent's "said done" claim, the remaining checks of the candidate behind (`claude 1 of 7`), requirement words on every requirement check, and one live line for the task instead of two.
+- The proven card opens with each agent's claim and what Relay's check made of it, then "Relay ran the proof itself, on a clean copy".
+- Your messages in the chat sit on their own ground with no clock time, as the design draws them; agent lanes and the plan-limit card name models as `opus-5.5`, not `claude-opus-5-5`.
+- New `/chat`: talk about the code, change nothing. The chat's own model answers with read-only tools only (read a file, search, list a folder, git log/show/diff/blame/status/ls-files); it has no tool that edits, writes, runs a command, commits or starts a task, so it cannot change the repository. Reads collapse to one line naming the files (`ctrl+o` lists every call); the status line says `chat` and `esc leave chat`.
+- In `/chat`, a message that reads as a task is offered, not answered: "That's a task, not a question. From this conversation:", its requirements, proof, scope and size, then "? Start it as a task?   Y start   e edit requirements   n keep chatting". Nothing starts until Y.
+- The `/` palette's `/chat` row opens `/chat` instead of waiting for words.
+
 ## [0.6.124] - 2026-10-31
 
 - The installer matches the design canvas (O01, O02, O10, the top of O03): each step is named as drawn ("Check this Mac", "Downloading relay 0.6.123 · 18.4 MB  ▓▓▓▓░░  62% · 11.4 MB · 6.1 MB/s · ~1s", "Verified checksum and signature · sha256 … · signed by Relay"); the finished checklist collapses to the summary, then "Set up now?" asks in a green box with where its answer is read from; answering redraws the block as one line with the answer before first run starts under it. A stop names the step by what it was about to do, sits right under the command, and leaves a blank row before the prompt. CI's plain log says the download's size, ends "next: relay --version · relay ci --help", and gives the `$GITHUB_PATH` line with `$HOME`.
