@@ -453,7 +453,7 @@ describe("relay login", () => {
 			expect(run.logs).toEqual([]);
 			expect(run.errors).toEqual([
 				`${APP_NAME} login does not know "${args.join(" ")}". ${APP_NAME} login signs this machine in to your Relay account.`,
-				`To connect AI, use /connect inside ${APP_NAME}, or run ${APP_NAME} login claude for a Claude Pro or Max plan.`,
+				`To connect AI, use /login inside ${APP_NAME}, or run ${APP_NAME} login claude for a Claude Pro or Max plan.`,
 			]);
 		}
 	});

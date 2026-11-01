@@ -116,13 +116,13 @@ describe("AssistantMessageComponent", () => {
 		const message = {
 			...createAssistantMessage([]),
 			stopReason: "error" as const,
-			errorMessage: "401 status code (no body)\n\nType /connect to sign in again.",
+			errorMessage: "401 status code (no body)\n\nType /login to sign in again.",
 		};
 		const component = new AssistantMessageComponent(message);
 		const raw = component.render(120).join("\n");
 		const rendered = stripAnsi(raw);
 
-		expect(rendered).toContain("did not accept your sign-in or key. Type /connect to sign in again.");
+		expect(rendered).toContain("did not accept your sign-in or key. Type /login to sign in again.");
 		expect(rendered).not.toContain("401");
 		expect(raw).toContain(theme.getFgAnsi("error"));
 
@@ -138,10 +138,10 @@ describe("AssistantMessageComponent", () => {
 		const message = {
 			...createAssistantMessage([]),
 			stopReason: "error" as const,
-			errorMessage: "The session ended early\n\nType /connect to sign in again.",
+			errorMessage: "The session ended early\n\nType /login to sign in again.",
 		};
 		const rendered = stripAnsi(new AssistantMessageComponent(message).render(120).join("\n"));
-		expect(rendered).toContain("Error: The session ended early · Type /connect to sign in again.");
+		expect(rendered).toContain("Error: The session ended early · Type /login to sign in again.");
 	});
 
 	test("renders collapsed multiline assistant errors as errors", () => {

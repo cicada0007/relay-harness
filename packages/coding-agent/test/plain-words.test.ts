@@ -135,7 +135,7 @@ describe("plain words in the terminal", () => {
 
 	it("says first run was put off in plain words", () => {
 		expect(firstRunPutOffLine(false)).toBe(
-			"No AI connected yet. Type /connect to connect Claude, ChatGPT or an API key.",
+			"No AI connected yet. Type /login to connect Claude, ChatGPT or an API key.",
 		);
 		expect(banned(firstRunPutOffLine(true))).toEqual([]);
 	});

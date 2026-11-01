@@ -1,19 +1,13 @@
 /**
- * C11 · T18 · the / palette (match the canvas, 30 Oct 2026), with the design's sample data, against the design's rows,
- * and each run in the theme token for its role.
- *
- * - T18 (no task in focus), 137×40: rows 25–36 are the palette, drawn just above the prompt. Rows 1–4 (header and
- *   Needs you) and 37–40 (the prompt and the status line) are the home lane's and stay as they are.
- * - C11 (upload-limits in focus), 140×44 drawn up to 145 wide: rows 18–38 are the palette under the prompt. Rows 13–17
- *   (the chat and the prompt box) and 39's status line are other lanes'; this palette adds the status line's
- *   "↑↓ choose · tab complete · enter run · each works from your shell" as a left segment, checked here.
- *
- * Known exceptions: none of decisions 9–12 apply. The prompt's own "› /  type to filter · fuzzy, …" (C11 row 16) is the
- * home lane's prompt with "/" in it; the drawn hint after the slash needs a prompt hint the editor does not have.
+ * T18 · the / palette with no task in focus. Decision 20 (1 Nov 2026) replaces the canvas's two columns with the command
+ * set (core/slash-commands.ts `SLASH_COMMAND_GROUPS`): four groups, one plain line each, with the `relay <verb>` that
+ * does the same from a shell. These tests check the rows against the set itself, so the palette, /help and the prompt's
+ * completion cannot drift apart, and the keys: ↑↓ ↵ ⇥ Esc and typing past the last match.
  */
 
 import { beforeAll, describe, expect, test } from "vitest";
 import type { TaskBoard } from "../../../src/cli/task-verbs.js";
+import { SLASH_COMMAND_GROUPS } from "../../../src/core/slash-commands.js";
 import { ChatSurface } from "../../../src/modes/interactive/components/chat-surface.js";
 import {
 	CommandPalette,
@@ -23,7 +17,7 @@ import {
 } from "../../../src/modes/interactive/components/command-palette.js";
 import { initTheme, theme } from "../../../src/modes/interactive/theme/theme.js";
 import { issue214, pr231 } from "../../fixtures/task-views.js";
-import { canvasHost, expectRole, goldenRange, painted, plainRows } from "./canvas-kit.js";
+import { canvasHost, plainRows } from "./canvas-kit.js";
 
 const BOARD: TaskBoard = { repo: "scriptonia", views: [pr231, issue214] };
 const ESC = "\x1b";
@@ -35,18 +29,52 @@ beforeAll(() => {
 	initTheme("relay");
 });
 
-describe("T18 · no task in focus", () => {
-	test("rows 25–36: the two columns, word for word", () => {
-		const view = new PaletteView(t18Items, "t18", () => ({ repo: "scriptonia", views: [pr231] }));
-		const lines = view.renderT18(137, 34);
-		expect(plainRows(lines)).toEqual(goldenRange("T18", 25, 36));
-		const rows = plainRows(lines);
-		expectRole(lines[0], rows[0]!.slice(0, 60), "dim");
-		expectRole(lines[0], "ON THIS REPO", "dim");
-		expect(lines[1]).toContain(theme.bg("selectedBg", theme.fg("text", rows[1]!.slice(0, 62))));
-		expectRole(lines[2], rows[2]!, "text");
-		expectRole(lines[11], "relay why 231", "text");
-		expect(lines[11]).toContain(painted("dim", "Each one is also a shell command: /why 231 is"));
+describe("T18 · no task in focus (decision 20: the command set)", () => {
+	test("lists the command set in its groups, each row with its words and shell form", () => {
+		const view = new PaletteView(t18Items, "t18", () => BOARD);
+		const rows = plainRows(view.render(137, 60));
+		const expected: string[] = [];
+		for (const group of SLASH_COMMAND_GROUPS) {
+			expected.push(`  ${group.label.toUpperCase()}`);
+			for (const row of group.commands) {
+				const name = `/${row.name}`.padEnd(21);
+				const shell = row.shell ? `${row.shell}${row.args ? ` ${row.args}` : ""}` : "";
+				expected.push(`  ${name}${shell ? row.description.padEnd(60) + shell : row.description}`);
+			}
+		}
+		expect(rows.slice(0, expected.length).map((row) => row.trimEnd())).toEqual(expected.map((row) => row.trimEnd()));
+		expect(rows.at(-1)).toContain("type to filter   ↑↓ choose   ⇥ complete   ↵ run   esc close");
+		// The example is the most urgent task on the board: the stopped #214.
+		expect(rows.at(-1)).toContain("/why 214 is relay why 214");
+		// The first row is chosen: its name in green on the selection background.
+		expect(view.render(137, 60)[1]).toContain(theme.bold(theme.fg("success", "/new")));
+	});
+
+	test("has every command a developer needs, and none of the ones with no customer value", () => {
+		const names = t18Items().map((item) => item.name);
+		for (const name of [
+			"login",
+			"logout",
+			"model",
+			"resume",
+			"new",
+			"clear",
+			"settings",
+			"status",
+			"doctor",
+			"update",
+			"help",
+			"quit",
+			"chat",
+		]) {
+			expect(names).toContain(name);
+		}
+		for (const name of ["watch", "diff", "merge", "stop", "retry", "answer", "why", "log"])
+			expect(names).toContain(name);
+		for (const name of ["snapshot", "lessons", "undo", "theme", "export", "motion", "open", "queue", "config"]) {
+			expect(names).not.toContain(name);
+		}
+		expect(new Set(names).size).toBe(names.length);
 	});
 
 	test("opens above the prompt, takes the keys, runs on enter, and gives the prompt back", () => {
@@ -61,51 +89,63 @@ describe("T18 · no task in focus", () => {
 		const key = (data: string) =>
 			surface.dispatchKey(data, { editorFocused: true, editorEmpty: false, streaming: false });
 		key(DOWN);
-		expect(palette.view.current()?.name).toBe("why");
+		expect(palette.view.current()?.name).toBe("clear");
 		key(ENTER);
-		expect(ran).toEqual(["/why"]);
+		expect(ran).toEqual(["/clear"]);
 		expect(open()).toHaveLength(0);
 		expect(surface.liveBlocks("above")).toHaveLength(0);
 		expect(calls.editor).toBe("");
 	});
 
-	test("filters as you type in the prompt; tab completes; esc keeps the words; past the last match the prompt takes over", () => {
+	test("filters as you type; tab completes and opens the command's own completion; esc keeps the words; past the last match the prompt takes over", () => {
 		const { host, calls } = canvasHost({ board: BOARD });
 		const surface = new ChatSurface();
 		surface.attach(host, []);
 		const key = (data: string) =>
 			surface.dispatchKey(data, { editorFocused: true, editorEmpty: false, streaming: false });
 		let palette = new CommandPalette({ host, surface, run: () => {} }).open();
-		for (const ch of "snap") key(ch);
-		expect(calls.editor).toBe("/snap");
-		expect(palette.view.current()?.name).toBe("snapshot");
+		for (const ch of "mod") key(ch);
+		expect(calls.editor).toBe("/mod");
+		expect(palette.view.current()?.name).toBe("model");
 		key(TAB);
-		expect(calls.editor).toBe("/snapshot ");
+		// "/model" and a typed space: the prompt's completion opens on chat, claude and codex at once.
+		expect(calls.editor).toBe("/model");
+		expect(calls.typed).toEqual([" "]);
 		palette = new CommandPalette({ host, surface, run: () => {} }).open();
 		for (const ch of "wat") key(ch);
 		key(ESC);
 		expect(calls.editor).toBe("/wat");
 		expect(palette.isClosed).toBe(true);
 		palette = new CommandPalette({ host, surface, run: () => {} }).open();
-		for (const ch of "compact") key(ch);
-		// /compact is not drawn, so once nothing matches it is handed to the prompt, whose own completion has every
-		// command: they all still work when typed (decision 12). The keys after that are the prompt's.
+		for (const ch of "memory") key(ch);
+		// /memory is off the set, so once nothing matches it is handed to the prompt, whose own completion has every
+		// command: they all still work when typed (decision 20). The keys after that are the prompt's.
 		expect(palette.isClosed).toBe(true);
-		expect(calls.editor.startsWith("/com")).toBe(true);
+		expect(calls.editor.startsWith("/me")).toBe(true);
 		expect(key("x")).toBe(false);
 	});
 
-	test("enter on a command that needs words puts it in the prompt", () => {
-		expect(chooseItem(t18Items().find((item) => item.name === "queue")!)).toEqual({ kind: "edit", text: "/queue " });
-		expect(chooseItem(t18Items().find((item) => item.name === "undo")!)).toEqual({ kind: "run", text: "/undo" });
+	test("enter on a command that needs words puts it in the prompt for them; the rest run", () => {
+		const item = (name: string) => t18Items().find((each) => each.name === name)!;
+		expect(chooseItem(item("why"))).toEqual({ kind: "edit", text: "/why " });
+		expect(chooseItem(item("answer"))).toEqual({ kind: "edit", text: "/answer " });
+		expect(chooseItem(item("watch"))).toEqual({ kind: "run", text: "/watch" });
+		expect(chooseItem(item("login"))).toEqual({ kind: "run", text: "/login" });
+		expect(chooseItem(item("model"))).toEqual({ kind: "run", text: "/model" });
 	});
 
-	test("80 columns: one column, nothing wider than the line", () => {
+	test("80 columns: the shell forms go, nothing is wider than the line, and it scrolls within its rows", () => {
 		const view = new PaletteView(t18Items, "t18", () => BOARD);
-		const lines = view.renderT18(80, 18);
+		const lines = view.render(80, 18);
 		expect(lines.length).toBeLessThanOrEqual(18);
-		for (const line of plainRows(lines)) expect(line.length).toBeLessThanOrEqual(80);
-		expect(plainRows(lines)[0]).toBe("ON TASKS");
+		const rows = plainRows(lines);
+		for (const line of rows) expect(line.length).toBeLessThanOrEqual(80);
+		expect(rows[0]).toBe("  CHAT");
+		expect(rows.some((row) => row.includes("relay status"))).toBe(false);
+		for (let i = 0; i < 30; i++) view.move(1);
+		const bottom = plainRows(view.render(80, 18));
+		expect(bottom.some((row) => row.startsWith("  /quit"))).toBe(true);
+		expect(bottom.length).toBeLessThanOrEqual(18);
 	});
 });
 

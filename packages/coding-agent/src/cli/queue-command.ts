@@ -2000,6 +2000,8 @@ async function runForeground(
 					commands: runCommands,
 					// The model a "default" Relay arm runs on, so its row names it from the start.
 					relayModel: routing.defaultModel,
+					// Decision 20: the model each official agent runs on, as /model set it, read fresh for every run.
+					agentModels: SettingsManager.create(identity.path, getAgentDir()).getAgentModels(),
 					relayRunner: (arm, since, start) => {
 						if (arm.where === "e2b" && !e2bTasks) return undefined;
 						return new QueueTaskRunner({

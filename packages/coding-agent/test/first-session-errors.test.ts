@@ -89,7 +89,7 @@ describe("errors a new person meets in the first session", () => {
 
 	it("names the first prompt with no AI the way the plan says", () => {
 		expect(formatNoApiKeyFoundMessage("unknown")).toBe(
-			"No AI connected yet. Type /connect to connect Claude, ChatGPT or an API key.",
+			"No AI connected yet. Type /login to connect Claude, ChatGPT or an API key.",
 		);
 	});
 
@@ -133,7 +133,7 @@ describe("a provider's raw error", () => {
 
 	it("names the provider and the kind of failure", () => {
 		expect(friendlyProviderError(errorMessage("401 invalid x-api-key"))).toBe(
-			"Anthropic did not accept your sign-in or key. Type /connect to sign in again.",
+			"Anthropic did not accept your sign-in or key. Type /login to sign in again.",
 		);
 		expect(friendlyProviderError(errorMessage("fetch failed: ECONNRESET", "openai-codex"))).toBe(
 			"Relay could not reach ChatGPT. Check your internet connection, then send your message again.",

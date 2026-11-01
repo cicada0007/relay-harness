@@ -113,6 +113,11 @@ export interface CliArmOptions {
 	 * plan runs on it. Without it, every arm runs on dollars.
 	 */
 	plan?: PlanArmOptions;
+	/**
+	 * Added 1 Nov 2026 (decision 20, /model). The model a "default" arm of this harness runs on, as the person set it
+	 * with /model ("opus"). Unset: the harness's own setting.
+	 */
+	defaultModel?: string;
 }
 
 const SIGN_IN_CHECK_MS = 20_000;
@@ -175,7 +180,7 @@ function withVersion(harness: CliHarness, version: string | undefined, output: A
 async function runInstalled(options: CliArmOptions, input: ArmRunInput, ready: string): Promise<ArmRunOutput> {
 	const { harness } = options;
 	const env = options.env ?? process.env;
-	const model = harnessModel(input.arm.model);
+	const model = harnessModel(input.arm.model) ?? options.defaultModel;
 	const stream = harness.stream(model, env);
 	const budget = input.arm.budgetUsd;
 	// What the arm may spend now: its budget, or less once a person lowers the task's (D-98's amendment).
@@ -385,7 +390,7 @@ async function runInSandbox(
 			`${harness.name} could not be installed in the sandbox: ${lastLines(installedThere.output) || `exit ${installedThere.exitCode ?? "without a code"}`}`,
 		);
 	}
-	const model = harnessModel(input.arm.model);
+	const model = harnessModel(input.arm.model) ?? options.defaultModel;
 	// The proxy starts in the arm's copy of the repository there, and the harness under it starts where the proxy did.
 	const settings = {
 		cmd: [

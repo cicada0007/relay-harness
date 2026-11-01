@@ -375,6 +375,11 @@ export async function applyDoctorFixes(
 	return { done, ...(reap ? { cleanup: reap } : {}) };
 }
 
+/** A report line as the chat's /doctor shows it: the fix is "/doctor --fix" there, not the shell's command. */
+export function chatDoctorLine(line: string): string {
+	return line.split(`${APP_NAME} doctor --fix`).join("/doctor --fix");
+}
+
 export function defaultDoctorDeps(): DoctorDeps {
 	return {
 		socketPath: normalizeSocketPath(defaultDaemonSocketPath()),
@@ -403,7 +408,17 @@ export function defaultDoctorDeps(): DoctorDeps {
  * socket on the machine (the old raw table).
  */
 export async function runDoctorCommand(
-	options: { fix: boolean; all: boolean; json: boolean; verbose?: boolean },
+	options: {
+		fix: boolean;
+		all: boolean;
+		json: boolean;
+		verbose?: boolean;
+		/**
+		 * Who is asked before software is removed. The terminal's own y/n prompt unless given; the chat passes its own
+		 * question (it owns the keyboard, so a second reader on stdin would steal its keys).
+		 */
+		confirm?: (question: string) => Promise<boolean>;
+	},
 	deps: DoctorDeps = defaultDoctorDeps(),
 	log: (line: string) => void = (line) => console.log(line),
 ): Promise<number> {
@@ -413,9 +428,10 @@ export async function runDoctorCommand(
 	let cleanup: ReapResult | undefined;
 	if (options.fix) {
 		const confirm =
-			!options.json && process.stdin.isTTY === true
+			options.confirm ??
+			(!options.json && process.stdin.isTTY === true
 				? (question: string) => promptYesNoWithDefault(question, true)
-				: undefined;
+				: undefined);
 		({ done, cleanup } = await applyDoctorFixes(facts, problems, {
 			all: options.all,
 			...(confirm ? { confirm } : {}),

@@ -1,0 +1,6 @@
+- Changed `/doctor` in the chat to run `relay doctor`'s own checks in the chat (no second process), and `/doctor --fix` to fix what it safely can, asking in the chat before it removes a second copy of Relay.
+- Changed error lines in the chat to show a plain sentence as it is, without "Error:" in front.
+- Fixed `/resume` listing sub-agent and archived chats, so the chat the "Last chat here" line names is always its first row.
+- Fixed typing y, "yes" or Enter at "This repo has no commits yet" doing nothing: it now says which key makes the first commit (and "commit", "no" typed in the prompt answer it).
+- Fixed "yes" typed fast at the task card adding the task twice and putting the "s" into the first requirement: the card takes the answer the moment it is given, before it checks the folder.
+- Fixed words typed at a menu (/login, /model, /resume, a Yes/No question) being ignored, so Enter took the first row: a number picks its row, yes and no pick the rows that say so (no backs out of a menu without one), a row's name picks it, and other words say so instead of acting.

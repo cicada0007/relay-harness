@@ -43,6 +43,7 @@ import { githubTasksEnabled } from "../../../core/meta/github/switch.js";
 import { armProvenIn } from "../../../core/meta/router/store.js";
 import type { ArmOutcome } from "../../../core/meta/types.js";
 import { PLAN_TASK_SHARE_PCT, PLAN_WEEK_RESERVE_PCT } from "../../../core/plan-usage/budget.js";
+import { isRelayAccountLinked, loadRelayAccount } from "../../../core/relay-account/store.js";
 import { SettingsManager } from "../../../core/settings-manager.js";
 import { armName } from "../../../core/tasks/from-records.js";
 import type { PlanUsage, TaskView } from "../../../core/tasks/view.js";
@@ -187,6 +188,12 @@ export interface ConfigFacts {
 	leader: string;
 	/** Relay's GitHub app works the repository's issues. */
 	github: boolean;
+	/** Added 1 Nov 2026 (decision 20, /settings). The chat's own model, "model · provider", when one is set. */
+	chat?: string;
+	/** Added 1 Nov 2026 (same). The model each official agent was set to with /model, which wins over the last one seen. */
+	agentModels?: { claude?: string; codex?: string };
+	/** Added 1 Nov 2026 (same). The Relay account signed in here: "@relayevals", or "" when signed in with no name. */
+	relayAccount?: string;
 }
 
 /** How the official CLIs are named (T24). A declared CLI is named by its own label. */
@@ -257,7 +264,7 @@ export async function readConfigFacts(context: ChatViewContext): Promise<ConfigF
 	for (const status of found) {
 		if (!status) continue;
 		const plan = usage?.find((each) => each.provider === status.name)?.plan ?? status.plan;
-		const model = lastModel(views, status.name);
+		const model = settings?.getAgentModels()[status.name as "claude" | "codex"] ?? lastModel(views, status.name);
 		const record = records.get(status.name);
 		agents.push({
 			name: status.name,
@@ -287,8 +294,13 @@ export async function readConfigFacts(context: ChatViewContext): Promise<ConfigF
 	} catch {
 		// The default leader.
 	}
+	const chatModel = settings?.getDefaultModel();
+	const chatProvider = settings?.getDefaultProvider();
+	const account = loadRelayAccount();
 	return {
 		agents,
+		...(chatModel ? { chat: `${chatModel}${chatProvider ? ` · ${chatProvider}` : ""}` } : {}),
+		...(isRelayAccountLinked() ? { relayAccount: account?.githubLogin ? `@${account.githubLogin}` : "" } : {}),
 		apiKey: false,
 		...(usage && usage.length > 0 ? { planUsage: usage } : {}),
 		...(lessons ? { lessons: { active: lessons.active.length, proposed: lessons.proposed.length } } : {}),
@@ -310,7 +322,9 @@ export type ConfigItem =
 	| { kind: "agent"; name: string }
 	| { kind: "number"; section: string; key: string; value: number }
 	| { kind: "choice"; section: string; key: string; value: string; choices: readonly string[] }
-	| { kind: "notify"; bell: boolean; desktop: boolean };
+	| { kind: "notify"; bell: boolean; desktop: boolean }
+	/** Added 1 Nov 2026 (decision 20): a row whose Enter runs a command of the set (/model chat, /login, /settings all). */
+	| { kind: "command"; command: string };
 
 export interface ConfigLine {
 	runs: Run[];
@@ -402,6 +416,38 @@ export function configLines(text: string | undefined, facts: ConfigFacts | undef
 		runs: [r(label.padEnd(LABEL)), ...runs],
 		items: [],
 	});
+
+	// THIS MACHINE (decision 20): what /settings holds beside the repository's file. Each row's Enter runs its command.
+	const signedIn = facts
+		? [
+				facts.relayAccount !== undefined
+					? `Relay ✓${facts.relayAccount ? ` ${facts.relayAccount}` : ""}`
+					: "Relay ✗",
+				...facts.agents
+					.filter((agent) => agent.name === "claude" || agent.name === "codex")
+					.map((agent) => `${agent.name} ${agent.on ? "✓" : "✗"}`),
+			].join(" · ")
+		: "looking…";
+	out.push(
+		heading(r("THIS MACHINE  every repo on this computer", "dim")),
+		{
+			runs: [r("chat model".padEnd(LABEL)), r(facts?.chat ?? "none yet"), r("   ↵ /model chat", "dim")],
+			items: [{ kind: "command", command: "/model chat" }],
+		},
+		{
+			runs: [r("sign-ins".padEnd(LABEL)), r(signedIn), r("   ↵ /login", "dim")],
+			items: [{ kind: "command", command: "/login" }],
+		},
+		{
+			runs: [
+				r("everything else".padEnd(LABEL)),
+				r("editor, images, skills, transport …", "dim"),
+				r("   ↵ /settings all", "dim"),
+			],
+			items: [{ kind: "command", command: "/settings all" }],
+		},
+		blank(),
+	);
 
 	// AGENTS
 	out.push(
@@ -570,7 +616,7 @@ export function configKeys(): string {
 		["↑↓", "move"],
 		["space", "on / off"],
 		["↵", "change"],
-		["m", "choose model"],
+		["m", "model"],
 	];
 	return `${pairs.map(([key, verb]) => `${paintWhy(key, "white")} ${paintWhy(verb, "dim")}`).join("   ")}   ${paintWhy("esc", "white")} ${paintWhy("back · changes are saved as you go", "dim")}`;
 }
@@ -640,10 +686,10 @@ export class ConfigBlock implements Component, Focusable {
 		} else if (item && (matchesKey(data, "enter") || matchesKey(data, "space") || keyChar(data) === " ")) {
 			void this.change(item, matchesKey(data, "enter"));
 		} else if (item && keyChar(data) === "m") {
+			// Decision 20: m picks the agent's model with /model, saved for its next task (no more "change it there").
 			if (item.kind === "agent") {
-				this.context.host.showStatus(
-					`${item.name} runs on the model its own CLI is set to; change it there and Relay uses it from the next task.`,
-				);
+				if (item.name === "claude" || item.name === "codex") this.runCommand(`/model ${item.name}`);
+				else this.context.host.showStatus(`${item.name} runs on the model its own settings name.`);
 			}
 		}
 		this.context.host.requestRender();
@@ -705,17 +751,33 @@ export class ConfigBlock implements Component, Focusable {
 			}
 			case "agent": {
 				const agent = this.facts?.agents.find((each) => each.name === item.name);
-				if (agent && !agent.on && agent.add) this.context.host.showStatus(`${agent.add} connects it.`);
+				const official = item.name === "claude" || item.name === "codex";
+				// Decision 20: an agent that is off is connected with /login; one that is on picks its model.
+				if (agent && !agent.on) {
+					if (official) this.runCommand(`/login ${item.name}`);
+					else if (agent.add) this.context.host.showStatus(`${agent.add} connects it.`);
+				} else if (official) this.runCommand(`/model ${item.name}`);
 				return;
 			}
+			case "command":
+				this.runCommand(item.command);
+				return;
 		}
+	}
+
+	/** Closes the block and runs a command of the set, as if typed. */
+	private runCommand(command: string): void {
+		this.close();
+		const host = this.context.host;
+		host.setEditorText(command);
+		host.typeIntoEditor("\r");
 	}
 
 	/** Writes one value now, and says so. Never writes a file that is not there. */
 	private async save(section: string, key: string, raw: string, said: string): Promise<void> {
 		const { ports, host } = this.context;
 		if (this.text === undefined) {
-			host.showStatus("This repository has no .relay/config.toml yet; Relay's first run in a repository writes it.");
+			host.showStatus(`This folder has no .relay/config.toml yet: ${APP_NAME} init here sets it up.`);
 			return;
 		}
 		const text = setOrAddConfigValue(this.text, section, key, raw);
@@ -732,16 +794,16 @@ export class ConfigBlock implements Component, Focusable {
 	render(width: number): string[] {
 		const repo = this.context.host.board()?.repo;
 		const out: string[] = [
-			paintWhy("› /config", "white"),
+			paintWhy("› /settings", "white"),
 			"",
-			`${paintWhy(`Config${repo ? ` · ${repo}` : ""}`, "white")}  ${paintWhy("saved to .relay/config.toml · commit it to share with your team", "dim")}`,
+			`${paintWhy(`Settings${repo ? ` · ${repo}` : ""}`, "white")}  ${paintWhy("saved as you go · this repo's to .relay/config.toml, commit it to share with your team", "dim")}`,
 			"",
 		];
 		if (this.failure) out.push(paintWhy(this.failure, "red"), "");
 		else if (this.text === undefined) {
 			out.push(
 				paintWhy(
-					"This repository has no .relay/config.toml yet. Relay's first run in a repository writes it.",
+					`This folder has no .relay/config.toml yet, so only THIS MACHINE changes here. ${APP_NAME} init sets this repo up.`,
 					"dim",
 				),
 				"",
@@ -793,8 +855,14 @@ class ConfigKeysRow implements Component, Focusable {
 /** Prints `/config` into the chat and gives it the keyboard (the overlays part, and any other part that offers it). */
 export function openConfig(context: ChatViewContext, options: ConfigBlockOptions = {}): ConfigBlock {
 	const block = new ConfigBlock(context, options);
-	context.host.appendToChat(block);
-	if (!block.takePrompt()) context.host.focus(block);
-	void block.load();
+	// Printed once the file and the facts are read (1 Nov 2026, decision 20): the block is taller than most terminals,
+	// and a first frame drawn before the read leaves its top in the scrollback, where it is never redrawn ("no
+	// .relay/config.toml yet" stayed on screen in a repository that has one).
+	context.host.showStatus("Reading settings…");
+	void block.load().then(() => {
+		context.host.appendToChat(block);
+		if (!block.takePrompt()) context.host.focus(block);
+		context.host.requestRender();
+	});
 	return block;
 }

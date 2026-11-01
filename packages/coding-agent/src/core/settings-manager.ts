@@ -275,6 +275,11 @@ export interface MetaSettings {
 	 * global settings only, so a repository cannot turn it on.
 	 */
 	armNetwork?: boolean;
+	/**
+	 * Added 1 Nov 2026 (decision 20, /model). The model each official agent runs tasks on, as its own `--model` takes it
+	 * ("opus", "gpt-5.5"). Unset or "default": the agent's own setting. Read from the global settings only.
+	 */
+	agentModels?: { claude?: string; codex?: string };
 }
 
 /**
@@ -1063,6 +1068,27 @@ export class SettingsManager {
 	getMetaHarnesses(): unknown[] {
 		const harnesses = this.globalSettings.meta?.harnesses;
 		return Array.isArray(harnesses) ? structuredClone(harnesses) : [];
+	}
+
+	/** `meta.agentModels` (decision 20): the model each official agent runs tasks on; unset is the agent's own. */
+	getAgentModels(): { claude?: string; codex?: string } {
+		const models = this.globalSettings.meta?.agentModels;
+		const pick = (value: unknown) =>
+			typeof value === "string" && value.trim() && value !== "default" ? value.trim() : undefined;
+		const claude = pick(models?.claude);
+		const codex = pick(models?.codex);
+		return { ...(claude ? { claude } : {}), ...(codex ? { codex } : {}) };
+	}
+
+	/** Sets one agent's model (`/model claude opus`); "default" or undefined goes back to the agent's own setting. */
+	setAgentModel(agent: "claude" | "codex", model: string | undefined): void {
+		if (!this.globalSettings.meta) this.globalSettings.meta = {};
+		const models = { ...(this.globalSettings.meta.agentModels ?? {}) };
+		if (!model || model === "default") delete models[agent];
+		else models[agent] = model;
+		this.globalSettings.meta.agentModels = models;
+		this.markModified("meta", "agentModels");
+		this.save();
 	}
 
 	/**

@@ -60,7 +60,8 @@ export function overlayRequest(text: string, board: TaskBoard | undefined): Over
 	const parsed = parseSlashCommand(text.trim());
 	if (!parsed) return undefined;
 	const resolved = resolveSlashCommand(parsed);
-	const name = resolved.name as OverlayCommand;
+	// Decision 20: /settings is the one place for settings, so a bare /settings opens the settings block (/config).
+	const name = (resolved.name === "settings" ? "config" : resolved.name) as OverlayCommand;
 	if (!(OVERLAY_COMMANDS as readonly string[]).includes(name)) return undefined;
 	const words = resolved.args.split(/\s+/u).filter(Boolean);
 	if (words.includes("--json")) return undefined;

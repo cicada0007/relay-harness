@@ -1,35 +1,34 @@
 /**
- * C11 · T18 · THE / PALETTE (match the canvas, 30 Oct 2026). `/` on an empty prompt lists exactly the commands the
- * canvas draws, in its groups and words (decision 12). Every other command still works when typed: anything typed past
- * the last match, or after a space, goes to the prompt, whose own completion takes over.
+ * THE / PALETTE (decision 20, 1 Nov 2026; first drawn as C11 and T18). `/` on an empty prompt lists the command set
+ * (`SLASH_COMMAND_GROUPS` in core/slash-commands.ts), grouped, one plain line each, with the `relay <verb>` that does the
+ * same from a shell where there is one. /help prints the same groups, so the palette, /help and the prompt's completion
+ * never disagree. Every other command still works when typed: anything typed past the last match, or after a space,
+ * goes to the prompt, whose own completion takes over.
  *
- * Two drawings, one per moment:
+ * Drawn just above the prompt, over the chat, in both moments:
  *
- * - **T18, no task in focus.** Two columns just above the prompt, over the chat, so the Needs-you block and the rest of
- *   Home stay where they are; the prompt shows `› /` and the status line stays:
+ *       CHAT
+ *       › /new                 Start a new chat
+ *         /resume              Pick a past chat in this repo and continue it
+ *       TASKS
+ *         /status              Tasks, the background service and your sign-ins          relay status
+ *       …
+ *       type to filter   ↑↓ choose   ⇥ complete   ↵ run   esc close
  *
- *       ON TASKS                                                    ON THIS REPO
- *       › /watch      tail a task's log                               /snapshot    build or check the snapshot
- *         /why        the router's and verifier's reasons            /lessons     accept or remove lessons
- *         …
- *       Each one is also a shell command: /why 231 is relay why 231.   type to fuzzy-filter   ↑↓ choose   ⇥ complete   esc close
+ * With a task in focus (the chat turned to it: a card about it, or a task verb run on it here; `ChatSurface.noteTask`)
+ * the first group is ON THIS TASK · <name>: the task verbs that apply to it now, each run on it, with its shell form
+ * (`relay why 231`). The other task verbs stay under TASKS.
  *
- * - **C11, a task in focus** (the chat turned to it: a card about it, or a task verb run on it here;
- *   `ChatSurface.noteTask`). One column under the prompt, grouped ON THIS TASK · <name>, TASKS, THIS REPO, each row
- *   with what it does now and its shell form; the status line says `↑↓ choose · tab complete · enter run · each works
- *   from your shell`.
- *
- * Data words are the board's: the task's name and pull request, its proof level, a stopped task to retry, how many
- * lessons wait. Layout, labels, order and colours are the canvas's.
- *
- * Keys: ↑↓ choose, ↵ run (a task verb on its task; a command that needs words is put in the prompt), ⇥ completes into
- * the prompt, Esc closes and keeps what was typed, ⌫ on the bare `/` takes it back out.
+ * Keys: ↑↓ choose, ↵ run (a task verb on its task; a command that needs words is put in the prompt, where completion
+ * offers the tasks, models or chats it takes), ⇥ completes into the prompt, Esc closes and keeps what was typed, ⌫ on
+ * the bare `/` takes it back out.
  */
 
 import { type Component, fuzzyFilter, matchesKey, truncateToWidth, visibleWidth } from "@relay/tui";
 import type { TaskBoard } from "../../../cli/task-verbs.js";
 import { boardOrder, taskRef } from "../../../cli/task-words.js";
 import { APP_NAME } from "../../../config.js";
+import { SLASH_COMMAND_GROUPS, type SlashCommandSurfaceRow } from "../../../core/slash-commands.js";
 import type { TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
 import type { ChatSurface, ChatSurfaceHost } from "./chat-surface.js";
@@ -57,173 +56,82 @@ export function commandRef(view: TaskView): string {
 	return view.pullRequest ? String(view.pullRequest.number) : taskRef(view);
 }
 
-const LEFT = "ON TASKS";
-const RIGHT = "ON THIS REPO";
+/** The task verbs that act on one task, in the order ON THIS TASK lists the ones that apply. */
+const ON_TASK = ["watch", "diff", "merge", "answer", "why", "log", "stop", "retry"] as const;
 
-/** T18's two columns, word for word. */
-export function t18Items(): PaletteItem[] {
-	const left: Array<[string, string, Partial<PaletteItem>?]> = [
-		["watch", "tail a task's log"],
-		["why", "the router's and verifier's reasons"],
-		["open", "open a pull request"],
-		["stop", "stop an agent"],
-		["resume", "start it again", { inline: true }],
-		["retry", "run a stopped task again"],
-		["queue", "hand a task to the daemon", { needsWords: true }],
-		["log", "every command a task ran"],
-		["undo", "turn · files · effects you can't undo"],
-		["theme", "auto · light · dark"],
-	];
-	const right: Array<[string, string, Partial<PaletteItem>?]> = [
-		["snapshot", "build or check the snapshot"],
-		["lessons", "accept or remove lessons"],
-		["config", "agents, budgets, scope"],
-		["chat", "talk about the code, change nothing"],
-		["status", "what's running, waiting, needs your answer"],
-		["usage", "5-hour and weekly limits, per agent"],
-		["copy", "last answer or a code block, as markdown"],
-		["export", "md | html | json"],
-		["motion", "full | reduced | off"],
-	];
-	return [
-		...left.map(([name, text, extra]) => ({ name, text, group: LEFT, ...extra })),
-		...right.map(([name, text, extra]) => ({ name, text, group: RIGHT, ...extra })),
-	];
+function item(row: SlashCommandSurfaceRow, group: string): PaletteItem {
+	return {
+		name: row.name,
+		text: row.description,
+		group: group.toUpperCase(),
+		...(row.shell ? { shell: row.args ? `${row.shell} ${row.args}` : row.shell } : {}),
+		// A command whose words are not optional is put in the prompt for them, where completion offers them.
+		...(row.args?.startsWith("<") ? { needsWords: true } : {}),
+	};
 }
 
-/** C11's three groups, word for word, with the board's data where the canvas shows some. */
+/** The command set, grouped, with no task in focus (decision 20). */
+export function commandSetItems(): PaletteItem[] {
+	return SLASH_COMMAND_GROUPS.flatMap((group) => group.commands.map((row) => item(row, group.label)));
+}
+
+/** Kept for the canvas tests' name: the palette with no task in focus is the command set. */
+export const t18Items = commandSetItems;
+
+/** Whether a task verb does something to this task now. */
+function appliesTo(verb: (typeof ON_TASK)[number], task: TaskView): boolean {
+	switch (verb) {
+		case "merge":
+			return task.state === "proven";
+		case "answer":
+			return task.state === "needs-answer";
+		case "retry":
+			return task.state === "stopped";
+		case "stop":
+			return (
+				task.state === "running" ||
+				task.state === "waiting" ||
+				task.state === "needs-answer" ||
+				task.state === "queued"
+			);
+		default:
+			return true;
+	}
+}
+
+/** With a task in focus: ON THIS TASK · <name> first, the verbs that apply to it now, then the rest of the set. */
 export function c11Items(input: { task: TaskView; board?: TaskBoard; proposedLessons?: number }): PaletteItem[] {
 	const { task } = input;
 	const ref = commandRef(task);
 	const onTask = `ON THIS TASK · ${task.name}`;
-	const proof = task.proof;
-	const level = proof?.level;
-	const mergeWords = [
-		task.pullRequest ? `merge PR #${task.pullRequest.number}` : "merge it",
-		task.state === "proven"
-			? `proven ✓${level ? ` ${level}` : ""}${level === "L2" || level === "L3" ? ", CI passed" : ""}`
-			: "",
-	]
-		.filter(Boolean)
-		.join(" · ");
-	const picked = task.arms.find((arm) => arm.ended?.picked)?.name ?? proof?.by;
-	const stopped = input.board ? boardOrder(input.board.views).find((view) => view.state === "stopped") : undefined;
-	const stoppedName = stopped
-		? stopped.name.startsWith("#")
-			? stopped.name
-			: stopped.pullRequest
-				? `#${stopped.pullRequest.number}`
-				: stopped.name
-		: undefined;
-	const proposed = input.proposedLessons ?? 0;
-	const shell = (words: string) => `${APP_NAME} ${words}`;
-	return [
-		{ name: "merge", text: mergeWords, group: onTask, shell: shell(`merge ${ref}`), task },
-		{ name: "diff", text: "review the diff here, hunk by hunk", group: onTask, shell: shell(`diff ${ref}`), task },
-		{
-			name: "why",
-			text: `why ${picked ?? "this agent"} was picked, and Relay's checks, with numbers`,
+	const rows = new Map(SLASH_COMMAND_GROUPS.flatMap((group) => group.commands.map((row) => [row.name, row] as const)));
+	const level = task.proof?.level;
+	const words: Partial<Record<(typeof ON_TASK)[number], string>> = {
+		merge: task.pullRequest
+			? `Merge PR #${task.pullRequest.number}${level ? ` · proven ✓ ${level}` : ""}`
+			: `Merge it${level ? ` · proven ✓ ${level}` : ""}`,
+		answer: task.question ? `Answer "${task.question.text}"` : undefined,
+	};
+	const first: PaletteItem[] = ON_TASK.filter((verb) => appliesTo(verb, task)).map((verb) => {
+		const row = rows.get(verb)!;
+		return {
+			name: verb,
+			text: words[verb] ?? row.description,
 			group: onTask,
-			shell: shell(`why ${ref}`),
+			shell: `${APP_NAME} ${verb} ${verb === "log" ? task.name : ref}`,
 			task,
-		},
-		{
-			name: "log",
-			text: "every command each agent and Relay ran",
-			group: onTask,
-			shell: shell(`log ${task.name}`),
-			task,
-		},
-		{
-			name: "undo",
-			text: "turn: retract last message · files: restore snapshot · effects: what can't be undone",
-			group: onTask,
-			shell: shell("undo <scope>"),
-		},
-		{
-			name: "copy",
-			text: "last answer or a picked code block, as raw markdown",
-			group: onTask,
-			shell: shell("copy"),
-		},
-		{
-			name: "queue",
-			text: "hand a task to Relay and keep going",
-			group: "TASKS",
-			shell: shell('queue "…"'),
-			needsWords: true,
-		},
-		{
-			name: "watch",
-			text: "attach to claude or codex, unmodified · ctrl+] then d detaches",
-			group: "TASKS",
-			shell: shell("watch"),
-		},
-		{
-			name: "answer",
-			text: "answer a parked question · the task picks up",
-			group: "TASKS",
-			shell: shell("answer"),
-			needsWords: true,
-		},
-		{
-			name: "retry",
-			text: `run a stopped task again${stoppedName ? ` · ${stoppedName} ✗ stopped` : ""}`,
-			group: "TASKS",
-			shell: shell(`retry${stopped ? ` ${taskRef(stopped)}` : ""}`),
-			...(stopped ? { task: stopped } : {}),
-		},
-		{ name: "stop", text: "stop one agent, or a whole task", group: "TASKS", shell: shell("stop") },
-		{
-			name: "status",
-			text: "queued ○ · running ⠹ · waiting ◷ · needs your answer ? · stopped ✗ · proven ✓",
-			group: "TASKS",
-			shell: shell("status"),
-		},
-		{
-			name: "lessons",
-			text: `accept or remove what Relay learned${proposed > 0 ? ` · ${proposed} proposed` : ""}`,
-			group: "THIS REPO",
-			shell: shell("lessons"),
-		},
-		{
-			name: "usage",
-			text: "your Claude and ChatGPT plan limits, per task",
-			group: "THIS REPO",
-			shell: shell("usage"),
-		},
-		{
-			name: "export",
-			text: "save a task's transcript as md, html or json",
-			group: "THIS REPO",
-			shell: shell("export md|html|json"),
-		},
-		{
-			name: "motion",
-			text: "full · reduced · off · reduced freezes the spinner, never timers",
-			group: "THIS REPO",
-			shell: shell("config motion"),
-		},
-		{
-			name: "theme",
-			text: "auto, follows your terminal background · colour-blind safe diffs",
-			group: "THIS REPO",
-			shell: shell("config theme"),
-		},
-		{
-			name: "config",
-			text: "agents, proof commands, allowed / never, budget, sandbox, notifications",
-			group: "THIS REPO",
-			shell: shell("config"),
-		},
-	];
+			...(verb === "answer" ? { needsWords: true } : {}),
+		};
+	});
+	const taken = new Set<string>(first.map((each) => each.name));
+	return [...first, ...commandSetItems().filter((each) => !taken.has(each.name))];
 }
 
 /** What Enter on an item does: run it (on its task), or put it in the prompt for its words. */
 export type PaletteChoice = { kind: "run"; text: string } | { kind: "edit"; text: string };
 
 export function chooseItem(item: PaletteItem): PaletteChoice {
-	if (item.needsWords) return { kind: "edit", text: `/${item.name} ` };
+	if (item.needsWords) return { kind: "edit", text: `/${item.name} ${item.task ? `${commandRef(item.task)} ` : ""}` };
 	if (item.task) return { kind: "run", text: `/${item.name} ${commandRef(item.task)}` };
 	return { kind: "run", text: `/${item.name}` };
 }
@@ -244,10 +152,8 @@ function exampleRef(board: TaskBoard | undefined): string {
 const pad = (text: string, width: number) => text + " ".repeat(Math.max(0, width - visibleWidth(text)));
 const cut = (text: string, width: number) => truncateToWidth(text, Math.max(0, width), "…");
 
-/** T18's column layout: where each column starts, and each column's name width. */
-const T18 = { right: 60, leftName: 12, rightName: 13, twoColumns: 120 };
 /** C11's: the name column, and how far from the right edge the shell column starts. */
-const C11 = { name: 21, shellFromRight: 29 };
+const C11 = { name: 21, shellFromRight: 29, description: 60 };
 
 /** The palette's state and drawing, shared by both layouts. Keys arrive through the chat's key handlers. */
 export class PaletteView {
@@ -286,88 +192,22 @@ export class PaletteView {
 		return this.matches()[this.selected];
 	}
 
-	/** T18's rows: headings, two columns (one under 120 columns), a blank row and the hint. At most `room` rows. */
+	/** The palette's rows: each group's heading and its commands, a blank row and the key hint. At most `room` rows. */
+	render(width: number, room: number): string[] {
+		return [...this.renderC11(width, Math.max(1, room - 2)), "", this.hint(width)];
+	}
+
+	/** The older name of `render`, kept for callers drawn against T18. */
 	renderT18(width: number, room: number): string[] {
-		const items = this.matches();
-		this.selected = Math.min(this.selected, Math.max(0, items.length - 1));
-		const filtered = this.draft.text.trim() !== "";
-		const hintLine = this.t18Hint(width);
-		if (width < T18.twoColumns || filtered) {
-			const rows: Array<{ text: string; index?: number }> = [];
-			let group = "";
-			items.forEach((item, index) => {
-				if (!filtered && item.group !== group) {
-					group = item.group;
-					rows.push({ text: theme.fg("muted", group) });
-				}
-				rows.push({ text: this.t18Cell(item, index === this.selected, width, T18.leftName), index });
-			});
-			if (items.length === 0)
-				rows.push({ text: theme.fg("muted", "  no command matches · enter hands it to the prompt") });
-			const body = Math.max(1, room - 2);
-			const at = Math.max(
-				0,
-				rows.findIndex((row) => row.index === this.selected),
-			);
-			this.top = Math.min(Math.max(0, rows.length - body), Math.max(at - body + 1, Math.min(this.top, at)));
-			return [...rows.slice(this.top, this.top + body).map((row) => row.text), "", hintLine];
-		}
-		const left = items.filter((item) => item.group === LEFT);
-		const right = items.filter((item) => item.group === RIGHT);
-		const leftRows: Array<Array<{ item: PaletteItem; index: number }>> = [];
-		for (const item of left) {
-			const index = items.indexOf(item);
-			if (item.inline && leftRows.length > 0) leftRows.at(-1)!.push({ item, index });
-			else leftRows.push([{ item, index }]);
-		}
-		const rows = Math.max(leftRows.length, right.length);
-		const lines = [`${theme.fg("muted", pad(LEFT, T18.right))}${theme.fg("muted", RIGHT)}`];
-		for (let row = 0; row < rows; row++) {
-			const cells = leftRows[row] ?? [];
-			const leftSelected = cells.some((cell) => cell.index === this.selected);
-			let leftText = "";
-			cells.forEach((cell, at) => {
-				const marker = cell.index === this.selected ? "› " : "  ";
-				if (at === 0) leftText += `${marker}${pad(`/${cell.item.name}`, T18.leftName)}${cell.item.text}`;
-				else leftText += `  ${marker}${pad(`/${cell.item.name}`, 9)}${cell.item.text}`;
-			});
-			const leftCell = pad(cut(leftText, T18.right - 1), T18.right);
-			const rightItem = right[row];
-			const rightIndex = rightItem ? items.indexOf(rightItem) : -1;
-			const rightSelected = rightIndex === this.selected;
-			const rightName = rightItem ? `${pad(`/${rightItem.name}`, T18.rightName)}${rightItem.text}` : "";
-			// The canvas draws the right column one cell in on a plain row, and two in beside a selected one.
-			const rightCell = cut(
-				rightItem ? `${rightSelected ? "› " : leftSelected ? "  " : " "}${rightName}` : "",
-				width - T18.right,
-			);
-			if (leftSelected) {
-				lines.push(
-					`${theme.bg("selectedBg", theme.fg("text", `${leftCell}  `))}${theme.fg("text", rightCell.slice(2))}`,
-				);
-			} else if (rightSelected) {
-				lines.push(
-					`${theme.fg("text", leftCell)}${theme.bg("selectedBg", theme.fg("text", pad(rightCell, width - T18.right)))}`,
-				);
-			} else {
-				lines.push(theme.fg("text", `${leftCell}${rightCell}`.replace(/\s+$/u, "")));
-			}
-		}
-		const out = [...lines, "", hintLine];
-		return out.length > room ? out.slice(out.length - room) : out;
+		return this.render(width, room);
 	}
 
-	private t18Cell(item: PaletteItem, selected: boolean, width: number, nameWidth: number): string {
-		const text = cut(`${selected ? "› " : "  "}${pad(`/${item.name}`, nameWidth)}${item.text}`, width);
-		return selected ? theme.bg("selectedBg", theme.fg("text", pad(text, width))) : theme.fg("text", text);
-	}
-
-	private t18Hint(width: number): string {
+	private hint(width: number): string {
+		const keys = "type to filter   ↑↓ choose   ⇥ complete   ↵ run   esc close";
 		const ref = exampleRef(this.board());
-		const keys = "   type to fuzzy-filter   ↑↓ choose   ⇥ complete   esc close";
-		const full = `${theme.fg("muted", `Each one is also a shell command: /why ${ref} is`)} ${theme.fg("text", `${APP_NAME} why ${ref}`)}${theme.fg("muted", `.${keys}`)}`;
-		if (visibleWidth(full) <= width) return full;
-		return cut(theme.fg("muted", keys.trimStart()), width);
+		const shell = `   · each relay … runs from your shell too: /why ${ref} is ${APP_NAME} why ${ref}`;
+		if (visibleWidth(`  ${keys}${shell}`) <= width) return theme.fg("muted", `  ${keys}${shell}`);
+		return cut(theme.fg("muted", `  ${keys}`), width);
 	}
 
 	/** C11's rows: each group's heading, then its commands, as the canvas draws them under the prompt. */
@@ -376,7 +216,11 @@ export class PaletteView {
 		this.selected = Math.min(this.selected, Math.max(0, items.length - 1));
 		const filtered = this.draft.text.trim() !== "";
 		// Under 100 columns the shell forms go, so what each command does keeps its room.
-		const shellAt = width < 100 ? width + 1 : Math.max(C11.name + 2 + 20, width - C11.shellFromRight);
+		// On a wide terminal the shell forms sit just past the longest description, not at the far edge.
+		const shellAt =
+			width < 100
+				? width + 1
+				: Math.min(2 + C11.name + C11.description, Math.max(C11.name + 2 + 20, width - C11.shellFromRight));
 		const rows: Array<{ text: string; index?: number }> = [];
 		let group = "";
 		items.forEach((item, index) => {
@@ -427,18 +271,6 @@ class AbovePrompt implements Component {
 	invalidate(): void {}
 }
 
-/** Draws C11's rows under the prompt (a live block below it). */
-class BelowPrompt implements Component {
-	constructor(
-		private readonly view: PaletteView,
-		private readonly host: ChatSurfaceHost,
-	) {}
-	render(width: number): string[] {
-		return this.view.renderC11(width, Math.max(4, this.host.rows() - 8));
-	}
-	invalidate(): void {}
-}
-
 export interface CommandPaletteOptions {
 	host: ChatSurfaceHost;
 	surface: ChatSurface;
@@ -478,31 +310,15 @@ export class CommandPalette {
 	open(): this {
 		const { host, surface } = this.options;
 		host.setEditorText("/");
-		if (this.view.layout === "c11") {
-			this.disposers.push(
-				surface.addLiveBlock({
-					id: "palette",
-					order: 1000,
-					place: "below",
-					component: new BelowPrompt(this.view, host),
-				}),
-				surface.addStatusSegment({
-					id: "palette-keys",
-					side: "keys",
-					order: 90,
-					render: () => theme.fg("muted", "↑↓ choose · tab complete · enter run · each works from your shell"),
-				}),
-			);
-		} else {
-			this.disposers.push(
-				surface.addLiveBlock({
-					id: "palette",
-					order: 1000,
-					menu: true,
-					component: new AbovePrompt(this.view, host),
-				}),
-			);
-		}
+		// Both moments draw just above the prompt, over the chat, so Home and the status line stay where they are.
+		this.disposers.push(
+			surface.addLiveBlock({
+				id: "palette",
+				order: 1000,
+				menu: true,
+				component: new AbovePrompt(this.view, host),
+			}),
+		);
 		this.disposers.push(surface.addKeyHandler({ id: "palette", handle: (data) => this.handleKey(data) }));
 		void this.options.proposedLessons?.().then(
 			(count) => {
@@ -519,7 +335,12 @@ export class CommandPalette {
 		if (this.closed) return;
 		this.closed = true;
 		for (const dispose of this.disposers.splice(0).reverse()) dispose();
-		this.options.host.setEditorText(prompt);
+		// A command handed over for its words ("/why ") gets its last space typed, so the prompt's completion opens on
+		// what it takes right away: the tasks, models or chats (decision 20).
+		if (/^\/\S+ $/u.test(prompt)) {
+			this.options.host.setEditorText(prompt.slice(0, -1));
+			this.options.host.typeIntoEditor(" ");
+		} else this.options.host.setEditorText(prompt);
 		this.options.host.requestRender();
 	}
 

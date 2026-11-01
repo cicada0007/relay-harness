@@ -142,6 +142,7 @@ import {
 	BACKGROUND_SERVICE_RECONNECTED,
 	BACKGROUND_SERVICE_RECONNECTING,
 	chatConnectionClosedMessage,
+	errorLine,
 	plainFailure,
 } from "../../core/friendly-errors.js";
 import { emptyGoalState, formatGoalUsage, GOAL_CONTEXT_PREVIEW_LABEL, type GoalState } from "../../core/goals.js";
@@ -163,6 +164,7 @@ import {
 	SESSION_SLASH_COMMAND_CUSTOM_TYPE,
 	SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE,
 } from "../../core/messages.js";
+import { findOnPath } from "../../core/meta/router/harnesses.js";
 import { takeLearnedNote } from "../../core/meta/router/note.js";
 import { metaRouterEnabled } from "../../core/meta/router/switch.js";
 import { getModelCatalogCachePath, type ModelCatalogUpdater } from "../../core/model-catalog-cache.js";
@@ -210,6 +212,7 @@ import {
 	isBuiltinSlashCommandName,
 	parseSlashCommand,
 	resolveSlashCommand,
+	SLASH_COMMAND_GROUPS,
 	SLASH_COMMAND_SURFACE,
 	TASK_SLASH_COMMAND_NAMES,
 } from "../../core/slash-commands.js";
@@ -302,6 +305,27 @@ import {
 } from "./components/chat-surface.js";
 import { CHAT_SURFACE_PARTS } from "./components/chat-surface-parts.js";
 import {
+	agentModelChoices,
+	bareVerbLine,
+	type LoginTarget,
+	type LogoutTarget,
+	listPastChats,
+	loginRows,
+	logoutRows,
+	type ModelTarget,
+	machineLines,
+	matchAgentModel,
+	modelRows,
+	modelTargetCompletions,
+	type PastChat,
+	resumeCompletions,
+	resumeRows,
+	type SignInState,
+	type SignIns,
+	taskCompletions,
+	VERBS_NEEDING_A_TASK,
+} from "./components/command-set.js";
+import {
 	CompactionOutcomeMessageComponent,
 	MalformedCompactionOutcomeMessageComponent,
 } from "./components/compaction-outcome-message.js";
@@ -334,6 +358,8 @@ import { agentsFolded, OnboardingAgentsPanel } from "./components/onboarding-age
 import { OnboardingMenuComponent } from "./components/onboarding-menu.js";
 import { OnboardingPrefsPanel } from "./components/onboarding-prefs-panel.js";
 import { OnboardingRepoPanel, repoFolded } from "./components/onboarding-repo-panel.js";
+import { chatOverlayPorts } from "./components/overlay-ports.js";
+import { openTaskOverlay } from "./components/overlays-part.js";
 import { providerRetryHub } from "./components/provider-retry.js";
 import {
 	MalformedRefinementOutcomeMessageComponent,
@@ -401,6 +427,7 @@ import type {
 import { isOnboardingModelReady, type OnboardingStartupState, shouldRunOnboarding } from "./onboarding.js";
 import {
 	AGENT_NAMES,
+	AGENT_PACKAGES,
 	type AgentName,
 	connectedAgents,
 	defaultAgentsPorts,
@@ -757,12 +784,21 @@ const RESUME_VERB_COMPLETIONS: AutocompleteItem[] = [
 	{ value: "export ", label: "export", description: "Save this chat to a file" },
 	{ value: "share", label: "share", description: "Put this chat up as a gist" },
 	{ value: "import ", label: "import", description: "Replace this chat with one from a file" },
+	{ value: "all", label: "all", description: "Every chat on this machine, in the agents view" },
 ];
 
 const MODEL_VERB_COMPLETIONS: AutocompleteItem[] = [
 	{ value: "thinking ", label: "thinking", description: "How hard the model thinks" },
 	{ value: "priority", label: "priority", description: "Trade cost for speed on models that offer it" },
 	{ value: "shortlist", label: "shortlist", description: "Pick which models you want to choose from" },
+];
+
+/** Decision 20: /login's places, each one step: `/login claude` runs claude's own login here. */
+const LOGIN_PLACE_COMPLETIONS: AutocompleteItem[] = [
+	{ value: "relay", label: "relay", description: "Your Relay account" },
+	{ value: "claude", label: "claude", description: "claude's own login, for your Claude plan" },
+	{ value: "codex", label: "codex", description: "codex's own login, for your ChatGPT plan" },
+	{ value: "api", label: "api", description: "The chat's AI: an API key, Copilot or another provider" },
 ];
 
 const CONNECT_VERB_COMPLETIONS: AutocompleteItem[] = [
@@ -1149,6 +1185,8 @@ export class InteractiveMode {
 	 * region it draws above the prompt, and this repository's tasks as last read (`TaskView`s through `queueTaskPorts`).
 	 */
 	private readonly chatSurface = new ChatSurface();
+	/** The host the chat's parts were attached with, so a command can open one of their views (/settings). */
+	private chatSurfaceHost: ChatSurfaceHost | undefined;
 	private readonly liveRegion = new LiveRegionComponent(this.chatSurface);
 	/** C11: what a part draws between the prompt and the status line (the / palette while it is open). */
 	private readonly liveRegionBelow = new LiveRegionComponent(this.chatSurface, "below");
@@ -1790,18 +1828,33 @@ export class InteractiveMode {
 				this.getModelVerbCompletions(prefix);
 		}
 
+		// Decision 20: /resume completes this repository's past chats (when, and the first line), then its verbs.
 		const resumeCommand = slashCommands.find((command) => command.name === "resume");
 		if (resumeCommand) {
-			resumeCommand.getArgumentCompletions = (prefix: string): AutocompleteItem[] | null =>
-				filterVerbCompletions(RESUME_VERB_COMPLETIONS, prefix);
+			resumeCommand.getArgumentCompletions = (prefix: string): AutocompleteItem[] | null => {
+				const chats = this.pastChatsForCompletion();
+				const items = [
+					...(resumeCompletions(chats, prefix, Date.now(), this.connectionState?.sessionFile) ?? []),
+					...(filterVerbCompletions(RESUME_VERB_COMPLETIONS, prefix) ?? []),
+				];
+				return items.length === 0 ? null : items;
+			};
 		}
 
-		// Connect AI's verbs: /connect is the name shown (D-81, amended 24 Oct 2026), and /login, its older name,
-		// resolves to it and reads the same tier.
-		const loginCommand = slashCommands.find((command) => command.name === "connect");
+		// Decision 20: /login's places, then the verbs /connect carried (D-81), which still run.
+		const loginCommand = slashCommands.find((command) => command.name === "login");
 		if (loginCommand) {
 			loginCommand.getArgumentCompletions = (prefix: string): AutocompleteItem[] | null =>
-				filterVerbCompletions(CONNECT_VERB_COMPLETIONS, prefix);
+				filterVerbCompletions([...LOGIN_PLACE_COMPLETIONS, ...CONNECT_VERB_COMPLETIONS], prefix);
+		}
+
+		// Decision 20: each task verb completes the tasks of this repository it can act on, with their state and title.
+		for (const verb of ["watch", "diff", "merge", "stop", "retry", "answer", "why", "log"]) {
+			const command = slashCommands.find((each) => each.name === verb);
+			if (command) {
+				command.getArgumentCompletions = (prefix: string): AutocompleteItem[] | null =>
+					taskCompletions(verb, this.taskBoard?.views ?? [], prefix);
+			}
 		}
 
 		const rewindCommand = slashCommands.find((command) => command.name === "rewind");
@@ -2551,6 +2604,7 @@ export class InteractiveMode {
 									),
 								}
 				: undefined;
+			this.chatSurfaceHost = host;
 			this.chatSurface.attach(host, [
 				homePart({
 					...(welcome ? { welcome } : {}),
@@ -6560,9 +6614,32 @@ export class InteractiveMode {
 					await this.handleSideQuestion(commandArgs);
 					return;
 				}
-				if (commandName === "settings" && !commandArgs) {
-					await this.showSettingsSelector();
+				// Decision 20: /settings is the one place (the repo's settings block, which the overlays part opens on Enter);
+				// "/settings all" is every other setting, the list /settings showed before. Reached here, the block could not
+				// open (no chat surface), so the list stands in.
+				if (commandName === "settings" && (!commandArgs || commandArgs.trim().toLowerCase() === "all")) {
 					this.editor.setText("");
+					if (!commandArgs && this.chatSurfaceHost) {
+						const host = this.chatSurfaceHost;
+						openTaskOverlay(host, chatOverlayPorts(host), { command: "config" }, this.chatSurface);
+						return;
+					}
+					await this.showSettingsSelector();
+					return;
+				}
+				// Decision 20: Relay's own checks in the chat, the same report as `relay doctor`.
+				if (commandName === "doctor") {
+					this.echoLocalCommand(text);
+					this.editor.setText("");
+					await this.handleDoctorCommand(commandArgs);
+					return;
+				}
+				// /chat is run by the chat's own part; reached here, there is no chat surface to run it on.
+				if (commandName === "chat") {
+					this.editor.setText("");
+					this.showWarning(
+						"/chat needs the chat view, which is not open here. Ask your question as a message instead.",
+					);
 					return;
 				}
 				// "/model", and the three verbs the older names now run: /effort and
@@ -6570,6 +6647,8 @@ export class InteractiveMode {
 				// as "shortlist". Anything else is still a model to search for.
 				if (commandName === "model") {
 					this.editor.setText("");
+					// Decision 20: /model is the chat's model and each agent's, with the plan each runs on.
+					if (await this.handleModelPlaceCommand(commandVerb.word, commandVerb.rest)) return;
 					if (commandVerb.word === "thinking") {
 						this.handleEffortCommand(commandVerb.rest ?? "");
 						return;
@@ -6593,6 +6672,17 @@ export class InteractiveMode {
 				// an argument that is not a verb is a chat id or path to open. Each
 				// verb hands its own older name the text it already parses.
 				if (commandName === "resume") {
+					// Decision 20: a bare /resume picks one of this repository's past chats, inline; "all" is the agents view.
+					if (commandVerb.word === "" && commandVerb.rest === undefined) {
+						this.editor.setText("");
+						await this.showResumePicker();
+						return;
+					}
+					if (commandVerb.word === "all" && commandVerb.rest === undefined) {
+						this.editor.setText("");
+						await this.requestAgentsView();
+						return;
+					}
 					if (commandVerb.word === "" || commandVerb.word === "open") {
 						this.editor.setText("");
 						await this.handleResumeCommand(commandVerb.word === "open" ? (commandVerb.rest ?? "") : "");
@@ -6696,7 +6786,15 @@ export class InteractiveMode {
 				if (commandName && TASK_SLASH_COMMAND_NAMES.includes(commandName)) {
 					this.echoLocalCommand(text);
 					this.editor.setText("");
+					// Decision 20: a bare verb that needs a task names the tasks it fits, never a shell usage error.
+					if (!commandArgs && VERBS_NEEDING_A_TASK.includes(commandName)) {
+						const board = this.taskBoard ?? (await this.refreshTaskBoard().catch(() => undefined));
+						this.showStatus(bareVerbLine(commandName, board?.views ?? []));
+						return;
+					}
 					await this.handleTaskVerbCommand(commandName as TaskVerb, commandArgs);
+					// Decision 20: /status is the tasks, then this machine: the background service and the sign-ins.
+					if (commandName === "status" && !commandArgs) await this.printMachineStatus();
 					return;
 				}
 				// D-96: "/me", what Relay knows about the person. It is a command only while the client model is on.
@@ -6736,7 +6834,16 @@ export class InteractiveMode {
 				// runs: "/connect signout" and "/connect tools …" arrive as login's verbs
 				// and run /logout and /mcp.
 				if (commandName === "login") {
-					if (commandVerb.rest === undefined && (commandVerb.word === "" || commandVerb.word === "providers")) {
+					// Decision 20: one /login for the Relay account, claude, codex and the chat's AI.
+					if (
+						commandVerb.rest === undefined &&
+						(commandVerb.word === "" || ["relay", "claude", "codex", "api"].includes(commandVerb.word))
+					) {
+						this.editor.setText("");
+						await this.handleLoginCommand((commandVerb.word || undefined) as LoginTarget | undefined);
+						return;
+					}
+					if (commandVerb.rest === undefined && commandVerb.word === "providers") {
 						this.editor.setText("");
 						await this.showConfigurationMenu("providers");
 						return;
@@ -6767,7 +6874,7 @@ export class InteractiveMode {
 				}
 				if (commandName === "logout" && !commandArgs) {
 					this.editor.setText("");
-					await this.showLogoutSelector();
+					await this.handleLogoutCommand();
 					return;
 				}
 				// "/mcp", which "/connect tools" also reaches through the login verbs.
@@ -9679,7 +9786,7 @@ export class InteractiveMode {
 
 	showError(errorMessage: string): void {
 		this.chatContainer.addChild(new Spacer(1));
-		this.chatContainer.addChild(new Text(theme.fg("error", `Error: ${errorMessage}`), 1, 0));
+		this.chatContainer.addChild(new Text(theme.fg("error", errorLine(errorMessage)), 1, 0));
 		this.ui.requestRender();
 	}
 
@@ -10390,11 +10497,22 @@ export class InteractiveMode {
 	private getModelVerbCompletions(prefix: string): AutocompleteItem[] | null {
 		const { word, rest } = splitLeadingWord(prefix);
 		if (rest !== undefined) {
+			// Decision 20: "/model claude op" completes claude's models; "/model chat …" the chat's.
+			if (word === "claude" || word === "codex") return modelTargetCompletions(prefix);
+			if (word === "chat") {
+				return (
+					getModelArgumentCompletions(rest, this.getCachedModelCandidates())?.map((item) => ({
+						...item,
+						value: `chat ${item.value}`,
+					})) ?? null
+				);
+			}
 			if (word === "thinking") return this.getThinkingLevelCompletions(rest);
 			if (word === "priority" || word === "shortlist") return null;
 			return getModelArgumentCompletions(prefix, this.getCachedModelCandidates());
 		}
 		const items = [
+			...(modelTargetCompletions(prefix) ?? []),
 			...(filterVerbCompletions(MODEL_VERB_COMPLETIONS, prefix) ?? []),
 			...(getModelArgumentCompletions(prefix, this.getCachedModelCandidates()) ?? []),
 		];
@@ -12546,6 +12664,322 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 	}
 
 	/** V1: a task verb in the chat. It prints what `relay <verb>` prints; /watch shows what is there and does not follow. */
+	// ── The command set (decision 20, 1 Nov 2026): /login, /logout, /model, /resume, /status, /doctor ─────────────────
+
+	/** Where each sign-in stands: the Relay account, claude, codex and the chat's AI. Never throws. */
+	private async readSignIns(): Promise<SignIns> {
+		const account = loadRelayAccount();
+		const linked = isRelayAccountLinked();
+		const ports = this.firstRunAgentsPorts();
+		const [claude, codex] = await Promise.all(
+			AGENT_NAMES.map(async (name): Promise<SignInState | undefined> => {
+				const status = await ports.detect(name).catch(() => undefined);
+				if (!status) return undefined;
+				const detail = status.notAccount ? "API key" : status.plan;
+				return {
+					signedIn: status.signedIn,
+					...(status.installed ? {} : { missing: true }),
+					...(detail ? { detail } : {}),
+				};
+			}),
+		);
+		const model = this.getCurrentModel();
+		return {
+			relay: { signedIn: linked, ...(linked && account?.githubLogin ? { detail: `@${account.githubLogin}` } : {}) },
+			...(claude ? { claude } : {}),
+			...(codex ? { codex } : {}),
+			...(model ? { chat: `${model.id} · ${model.provider}` } : {}),
+		};
+	}
+
+	/** Shows a picker of rows and resolves the id of the one picked, or undefined on Esc. */
+	private async pickRow<T extends string>(
+		title: string,
+		rows: ReadonlyArray<{ id: T; line: string }>,
+	): Promise<T | undefined> {
+		const chosen = await this.showExtensionSelector(
+			title,
+			rows.map((row) => row.line),
+		);
+		return rows.find((row) => row.line === chosen)?.id;
+	}
+
+	/** /login: everything Relay signs in to, in one list; Enter signs in or connects that one. */
+	private async handleLoginCommand(target?: LoginTarget): Promise<void> {
+		let pick = target;
+		if (!pick) {
+			const signIns = await this.readSignIns();
+			pick = await this.pickRow(
+				"Log in\nYour Relay account, the agents tasks run on, and the chat's AI. Enter signs in or connects.",
+				loginRows(signIns),
+			);
+			if (!pick) return;
+		}
+		if (pick === "relay") {
+			await this.showRelaySignIn();
+			// A message saved for the sign-in goes out now that the machine is signed in (D-71).
+			this.spendGate?.resumeIfSignedIn();
+			return;
+		}
+		if (pick === "api") {
+			await this.showConfigurationMenu("providers");
+			return;
+		}
+		await this.connectAgent(pick);
+	}
+
+	/** Installs an agent CLI (after asking) and runs its own login on this terminal, then says where it stands. */
+	private async connectAgent(name: AgentName): Promise<void> {
+		const ports = this.firstRunAgentsPorts();
+		let status = await ports.detect(name).catch(() => undefined);
+		if (!status?.installed) {
+			const install = await this.showExtensionConfirm(
+				`Install ${name}?`,
+				`Relay runs npm i -g ${AGENT_PACKAGES[name]}, then ${name}'s own login in this terminal.`,
+			);
+			if (!install) {
+				this.showStatus(`${name} was not installed. /login connects it any time.`);
+				return;
+			}
+			this.showStatus(`Installing ${name}…`);
+			const installed = await ports.install(name);
+			if (!installed.ok) {
+				this.showError(
+					`${name} could not be installed: npm failed. Run npm i -g ${AGENT_PACKAGES[name]} in a shell to see why, then /login again.`,
+				);
+				return;
+			}
+		}
+		try {
+			await ports.login(name);
+		} catch (error) {
+			this.showError(`${name}'s login did not start: ${error instanceof Error ? error.message : String(error)}.`);
+			return;
+		}
+		status = await ports.detect(name).catch(() => undefined);
+		if (status?.signedIn) {
+			this.showStatus(
+				`✓ ${name} connected${status.plan ? ` · your ${status.plan} plan` : ""}. Tasks can use it from now on.`,
+			);
+		} else {
+			this.showWarning(
+				`${name} is still not signed in. Run /login again, or ${name === "claude" ? "claude auth login" : "codex login"} in a shell.`,
+			);
+		}
+	}
+
+	/** /logout: what is signed in, in one list; Enter signs that one out. */
+	private async handleLogoutCommand(): Promise<void> {
+		const signIns = await this.readSignIns();
+		const pick: LogoutTarget | undefined = await this.pickRow(
+			"Log out\nPick what to sign out of. Nothing else changes.",
+			logoutRows(signIns),
+		);
+		if (!pick) return;
+		if (pick === "relay") {
+			await this.handleAccountCommand("/account logout", "logout");
+			return;
+		}
+		if (pick === "api") {
+			await this.showLogoutSelector();
+			return;
+		}
+		const binary = findOnPath(pick);
+		if (!binary) {
+			this.showError(
+				`${pick} is not on your PATH here, so Relay cannot run its logout. Run it where ${pick} is installed.`,
+			);
+			return;
+		}
+		const code = await this.runWithTerminalHandedOver(
+			() =>
+				new Promise<number | null>((resolveRun) => {
+					const child = spawn(binary, pick === "claude" ? ["auth", "logout"] : ["logout"], { stdio: "inherit" });
+					child.on("error", () => resolveRun(null));
+					child.on("close", (exit) => resolveRun(exit));
+				}),
+		);
+		if (code === 0) this.showStatus(`${pick} is signed out. Tasks stop using it; /login connects it again.`);
+		else
+			this.showError(
+				`${pick}'s logout ended with ${code === null ? "an error" : `exit ${code}`}. Run it in a shell to see why.`,
+			);
+	}
+
+	/**
+	 * /model with a place: "" (the picker), "chat", "claude" or "codex". True when it handled the command; false lets the
+	 * older verbs (thinking, priority, shortlist) and a bare model search for the chat run as before.
+	 */
+	private async handleModelPlaceCommand(word: string, rest: string | undefined): Promise<boolean> {
+		if (word === "" && rest === undefined) {
+			const signIns = await this.readSignIns();
+			const models = this.settingsManager.getAgentModels();
+			const pick: ModelTarget | undefined = await this.pickRow(
+				"Model\nThe chat's model and the model each agent runs tasks on, with the plan each pays with.",
+				modelRows({
+					...(signIns.chat ? { chat: signIns.chat } : {}),
+					agents: {
+						claude: {
+							...(models.claude ? { model: models.claude } : {}),
+							...(signIns.claude ? { state: signIns.claude } : {}),
+						},
+						codex: {
+							...(models.codex ? { model: models.codex } : {}),
+							...(signIns.codex ? { state: signIns.codex } : {}),
+						},
+					},
+				}),
+			);
+			if (!pick) return true;
+			if (pick === "chat") this.showModelSelector();
+			else await this.pickAgentModel(pick);
+			return true;
+		}
+		if (word === "chat") {
+			await this.handleModelCommand(rest || undefined);
+			return true;
+		}
+		if (word !== "claude" && word !== "codex") return false;
+		if (!rest) {
+			await this.pickAgentModel(word);
+			return true;
+		}
+		const model = matchAgentModel(word, rest);
+		if (!model) {
+			this.showError(`${rest} is not a model ${word} offers here. /model ${word} lists them.`);
+			return true;
+		}
+		this.saveAgentModel(word, model);
+		return true;
+	}
+
+	/** Lists an agent's models and saves the one picked. */
+	private async pickAgentModel(name: AgentName): Promise<void> {
+		const current = this.settingsManager.getAgentModels()[name] ?? "default";
+		const choices = agentModelChoices(name);
+		const pick = await this.pickRow(
+			`${name}'s model\nThe model ${name} runs tasks on, from the next task, in every repo on this machine. Now: ${current}.`,
+			choices.map((choice) => ({
+				id: choice.value,
+				line: `${choice.value === current ? "● " : "  "}${choice.label.padEnd(26)}${choice.description ?? ""}`,
+			})),
+		);
+		if (pick) this.saveAgentModel(name, pick);
+	}
+
+	private saveAgentModel(name: AgentName, model: string): void {
+		this.settingsManager.setAgentModel(name, model === "default" ? undefined : model);
+		this.showStatus(
+			model === "default"
+				? `${name} runs on its own model setting from the next task.`
+				: `${name} runs on ${model} from the next task.`,
+		);
+	}
+
+	/** This repository's past chats, read once a minute at most, for /resume's completion. */
+	private pastChats: { at: number; chats: PastChat[]; reading?: Promise<void> } = { at: 0, chats: [] };
+
+	private pastChatsForCompletion(): PastChat[] {
+		if (Date.now() - this.pastChats.at > 60_000 && !this.pastChats.reading) {
+			this.pastChats.reading = this.readPastChats()
+				.then((chats) => {
+					this.pastChats = { at: Date.now(), chats };
+				})
+				.catch(() => {
+					this.pastChats = { at: Date.now(), chats: this.pastChats.chats };
+				});
+		}
+		return this.pastChats.chats;
+	}
+
+	private async readPastChats(): Promise<PastChat[]> {
+		return listPastChats(this.getCurrentCwd(), this.connectionState?.sessionDir);
+	}
+
+	/** /resume: this repository's past chats, newest first, with when and the first line; Enter continues one. */
+	private async showResumePicker(): Promise<void> {
+		let chats: PastChat[];
+		try {
+			chats = await this.readPastChats();
+		} catch (error) {
+			this.showError(
+				`Relay could not read this repo's past chats: ${error instanceof Error ? error.message : String(error)}.`,
+			);
+			return;
+		}
+		this.pastChats = { at: Date.now(), chats };
+		const rows = resumeRows(chats, Date.now(), this.connectionState?.sessionFile);
+		if (rows.length === 0) {
+			this.showStatus("No other chats in this repo yet. /resume all lists every chat on this machine.");
+			return;
+		}
+		const pick = await this.pickRow(
+			`Resume a chat\n${rows.length} past chat${rows.length === 1 ? "" : "s"} in this repo, newest first. /resume all lists every repo's.`,
+			rows,
+		);
+		if (pick) await this.handleResumeSession(pick);
+	}
+
+	/** /status's second half: the background service and the sign-ins, one line each. */
+	private async printMachineStatus(): Promise<void> {
+		const [signIns, service] = await Promise.all([
+			this.readSignIns(),
+			(async () => {
+				const { discoverOwnDaemons } = await import("../../cli/daemon-ps.js");
+				const own = (await discoverOwnDaemons()).find((daemon) => daemon.isDefault);
+				return own && own.status === "current"
+					? {
+							running: true,
+							detail: [own.pid ? `pid ${own.pid}` : "", own.version ?? ""].filter(Boolean).join(" · "),
+						}
+					: { running: false };
+			})().catch(() => ({ running: false })),
+		]);
+		const lines = machineLines({
+			service: { ...service, chatAttached: this.options.daemonSocketPath !== undefined },
+			signIns,
+		});
+		this.chatContainer.addChild(new Spacer(1));
+		this.chatContainer.addChild(
+			new Text([theme.bold(lines[0]!), ...lines.slice(1).map((line) => theme.fg("text", line))].join("\n"), 1, 0),
+		);
+		this.ui.requestRender();
+	}
+
+	/**
+	 * /doctor and /doctor --fix: `relay doctor`'s own report (`runDoctorCommand`, the reliability lane's checks), run in
+	 * this process and printed in the chat line by line. Removing a second copy of Relay is asked here, in the chat.
+	 */
+	private async handleDoctorCommand(args = ""): Promise<void> {
+		const words = splitSlashArgs(args);
+		const fix = words.includes("--fix") || words.includes("fix");
+		const verbose = words.includes("--verbose");
+		this.showStatus(fix ? "Checking Relay's setup and fixing what it safely can…" : "Checking Relay's setup…");
+		const lines: string[] = [];
+		try {
+			const { runDoctorCommand, defaultDoctorDeps, chatDoctorLine } = await import("../../cli/doctor-command.js");
+			await runDoctorCommand(
+				{
+					fix,
+					all: false,
+					json: false,
+					verbose,
+					confirm: (question) => this.showExtensionConfirm("Relay doctor", question),
+				},
+				defaultDoctorDeps(),
+				// In the chat the fix is a command here: "/doctor --fix", not the shell's "relay doctor --fix".
+				(line) => lines.push(chatDoctorLine(line)),
+			);
+		} catch (error) {
+			this.showError(plainFailure(`Relay's checks did not finish (${APP_NAME} doctor in a shell runs them)`, error));
+			return;
+		}
+		const report = lines.join("\n").replace(/\s+$/u, "");
+		this.chatContainer.addChild(new Spacer(1));
+		this.chatContainer.addChild(new Text(report || theme.fg("dim", "Relay's checks found nothing to say."), 1, 0));
+		this.ui.requestRender();
+	}
+
 	private async handleTaskVerbCommand(verb: TaskVerb, args: string): Promise<boolean> {
 		const lines: string[] = [];
 		let code: number;
@@ -12616,51 +13050,72 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 	private handleHelpCommand(all = false): void {
 		const help = getSlashCommandHelp();
 		const panel = new MenuPanel({ title: "Commands" });
-		const nameColumn =
-			Math.max(
-				...SLASH_COMMAND_SURFACE.map((row) => row.name.length + 1),
-				...help.more.map((row) => row.name.length + 1),
-				...help.olderNames.map((older) => older.name.length + 1),
-			) + 4;
 		const list = new MenuList({ compact: true });
-		const addRow = (name: string, description: string): void => {
-			list.addChild(
-				new MenuRow({ primary: `/${name}`.padEnd(nameColumn) + theme.fg("muted", description), selected: false }),
-			);
-		};
 		const addLabel = (label: string): void => {
 			if (list.children.length > 0) list.addChild(new Spacer(1));
 			list.addChild(new TruncatedText(theme.fg("dim", label)));
 		};
-
+		// Decision 20: the command set in its groups, each with what it takes and the shell command that does the same.
+		const usage = (row: { name: string; args?: string }) => `/${row.name}${row.args ? ` ${row.args}` : ""}`;
+		// Capped, so the one long usage (/model's) does not push every description right; it takes two spaces instead.
+		// Under 110 columns the shell forms go and the names close up, so every description fits (80×24 included).
+		const columns = this.ui?.terminal?.columns ?? 140;
+		const wide = columns >= 110;
+		const nameColumn = Math.min(
+			wide ? 26 : 20,
+			Math.max(...SLASH_COMMAND_SURFACE.map((row) => usage(row).length)) + 3,
+		);
+		const descColumn = Math.max(...SLASH_COMMAND_SURFACE.map((row) => row.description.length)) + 3;
+		for (const group of SLASH_COMMAND_GROUPS) {
+			addLabel(group.label);
+			for (const row of group.commands) {
+				list.addChild(
+					new MenuRow({
+						primary:
+							(usage(row).length + 2 > nameColumn ? `${usage(row)}  ` : usage(row).padEnd(nameColumn)) +
+							theme.fg("muted", wide && row.shell ? row.description.padEnd(descColumn) : row.description) +
+							(wide && row.shell ? theme.fg("dim", row.shell) : ""),
+						selected: false,
+					}),
+				);
+			}
+		}
 		if (all) {
-			for (const row of SLASH_COMMAND_SURFACE) addRow(row.name, row.description);
-			addLabel("more");
-			for (const row of help.more) addRow(row.name, row.description);
+			const width =
+				Math.max(...help.more.map((row) => row.name.length + 1), ...help.olderNames.map((o) => o.name.length + 1)) +
+				4;
+			addLabel("more · each still runs when typed");
+			for (const row of help.more) {
+				list.addChild(
+					new MenuRow({
+						primary: `/${row.name}`.padEnd(width) + theme.fg("muted", row.description),
+						selected: false,
+					}),
+				);
+			}
 			addLabel("older names");
-			for (const older of help.olderNames) addRow(older.name, `runs /${older.runs}`);
+			for (const older of help.olderNames) {
+				list.addChild(
+					new MenuRow({
+						primary: `/${older.name}`.padEnd(width) + theme.fg("muted", `runs /${older.runs}`),
+						selected: false,
+					}),
+				);
+			}
 		} else {
-			for (const group of help.surfaced) {
-				addLabel(group.label);
-				for (const row of group.commands) addRow(row.name, row.description);
-			}
-			// Names alone: their descriptions live in "/help all", and sixteen more
-			// rows here would push the page past one screen.
-			addLabel("more");
-			const names = help.more.map((row) => `/${row.name}`);
-			// Three lines since the canvas's palette brought /queue, /undo, /theme, /open and /snapshot (30 Oct 2026).
-			const third = Math.ceil(names.length / 3);
-			for (const line of [names.slice(0, third), names.slice(third, 2 * third), names.slice(2 * third)]) {
-				if (line.length > 0) list.addChild(new TruncatedText(theme.fg("muted", line.join("  "))));
-			}
 			list.addChild(new Spacer(1));
+			// Wrapped, never cut: at 120 columns the cut fell on "relay help lists…" (acceptance run, 1 Nov 2026).
 			list.addChild(
-				new TruncatedText(
-					theme.fg("dim", "Older names still work — type them and they run. /help all lists everything."),
+				new Text(
+					theme.fg(
+						"dim",
+						`Type / for this list. Other commands and older names still run when typed: /help all lists them. ${APP_NAME} help lists the shell's.`,
+					),
+					0,
+					0,
 				),
 			);
 		}
-
 		panel.addChild(list);
 		this.chatContainer.addChild(new Spacer(1));
 		this.chatContainer.addChild(panel);

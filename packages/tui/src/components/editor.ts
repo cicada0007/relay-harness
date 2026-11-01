@@ -1292,6 +1292,9 @@ export class Editor implements Component, Focusable {
 			const slashContext = this.getCurrentSlashCommandContext();
 			if (char === "/" && slashContext?.kind === "name") {
 				this.tryTriggerAutocomplete();
+			} else if (char === " " && slashContext && /^\/\S+ $/u.test(this.getText())) {
+				// The space after a command's name offers what it takes (tasks, models, chats) at once (1 Nov 2026).
+				this.tryTriggerAutocomplete();
 			} else if (char === "@" || char === "#") {
 				const currentLine = this.state.lines[this.state.cursorLine] || "";
 				const textBeforeCursor = currentLine.slice(0, this.state.cursorCol);

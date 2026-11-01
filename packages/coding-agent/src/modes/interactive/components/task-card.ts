@@ -218,6 +218,7 @@ export class TaskCard implements Component, Focusable {
 	 */
 	answerKeys(): PromptKey[] {
 		const draft = this.draft;
+		if (this.phase.kind === "not-ready" && draft && !this.phase.fixing) return notReadyAnswerKeys(this.phase.issue);
 		if (this.phase.kind !== "gate" || !draft) return [];
 		const keys: PromptKey[] = [
 			{ key: "y", yes: true, words: ["start", "go"] },
@@ -238,6 +239,10 @@ export class TaskCard implements Component, Focusable {
 	/** The person chose `key` (typed as a word, or pressed): a digit picks that choice and confirms it. */
 	answer(key: string): void {
 		const draft = this.draft;
+		if (this.phase.kind === "not-ready" && draft) {
+			this.handleInput(key);
+			return;
+		}
 		if (this.phase.kind !== "gate" || !draft) return;
 		if (/^[1-9]$/u.test(key)) {
 			const choice = this.choices(draft)[Number(key) - 1];
@@ -707,8 +712,21 @@ export class TaskCard implements Component, Focusable {
 			this.host.requestRender();
 			return;
 		}
-		if (words.startAnyway && (matchesKey(data, "enter") || data === "y" || data === "Y")) {
+		const yes = matchesKey(data, "enter") || data === "y" || data === "Y";
+		if (words.startAnyway && yes) {
 			void this.go(phase.how, phase.only, true);
+			return;
+		}
+		// y, "yes" or Enter right after the card's own "y start" (the founder's habit, screenshots 1 and 4): never a
+		// dead end, and never a commit or a `git init` without its own key. It says which key does what.
+		if (yes) {
+			this.phase = {
+				...phase,
+				note: words.key
+					? `Press ${words.key.key} to ${words.key.does}, or esc to go back.`
+					: "Esc goes back to the card.",
+			};
+			this.host.requestRender();
 			return;
 		}
 		if (words.key && data.toLowerCase() === words.key.key) {
@@ -729,7 +747,12 @@ export class TaskCard implements Component, Focusable {
 
 	private async go(how: "start" | "queue", only?: string, skipPreflight = false): Promise<void> {
 		const draft = this.draft;
-		if (!draft) return;
+		if (!draft || this.phase.kind === "starting") return;
+		// The answer is taken the moment it is given, before the folder is checked (integration, 1 Nov 2026): while
+		// the preflight ran the card still asked, so the "e" and "s" of a typed "yes" reached the card as "edit" and a
+		// letter of the requirement ("header rows"), and the task was added twice.
+		this.phase = { kind: "starting", how };
+		this.host.requestRender();
 		if (!skipPreflight && this.deps.start.preflight) {
 			const ready = await this.deps.start.preflight().catch(() => undefined);
 			if (ready?.issue) {
@@ -739,7 +762,6 @@ export class TaskCard implements Component, Focusable {
 				return;
 			}
 		}
-		this.phase = { kind: "starting", how };
 		this.host.focusEditor();
 		this.host.requestRender();
 		try {
@@ -902,6 +924,21 @@ function typedText(data: string): string | undefined {
 }
 
 /**
+ * The keys the not-ready sentence answers to when typed as words: its fix key (and the fix's own word, "commit" or
+ * "init"), y (Enter's start-anyway, or a pointer to the fix key) and n (back to the card).
+ */
+export function notReadyAnswerKeys(issue: RepoIssue): PromptKey[] {
+	const words = repoIssueWords(issue);
+	const keys: PromptKey[] = [];
+	if (words.key) {
+		const word = issue.kind === "not-git" ? "init" : "commit";
+		keys.push({ key: words.key.key, words: [word] });
+	}
+	keys.push({ key: "y", yes: true }, { key: "n", no: true });
+	return keys;
+}
+
+/**
  * Why a start or a queue failed, as one plain sentence with what fixes it (decision 21). A repository with no commits
  * has nothing to branch from (the founder's case: git's "ambiguous argument 'HEAD'" was shown raw); anything else is
  * the error's first line, without the command that failed, and where the detail is.
@@ -982,7 +1019,8 @@ export function taskCardPart(options: TaskCardPartOptions = {}): ChatSurfacePart
 			// Every typed answer ("yes", "no", "2", "queue") reaches the open card, whoever has the keyboard.
 			const stopPrompt = surface.addPrompt({
 				id: "task-card",
-				asking: () => open?.state() === "gate",
+				// The card's question, and the not-ready sentence's keys (a typed "no" goes back, "commit" commits).
+				asking: () => open?.state() === "gate" || open?.state() === "not-ready",
 				askedAt: () => open?.askedAt() ?? 0,
 				keys: () => open?.answerKeys() ?? [],
 				answer: (key) => open?.answer(key),

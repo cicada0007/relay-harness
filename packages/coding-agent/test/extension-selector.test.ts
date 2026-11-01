@@ -53,3 +53,76 @@ describe("ExtensionSelectorComponent", () => {
 		}
 	});
 });
+
+describe('words typed at a menu (integration, 1 Nov 2026: "no" at /login opened its first row)', () => {
+	beforeAll(() => {
+		initTheme("dark");
+	});
+
+	function menu(options: string[]) {
+		const picked: string[] = [];
+		let cancelled = 0;
+		const selector = new ExtensionSelectorComponent(
+			"Log in",
+			options,
+			(option) => picked.push(option),
+			() => {
+				cancelled++;
+			},
+			{ getRows: () => 30 },
+		);
+		const type = (text: string) => {
+			for (const ch of text) selector.handleInput(ch);
+			selector.handleInput("\r");
+		};
+		return { selector, picked, cancelled: () => cancelled, type };
+	}
+
+	const LOGIN = [
+		"Relay account   ✓ signed in as @relayevals",
+		"claude          ✓ Claude Max plan",
+		"codex           ✓ ChatGPT plan",
+	];
+
+	it('"no" backs out of a menu with no "no" row, and picks nothing', () => {
+		const m = menu(LOGIN);
+		m.type("no");
+		expect(m.picked).toEqual([]);
+		expect(m.cancelled()).toBe(1);
+	});
+
+	it('"yes" and "no" pick the rows that say so; a number picks its row; a name picks the one row it begins', () => {
+		const confirm = menu(["Yes", "No"]);
+		confirm.type("yes");
+		expect(confirm.picked).toEqual(["Yes"]);
+		const refuse = menu(["Yes", "No"]);
+		refuse.type("nope");
+		expect(refuse.picked).toEqual(["No"]);
+		const third = menu(LOGIN);
+		third.type("3");
+		expect(third.picked).toEqual([LOGIN[2]]);
+		const named = menu(LOGIN);
+		named.type("claude");
+		expect(named.picked).toEqual([LOGIN[1]]);
+	});
+
+	it("words that are none of these do nothing on Enter and say so; Enter alone still takes the highlighted row", () => {
+		const m = menu(LOGIN);
+		m.type("maybe");
+		expect(m.picked).toEqual([]);
+		expect(m.cancelled()).toBe(0);
+		expect(stripAnsi(m.selector.render(100).join("\n"))).toContain('"maybe" is not one of these.');
+		m.selector.handleInput("\r");
+		expect(m.picked).toEqual([LOGIN[0]]);
+	});
+
+	it("j and k still move while nothing is typed; ok is a word", () => {
+		const m = menu(["Continue", "Sign in again"]);
+		m.selector.handleInput("j");
+		m.selector.handleInput("\r");
+		expect(m.picked).toEqual(["Sign in again"]);
+		const ok = menu(["Continue", "Sign in again"]);
+		ok.type("ok");
+		expect(ok.picked).toEqual(["Continue"]);
+	});
+});

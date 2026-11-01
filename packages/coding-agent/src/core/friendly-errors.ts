@@ -13,7 +13,7 @@ import { type BlockerCode, providerBlocker } from "./counts/codes.js";
 
 /** What a person reads for each kind of provider failure. `name` is the provider as people know it. */
 export const FRIENDLY_PROVIDER_ERRORS: Partial<Record<BlockerCode, (name: string) => string>> = {
-	PROVIDER_AUTH: (name) => `${name} did not accept your sign-in or key. Type /connect to sign in again.`,
+	PROVIDER_AUTH: (name) => `${name} did not accept your sign-in or key. Type /login to sign in again.`,
 	PROVIDER_RATE_LIMIT: (name) =>
 		`${name} is limiting requests right now. Wait a minute, then send your message again.`,
 	PROVIDER_QUOTA: (name) =>
@@ -105,6 +105,24 @@ export function chatSessionClosedMessage(cause: ChatSessionCloseCause): string {
 /** Said when a chat's connection closed with nothing more to say. */
 export function chatConnectionClosedMessage(): string {
 	return `This chat's connection closed. Run ${APP_NAME} again to carry on.`;
+}
+
+/**
+ * The error line the chat shows (decision 21). A plain sentence (one line, ending like a sentence, no stack frame, JSON
+ * body or "SomeError:" of its own) is shown as it is: "Error: " in front of "I couldn't start it: this repository has
+ * no commits yet. …" only repeated what the colour says. Anything else, an older raw message, keeps "Error: " so it
+ * still reads as one.
+ */
+export function errorLine(message: string): string {
+	const text = message.trim();
+	const plain =
+		text !== "" &&
+		!text.includes("\n") &&
+		/[.!?…)]$/u.test(text) &&
+		!/^[\w.]*(?:Error|Exception):/u.test(text) &&
+		!/\bat .+:\d+:\d+\)?/u.test(text) &&
+		!/[{[]\s*"/u.test(text);
+	return plain ? text : `Error: ${text}`;
 }
 
 /**
