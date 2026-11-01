@@ -45,21 +45,20 @@ export async function takeOverStaleDaemon(
 	if (!probe.reachable) {
 		return { kind: "replaced" };
 	}
+	// Replacing a newer service with an older client would downgrade it and cut off its windows, busy or not (two
+	// installs used to take turns doing this, 1 Nov 2026); the older client is what needs to change.
+	if (daemonVersion && (deps.compareVersions(daemonVersion, clientVersion) ?? 0) > 0) {
+		deps.printError(
+			`${appName} v${daemonVersion} is running in the background, and this ${appName} is older (v${clientVersion}). Run "${appName} doctor --fix" to keep one copy of ${appName}, then start it again.`,
+		);
+		return { kind: "exit", code: 1 };
+	}
 	const busyCount =
 		probe.activeSessions === undefined
 			? undefined
 			: probe.activeSessions.filter(isSessionBusy).length + (probe.busyClientOwnedSessionCount ?? 0);
 	if (busyCount === 0) {
 		return (await deps.stop(socketPath)) ? { kind: "replaced" } : { kind: "exit", code: 1 };
-	}
-
-	// Replacing a newer service with an older client would downgrade it and its
-	// sessions; the older client is what needs to change.
-	if (daemonVersion && (deps.compareVersions(daemonVersion, clientVersion) ?? 0) > 0) {
-		deps.printError(
-			`${appName} v${daemonVersion} is running in the background with busy work, and this ${appName} is older (v${clientVersion}). Run "${appName} update", then start ${appName} again.`,
-		);
-		return { kind: "exit", code: 1 };
 	}
 
 	const service = `The background service from ${daemonVersion ? `${appName} v${daemonVersion}` : "another version"}`;

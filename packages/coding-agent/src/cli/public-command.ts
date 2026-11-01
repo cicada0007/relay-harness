@@ -20,7 +20,7 @@ import {
 	REMOVED_COMMAND_NAMES,
 } from "./command-registry.js";
 import { handleDaemonCommand } from "./daemon-command.js";
-import { runPs, runReap, runShutdownAll, stopOwnBackgroundServices } from "./daemon-ps.js";
+import { runPs, runShutdownAll, stopOwnBackgroundServices } from "./daemon-ps.js";
 import { promptYesNoWithDefault } from "./daemon-stop-confirm.js";
 import { DAEMON_UPDATE_RESTART_COORDINATOR_FLAG } from "./daemon-update-restart.js";
 import { runEnvCommand } from "./env-command.js";
@@ -605,11 +605,12 @@ async function runStatus(args: string[]): Promise<PublicCommandResult> {
 async function runDoctor(args: string[]): Promise<PublicCommandResult> {
 	const options = parseBooleanOptions(args, new Set(["--all", "--fix", "--json"]), "doctor");
 	if (!options) return HANDLED;
-	if (options.has("--fix")) {
-		await runReap(options.has("--json"), false, options.has("--all"));
-	} else {
-		await runPs(options.has("--json"));
-	}
+	const { runDoctorCommand } = await import("./doctor-command.js");
+	process.exitCode = await runDoctorCommand({
+		fix: options.has("--fix"),
+		all: options.has("--all"),
+		json: options.has("--json"),
+	});
 	return HANDLED;
 }
 
