@@ -269,7 +269,7 @@ relay queue policy          # the ceilings in force, and which layer sets each
 | `--usd <amount>` | Spend per attempt, in US dollars |
 | `--day-usd <amount>` | Spend in one UTC day: every queue together for `relay policy`, this repository's runs for `relay queue policy` |
 | `--month-usd <amount>` | Spend by every queue in one UTC month (`relay policy` only) |
-| `--autonomy <level>` | `propose` opens draft pull requests; `deliver`, the default, opens ones ready for review |
+| `--autonomy <level>` | `propose` opens draft pull requests; `deliver`, the default, opens a draft and marks it ready for review once Relay's checks pass (L1) |
 | `--retention-days <n>` | Days a queue keeps its history (`relay policy` only; see below) |
 | `--learning-ablation on\|off` | Split each task between the learning arms (`relay policy` only; see below) |
 | `--clear` | Removes every ceiling of that layer |

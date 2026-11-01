@@ -340,7 +340,7 @@ Ceilings in layers: a team's, if there is one (published on relayevals.com and p
   - A run stops starting tasks once a daily or monthly ceiling is reached (stop reason `ceiling`, exit code 4).
 - **Autonomy:**
   - Beside each autonomy control, the organization's and each repository's, is its counter-indicator: the parked rate, how many of the tasks that finished in the last 30 days were parked rather than verified, read from the queues' task records. Reverted pull requests are not in a queue's history; the Overview reads them from GitHub.
-  - `propose` opens draft pull requests, and `deliver` (the default) opens ready ones.
+  - `propose` opens draft pull requests, and `deliver` (the default) opens a draft and marks it ready once Relay's checks pass (L1).
   - `observe` and `merge` are shown and refused: the engine does not enforce them yet.
   - Merge on green is off everywhere.
 - **Scope:** each repository's allow and deny lists, with the warning when its blueprint has fields this version passes over, or the reason the blueprint was refused, which also stops its queue.

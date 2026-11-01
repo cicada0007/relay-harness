@@ -888,6 +888,7 @@ Decided 17 Sep 2026, when the founder asked for the admin panel to be "like" the
     - Budgets above a ceiling are refused by `add`, `plan`, `retry`, `budget` and the panel.
     - A run clamps each attempt to the ceilings, and stops starting tasks when a daily or monthly ceiling is reached (`stopReason: "ceiling"`, exit code 4).
   - **Autonomy.** `propose` opens draft pull requests and `deliver` stays the default. `observe` and `merge` are refused everywhere until the engine enforces them.
+    - **Amendment, 1 Nov 2026 (K10, the founder's written spec).** Every pull request now opens as a draft, and `deliver` marks it ready for review once L1 is proven: Relay's own checks ran on the pushed commit and all passed (`provenL1`). `propose`, or a workflow that asks for drafts, keeps it a draft. If GitHub refuses to mark it ready, the pull request stays a draft and says so; the task keeps it.
   - **Retention and learning.** `pruneQueueHistory` deletes finished runs, their reports and finished tasks' sessions past `retentionDays`, never the newest run or a live queue. `relay learning` snapshots, restores and forgets refine's entries, and pauses refine.
   - New CLI: `relay queue move | budget | split | cancel | message | quarantine | unquarantine | policy | prune`, `relay policy` and `relay learning`.
 - **Pages.**

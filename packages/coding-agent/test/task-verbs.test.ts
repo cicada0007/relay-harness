@@ -73,6 +73,7 @@ interface Fake {
 	answers: TaskAnswer[];
 	opened: string[];
 	merged: string[];
+	whenApproved: string[];
 	retried: string[];
 	stopped: string[];
 	lessonCalls: string[];
@@ -103,6 +104,7 @@ function fake(options: {
 		answers: [],
 		opened: [],
 		merged: [],
+		whenApproved: [],
 		retried: [],
 		stopped: [],
 		lessonCalls: [],
@@ -138,6 +140,9 @@ function fake(options: {
 		async merge(view) {
 			state.merged.push(view.id);
 			return { base: "main", sha: "9d2f4b7e1c0a" };
+		},
+		async mergeWhenApproved(view) {
+			state.whenApproved.push(view.id);
 		},
 		...(options.learned ? { afterMerge: async () => options.learned ?? [] } : {}),
 		async diff() {
@@ -492,10 +497,22 @@ describe("relay open, merge, diff, retry and stop", () => {
 	it("merges only a proven task's pull request (C12)", async () => {
 		const { printed, merged } = await run("merge", ["231"], { boards: [BOARD] });
 		expect(merged).toEqual(["upload-limits"]);
-		expect(printed).toEqual(["Merged PR #231 into main (squash) · 9d2f4b7"]);
+		expect(printed).toEqual(["✓ Merged PR #231 · Per-user rate limit on POST /api/upload · squash into main"]);
 		await expect(run("merge", ["230"], { boards: [BOARD] })).rejects.toThrow(
 			"#230 is needs-answer, not proven, so Relay won't merge it. relay why 230 says where it is.",
 		);
+	});
+
+	it("P4: never merges before the reviewer approves; GitHub merges it once they do", async () => {
+		const waiting: TaskView = { ...pr231, proof: { ...pr231.proof!, level: "L2", approver: "@api-team" } };
+		const { printed, merged, whenApproved } = await run("merge", ["231"], { boards: [[waiting]] });
+		expect(merged).toEqual([]);
+		expect(whenApproved).toEqual(["upload-limits"]);
+		expect(printed).toEqual([
+			"● PR #231 is waiting on @api-team. Relay will merge it when they approve and CI is green.",
+		]);
+		const approved: TaskView = { ...waiting, proof: { ...waiting.proof!, level: "L3" } };
+		expect((await run("merge", ["231"], { boards: [[approved]] })).merged).toEqual(["upload-limits"]);
 	});
 
 	it("says what Relay learned from the merge, after it (D-109)", async () => {
@@ -504,7 +521,10 @@ describe("relay open, merge, diff, retry and stop", () => {
 			'Lesson proposed · from your edit to PR #231: "Put numeric limits in config/limits.ts, not inline."',
 		];
 		const { printed } = await run("merge", ["231"], { boards: [BOARD], learned });
-		expect(printed).toEqual(["Merged PR #231 into main (squash) · 9d2f4b7", ...learned]);
+		expect(printed).toEqual([
+			"✓ Merged PR #231 · Per-user rate limit on POST /api/upload · squash into main",
+			...learned,
+		]);
 	});
 
 	it("drops a lesson, and accepts one in new words", async () => {
