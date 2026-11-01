@@ -1967,7 +1967,7 @@ stale post-hook extension instructions`,
 		harness.session.bindExtensions({ onError: (error) => surfacedErrors.push(error.error) });
 
 		await expect(harness.session.prompt("hi")).rejects.toThrow(
-			`${harness.getModel().provider} is not connected yet. Type /connect to connect it`,
+			`${harness.getModel().provider} is not connected yet. Type /login to connect it`,
 		);
 		expect(surfacedErrors).toEqual([]);
 	});

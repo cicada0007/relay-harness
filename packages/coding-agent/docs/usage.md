@@ -54,45 +54,67 @@ See [Keybindings](keybindings.md) for all shortcuts and customization.
 
 Type `/` on an empty prompt to open the command palette (below); type `/` after other text for command completion. Extensions can register custom commands, skills are available as `/skill:name`, and prompt templates expand via `/templatename`.
 
-Completion shows a short front page first. These are the commands it offers:
+The palette, `/help` and completion show the same set: the commands a developer reaches for every week, in four groups, each with the shell command that does the same where there is one. Every other command still runs when typed; `/help all` lists them.
+
+| Command | What it does | Shell |
+|---------|--------------|-------|
+| **Chat** | | |
+| `/new` | Start a new chat | |
+| `/clear` | Clear the screen and start a new chat | |
+| `/resume [chat]` | Pick a past chat in this repo (when, how long, its first line) and continue it. `/resume all` is every repo's | |
+| `/chat [question]` | Ask about the code; nothing is changed (read-only tools, D-110) | |
+| `/rewind [clone\|tree]` | Go back to an earlier message | |
+| `/compact [instructions]` | Shorten this chat to free up room | |
+| `/copy` | Copy the last answer | |
+| **Tasks** | | |
+| `/status` | This repo's tasks, then this machine: the background service, the Relay account, claude and codex | `relay status` |
+| `/watch [task]` | Follow a task as it works | `relay watch` |
+| `/diff <task>` | Review a task's change | `relay diff` |
+| `/merge <task>` | Merge a proven task's pull request | `relay merge` |
+| `/stop <task>` | Stop a task; its branch is kept | `relay stop` |
+| `/retry <task>` | Run a stopped task again | `relay retry` |
+| `/answer <task> <answer>` | Answer a question an agent asked | `relay answer` |
+| `/why <task>` | Why this agent, and what was proven | `relay why` |
+| `/log <task>` | Every command a task ran, with exit codes | `relay log` |
+| **Account and models** | | |
+| `/login [relay\|claude\|codex\|api]` | One list: your Relay account, claude's and codex's own logins (installing one after asking), and the chat's AI (an API key, Copilot or another provider). Enter signs in or connects | `relay login` |
+| `/logout` | What is signed in, in one list: the Relay account, claude or codex (their own logout), the chat's providers | `relay logout` |
+| `/model [chat\|claude\|codex] [model]` | The chat's model and the model each agent runs tasks on, with the plan each pays with. An agent's model is saved for every repo on this machine (`meta.agentModels`) and used from its next task; `default` is what the agent itself is set to | |
+| `/usage [session]` | How full this chat is | |
+| **Relay** | | |
+| `/settings` | One place: THIS MACHINE (the chat's model, the sign-ins, everything else), then this repo's `.relay/config.toml` (agents, budgets, tasks, terminal, learning), saved as you go. `/settings all` is every other setting. `/config` opens the same | |
+| `/doctor` | `relay doctor`'s checks, printed in the chat | `relay doctor` |
+| `/update` | Update Relay | `relay update` |
+| `/help [all]` | This list; `all` adds every other command and older name | |
+| `/quit` | Leave Relay | |
+
+Completion offers what each command takes as soon as you type the space after its name: the tasks a verb can act on (with their state), the places and models of `/model`, the past chats of `/resume`, the places of `/login`.
+
+The rest are off the list but complete and run exactly the same:
 
 | Command | Description |
 |---------|-------------|
-| `/new` | Start a new chat |
-| `/rewind [clone\|tree]` | Go back to an earlier message and continue there |
-| `/compact [instructions]` | Shorten this chat to free up room |
-| `/usage [session]` | Tokens, cost, and how full this chat is |
-| `/chats [open\|name\|export\|share\|import]` | Open a chat you had before |
+| `/account [status\|login\|logout\|reporting]` | Your Relay account: who is signed in, and its reporting |
+| `/mcp` | Connect and manage MCP tools |
+| `/queue <what to do>` | Hand a task to Relay and keep going |
+| `/open [task]` | Open a task's pull request |
+| `/lessons` | Accept or drop what Relay learned |
+| `/snapshot` | Build or check the snapshot |
+| `/undo [turn\|files\|effects]` | Retract the last message, restore files, or say what can't be undone |
+| `/btw <question>` | Ask a question on the side; the answer stays out of this chat |
+| `/name [name]` | Set or show the name of this chat |
 | `/goal [objective]` | Give Relay something to keep working toward |
 | `/unattended [status\|on\|off]` | Let Relay keep working while you are away |
-| `/model [thinking\|priority\|shortlist\|search]` | Pick the model and how hard it thinks |
-| `/connect [providers\|tools]` | Add providers, connect tools |
-| `/account [status\|login\|logout\|reporting]` | Sign in to Relay with GitHub and report what chats cost |
-| `/settings` | How Relay looks and behaves |
-| `/help` | What every command does |
-| `/quit` | Leave Relay |
-
-The rest are off the front page but complete and run exactly the same:
-
-| Command | Description |
-|---------|-------------|
-| `/copy` | Copy the last reply to the clipboard |
-| `/btw <question>` | Ask a question on the side; the answer stays out of this chat |
-| `/chat [question]` | Talk about the code, change nothing: the chat's model answers with read-only tools (read, search, list, git history). A task said there is offered as one ("? Start it as a task?"), never started by itself. Esc leaves |
-| `/name [name]` | Set or show the name of this chat |
-| `/keys` | Show every keyboard shortcut |
-| `/config` | This repository's `.relay/config.toml`: budgets, notifications and look |
 | `/memory` | Update what Relay remembers, and its notes, skills, and subagents |
 | `/repeat [status\|list\|pause\|resume\|stop\|[every <duration>] [--steer\|--follow-up] <instruction>]` | Set or view a repeating instruction |
-| `/system-prompt` | Show the exact system prompt sent to the model |
+| `/keys` | Show every keyboard shortcut |
+| `/config` | The same block as `/settings` |
+| `/theme`, `/motion`, `/screen`, `/fullscreen` | How Relay looks and moves |
 | `/logs` | Show where daemon and client logs are saved |
 | `/traces [status\|on\|off\|preview\|upload\|upload-current\|upload-all\|login]` | Preview, upload, or configure Relay traces |
+| `/system-prompt` | Show the exact system prompt sent to the model |
 | `/changelog` | Show what changed in each release |
-| `/update [source\|--self\|--extensions]` | Update Relay and installed packages |
 | `/reload` | Reload keybindings, extensions, skills, prompts, and themes |
-| `/fullscreen [on\|off]` | Draw over the whole terminal, with a scrollable transcript |
-| `/screen [inline\|fullscreen]` | Inline (the default) or fullscreen; inline keeps everything in your scrollback |
-| `/motion [full\|reduced\|off]` | How much moves; reduced freezes the spinner, never timers |
 | `/rlm-max-depth [<int> [--global]]` | Set or view this chat's RLM max depth |
 
 ### Overlays that close with Esc
@@ -101,13 +123,13 @@ Some commands open over the chat instead of printing into it. Each one closes wi
 
 | Open with | What it shows | Keys |
 |-----------|---------------|------|
-| `/` on an empty prompt | The command palette: every built-in command, grouped (on this task, tasks, this repo, everything else), with the shell command for each (`/why 231` is `relay why 231`). Type to filter, fuzzily. A command it does not list (an extension's, a skill's) goes on to the prompt's own completion as you type it. | ↑↓ choose · enter run · ⇥ put it in the prompt · esc close, keeping what you typed |
+| `/` on an empty prompt | The command palette: the command set above, in its groups, with the shell command for each where there is one. With a task in focus, ON THIS TASK comes first: the verbs that apply to it now, each run on it (`/why 231` is `relay why 231`). Type to filter, fuzzily. A command it does not list goes on to the prompt's own completion as you type it. | ↑↓ choose · enter run · ⇥ put it in the prompt, with its completion open · esc close, keeping what you typed |
 | `?` on an empty prompt, `/keys` | Every key, grouped by when it applies, built from your own `~/.relay/keys.json` (with `~/.relay/agent/keybindings.json`), then every binding with the keys it has now. | ↑↓ scroll · esc close |
 | `/watch [task]` | The task's log as it happens, one numbered line per thing an agent or Relay did, with exit codes. Only Relay's own checks are green; an agent's own test run says "its own run, not proof". Below it, a composer. | 1…n one agent, then Relay's lines, 0 all · ↑↓ move · end follow · enter send · esc back |
 | `/diff [task]` | The task's change against its base, one file at a time, with what it proves, its scope, what was not verified and the review note beside it from 110 columns. | j k line · ] [ hunk · n p file · c comment · e ask the chat about it · m merge · o open the pull request · l log · esc back |
 | `/why <task>` | `relay why`, printed into the chat under the command: why these agents (the router's group, each agent's proven count, usage per proven result and median time here, and why it was started), the budget, why this pick, and what it used. The numbers come from the task log and the repository's `arm-outcomes.jsonl`. | it stays in the chat; `/why <task> --json` prints the raw records |
 | `/lessons` | What Relay proposes to learn, and what it uses, printed into the chat with its question in the prompt's place; the status line counts them (`3 active lessons · 2 proposed`). | ↑↓ choose · Y accept · n reject · e edit the wording · a accept both (all) · x remove an active one · esc later |
-| `/config` | Printed into the chat with the keyboard on it: AGENTS (the CLIs on this machine, the model each last ran on here, its plan and how often it was proven here), BUDGETS, TASKS, GITHUB, TERMINAL and LEARNING. Changes go into `.relay/config.toml` as you make them, one line at a time; the file's comments stay. | ↑↓ move · space on/off · ↵ change · ←→ a share · m where an agent's model is set · esc back, the block stays in the chat |
+| `/settings`, `/config` | Printed into the chat with the keyboard on it, once read: THIS MACHINE (↵ runs `/model chat`, `/login`, `/settings all`), AGENTS (the CLIs on this machine, the model each last ran on here, its plan and how often it was proven here), BUDGETS, TASKS, GITHUB, TERMINAL and LEARNING. Changes go into `.relay/config.toml` as you make them, one line at a time; the file's comments stay. | ↑↓ move · space on/off · ↵ change · ←→ a share · m an agent's model (`/model <agent>`) · esc back, the block stays in the chat |
 
 **What you type to a task goes through the verbs that already exist**, and the result is proven again before anything is handed over. In `/watch`, enter sends your words to a task being worked the way `relay queue message` does: Claude Code and Codex cannot be told anything mid-turn, so each reads it as one more round when its current turn ends. A comment in `/diff` on a proven task's pull request becomes a follow-up task on that pull request's branch, and the pull request only updates once Relay proves the follow-up; on a stopped task it is `relay retry`'s note; on a task being worked it is a message, as above.
 
@@ -119,22 +141,19 @@ Nothing was removed. Every earlier name still completes and still runs; the ones
 
 | Type this | Runs |
 |-----------|------|
-| `/clear` | `/new` |
 | `/fork` | `/rewind` |
 | `/clone`, `/tree` | `/rewind clone`, `/rewind tree` |
 | `/context` | `/usage` |
 | `/session` | `/usage session` |
-| `/resume [id\|path]` | `/chats open` |
-| `/export [file]` | `/chats export` |
-| `/import` | `/chats import` |
-| `/share` | `/chats share` |
+| `/chats` | `/resume` |
+| `/export [file]` | `/resume export` |
+| `/import` | `/resume import` |
+| `/share` | `/resume share` |
 | `/rename` | `/name` |
 | `/effort`, `/thinking` | `/model thinking` |
 | `/fast` | `/model priority` |
 | `/scoped-models` | `/model shortlist` |
-| `/login` | `/connect providers` |
-| `/logout` | `/connect signout` |
-| `/mcp` | `/connect tools` |
+| `/connect` | `/login` (and `/connect providers`, `/connect signout`, `/connect tools` still run) |
 | `/heartbeat` | `/repeat` |
 | `/heartbeats` | `/repeat list` |
 | `/autonomous` | `/unattended` |

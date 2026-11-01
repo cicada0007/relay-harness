@@ -34,7 +34,7 @@ const PANEL_DESCRIPTION = `Starts a small server on 127.0.0.1 and opens a link t
  * "Connect AI", /connect inside relay (or `relay login claude` for a Claude plan). Said the same way in `help login`,
  * `help login claude` and a mistyped `login`, now that the words no longer need a table of three sign-ins.
  */
-export const CONNECT_AI_ELSEWHERE = `To connect AI, use /connect inside ${APP_NAME}, or run ${APP_NAME} login claude for a Claude Pro or Max plan.`;
+export const CONNECT_AI_ELSEWHERE = `To connect AI, use /login inside ${APP_NAME}, or run ${APP_NAME} login claude for a Claude Pro or Max plan.`;
 
 /** `relay arch` (D-91), which exists only while the self model is on: with it off, `relay arch` is a prompt as before. */
 export const ARCH_COMMAND_SPECS: readonly CommandSpec[] = [
@@ -293,7 +293,10 @@ export const TASK_VERB_SPECS: readonly CommandSpec[] = [
 	},
 ];
 
-/** What `relay help` shows first: the eight commands of a task's whole life. Everything else is in `relay help --all`. */
+/**
+ * What `relay help` shows first: the eight commands of a task's whole life, then signing in, the checks and the update
+ * (decision 20, 1 Nov 2026: the shell's core matches the chat's command set). Everything else is in `relay help --all`.
+ */
 export const CORE_COMMAND_NAMES: readonly string[] = [
 	"init",
 	"queue",
@@ -303,6 +306,9 @@ export const CORE_COMMAND_NAMES: readonly string[] = [
 	"why",
 	"merge",
 	"retry",
+	"login",
+	"doctor",
+	"update",
 ];
 
 export const COMMAND_SPECS: readonly CommandSpec[] = [
@@ -765,6 +771,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	{
 		path: ["login"],
 		usage: "login [claude]",
+		brief: "Sign in to your Relay account (free)",
 		summary: SIGN_IN_FIRST
 			? "Sign this machine in to your Relay account (free; asked for before your first task)"
 			: "Sign this machine in to your Relay account (free; asked for after $20 of work)",
@@ -873,6 +880,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	{
 		path: ["doctor"],
 		usage: "doctor [--fix] [--all] [--json]",
+		brief: "Check Relay's background service, and clean up after it",
 		summary: "Inspect and safely clean up background services",
 		options: [
 			"--fix   Remove stale sockets and stop idle orphaned services of this Relay",

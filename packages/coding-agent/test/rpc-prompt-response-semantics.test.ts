@@ -214,7 +214,7 @@ describe("RPC prompt response semantics", () => {
 					type: "response",
 					command: "prompt",
 					success: false,
-					error: "fake-provider is not connected yet. Type /connect to connect it, or /model to choose another AI.",
+					error: "fake-provider is not connected yet. Type /login to connect it, or /model to choose another AI.",
 				});
 			});
 		} finally {

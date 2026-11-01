@@ -198,7 +198,6 @@ import {
 import { ChatScreen, type ChatScreenFlags } from "../../core/screen/chat-screen.js";
 import { formatMissingSessionCwdPrompt, MissingSessionCwdError } from "../../core/session-cwd.js";
 import { SessionImportFileNotFoundError } from "../../core/session-import-errors.js";
-import { SessionManager } from "../../core/session-manager.js";
 import { resolveSessionPath, SessionSelectorError, SessionSelectorNotFoundError } from "../../core/session-resolver.js";
 import type { ThinkingDisplay } from "../../core/settings-manager.js";
 import { takeUnshownResourceWarnings } from "../../core/shown-resource-warnings.js";
@@ -304,8 +303,10 @@ import {
 import { CHAT_SURFACE_PARTS } from "./components/chat-surface-parts.js";
 import {
 	agentModelChoices,
+	bareVerbLine,
 	type LoginTarget,
 	type LogoutTarget,
+	listPastChats,
 	loginRows,
 	logoutRows,
 	type ModelTarget,
@@ -319,6 +320,7 @@ import {
 	type SignInState,
 	type SignIns,
 	taskCompletions,
+	VERBS_NEEDING_A_TASK,
 } from "./components/command-set.js";
 import {
 	CompactionOutcomeMessageComponent,
@@ -6755,6 +6757,12 @@ export class InteractiveMode {
 				if (commandName && TASK_SLASH_COMMAND_NAMES.includes(commandName)) {
 					this.echoLocalCommand(text);
 					this.editor.setText("");
+					// Decision 20: a bare verb that needs a task names the tasks it fits, never a shell usage error.
+					if (!commandArgs && VERBS_NEEDING_A_TASK.includes(commandName)) {
+						const board = this.taskBoard ?? (await this.refreshTaskBoard().catch(() => undefined));
+						this.showStatus(bareVerbLine(commandName, board?.views ?? []));
+						return;
+					}
 					await this.handleTaskVerbCommand(commandName as TaskVerb, commandArgs);
 					// Decision 20: /status is the tasks, then this machine: the background service and the sign-ins.
 					if (commandName === "status" && !commandArgs) await this.printMachineStatus();
@@ -12846,15 +12854,7 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 	}
 
 	private async readPastChats(): Promise<PastChat[]> {
-		const sessions = await SessionManager.list(this.getCurrentCwd(), this.connectionState?.sessionDir);
-		return sessions.map((session) => ({
-			path: session.path,
-			id: session.id,
-			...(session.name ? { name: session.name } : {}),
-			modified: session.modified,
-			messageCount: session.messageCount,
-			firstMessage: session.firstMessage,
-		}));
+		return listPastChats(this.getCurrentCwd(), this.connectionState?.sessionDir);
 	}
 
 	/** /resume: this repository's past chats, newest first, with when and the first line; Enter continues one. */
@@ -12896,7 +12896,10 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 					: { running: false };
 			})().catch(() => ({ running: false })),
 		]);
-		const lines = machineLines({ service, signIns });
+		const lines = machineLines({
+			service: { ...service, chatAttached: this.options.daemonSocketPath !== undefined },
+			signIns,
+		});
 		this.chatContainer.addChild(new Spacer(1));
 		this.chatContainer.addChild(
 			new Text([theme.bold(lines[0]!), ...lines.slice(1).map((line) => theme.fg("text", line))].join("\n"), 1, 0),
@@ -13022,7 +13025,13 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 		// Decision 20: the command set in its groups, each with what it takes and the shell command that does the same.
 		const usage = (row: { name: string; args?: string }) => `/${row.name}${row.args ? ` ${row.args}` : ""}`;
 		// Capped, so the one long usage (/model's) does not push every description right; it takes two spaces instead.
-		const nameColumn = Math.min(26, Math.max(...SLASH_COMMAND_SURFACE.map((row) => usage(row).length)) + 3);
+		// Under 110 columns the shell forms go and the names close up, so every description fits (80×24 included).
+		const columns = this.ui?.terminal?.columns ?? 140;
+		const wide = columns >= 110;
+		const nameColumn = Math.min(
+			wide ? 26 : 20,
+			Math.max(...SLASH_COMMAND_SURFACE.map((row) => usage(row).length)) + 3,
+		);
 		const descColumn = Math.max(...SLASH_COMMAND_SURFACE.map((row) => row.description.length)) + 3;
 		for (const group of SLASH_COMMAND_GROUPS) {
 			addLabel(group.label);
@@ -13031,8 +13040,8 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 					new MenuRow({
 						primary:
 							(usage(row).length + 2 > nameColumn ? `${usage(row)}  ` : usage(row).padEnd(nameColumn)) +
-							theme.fg("muted", row.shell ? row.description.padEnd(descColumn) : row.description) +
-							(row.shell ? theme.fg("dim", row.shell) : ""),
+							theme.fg("muted", wide && row.shell ? row.description.padEnd(descColumn) : row.description) +
+							(wide && row.shell ? theme.fg("dim", row.shell) : ""),
 						selected: false,
 					}),
 				);

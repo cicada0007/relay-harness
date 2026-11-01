@@ -13,6 +13,7 @@
 import { getModels } from "@relay/ai";
 import type { AutocompleteItem } from "@relay/tui";
 import { APP_NAME } from "../../../config.js";
+import { SessionManager } from "../../../core/session-manager.js";
 import type { TaskView } from "../../../core/tasks/view.js";
 
 export type AgentName = "claude" | "codex";
@@ -294,13 +295,14 @@ export function resumeCompletions(
 
 /** What /status adds under the tasks: the background service and the sign-ins, one line each. */
 export interface MachineFacts {
-	service: { running: boolean; detail?: string };
+	/** `chatAttached`: this chat runs in the service (false: in this terminal only, after the service did not answer). */
+	service: { running: boolean; detail?: string; chatAttached?: boolean };
 	signIns: SignIns;
 }
 
 export function machineLines(facts: MachineFacts): string[] {
 	const service = facts.service.running
-		? `✓ running${facts.service.detail ? ` · ${facts.service.detail}` : ""}`
+		? `✓ running${facts.service.detail ? ` · ${facts.service.detail}` : ""}${facts.service.chatAttached === false ? ` · this chat is not in it; quit and run ${APP_NAME} again` : ""}`
 		: `✗ not running · tasks run only while this chat is open · ${APP_NAME} doctor says why`;
 	const relay = facts.signIns.relay.signedIn
 		? `✓ ${facts.signIns.relay.detail ?? "signed in"}`
@@ -319,4 +321,38 @@ export function machineLines(facts: MachineFacts): string[] {
 		`  ${label("agents")}${agent("claude")} · ${agent("codex")}${facts.signIns.claude?.signedIn && facts.signIns.codex?.signedIn ? "" : " · /login"}`,
 		...(facts.signIns.chat ? [`  ${label("chat AI")}${facts.signIns.chat}`] : []),
 	];
+}
+
+/** The task verbs that act on one named task: typed bare, they say which tasks they fit rather than a usage line. */
+export const VERBS_NEEDING_A_TASK: readonly string[] = ["diff", "merge", "stop", "retry", "answer", "why", "log"];
+
+/**
+ * What a bare task verb says in the chat: the tasks here it fits, by the name it takes ("/why 231 · /why #214"), or
+ * that there is none to act on and how to start one. One line, never a usage error.
+ */
+export function bareVerbLine(verb: string, views: readonly TaskView[]): string {
+	const fits = taskCompletions(verb, views, "") ?? [];
+	if (fits.length === 0) {
+		return views.length === 0
+			? `No tasks here yet. Describe one in the chat to start it; /${verb} works on it after.`
+			: `No task here to ${verb === "log" ? "show the log of" : verb} right now. /status lists them all.`;
+	}
+	const named = fits
+		.slice(0, 4)
+		.map((item) => `/${verb} ${item.label}${item.description ? ` (${item.description.split(" · ")[0]})` : ""}`)
+		.join(" · ");
+	return `/${verb} needs a task: ${named}${fits.length > 4 ? ` · ${fits.length - 4} more` : ""}. Type /${verb} and a space to pick one.`;
+}
+
+/** This repository's past chats, from the session files on this machine (as `continue-hint.ts` reads them). */
+export async function listPastChats(cwd: string, sessionDir?: string): Promise<PastChat[]> {
+	const sessions = await SessionManager.list(cwd, sessionDir);
+	return sessions.map((session) => ({
+		path: session.path,
+		id: session.id,
+		...(session.name ? { name: session.name } : {}),
+		modified: session.modified,
+		messageCount: session.messageCount,
+		firstMessage: session.firstMessage,
+	}));
 }

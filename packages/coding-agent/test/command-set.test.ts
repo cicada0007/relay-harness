@@ -11,6 +11,7 @@ import { SettingsManager } from "../src/core/settings-manager.js";
 import {
 	agentModelChoices,
 	ago,
+	bareVerbLine,
 	loginRows,
 	logoutRows,
 	machineLines,
@@ -210,11 +211,26 @@ describe("/status: this machine under the tasks", () => {
 			"  agents          claude ✓ Claude Max · codex ✓ ChatGPT",
 			"  chat AI         stub-model · standin",
 		]);
+		expect(
+			machineLines({ service: { running: true, detail: "pid 7", chatAttached: false }, signIns: SIGNED_IN })[1],
+		).toBe("  background      ✓ running · pid 7 · this chat is not in it; quit and run relay again");
 		expect(machineLines({ service: { running: false }, signIns: FRESH })).toEqual([
 			"This machine",
 			"  background      ✗ not running · tasks run only while this chat is open · relay doctor says why",
 			"  Relay account   ✗ not signed in · /login",
 			"  agents          claude ✗ not installed · codex ✗ not signed in · /login",
 		]);
+	});
+});
+
+describe("a task verb typed with no task", () => {
+	it("names the tasks it fits, or says there is none and how to start one", () => {
+		expect(bareVerbLine("why", [pr231, issue214])).toBe(
+			"/why needs a task: /why 231 (proven) · /why #214 (stopped). Type /why and a space to pick one.",
+		);
+		expect(bareVerbLine("merge", [issue214])).toBe("No task here to merge right now. /status lists them all.");
+		expect(bareVerbLine("diff", [])).toBe(
+			"No tasks here yet. Describe one in the chat to start it; /diff works on it after.",
+		);
 	});
 });

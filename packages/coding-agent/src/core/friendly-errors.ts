@@ -13,7 +13,7 @@ import { type BlockerCode, providerBlocker } from "./counts/codes.js";
 
 /** What a person reads for each kind of provider failure. `name` is the provider as people know it. */
 export const FRIENDLY_PROVIDER_ERRORS: Partial<Record<BlockerCode, (name: string) => string>> = {
-	PROVIDER_AUTH: (name) => `${name} did not accept your sign-in or key. Type /connect to sign in again.`,
+	PROVIDER_AUTH: (name) => `${name} did not accept your sign-in or key. Type /login to sign in again.`,
 	PROVIDER_RATE_LIMIT: (name) =>
 		`${name} is limiting requests right now. Wait a minute, then send your message again.`,
 	PROVIDER_QUOTA: (name) =>

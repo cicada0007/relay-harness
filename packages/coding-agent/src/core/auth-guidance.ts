@@ -18,8 +18,8 @@ const SUBSCRIPTION_DISPLAY_NAMES: Record<string, string> = {
 };
 
 /** The next step for a person with no AI connected, or one whose sign-in stopped working. */
-export const CONNECT_HINT = "Type /connect to connect Claude, ChatGPT or an API key.";
-export const LOGIN_RECOVERY_MESSAGE = "Type /connect to sign in again.";
+export const CONNECT_HINT = "Type /login to connect Claude, ChatGPT or an API key.";
+export const LOGIN_RECOVERY_MESSAGE = "Type /login to sign in again.";
 
 /** The name a person knows a provider by. */
 export function providerDisplayName(provider: string): string {
@@ -52,7 +52,7 @@ export function formatNoModelSelectedMessage(): string {
 
 export function formatNoApiKeyFoundMessage(provider: string): string {
 	if (provider === UNKNOWN_PROVIDER) return formatNoModelsAvailableMessage();
-	return `${providerDisplayName(provider)} is not connected yet. Type /connect to connect it, or /model to choose another AI.`;
+	return `${providerDisplayName(provider)} is not connected yet. Type /login to connect it, or /model to choose another AI.`;
 }
 
 export function formatAuthenticationFailedMessage(provider: string): string {

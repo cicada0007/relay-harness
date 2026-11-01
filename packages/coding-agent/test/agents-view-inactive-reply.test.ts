@@ -2,7 +2,7 @@ import { setKeybindings } from "@relay/tui";
 import stripAnsi from "strip-ansi";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.js";
-import { getDisplayedBuiltinSlashCommands } from "../src/core/slash-commands.js";
+import { getDisplayedBuiltinSlashCommands, SLASH_COMMAND_SURFACE } from "../src/core/slash-commands.js";
 import {
 	AgentsViewMode,
 	createReplyComposerAutocompleteProvider,
@@ -614,25 +614,11 @@ describe("agents view slash commands", () => {
 	// The agents view builds its command vocabulary from the same builder the
 	// main TUI reads its thirteen surfaced rows from, so the two halves of the
 	// product cannot drift apart again.
-	it("reads the same surfaced thirteen the main list advertises", () => {
+	it("reads the same command set the main list advertises (decision 20)", () => {
 		const surfaced = getDisplayedBuiltinSlashCommands()
 			.filter((command) => command.onSurface)
 			.map((command) => command.name);
-		expect(surfaced).toEqual([
-			"new",
-			"resume",
-			"rewind",
-			"compact",
-			"usage",
-			"connect",
-			"account",
-			"logout",
-			"model",
-			"mcp",
-			"settings",
-			"help",
-			"quit",
-		]);
+		expect(surfaced).toEqual(SLASH_COMMAND_SURFACE.map((row) => row.name));
 	});
 
 	it("search submit always opens the selection, even for slash-prefixed text", async () => {

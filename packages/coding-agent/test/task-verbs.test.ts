@@ -718,10 +718,10 @@ describe("the same verbs in the chat (C11, T18)", () => {
 });
 
 describe("relay help (core verbs first)", () => {
-	it("shows eight core commands and says where everything else is", async () => {
+	it("shows the core commands (a task's life, then login, doctor, update) and says where everything else is", async () => {
 		const help = formatTopLevelHelp();
 		await expect(`${help}\n`).toMatchFileSnapshot(`${GOLDEN}/help.txt`);
-		expect(CORE_COMMAND_NAMES).toHaveLength(8);
+		expect(CORE_COMMAND_NAMES).toHaveLength(11);
 		const commands = help.split("Commands:\n")[1]!.split("\n\n")[0]!.split("\n");
 		expect(commands.map((line) => line.trim().split(/\s+/u)[0])).toEqual([...CORE_COMMAND_NAMES]);
 		expect(help).toContain("relay help --all");

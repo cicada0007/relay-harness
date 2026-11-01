@@ -638,6 +638,20 @@ describe("/help", () => {
 		expect(output).not.toContain("Now /");
 	});
 
+	it("at 80 columns drops the shell forms so every description fits", () => {
+		const context = {
+			chatContainer: new Container(),
+			ui: { requestRender: vi.fn(), terminal: { columns: 80 } },
+		};
+		prototype.handleHelpCommand.call(context as never, false);
+		const output = renderAll(context.chatContainer, 80);
+		expect(output).not.toContain("relay why");
+		expect(output).toContain("Sign in to Relay, connect Claude, ChatGPT or an API key");
+		for (const line of output.split("\n").filter((row) => row.trimStart().startsWith("/"))) {
+			expect(line.length).toBeLessThanOrEqual(80);
+		}
+	});
+
 	it("fits the default page on one 40-row screen", () => {
 		const output = renderHelp();
 

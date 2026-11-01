@@ -1,0 +1,7 @@
+- The command set is designed for developers (decision 20): `/`, `/help` and completion show the same four groups (Chat, Tasks, Account and models, Relay), each command with the `relay <verb>` that does the same; commands with no customer value are off the list and still run when typed (`/help all`).
+- `/login` is one list again: your Relay account, claude's and codex's own logins (installing one after asking) and the chat's AI. `/logout` lists what is signed in, Relay account included.
+- `/model` shows the chat's model and the model each agent runs tasks on, with the plan each pays with; `/model claude opus` sets claude's for every repo on this machine, used from its next task.
+- `/resume` picks one of this repo's past chats inline, with when and its first line; `/resume all` is every repo's. `/clear` is a command of its own.
+- `/settings` is the one place for settings (this machine, then this repo's `.relay/config.toml`, saved as you go); `m` on an agent picks its model instead of saying to change it elsewhere. `/status` adds the background service and the sign-ins under the tasks; `/doctor` prints `relay doctor` in the chat.
+- Typing the space after a command's name opens its completion: the tasks a verb can act on, `/model`'s places and models, `/resume`'s chats.
+- Fixed: `/settings` (`/config`) said a repository had no `.relay/config.toml` when it had one, because its first frame was drawn before the file was read and scrolled out of reach.

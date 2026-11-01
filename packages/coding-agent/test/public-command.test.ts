@@ -239,7 +239,7 @@ describe("public command routing", () => {
 		expect(help).toContain("Your Relay account.");
 		expect(help).toContain("GitHub, Google, Agent ID or an email link");
 		expect(help).toContain(
-			`To connect AI, use /connect inside ${APP_NAME}, or run ${APP_NAME} login claude for a Claude Pro or Max plan.`,
+			`To connect AI, use /login inside ${APP_NAME}, or run ${APP_NAME} login claude for a Claude Pro or Max plan.`,
 		);
 		expect(help).toMatch(/^Commands:\n {2}claude {2}Connect AI: your Claude Pro or Max plan$/mu);
 		expect(help).toContain(`  ${APP_NAME} login claude`);

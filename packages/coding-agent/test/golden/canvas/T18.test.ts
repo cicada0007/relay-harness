@@ -39,7 +39,7 @@ describe("T18 · no task in focus (decision 20: the command set)", () => {
 			for (const row of group.commands) {
 				const name = `/${row.name}`.padEnd(21);
 				const shell = row.shell ? `${row.shell}${row.args ? ` ${row.args}` : ""}` : "";
-				expected.push(`  ${name}${shell ? row.description.padEnd(137 - 29 - 2 - 21) + shell : row.description}`);
+				expected.push(`  ${name}${shell ? row.description.padEnd(60) + shell : row.description}`);
 			}
 		}
 		expect(rows.slice(0, expected.length).map((row) => row.trimEnd())).toEqual(expected.map((row) => row.trimEnd()));

@@ -153,7 +153,7 @@ const pad = (text: string, width: number) => text + " ".repeat(Math.max(0, width
 const cut = (text: string, width: number) => truncateToWidth(text, Math.max(0, width), "…");
 
 /** C11's: the name column, and how far from the right edge the shell column starts. */
-const C11 = { name: 21, shellFromRight: 29 };
+const C11 = { name: 21, shellFromRight: 29, description: 60 };
 
 /** The palette's state and drawing, shared by both layouts. Keys arrive through the chat's key handlers. */
 export class PaletteView {
@@ -216,7 +216,11 @@ export class PaletteView {
 		this.selected = Math.min(this.selected, Math.max(0, items.length - 1));
 		const filtered = this.draft.text.trim() !== "";
 		// Under 100 columns the shell forms go, so what each command does keeps its room.
-		const shellAt = width < 100 ? width + 1 : Math.max(C11.name + 2 + 20, width - C11.shellFromRight);
+		// On a wide terminal the shell forms sit just past the longest description, not at the far edge.
+		const shellAt =
+			width < 100
+				? width + 1
+				: Math.min(2 + C11.name + C11.description, Math.max(C11.name + 2 + 20, width - C11.shellFromRight));
 		const rows: Array<{ text: string; index?: number }> = [];
 		let group = "";
 		items.forEach((item, index) => {
