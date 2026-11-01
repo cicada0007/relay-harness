@@ -226,7 +226,7 @@ import { getChangelogPath, parseChangelog } from "../../utils/changelog.js";
 import { copyToClipboard, describeCopy } from "../../utils/clipboard.js";
 import { readClipboardImage } from "../../utils/clipboard-image.js";
 import { copyDeviceCode } from "../../utils/device-code-clipboard.js";
-import { parseGitUrl } from "../../utils/git.js";
+import { findGitPaths, parseGitUrl } from "../../utils/git.js";
 import { detectNoBrowser, type NoBrowser } from "../../utils/headless.js";
 import { resizeImage } from "../../utils/image-resize.js";
 import { openUrl } from "../../utils/open-url.js";
@@ -2424,7 +2424,12 @@ export class InteractiveMode {
 		return {
 			version: this.version,
 			cwd: () => this.getCurrentCwd(),
-			branch: () => this.footerDataProvider.getGitBranch() ?? undefined,
+			// T01's words outside a repository ("~ · not a repo"), never a branch of the home folder (1 Nov 2026).
+			branch: () =>
+				this.footerDataProvider.getGitBranch() ??
+				(fs.existsSync(this.getCurrentCwd()) && findGitPaths(this.getCurrentCwd()) === null
+					? "not a repo"
+					: undefined),
 			agents: () => this.headerAgents,
 			// Design spec H13 (1 Nov 2026): no tips at rest. C01 and T03 draw nothing under the header, so the folder's last
 			// chat is no longer offered there ("Continue “…” (←)"); ← still selects it in the agents view.
@@ -2554,7 +2559,7 @@ export class InteractiveMode {
 				editorEmpty: editorFocused && this.editor.getText().length === 0,
 				streaming: this.isAgentStreaming(),
 			};
-			return this.chatSurface.dispatchKey(data, context) ? { consume: true } : undefined;
+			return this.chatSurface.routeKey(data, context) ? { consume: true } : undefined;
 		});
 		void this.refreshTaskBoard();
 		this.taskBoardTimer = setInterval(() => void this.refreshTaskBoard(), TASK_BOARD_REFRESH_MS);
@@ -2570,8 +2575,14 @@ export class InteractiveMode {
 
 	/** Reads this repository's tasks through the task verbs' port, as `relay status` does. One read at a time. */
 	private refreshTaskBoard(): Promise<TaskBoard | undefined> {
-		this.taskBoardReading ??= queueTaskPorts(this.workRepoCwd(), { chat: true })
-			.board()
+		// The home folder, or any folder in no repository, has no tasks (1 Nov 2026): never read ~ as a repository.
+		const read = (): Promise<TaskBoard | undefined> => {
+			const repo = this.workRepoCwd();
+			return fs.existsSync(repo) && findGitPaths(repo) === null
+				? Promise.resolve(undefined)
+				: queueTaskPorts(repo, { chat: true }).board();
+		};
+		this.taskBoardReading ??= read()
 			.catch(() => undefined)
 			.then((board) => {
 				this.taskBoard = board;

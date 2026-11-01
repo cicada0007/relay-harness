@@ -28,6 +28,7 @@
  *   question.
  */
 
+import { existsSync } from "node:fs";
 import {
 	type Component,
 	decodeKittyPrintable,
@@ -36,6 +37,7 @@ import {
 	motionClock,
 	runningGlyph,
 	truncateToWidth,
+	wrapTextWithAnsi,
 } from "@relay/tui";
 import { APP_NAME } from "../../../config.js";
 import {
@@ -43,16 +45,20 @@ import {
 	afterAcceptance,
 	editDraft,
 	looksLikeTask,
+	needsClarifying,
 	offeredTask,
+	pointsElsewhere,
 	type TaskDraft,
 	understandRequest,
 } from "../../../core/tasks/draft.js";
 import type { TaskRequirement } from "../../../core/tasks/view.js";
+import { displayFolder, findGitPaths } from "../../../utils/git.js";
 import { theme } from "../theme/theme.js";
 import { rule } from "./card-frame.js";
 import { chatModeOf } from "./chat-mode.js";
 import { chatTaskQuestion, chatTaskView, relayLine, youRows } from "./chat-mode-views.js";
 import type { ChatAgentEvent, ChatSurface, ChatSurfaceHost, ChatSurfacePart } from "./chat-surface.js";
+import { numberedKeys, type PromptKey } from "./prompt-answers.js";
 import type { TaskStartPorts } from "./task-card-ports.js";
 import {
 	CARD_BOX_MIN_WIDTH,
@@ -89,8 +95,17 @@ type Phase =
 	| { kind: "gate"; selected: number; note?: string; fullRead?: boolean }
 	| { kind: "editing"; state: EditingState; original: TaskRequirement[] }
 	| { kind: "starting"; how: "start" | "queue" }
-	| { kind: "settled"; line: string; folded?: boolean }
+	| { kind: "settled"; line: string; more?: string[]; folded?: boolean }
+	/** Added 1 Nov 2026: Understand found nothing Relay could check; the card asks one question instead of offering. */
+	| { kind: "unclear"; line: string }
 	| { kind: "failed"; line: string };
+
+/**
+ * What the card says when not one requirement could be checked (developer-grade round, 1 Nov 2026): "update it in
+ * github" read as a task whose one requirement was the sentence. Relay asks what done looks like instead.
+ */
+export const UNCLEAR_LINE =
+	"What should be different when it's done? Relay needs something it can test: a file, a behaviour, a number. Your words are back in the prompt.";
 
 export interface TaskCardDeps {
 	/** Reads the request the way Relay will test it. */
@@ -118,6 +133,8 @@ export class TaskCard implements Component, Focusable {
 	private tick = 0;
 	private stopClock: (() => void) | undefined;
 	private readonly startedAt: number;
+	/** When the question was first asked: the newest question takes a typed answer (`prompt-answers.ts`). */
+	private gateAt = 0;
 	private checkTimer: ReturnType<typeof setTimeout> | undefined;
 	private width = 0;
 	/** What this card put in the prompt's place while P1 asks. */
@@ -140,8 +157,19 @@ export class TaskCard implements Component, Focusable {
 			if (tick.mode === "full" || tick.timers) this.host.requestRender();
 		});
 		try {
-			this.draft = await this.deps.understand(this.request);
-			this.phase = { kind: "gate", selected: 0 };
+			const draft = await this.deps.understand(this.request);
+			this.draft = draft;
+			if (needsClarifying(draft)) {
+				// Nothing Relay could test: one short question, the words back in the prompt to add to, no card.
+				this.phase = { kind: "unclear", line: UNCLEAR_LINE };
+				if (this.host.editorText() === "") this.host.setEditorText(this.request);
+				else this.host.focusEditor();
+			} else {
+				this.phase = { kind: "gate", selected: 0 };
+				this.gateAt = this.host.now();
+				// Typed into the prompt while it was read: the words stay there (↵ answers with them); else the card asks.
+				if (this.host.editorText() === "") this.host.focus(this);
+			}
 		} catch (error) {
 			this.phase = {
 				kind: "failed",
@@ -172,6 +200,48 @@ export class TaskCard implements Component, Focusable {
 			.filter(Boolean);
 		this.updateEditing({ ...this.phase.state, texts, index: Math.min(this.phase.state.index, texts.length) });
 		this.host.focus(this);
+	}
+
+	/** When the card started asking, or 0 before. */
+	askedAt(): number {
+		return this.gateAt;
+	}
+
+	/**
+	 * The keys the card answers to while it asks, for typed answers (`prompt-answers.ts`): T06's letters on every
+	 * layout (y is the yes, n the no, "edit", "queue" and "route" their words), and the numbered menu's digits on C03's
+	 * card and P1's hand-off.
+	 */
+	answerKeys(): PromptKey[] {
+		const draft = this.draft;
+		if (this.phase.kind !== "gate" || !draft) return [];
+		const keys: PromptKey[] = [
+			{ key: "y", yes: true, words: ["start", "go"] },
+			{ key: "n", no: true },
+			{ key: "e", words: ["edit", "change"] },
+			{ key: "r", words: ["route"] },
+			{ key: "q", words: ["queue", "later"] },
+		];
+		const layout = this.layout();
+		if (layout === "card" || layout === "handoff") {
+			const labels =
+				layout === "card" ? cardMenu(draft).map((item) => item.words) : HANDOFF_MENU.map((item) => item.words);
+			for (const each of numberedKeys(labels)) keys.push({ key: each.key });
+		}
+		return keys;
+	}
+
+	/** The person chose `key` (typed as a word, or pressed): a digit picks that choice and confirms it. */
+	answer(key: string): void {
+		const draft = this.draft;
+		if (this.phase.kind !== "gate" || !draft) return;
+		if (/^[1-9]$/u.test(key)) {
+			const choice = this.choices(draft)[Number(key) - 1];
+			if (choice) this.choose(choice);
+			this.syncPrompt();
+			return;
+		}
+		this.handleInput(key);
 	}
 
 	/** The draft as it stands, once read. */
@@ -252,8 +322,10 @@ export class TaskCard implements Component, Focusable {
 	handleInput(data: string): void {
 		if (this.phase.kind === "gate") this.gateKey(data, this.phase);
 		else if (this.phase.kind === "editing") this.editKey(data, this.phase);
-		else if (this.phase.kind === "understanding" && (matchesKey(data, "escape") || matchesKey(data, "ctrl+c"))) {
-			this.back();
+		else if (this.phase.kind === "understanding") {
+			if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c")) this.back();
+			// Typing while it reads goes into the prompt, never lost: ↵ there answers once the card asks.
+			else if (!matchesKey(data, "enter") && typedText(data)) this.host.typeIntoEditor(data);
 		}
 		this.syncPrompt();
 	}
@@ -293,6 +365,17 @@ export class TaskCard implements Component, Focusable {
 		// P1: while the hand-off asks, its box is the bottom of the screen; the prompt gives way (after this frame).
 		if (this.wantsPromptPlace() !== (this.promptHold !== undefined)) queueMicrotask(() => this.syncPromptPlace());
 		const draft = this.draft;
+		if (this.phase.kind === "unclear") {
+			const words = theme.fg("text", this.phase.line);
+			return this.deps.chat
+				? ["", ...youRows(this.request, width), "", relayLine(words, width)]
+				: [
+						"",
+						cutLine(`${theme.fg("muted", "›")} ${theme.fg("text", this.request)}`, width),
+						"",
+						...wrapRows(`${theme.fg("accent", "●")} ${words}`, width),
+					];
+		}
 		if ((this.phase.kind === "understanding" || !draft) && this.deps.chat) return this.chatReading(width);
 		if (this.phase.kind === "understanding" || !draft) {
 			const lines: string[] = [
@@ -336,7 +419,9 @@ export class TaskCard implements Component, Focusable {
 				);
 				break;
 			case "settled":
-				lines.push("", cutLine(this.phase.line, width));
+				// What happens next and where to watch it: wrapped, never cut, so the command is always whole.
+				lines.push("", ...wrapRows(this.phase.line, width));
+				for (const more of this.phase.more ?? []) lines.push(...wrapRows(more, width));
 				break;
 			case "failed":
 				lines.push("", cutLine(theme.fg("warning", this.phase.line), width));
@@ -586,9 +671,9 @@ export class TaskCard implements Component, Focusable {
 		try {
 			const added = await this.deps.start.add(draft, only ? { only: [only] } : undefined);
 			if (how === "queue") {
-				this.settle(
-					`${theme.fg("dim", "○")} ${theme.fg("text", `Queued ${added.name}, not started.`)} ${theme.fg("dim", `/status shows it · ${APP_NAME} queue run starts it`)}`,
-				);
+				this.settle(`${theme.fg("dim", "○")} ${theme.fg("text", `Queued ${added.name}, not started.`)}`, false, [
+					theme.fg("dim", `  /status shows it · ${APP_NAME} queue run starts it · keep chatting here`),
+				]);
 			} else {
 				const run = await this.deps.start.run();
 				const agents = only ? [only] : draft.route.map((row) => row.agent);
@@ -599,8 +684,16 @@ export class TaskCard implements Component, Focusable {
 							? "Relay's own agent"
 							: (agents[0] ?? "one agent");
 				if (run === "already-running") {
+					// What happens next and where to watch it, each on its own row so the command is never cut.
 					this.settle(
-						`${theme.fg("working", "●")} ${theme.fg("text", `Started ${added.name}`)} ${theme.fg("dim", `· ${who} · the run already working this repo's queue took it · /watch ${added.name}`)}`,
+						`${theme.fg("working", "●")} ${theme.fg("text", `Started ${added.name}`)} ${theme.fg("dim", `· ${who} · the run already working this repo's queue took it`)}`,
+						false,
+						[
+							theme.fg(
+								"dim",
+								`  /watch ${added.name} follows it · /status shows every task · keep chatting here`,
+							),
+						],
 					);
 				} else {
 					// Attached to this chat: the card folds to the request, and the race block in the chat draws the
@@ -627,8 +720,13 @@ export class TaskCard implements Component, Focusable {
 		this.host.setEditorText(this.request);
 	}
 
-	private settle(line: string, folded = false): void {
-		this.phase = { kind: "settled", line, ...(folded ? { folded } : {}) };
+	private settle(line: string, folded = false, more?: string[]): void {
+		this.phase = {
+			kind: "settled",
+			line,
+			...(more && more.length > 0 ? { more } : {}),
+			...(folded ? { folded } : {}),
+		};
 		this.syncPrompt();
 		this.dispose();
 		if (this.focused) this.host.focusEditor();
@@ -657,6 +755,48 @@ class TaskCardPrompt implements Component, Focusable {
 	}
 
 	invalidate(): void {}
+}
+
+/** A line of the card's own words, wrapped rather than cut: a question is never half shown. */
+function wrapRows(text: string, width: number): string[] {
+	return wrapTextWithAnsi(text, Math.max(10, width - 2));
+}
+
+/**
+ * Added 1 Nov 2026 (developer-grade round): a line Relay says in the chat in place of a card that would be wrong to
+ * show (a message that points at something said before, with nothing said before; a folder that is not a repository).
+ * The person's words stay in the prompt; ↵ again sends them to the chat as they are.
+ */
+export class FlowNote implements Component {
+	constructor(
+		private readonly request: string,
+		private readonly words: string,
+	) {}
+
+	render(width: number): string[] {
+		return [
+			"",
+			cutLine(`${theme.fg("muted", "›")} ${theme.fg("text", this.request)}`, width),
+			"",
+			...wrapRows(`${theme.fg("accent", "●")} ${theme.fg("text", this.words)}`, width),
+		];
+	}
+
+	invalidate(): void {}
+}
+
+/** "update it in github" with nothing before it: what "it" is, asked once. */
+export const POINTING_QUESTION =
+	'What should "it" be? Say the change and where, for example "update the install steps in README.md". Your words are still in the prompt; enter again sends them to the chat as they are.';
+
+/** A task said in a folder that is not a git repository (the home folder, say). */
+export function notAProjectLine(folder: string): string {
+	return `Tasks run in a git repository, and ${folder} isn't one. Run ${APP_NAME} in a repository's folder to start one. Your words are still in the prompt; enter again asks the chat instead.`;
+}
+
+/** True when `cwd` is a folder that exists and is in no project's git repository (`findGitPaths`). */
+function outsideProject(cwd: string): boolean {
+	return existsSync(cwd) && findGitPaths(cwd) === null;
 }
 
 /** How many tasks run now, by the chat's last read of the board (T20's "runs alongside the 1 task already running"). */
@@ -693,6 +833,8 @@ export interface TaskCardPartOptions {
 	start?: (host: ChatSurfaceHost) => TaskStartPorts;
 	/** How a changed requirement is restated as a test (T07); the chat's model unless given. */
 	check?: (requirement: string, host: ChatSurfaceHost) => Promise<string | undefined>;
+	/** True when the folder is in no git repository, so a task cannot run there; the real check unless given. */
+	outsideProject?: (cwd: string) => boolean;
 }
 
 /**
@@ -731,6 +873,42 @@ export function taskCardPart(options: TaskCardPartOptions = {}): ChatSurfacePart
 				});
 			// C03 or P1: whether something was said in this chat before the task (a question, an answer).
 			let conversation = false;
+			// The words a FlowNote answered, so ↵ again on the same words sends them to the chat as they are.
+			let noted: string | undefined;
+			const notProject = options.outsideProject ?? outsideProject;
+			// Every typed answer ("yes", "no", "2", "queue") reaches the open card, whoever has the keyboard.
+			const stopPrompt = surface.addPrompt({
+				id: "task-card",
+				asking: () => open?.state() === "gate",
+				askedAt: () => open?.askedAt() ?? 0,
+				keys: () => open?.answerKeys() ?? [],
+				answer: (key) => open?.answer(key),
+				state: () => open?.state() ?? "none",
+			});
+			// The card's keys on an empty prompt, even when the prompt has the keyboard (a board refresh, a click):
+			// what the card shows always answers.
+			const stopCardKeys = surface.addKeyHandler({
+				id: "task-card.keys",
+				handle(data, context) {
+					const card = open;
+					if (!card || card.state() !== "gate" || !context.editorFocused || !context.editorEmpty) return false;
+					const layout = card.layout();
+					const menu = layout === "card" || layout === "handoff";
+					const letter = typedText(data);
+					const shown =
+						letter !== undefined &&
+						letter.length === 1 &&
+						card.answerKeys().some((each) => each.key.toLowerCase() === letter.toLowerCase());
+					const control =
+						matchesKey(data, "escape") ||
+						matchesKey(data, "enter") ||
+						matchesKey(data, "ctrl+o") ||
+						(menu && (matchesKey(data, "up") || matchesKey(data, "down")));
+					if (!shown && !control) return false;
+					card.handleInput(data);
+					return true;
+				},
+			});
 			// The chat's own last reply, as text, for the task it may have offered (C02 → C03).
 			let lastReply: string | undefined;
 			const stopReplies = surface.onAgentEvent((event) => {
@@ -767,9 +945,19 @@ export function taskCardPart(options: TaskCardPartOptions = {}): ChatSurfacePart
 					const text = host.editorText();
 					if (open?.isOpen()) {
 						// The prompt's words while the card asks: a change to the requirements (C03), or the list back
-						// from the person's editor (T07's ctrl+g).
+						// from the person's editor (T07's ctrl+g). A typed answer ("yes", "2") never gets here: the
+						// answer layer took it (`prompt-answers.ts`). A command runs, and a question goes to the chat;
+						// the card keeps asking under them.
 						const card = open;
-						if (!text.trim()) return false;
+						const said = text.trim();
+						if (!said || /^[/!]/u.test(said)) return false;
+						if (card.state() === "understanding") {
+							host.showStatus(
+								"Still reading the task. Your words stay in the prompt; enter sends them once it asks.",
+							);
+							return true;
+						}
+						if (card.state() === "gate" && /\?\s*$/u.test(said)) return false;
 						host.setEditorText("");
 						if (card.state() === "editing") card.applyEditorText(text);
 						else if (card.state() === "gate") {
@@ -778,13 +966,40 @@ export function taskCardPart(options: TaskCardPartOptions = {}): ChatSurfacePart
 						}
 						return true;
 					}
+					// ↵ again on words a note answered: they go to the chat as they are.
+					if (noted !== undefined && text.trim() === noted) {
+						noted = undefined;
+						conversation = true;
+						return false;
+					}
 					// C03: "yes do that, …" takes up the task the chat's last reply offered (C02's "I can turn it into a
 					// task, for example: …"); the offer and the person's words are read together.
 					const offer = conversation && lastReply ? offeredTask(lastReply) : undefined;
-					const accepted = offer !== undefined && acceptsOffer(text);
+					let accepted = offer !== undefined && acceptsOffer(text);
 					if ((!accepted && !looksLikeTask(text)) || completingFileName(text)) {
 						if (text.trim() && !/^[/!]/u.test(text.trim())) conversation = true;
 						return false;
+					}
+					// "update it in github", "fix that please": words that point at something said before. With an
+					// offer on the table they take it up; after a conversation the chat's model has what "it" is and
+					// answers (or offers a real task, which "yes" then takes up); with nothing before, Relay asks.
+					if (!accepted && pointsElsewhere(text)) {
+						if (offer !== undefined) accepted = true;
+						else if (conversation) return false;
+						else {
+							noted = text.trim();
+							host.appendToChat(new FlowNote(noted, POINTING_QUESTION));
+							host.focusEditor();
+							return true;
+						}
+					}
+					// Tasks run in a repository: in the home folder or any folder outside one, say so, never a card
+					// that fails on start.
+					if (notProject(host.cwd())) {
+						noted = text.trim();
+						host.appendToChat(new FlowNote(noted, notAProjectLine(displayFolder(host.cwd()))));
+						host.focusEditor();
+						return true;
 					}
 					// T20: said in /chat, the card is drawn in /chat's form and its `n` asks /chat.
 					const chatMode = chatModeOf(surface);
@@ -818,6 +1033,8 @@ export function taskCardPart(options: TaskCardPartOptions = {}): ChatSurfacePart
 				},
 			});
 			return () => {
+				stopPrompt();
+				stopCardKeys();
 				stopKeys();
 				stopFocus();
 				stopHint();

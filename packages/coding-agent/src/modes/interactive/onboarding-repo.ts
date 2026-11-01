@@ -39,6 +39,7 @@ import {
 	removeWorktree,
 	runCommand,
 } from "@relay/supervisor";
+import { isHomeFolder } from "../../utils/git.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -251,6 +252,8 @@ export function readStack(files: readonly string[]): { language?: string; packag
 export async function readRepo(path: string, here = false): Promise<RepoCandidate | undefined> {
 	try {
 		const top = await git(path, ["rev-parse", "--show-toplevel"]);
+		// The home folder is never a project, even when it is a git repository (1 Nov 2026).
+		if (isHomeFolder(top)) return undefined;
 		const [branch, status, last] = await Promise.all([
 			git(top, ["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => "main"),
 			git(top, ["status", "--porcelain"]).catch(() => ""),

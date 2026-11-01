@@ -472,3 +472,113 @@ export function afterAcceptance(message: string): string {
 		.replace(/^[\s,.!:;-]+/u, "")
 		.trim();
 }
+
+/**
+ * Added 1 Nov 2026 (developer-grade round). The words that stand for something said earlier, not for a thing in the
+ * repository: "update it in github", "do that", "fix this too".
+ */
+const POINTING_WORDS = new Set([
+	"it",
+	"that",
+	"this",
+	"them",
+	"those",
+	"these",
+	"everything",
+	"stuff",
+	"things",
+	"same",
+]);
+
+/**
+ * Words that say nothing about what to change: articles, places a change goes ("in github", "to main"), and "please",
+ * "again", "now". What is left after them and the verb is what a reviewer could look for.
+ */
+const EMPTY_WORDS = new Set([
+	"a",
+	"an",
+	"the",
+	"in",
+	"on",
+	"to",
+	"at",
+	"for",
+	"of",
+	"up",
+	"as",
+	"so",
+	"me",
+	"us",
+	"my",
+	"our",
+	"please",
+	"pls",
+	"now",
+	"again",
+	"too",
+	"also",
+	"there",
+	"here",
+	"well",
+	"all",
+	"just",
+	"quickly",
+	"properly",
+	"correctly",
+	"accordingly",
+	"asap",
+	"github",
+	"gitlab",
+	"bitbucket",
+	"repo",
+	"repository",
+	"remote",
+	"origin",
+	"branch",
+	"pr",
+	"thing",
+	"one",
+	...POINTING_WORDS,
+]);
+
+function wordsOf(text: string): string[] {
+	return withoutAtSigns(stripFiller(text.trim()))
+		.toLowerCase()
+		.split(/[\s,;:.!]+/u)
+		.map((word) => word.replace(/^['"`(]+|['"`)]+$/gu, ""))
+		.filter(Boolean);
+}
+
+/**
+ * True when a message that reads as a task names nothing of its own: its object is "it", "that" or "this" and the rest
+ * is a place or a filler ("update it in github", "fix that please", "do this again"). Such a message only means
+ * something with what was said before it; on its own it would become a task whose one requirement is the sentence.
+ */
+export function pointsElsewhere(message: string): boolean {
+	const words = wordsOf(message);
+	if (words.length === 0) return false;
+	const rest = words.slice(1);
+	if (!rest.some((word) => POINTING_WORDS.has(word))) return false;
+	return rest.every((word) => EMPTY_WORDS.has(word));
+}
+
+/**
+ * True when a requirement names something a reviewer could check: a file or path, a name in code (`rateLimit`,
+ * `max_size`), a number, a quoted string, or at least three words of substance ("dark mode on the settings page").
+ * "update it in github" and "fix the bug" do not.
+ */
+export function checkableRequirement(text: string): boolean {
+	const raw = withoutAtSigns(text);
+	if (/[\w-]+\.[a-z0-9]{1,6}\b|\/[\w.-]+/iu.test(raw)) return true;
+	if (/\d/u.test(raw)) return true;
+	if (/[`"“”]([^`"“”]{2,})[`"“”]/u.test(raw)) return true;
+	if (/\b[a-z]+[A-Z][A-Za-z0-9]*\b|\b[a-z0-9]+_[a-z0-9_]+\b/u.test(raw)) return true;
+	const words = wordsOf(raw);
+	const substance = words.slice(1).filter((word) => !EMPTY_WORDS.has(word) && word.length > 1);
+	return substance.length >= 3;
+}
+
+/** True when not one requirement of a draft is something Relay could check: the card asks rather than offers it. */
+export function needsClarifying(draft: Pick<TaskDraft, "requirements">): boolean {
+	return !draft.requirements.some((requirement) => checkableRequirement(requirement.text));
+}

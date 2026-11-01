@@ -48,6 +48,7 @@ import {
 	welcomeLines,
 } from "./home-render.js";
 import type { Seen } from "./home-seen.js";
+import { numberedKeys, type PromptKey } from "./prompt-answers.js";
 
 export { HOME_WIDE } from "./home-render.js";
 
@@ -173,6 +174,19 @@ export class HomeBlock implements Component, Focusable {
 		return this.choices !== undefined;
 	}
 
+	/** When P3's choices were put in the prompt's place (`prompt-answers.ts`). */
+	choicesAt = 0;
+
+	/** P3's choices as keys for typed answers: their digits, yes and no read from their words. */
+	choiceKeys(): PromptKey[] {
+		return this.choices ? numberedKeys(this.choices.labels()) : [];
+	}
+
+	/** A typed answer to P3's choices. */
+	answerChoice(key: string): void {
+		this.choices?.answer(key);
+	}
+
 	private decideRecap(board: TaskBoard): void {
 		this.recapDecided = true;
 		const seen = this.options.lastSeen?.();
@@ -187,6 +201,7 @@ export class HomeBlock implements Component, Focusable {
 		this.recap = data;
 		if (data.choices.length > 0 && this.host.replacePrompt) {
 			this.choices = new RecapChoices(this.host, data.choices, () => this.closeChoices());
+			this.choicesAt = this.host.now();
 			this.host.replacePrompt(this.choices);
 		}
 	}
@@ -443,6 +458,15 @@ export function homePart(options: Omit<HomeBlockOptions, "foldAfter"> = {}): Cha
 				order: 20,
 				render: () => (block.choicesOpen() ? theme.fg("muted", RECAP_KEYS) : undefined),
 			});
+			// P3's choices answer to a typed digit or "yes" in the prompt as well (1 Nov 2026, `prompt-answers.ts`).
+			const stopPrompt = surface.addPrompt({
+				id: "home.recap",
+				asking: () => block.choicesOpen(),
+				askedAt: () => block.choicesAt,
+				keys: () => block.choiceKeys(),
+				answer: (key) => block.answerChoice(key),
+				state: () => String(block.choicesOpen()),
+			});
 			const stopKeys = surface.addKeyHandler({
 				id: "home.enter",
 				handle(data, context) {
@@ -454,6 +478,7 @@ export function homePart(options: Omit<HomeBlockOptions, "foldAfter"> = {}): Cha
 			});
 			return () => {
 				surface.setHomeLive(undefined);
+				stopPrompt();
 				stopKeys();
 				stopSegment();
 				stopBoard();

@@ -212,6 +212,28 @@ export const taskCardsPart: ChatSurfacePart = {
 			id: "task-cards.menu",
 			handle: (data, context) => cards.activeCard()?.handleKey(data, context) ?? false,
 		});
+		// Typed answers ("yes", "no", "2", "retry") reach the asking card, and the rest of a word after its key is not
+		// typed into the prompt (`prompt-answers.ts`, 1 Nov 2026).
+		const askedAt = new WeakMap<ChatCard, number>();
+		const stopPrompt = surface.addPrompt({
+			id: "task-cards",
+			asking: () => cards.activeCard() !== undefined,
+			askedAt: () => {
+				const card = cards.activeCard();
+				if (!card) return 0;
+				if (!askedAt.has(card)) askedAt.set(card, host.now());
+				return askedAt.get(card) ?? 0;
+			},
+			keys: () => cards.activeCard()?.answerKeys() ?? [],
+			answer: (key) => {
+				cards.activeCard()?.answer(key);
+				slot?.sync();
+			},
+			state: () => {
+				const card = cards.all().at(-1);
+				return card ? card.answerState() : "none";
+			},
+		});
 		// P4: Enter on `/merge <task>` for a proven task with a pull request shows the proof first.
 		const stopMerge = surface.addKeyHandler({
 			id: "task-cards.merge",
@@ -268,6 +290,7 @@ export const taskCardsPart: ChatSurfacePart = {
 			stopFocus();
 			stopHint();
 			stopMerge();
+			stopPrompt();
 			stopKeys();
 			stopBoard();
 			slot?.dispose();

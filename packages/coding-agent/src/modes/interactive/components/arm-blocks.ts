@@ -723,9 +723,23 @@ export class ArmBlocks implements Component {
 		const ordered = [...arms].sort((left, right) => Number(saidDone(left)) - Number(saidDone(right)));
 		const names = ordered.map((activity) => activity.arm.name);
 		this.picking = { taskId: task.view.id, arms: names, selected: Math.max(0, chosen ? names.indexOf(chosen) : 0) };
+		this.pickedAt = this.host.now();
 		this.syncQuestion();
 		this.host.requestRender();
 		return true;
+	}
+
+	/** When T10's question was last asked (`prompt-answers.ts`: the newest question takes a typed answer). */
+	pickedAt = 0;
+
+	/** True while T10's "Stop claude? y stop   N keep running   esc cancel" asks. */
+	askingStop(): boolean {
+		return this.picking !== undefined;
+	}
+
+	/** A typed answer to T10's question ("yes", "no"): its key, as if pressed. */
+	answerStop(key: string): void {
+		if (this.picking) this.pickingKey(key);
 	}
 
 	private pickingKey(data: string): boolean {
@@ -1099,7 +1113,21 @@ export function armBlocksPart(options: ArmBlocksOptions = {}): ChatSurfacePart {
 				id: "arm-blocks.keys",
 				handle: (data, context) => blocks.handleKey(data, context),
 			});
+			// T10's question answers to "yes" and "no" typed into the prompt, and the "es" of a "yes" whose y stopped
+			// the agent is not typed after it (1 Nov 2026, `prompt-answers.ts`).
+			const stopPrompt = surface.addPrompt({
+				id: "arm-blocks.stop",
+				asking: () => blocks.askingStop(),
+				askedAt: () => blocks.pickedAt,
+				keys: () => [
+					{ key: "y", yes: true, words: ["stop"] },
+					{ key: "N", no: true, words: ["keep"] },
+				],
+				answer: (key) => blocks.answerStop(key),
+				state: () => String(blocks.askingStop()),
+			});
 			return () => {
+				stopPrompt();
 				if (stopAsker === asker) stopAsker = undefined;
 				stopKeys();
 				stopBoard();

@@ -177,8 +177,10 @@ import { ExtensionSelectorComponent } from "./modes/interactive/components/exten
 import { shouldRunOnboarding } from "./modes/interactive/onboarding.js";
 import { initTheme, preloadCodeHighlighter, stopThemeWatcher } from "./modes/interactive/theme/theme.js";
 import { handleConfigCommand } from "./package-manager-cli.js";
+import { ignoreHomeRepository } from "./utils/git.js";
 import { isLocalPath } from "./utils/paths.js";
 import { comparePackageVersions } from "./utils/version-check.js";
+import { yesNoAnswer } from "./utils/yes-no.js";
 
 /**
  * Read all content from piped stdin.
@@ -430,7 +432,7 @@ async function promptConfirm(message: string): Promise<boolean> {
 		});
 		rl.question(`${message} [y/N] `, (answer) => {
 			rl.close();
-			resolve(answer.toLowerCase() === "y" || answer.toLowerCase() === "yes");
+			resolve(yesNoAnswer(answer, false));
 		});
 	});
 }
@@ -1210,6 +1212,9 @@ export async function main(args: string[], options?: MainOptions) {
 		await runDaemonCatalogProcess();
 		return;
 	}
+	// The home folder is never a project, even as a git repository: no git command of this process or what it starts
+	// walks up into it (1 Nov 2026; `findGitPaths` covers ~ itself).
+	ignoreHomeRepository();
 	// Client and daemon are separate processes; both need these in their registry.
 	registerBuiltinMcpOAuthProviders();
 	const offlineMode =

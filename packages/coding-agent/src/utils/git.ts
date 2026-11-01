@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import hostedGitInfo from "hosted-git-info";
 
@@ -201,12 +202,51 @@ export type GitPaths = {
 };
 
 /**
+ * True when `path` is the person's home folder (developer-grade round, 1 Nov 2026). A home folder that is itself a
+ * git repository (a `git init` run in ~ by accident, or a dotfiles checkout; the founder's has no commits) is never a
+ * project Relay works on: without this, every folder under ~ read as part of a repository named after the person, and
+ * the status line said "scriptonia main" in ~.
+ */
+export function isHomeFolder(path: string, home: string = homedir()): boolean {
+	if (!home) return false;
+	const real = (each: string) => {
+		try {
+			return realpathSync(each);
+		} catch {
+			return resolve(each);
+		}
+	};
+	return resolve(path) === resolve(home) || real(path) === real(home);
+}
+
+/** "~/code/scriptonia" for a folder under the home folder, "~" for the home folder itself, else the path. */
+export function displayFolder(path: string, home: string = homedir()): string {
+	if (home && (path === home || path.startsWith(`${home}/`))) return `~${path.slice(home.length)}`;
+	return path;
+}
+
+/**
+ * Keeps every git command Relay runs, and the agents it starts, from taking the home folder for a project when it is
+ * a repository: git does not walk up into a folder listed in GIT_CEILING_DIRECTORIES. Only when ~ has a `.git`, and
+ * the person's own setting is kept. (The folder ~ itself is still a repository to git; `isHomeFolder` covers it.)
+ */
+export function ignoreHomeRepository(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): void {
+	if (!home || !existsSync(join(home, ".git"))) return;
+	const current = (env.GIT_CEILING_DIRECTORIES ?? "").split(":").filter(Boolean);
+	if (current.includes(home)) return;
+	env.GIT_CEILING_DIRECTORIES = [...current, home].join(":");
+}
+
+/**
  * Find git metadata paths by walking up from cwd.
  * Handles both regular git repos (.git is a directory) and worktrees (.git is a file).
+ * The home folder is never a project (`isHomeFolder`): the walk stops there, so ~ and a plain folder under it are in
+ * no repository.
  */
-export function findGitPaths(cwd: string): GitPaths | null {
+export function findGitPaths(cwd: string, home: string = homedir()): GitPaths | null {
 	let dir = cwd;
 	while (true) {
+		if (isHomeFolder(dir, home)) return null;
 		const gitPath = join(dir, ".git");
 		if (existsSync(gitPath)) {
 			try {

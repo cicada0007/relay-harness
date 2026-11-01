@@ -353,6 +353,11 @@ export class LearnedCard implements Component, Focusable {
 		if (this.focused) this.host.focusEditor();
 	}
 
+	/** True while "Keep this lesson?" waits for 1, 2 or 3. */
+	asksChoice(): boolean {
+		return this.isOpen() && this.mode === "choose";
+	}
+
 	/** A key from the chat while the prompt is empty. True when the card took it. */
 	handleKey(data: string): boolean {
 		if (!this.isOpen() || this.mode !== "choose") return false;
@@ -649,6 +654,29 @@ export function learnedPart(options: { ports?: (host: ChatSurfaceHost) => Learne
 			};
 			void ready.then(() => look(host.board()));
 			const stopBoard = surface.onBoard(look);
+			// "Keep this lesson?" answers to "yes", "no" and its digits typed into the prompt (1 Nov 2026).
+			let cardAt = 0;
+			let asked: LearnedCard | undefined;
+			const stopPrompt = surface.addPrompt({
+				id: "learned",
+				asking: () => card?.asksChoice() === true,
+				askedAt: () => {
+					if (card && asked !== card) {
+						asked = card;
+						cardAt = host.now();
+					}
+					return cardAt;
+				},
+				keys: () => [
+					{ key: "1", yes: true, words: ["keep"] },
+					{ key: "2", words: ["reword"] },
+					{ key: "3", no: true, words: ["drop"] },
+				],
+				answer: (key) => {
+					card?.handleKey(key);
+				},
+				state: () => (card ? `${card.asksChoice()}` : "none"),
+			});
 			const stopKeys = surface.addKeyHandler({
 				id: "learned.choices",
 				handle(data, context) {
@@ -664,6 +692,7 @@ export function learnedPart(options: { ports?: (host: ChatSurfaceHost) => Learne
 			});
 			return () => {
 				stopped = true;
+				stopPrompt();
 				stopKeys();
 				stopBoard();
 				stopStatus();
