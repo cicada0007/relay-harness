@@ -7,7 +7,7 @@
  */
 
 import type { AssistantMessage } from "@relay/ai";
-import { APP_NAME } from "../config.js";
+import { APP_NAME, appendRotatingLog, getClientErrorLogPath } from "../config.js";
 import { CONNECT_HINT, providerDisplayName } from "./auth-guidance.js";
 import { type BlockerCode, providerBlocker } from "./counts/codes.js";
 
@@ -105,4 +105,34 @@ export function chatSessionClosedMessage(cause: ChatSessionCloseCause): string {
 /** Said when a chat's connection closed with nothing more to say. */
 export function chatConnectionClosedMessage(): string {
 	return `This chat's connection closed. Run ${APP_NAME} again to carry on.`;
+}
+
+/**
+ * "I couldn't start it: …" with the cause in plain words (decision 21). A message already written for a person is
+ * kept; a raw one (git's "Command failed: git rev-parse …", a stack, a wall of paths) becomes its one meaningful line,
+ * and the whole error goes to the client log, where `relay doctor` points.
+ */
+export function plainFailure(what: string, error: unknown): string {
+	const raw = error instanceof Error ? error.message : String(error);
+	const message = raw.trim().replace(/\.$/u, "");
+	if (!looksLikeRawError(message) && !message.includes("\n")) return `${what}: ${message}.`;
+	try {
+		const detail = error instanceof Error ? (error.stack ?? error.message) : String(error);
+		const stderr = (error as { stderr?: unknown })?.stderr;
+		appendRotatingLog(
+			getClientErrorLogPath(),
+			`[${new Date().toISOString()}] ${what}: ${detail}${typeof stderr === "string" && stderr ? `\n${stderr}` : ""}`,
+		);
+	} catch {
+		// The sentence is what matters.
+	}
+	const gitLine =
+		`${typeof (error as { stderr?: unknown })?.stderr === "string" ? (error as { stderr: string }).stderr : ""}\n${raw}`
+			.split("\n")
+			.map((line) => line.trim())
+			.find((line) => /^(fatal|error):/u.test(line));
+	const cause = gitLine
+		? `git said "${gitLine.replace(/^(fatal|error):\s*/u, "").replace(/\.$/u, "")}"`
+		: "something failed";
+	return `${what}: ${cause}. Run ${APP_NAME} doctor to check this machine; the full error is in the client log.`;
 }

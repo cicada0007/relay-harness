@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { onlyAgents } from "../src/core/meta/queue-runner.js";
 import { readUnderstanding } from "../src/core/meta/understand/understanding.js";
 import { taskText } from "../src/core/queue/task-text.js";
+import type { RepoIssue } from "../src/core/repo-preflight.js";
 import {
 	type DraftPorts,
 	draftRoute,
@@ -834,5 +835,89 @@ describe("the card's choices behind the canvas (C03, T07)", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+});
+
+describe("a folder that is not ready for a task (1 Nov 2026: git's raw 'ambiguous argument HEAD')", () => {
+	async function openWith(issue: RepoIssue | undefined) {
+		const surface = new ChatSurface();
+		const { host, chat, calls } = fakeHost();
+		const added: TaskDraft[] = [];
+		const fixed: RepoIssue[] = [];
+		let current = issue;
+		const start: TaskStartPorts = {
+			add: async (draft) => {
+				added.push(draft);
+				return { taskId: "t1", name: "upload-limits" };
+			},
+			run: async () => "started",
+			preflight: async () => (current ? { issue: current, notes: [] } : { notes: [] }),
+			fix: async (each) => {
+				fixed.push(each);
+				current = undefined;
+			},
+		};
+		surface.attach(host, [
+			taskCardPart({ understand: (request) => understandRequest(request, ports()), start: () => start }),
+		]);
+		calls.editor = REQUEST;
+		surface.dispatchKey(ENTER, { editorFocused: true, editorEmpty: false, streaming: false });
+		await flush();
+		await flush();
+		const card = chat.find((each): each is TaskCard => each instanceof TaskCard)!;
+		return { card, added, fixed, calls };
+	}
+
+	test("no commits: one sentence and its key, never git's words; c makes the first commit, then the task starts", async () => {
+		const { card, added, fixed } = await openWith({ kind: "no-commits" });
+		card.handleInput(ENTER);
+		await flush();
+		expect(card.state()).toBe("not-ready");
+		expect(added).toEqual([]);
+		const text = plain(card.render(137)).join("\n");
+		expect(text).toContain("This repo has no commits yet. Relay works from your last commit.");
+		expect(text).not.toMatch(/fatal|ambiguous|rev-parse/u);
+		expect(card.promptRow(137) ?? text).toContain("c make a first commit of what's here");
+		// Any other key changes nothing: never a commit without the key.
+		card.handleInput("x");
+		await flush();
+		expect(fixed).toEqual([]);
+		card.handleInput("c");
+		await flush();
+		await flush();
+		expect(fixed).toEqual([{ kind: "no-commits" }]);
+		expect(added).toHaveLength(1);
+	});
+
+	test("Esc goes back to the card, untouched", async () => {
+		const { card, added, fixed } = await openWith({ kind: "not-git" });
+		card.handleInput(ENTER);
+		await flush();
+		expect(card.state()).toBe("not-ready");
+		card.handleInput("\x1b");
+		expect(card.state()).toBe("gate");
+		expect(fixed).toEqual([]);
+		expect(added).toEqual([]);
+	});
+
+	test("uncommitted changes only ask: Enter starts from the last commit anyway", async () => {
+		const { card, added, fixed } = await openWith({ kind: "dirty", files: 3 });
+		card.handleInput(ENTER);
+		await flush();
+		expect(plain(card.render(137)).join("\n")).toContain("You have 3 uncommitted changes.");
+		card.handleInput(ENTER);
+		await flush();
+		await flush();
+		expect(fixed).toEqual([]);
+		expect(added).toHaveLength(1);
+	});
+
+	test("a detached HEAD has no key: it says what to type", async () => {
+		const { card } = await openWith({ kind: "detached" });
+		card.handleInput(ENTER);
+		await flush();
+		const text = [...plain(card.render(137)), card.promptRow(137) ?? ""].join("\n");
+		expect(text).toContain("Switch to a branch (git switch main), then start again.");
+		expect(stripAnsi(card.promptRow(137) ?? "")).toBe("esc back");
 	});
 });
