@@ -1,1 +1,0 @@
-- Added `TUI.setAnchorBottom()`: bottom-anchored inline frames that always fill the screen, painted by row position, so the last component stays on the terminal's last rows at every size and output written by others can no longer leave copies of the top behind.
