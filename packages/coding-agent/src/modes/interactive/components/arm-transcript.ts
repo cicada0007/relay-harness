@@ -27,6 +27,7 @@
 import type { TaskLogEntry, TaskLogHunk } from "@relay/supervisor";
 import { formatElapsed, matchesKey, runningGlyph, truncateToWidth, visibleWidth } from "@relay/tui";
 import { taskRef } from "../../../cli/task-words.js";
+import { shortModelName } from "../onboarding-agents.js";
 import { theme } from "../theme/theme.js";
 import type { ArmActivity, WorkedTask } from "./arm-blocks.js";
 import type { ChatSurfaceHost } from "./chat-surface.js";
@@ -180,7 +181,7 @@ export class ArmTranscript extends FullView {
 		const elapsed =
 			arm.ended?.durationMs ?? (activity.startedAt === undefined ? undefined : this.host.now() - activity.startedAt);
 		const words = [
-			arm.model && arm.model !== "default" ? `${arm.model}, no fallback` : "",
+			arm.model && arm.model !== "default" ? `${shortModelName(arm.model)}, no fallback` : "",
 			planPhrase(arm) ?? "",
 			`sandbox ${arm.sandbox}`,
 			elapsed === undefined ? "" : formatElapsed(elapsed),

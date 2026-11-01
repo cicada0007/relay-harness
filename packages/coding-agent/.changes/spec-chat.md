@@ -1,0 +1,7 @@
+- Fixed the chat showing a task as working, with a spinner, while its only agent waits on your answer: the agent that parked a question is now drawn still, as `? needs your answer "…"`, and the task leaves the live lines until someone works on it again.
+- Fixed an agent stopped because another was proven first being called "failed" or "proof failed" on the proven card, in the race and in `/why`; it now reads stopped, not verified, unless a check Relay ran on it really failed.
+- Fixed "main is red" losing its `y allow` choice when the stop's next step was not a plain command; allowing the failing tests is always offered.
+- Typing a sentence while a parked question is open now answers it in your own words (`/answer`), as "or just type below" says; the own-words choice reads "Write my own…".
+- While Relay verifies, the chat shows each agent's "said done" claim, the remaining checks of the candidate behind (`claude 1 of 7`), requirement words on every requirement check, and one live line for the task instead of two.
+- The proven card opens with each agent's claim and what Relay's check made of it, then "Relay ran the proof itself, on a clean copy".
+- Your messages in the chat sit on their own ground with no clock time, as the design draws them; agent lanes and the plan-limit card name models as `opus-5.5`, not `claude-opus-5-5`.

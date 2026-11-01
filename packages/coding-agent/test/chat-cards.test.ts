@@ -303,7 +303,21 @@ describe("C06 the question card", () => {
 
 		const bare: TaskView = { ...question, question: { text: "Which Redis?", choices: [], arm: "claude" } };
 		const open = shown((host) => new QuestionCard(host, bare, undefined));
-		expect(plain(open.card).join("\n")).toContain("1. Answer in your own words…");
+		expect(plain(open.card).join("\n")).toContain("1. Write my own…");
+	});
+
+	test("C06: what is typed below answers the question in the person's words; a slash command stays a command", () => {
+		const { card, calls } = shown((host) => new QuestionCard(host, question, undefined));
+		calls.editor = "use the Redis in the sandbox";
+		expect(card.handleKey("\r", TYPING)).toBe(false);
+		expect(calls.editor).toBe("/answer upload-limits use the Redis in the sandbox");
+		expect(plain(card).join("\n")).toContain("Answered in your words: use the Redis in the sandbox");
+
+		const slash = shown((host) => new QuestionCard(host, question, undefined));
+		slash.calls.editor = "/status";
+		expect(slash.card.handleKey("\r", TYPING)).toBe(false);
+		expect(slash.calls.editor).toBe("/status");
+		expect(slash.card.isActive()).toBe(true);
 	});
 
 	test("the question closes itself when another attempt is proven first", () => {
@@ -337,6 +351,15 @@ describe("T21 the plan-limit card", () => {
 		card.handleKey("x", EMPTY);
 		await flush();
 		expect(calls.editor).toBe("/stop 224");
+	});
+
+	test("the model is named as rows name it: claude-opus-5-5 is opus-5.5 (C03, T21)", () => {
+		const raw: TaskView = {
+			...issue224,
+			arms: issue224.arms.map((arm) => (arm.name === "claude" ? { ...arm, model: "claude-opus-5-5" } : arm)),
+		};
+		const { card } = shown((host) => new CapCard(host, raw, boardOf([raw])));
+		expect(plain(card).join("\n")).toContain("claude stays on opus-5.5.");
 	});
 
 	test("e only says where extra usage is bought: Relay never buys it", async () => {
@@ -388,6 +411,18 @@ describe("T22 the main-is-red card", () => {
 		await flush();
 		expect(calls.verbs).toEqual(["snapshot --allow-failing", "retry 219"]);
 		expect(calls.refreshed).toBe(1);
+	});
+
+	test("y allow is always offered: a next that is not a command chain falls back to the documented one", async () => {
+		const odd: TaskView = {
+			...redMain,
+			stop: { ...redMain.stop!, next: "fix main, or allow the failures: relay retry 219 --allow-red" },
+		};
+		const { card, calls } = shown((host) => new RedMainCard(host, odd, boardOf([odd])));
+		expect(plain(card).join("\n")).toContain("y allow   N stop, I'll fix main   t make fixing them a task first");
+		card.handleKey("y", EMPTY);
+		await flush();
+		expect(calls.verbs).toEqual(["snapshot --allow-failing", "retry 219"]);
 	});
 
 	test("Enter takes N, the default; t puts the failing tests in the prompt as a task", async () => {

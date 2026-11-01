@@ -2,7 +2,7 @@ import { type Component, Container, Markdown, type MarkdownTheme, visibleWidth }
 import { parseSlashCommand } from "../../../core/slash-commands.js";
 import { getMarkdownTheme, theme } from "../theme/theme.js";
 import { isLeadingSlashCommand } from "./slash-command-message.js";
-import { renderUserRow, userRowContentWidth } from "./user-row.js";
+import { renderChatUserRow, userRowContentWidth } from "./user-row.js";
 
 const OSC133_ZONE_START = "\x1b]133;A\x07";
 const OSC133_ZONE_END = "\x1b]133;B\x07";
@@ -55,8 +55,6 @@ class SlashCommandMarkdown implements Component {
 }
 
 export class UserMessageComponent extends Container {
-	private readonly timestamp: number | undefined;
-
 	constructor(
 		text: string,
 		markdownTheme: MarkdownTheme = getMarkdownTheme(),
@@ -64,7 +62,8 @@ export class UserMessageComponent extends Container {
 		timestamp?: number,
 	) {
 		super();
-		this.timestamp = timestamp;
+		// The time it was sent is kept by the session; the chat row draws none (spec 1 Nov 2026, `.um`).
+		void timestamp;
 		this.addChild(
 			isLeadingSlashCommand(text, isRecognizedSlashCommand)
 				? new SlashCommandMarkdown(text, markdownTheme)
@@ -77,7 +76,7 @@ export class UserMessageComponent extends Container {
 	override render(width: number): string[] {
 		// Children render into what the chevron's gutter leaves, so a wrapped
 		// prompt stays inside the terminal rather than under the mark.
-		const lines = renderUserRow(super.render(userRowContentWidth(width)), width, { timestamp: this.timestamp });
+		const lines = renderChatUserRow(super.render(userRowContentWidth(width)), width);
 		if (lines.length === 0) {
 			return lines;
 		}

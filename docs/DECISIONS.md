@@ -3028,6 +3028,8 @@ A person's steering messages and an arm's questions take turns: a round that ask
 
 **Amendment, 30 Oct 2026 (the audit's fixes).** A queue run by the background service has no hub, so the chat tells its questions: a chat part (`components/question-notify.ts`) watches the board the chat reads, and a task that turns to `needs-answer` while the chat is open is told once through the chat's hub, in M03's words. The hub tells each transition once per task, so a question the run in this chat told already is not told again; one waiting when the chat opens is Home's. With no chat open nothing rings; the phone stays M03's.
 
+**Amendment, 1 Nov 2026 (the written design spec, C06).** While the question card asks, a sentence typed in the prompt is the answer in the person's own words, sent as `/answer <task> <text>`; a slash command stays a command (C06 States: "typing in the composer = tell claude what to do instead"). The own-words choice reads "Write my own…" (spec K22). The asking agent is not working: it leaves the chat's live lines and, where a row shows it, reads `? needs your answer "…"`, still (Foundations §3).
+
 ### D-109 Lessons for arms: proposed from what happened to a task, accepted by the person, written to AGENTS.md and CLAUDE.md, and given to every agent
 
 Decided 30 Oct 2026, slice E9 of the harness redesign (the canvas's C12 and T16; the data the chat's learned card, C-h, reads). Built inside the meta-harness, so it is off with it: `RELAY_META_LESSONS`, on with `RELAY_META=1` unless it says `0`.
