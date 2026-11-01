@@ -26,6 +26,17 @@ describe("O02 · Set up now?", () => {
 		expect(roleMismatches(designRows("O02"), ansiBlock(screen), { skipRows: [0, 1] })).toEqual([]);
 	});
 
+	it("tells a terminal that cannot find relay yet how to (K25)", () => {
+		const fresh = runInstaller(
+			finishedInstall(145, "relay_block_draw asked").replace(
+				"relay_on_current_path() { return 0; }",
+				"relay_on_current_path() { return 1; }",
+			),
+		);
+		const rows = block(installerScreen("", fresh.out, 145));
+		expect(rows).toContain("    new terminals will find relay; in this one, run exec $SHELL first");
+	});
+
 	it("does what its keys say: enter and 1 set up now; 2, s and esc leave it for later", () => {
 		const dir = mkdtempSync(join(tmpdir(), "rgk-"));
 		try {
@@ -46,6 +57,10 @@ describe("O02 · Set up now?", () => {
 					{ RELAY_INSTALLER_TTY: device },
 				);
 				expect(asked.out, JSON.stringify(keys)).toContain(`ANSWER ${answer}`);
+				// The title says "1 needs you" while it waits, and drops it once answered.
+				const waits = asked.out.indexOf("\x1b]2;1 needs you\x07");
+				expect(waits).toBeGreaterThan(-1);
+				expect(asked.out.indexOf("\x1b]2;\x07", waits)).toBeGreaterThan(waits);
 			}
 		} finally {
 			rmSync(dir, { recursive: true, force: true });

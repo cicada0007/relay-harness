@@ -17,7 +17,16 @@
  */
 
 import { execFile } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
+import {
+	existsSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
@@ -54,6 +63,8 @@ export interface ProofCommand {
 	command: string;
 	/** Where it came from: "package.json scripts.test". */
 	origin: string;
+	/** What it runs, as its file says it: the package.json script's own words ("vitest run", "tsc --noEmit"). */
+	runs?: string;
 }
 
 export type BaselineState = "waiting" | "running" | "passed" | "failed";
@@ -66,6 +77,8 @@ export interface BaselineRow {
 	timedOut?: boolean;
 	ms?: number;
 	passed?: number;
+	/** Tests the runner said it skipped, when it said. */
+	skipped?: number;
 	failed?: number;
 	/** What failed, as the command's output names it: test files or test names, at most five. */
 	failing?: string[];
@@ -124,13 +137,14 @@ export function formatRepoRow(repo: RepoCandidate, now: number = Date.now(), fir
 	return [repo.branch, state, age, repo.language, repo.packageManager].filter(Boolean).join(" · ");
 }
 
-/** "exit 0 · 412 passed · 0 failed · 38s", or "exit 1 · 3 failed · 41s" (O07). */
+/** "exit 0 · 412 passed · 0 failed · 0 skipped · 38s", or "exit 1 · 3 failed · 41s" (O07). */
 export function formatBaselineRow(row: BaselineRow): string {
 	if (row.state === "waiting") return "waiting";
 	if (row.state === "running") return "running";
 	const parts = [row.timedOut ? "timed out" : `exit ${row.exitCode ?? "?"}`];
 	if (row.passed !== undefined) parts.push(`${row.passed} passed`);
 	if (row.failed !== undefined) parts.push(`${row.failed} failed`);
+	if (row.skipped !== undefined) parts.push(`${row.skipped} skipped`);
 	if (row.ms !== undefined) parts.push(formatSeconds(row.ms));
 	return parts.join(" · ");
 }
@@ -161,7 +175,12 @@ export function formatRedLine(result: BaselineResult): string {
 }
 
 /** Counts and failing names a test runner printed: vitest, jest, pytest, go test and mocha say them alike enough. */
-export function readTestOutput(output: string): { passed?: number; failed?: number; failing: string[] } {
+export function readTestOutput(output: string): {
+	passed?: number;
+	failed?: number;
+	skipped?: number;
+	failing: string[];
+} {
 	const plain = output.replace(/\x1b\[[0-9;]*m/gu, "");
 	const last = (pattern: RegExp) => {
 		let found: number | undefined;
@@ -173,6 +192,8 @@ export function readTestOutput(output: string): { passed?: number; failed?: numb
 		last(/(\d+)\s+(?:tests?\s+)?passed/giu) ?? last(/(\d+)\s+passing/giu) ?? last(/^[#ℹ]\s*pass\s+(\d+)/gmu);
 	const failed =
 		last(/(\d+)\s+(?:tests?\s+)?failed/giu) ?? last(/(\d+)\s+failing/giu) ?? last(/^[#ℹ]\s*fail\s+(\d+)/gmu);
+	const skipped =
+		last(/(\d+)\s+(?:tests?\s+)?skipped/giu) ?? last(/(\d+)\s+pending/giu) ?? last(/^[#ℹ]\s*skipped\s+(\d+)/gmu);
 	const failing: string[] = [];
 	for (const line of plain.split("\n")) {
 		const match = /^\s*(?:FAIL|FAILED|✗|×|✕|--- FAIL:)\s+(.+?)\s*$/u.exec(line);
@@ -180,7 +201,12 @@ export function readTestOutput(output: string): { passed?: number; failed?: numb
 		if (name && !failing.includes(name)) failing.push(name);
 		if (failing.length >= 5) break;
 	}
-	return { ...(passed !== undefined ? { passed } : {}), ...(failed !== undefined ? { failed } : {}), failing };
+	return {
+		...(passed !== undefined ? { passed } : {}),
+		...(failed !== undefined ? { failed } : {}),
+		...(skipped !== undefined ? { skipped } : {}),
+		failing,
+	};
 }
 
 /* ── the real ports ─────────────────────────────────────────────────────── */
@@ -297,16 +323,35 @@ function realpathOr(path: string): string {
 	}
 }
 
+/** The repository's package.json scripts, or none. */
+function packageScripts(repo: string): Record<string, string> {
+	try {
+		const scripts = (JSON.parse(readFileSync(join(repo, "package.json"), "utf8")) as { scripts?: unknown }).scripts;
+		if (!scripts || typeof scripts !== "object") return {};
+		return Object.fromEntries(
+			Object.entries(scripts as Record<string, unknown>).filter(
+				(entry): entry is [string, string] => typeof entry[1] === "string",
+			),
+		);
+	} catch {
+		return {};
+	}
+}
+
 /** The proof commands: the repository's own test, lint and type check, as detection reads them. */
 export async function readProofCommands(repo: string): Promise<{ commands: ProofCommand[]; source?: string }> {
 	const detection = await detectProject(repo);
 	// The first candidate of each kind is the default, as detection orders them.
 	const chosen = new Map<CommandKind, DetectedCommand>();
 	for (const candidate of detection.candidates) if (!chosen.has(candidate.kind)) chosen.set(candidate.kind, candidate);
+	const scripts = packageScripts(repo);
 	const commands: ProofCommand[] = [];
 	for (const kind of ["test", "lint", "typecheck"] as const) {
 		const found = chosen.get(kind);
-		if (found) commands.push({ kind, command: found.command, origin: found.origin });
+		if (!found) continue;
+		const script = /^package\.json scripts\.(.+)$/u.exec(found.origin)?.[1];
+		const runs = script ? scripts[script]?.trim() : undefined;
+		commands.push({ kind, command: found.command, origin: found.origin, ...(runs ? { runs } : {}) });
 	}
 	const sources = [...new Set(commands.map((command) => command.origin.split(" ")[0]))];
 	return { commands, ...(sources.length > 0 ? { source: sources.join(", ") } : {}) };
@@ -365,7 +410,11 @@ export async function runBaseline(
 					...(run.timedOut ? { timedOut: true } : {}),
 					ms: run.durationMs,
 					...(command.kind === "test" && read.passed !== undefined ? { passed: read.passed } : {}),
-					...(command.kind === "test" && (read.failed !== undefined || !ok) ? { failed: read.failed ?? 0 } : {}),
+					// A passing run that counted its tests failed none, whether or not the runner says "0 failed" (O07).
+					...(command.kind === "test" && (read.failed !== undefined || !ok || read.passed !== undefined)
+						? { failed: read.failed ?? 0 }
+						: {}),
+					...(command.kind === "test" && read.skipped !== undefined ? { skipped: read.skipped } : {}),
 					...(!ok && read.failing.length > 0 ? { failing: read.failing } : {}),
 					...(!ok
 						? {

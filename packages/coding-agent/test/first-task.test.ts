@@ -31,6 +31,7 @@ import {
 	formatFirstTaskReceipt,
 	readFirstTaskPick,
 	readFirstTasks,
+	starterWords,
 } from "../src/modes/interactive/first-task.js";
 import { firstTaskPlaceholder } from "../src/modes/interactive/onboarding-canvas.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
@@ -180,6 +181,36 @@ describe("what first run offers", () => {
 		expect(readFirstTaskPick("4", found)).toBeUndefined();
 		expect(readFirstTaskPick("fix the login page", found)).toBeUndefined();
 		expect(readFirstTaskPick("1", { kind: "nothing", line: "" })).toBeUndefined();
+	});
+});
+
+describe("a starter's words (O09)", () => {
+	it("names a file's one TODO where it is and quotes it; other starters keep the suggester's words", () => {
+		const base = {
+			id: "todo:src/api/export.ts",
+			files: ["src/api/export.ts"],
+			score: 20,
+			task: { title: "t", brief: "b" },
+		};
+		expect(
+			starterWords({
+				...base,
+				kind: "todo",
+				title: "Resolve the TODO in src/api/export.ts",
+				why: "1 TODO note in a 120-line file",
+				note: { line: 88, marker: "TODO", text: "stream rows instead of buffering the whole file" },
+			}),
+		).toEqual({
+			title: "Finish the TODO in src/api/export.ts:88",
+			why: '"TODO: stream rows instead of buffering the whole file"',
+		});
+		const many = {
+			...base,
+			kind: "todo" as const,
+			title: "Resolve the 2 TODO notes in src/a.ts",
+			why: "2 TODO notes in a 9-line file",
+		};
+		expect(starterWords(many)).toEqual({ title: many.title, why: many.why });
 	});
 });
 

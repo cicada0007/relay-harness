@@ -94,11 +94,12 @@ export function motionFromEnv(env: NodeJS.ProcessEnv = process.env): MotionMode 
 export const BANNER_FRAMES = 15;
 export const BANNER_FRAME_MS = 100;
 
-const CAPSULE_TOP = "   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄    ";
-const CAPSULE_UPPER = " ▄▀                  ▀▄  ";
-const CAPSULE_LOWER = " ▀▄                  ▄▀  ";
-const CAPSULE_BOTTOM = "   ▀▀▀▀▀▀▀ ▀▀ ▀▀▀▀▀▀▀    ";
-const CAPSULE_INSIDE = 22;
+// The master logo (K23: the install's capsule, O01), as onboarding-canvas.ts LOGO and install.sh draw it.
+const CAPSULE_TOP = "   ▄▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄   ";
+const CAPSULE_UPPER = " ▄▀                   ▀▄ ";
+const CAPSULE_LOWER = " ▀▄        ▄▄▄        ▄▀ ";
+const CAPSULE_BOTTOM = "   ▀▀▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▀▀   ";
+const CAPSULE_INSIDE = 21;
 
 /**
  * The capsule at `frame` (0…14). The arrows enter from the left and slide right one cell a frame; the last frame, and
@@ -114,11 +115,11 @@ export function bannerFrame(frame: number, motion: MotionMode = "full"): string[
 		for (let index = 0; index < CAPSULE_INSIDE; index++) {
 			// Arrows every fourth cell, only as far as they have travelled.
 			const travelled = index <= frame + 6;
-			cells.push(index >= 1 && index <= 20 && travelled && (index + frame) % 4 === 0 ? "→" : " ");
+			cells.push(index >= 1 && index <= 19 && travelled && (index + frame) % 4 === 0 ? "→" : " ");
 		}
 		inside = cells.join("");
 	}
-	return [CAPSULE_TOP, CAPSULE_UPPER, `█${inside}█ `, CAPSULE_LOWER, CAPSULE_BOTTOM];
+	return [CAPSULE_TOP, CAPSULE_UPPER, ` █${inside}█ `, CAPSULE_LOWER, CAPSULE_BOTTOM];
 }
 
 /**

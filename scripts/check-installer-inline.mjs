@@ -186,21 +186,39 @@ printf 'WAIT[%s]\\n' "$relay_sm_2"`);
 		check(bar.out.includes("WAIT[ · connecting…]"), `the bar: expected "connecting…" before the length is known\n${bar.out}`);
 	}
 
-	// ── the capsule and the spinner (O01; reduced motion) ──
+	// ── the capsule and the spinner (O01, the master logo K23; reduced motion) ──
 	{
 		const frames = run(`
-for f in 0 1 2 3 4; do relay_live_frame=$f; printf 'M[%s] S[%s]\\n' "$(relay_capsule_middle)" "$(relay_spinner)"; done
+relay_screen_cols=139
+for f in 0 1 2 3 4; do relay_live_frame=$f; relay_capsule_row 3; printf 'M[%s] S[%s]\\n' "$relay_cr_out" "$(relay_spinner)"; done
+for r in 1 2 4 5; do relay_capsule_row $r; printf 'L[%s]\\n' "$relay_cr_out"; done
+relay_live_frame=9; relay_capsule_row 3; relay_live_done_line=1; relay_live_frame=30; relay_capsule_row 3; printf 'D[%s]\\n' "$relay_cr_out"
+relay_live_done_line=
 relay_motion=reduced
-for f in 0 1; do relay_live_frame=$f; printf 'R[%s] S[%s]\\n' "$(relay_capsule_middle)" "$(relay_spinner)"; done`);
+for f in 0 1; do relay_live_frame=$f; relay_capsule_row 3; printf 'R[%s] S[%s]\\n' "$relay_cr_out" "$(relay_spinner)"; done`);
 		const middles = [...frames.out.matchAll(/M\[(.*?)\]/gu)].map((match) => match[1]);
 		check(middles.length === 5, `capsule: expected 5 frames\n${frames.out}`);
-		check(middles.every((middle) => [...middle].length === 22), `capsule: every middle row is 22 cells\n${frames.out}`);
-		check(new Set(middles.slice(0, 4)).size === 4 && middles[4] === middles[0], `capsule: arrows move, 4 frames a cycle\n${frames.out}`);
-		check(middles.every((middle) => middle.includes("→")), `capsule: arrows while work runs\n${frames.out}`);
+		check(middles.every((middle) => [...middle].length === 53), `capsule: every row is the grid's 53 cells\n${frames.out}`);
+		check(new Set(middles).size === 5, `capsule: the arrow moves a dot each frame\n${frames.out}`);
+		check(middles.every((middle) => middle.includes("→")), `capsule: an arrow while work runs\n${frames.out}`);
+		check(middles[0].indexOf("→") === 4 && middles[1].indexOf("→") === 6, `capsule: the arrow starts where O01 draws it\n${frames.out}`);
+		const logo = [...frames.out.matchAll(/L\[(.*?)\]/gu)].map((match) => match[1]);
+		const art = [
+			[17, "▄▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄"],
+			[15, "▄▀                   ▀▄"],
+			[15, "▀▄        ▄▄▄        ▄▀"],
+			[17, "▀▀▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▀▀"],
+		];
+		check(
+			logo.length === 4 && art.every(([at, text], index) => logo[index].indexOf(text) === at),
+			`capsule: O01's capsule at column 14 of its grid\n${frames.out}`,
+		);
+		const stopped = frames.out.match(/D\[(.*?)\]/u)?.[1] ?? "";
+		check(stopped.indexOf("→") === 22, `capsule: the arrow stops where it was when the work is done\n${frames.out}`);
 		const reduced = [...frames.out.matchAll(/R\[(.*?)\] S\[(.*?)\]/gu)];
 		check(
-			reduced.length === 2 && reduced.every((match) => match[1] === "          ●           " && match[2] === "●"),
-			`reduced motion: a still ● in the capsule and as the spinner\n${frames.out}`,
+			reduced.length === 2 && reduced[0][1] === reduced[1][1] && reduced[0][1].indexOf("→") === 32 && reduced.every((match) => match[2] === "●"),
+			`reduced motion: the arrow drawn once at frame 14, and a still ● as the spinner\n${frames.out}`,
 		);
 		const spinners = [...frames.out.matchAll(/M\[.*?\] S\[(.*?)\]/gu)].map((match) => match[1]);
 		check(new Set(spinners).size === 5, `spinner: a new frame each tick\n${frames.out}`);

@@ -232,8 +232,9 @@ export function formatFirstTaskOffer(found: FirstTaskFound, context: FirstTaskOf
 				`Relay read ${shortName(found.name)} and found ${STARTER_WORDS[count]}:`,
 			];
 			for (const [index, suggestion] of found.suggestions.entries()) {
-				lines.push(`${index + 1}. ${suggestion.title}   ${formatStarterEstimate(suggestion.kind, agents)}`);
-				lines.push(`   ${suggestion.why}`);
+				const words = starterWords(suggestion);
+				lines.push(`${index + 1}. ${words.title}   ${formatStarterEstimate(suggestion.kind, agents)}`);
+				lines.push(`   ${words.why}`);
 			}
 			lines.push(
 				'Or type your own. Picking one shows what "done" means and what it will use, before anything runs.',
@@ -784,16 +785,30 @@ export class FirstTaskOfferBlock implements Component {
 				starters: found.suggestions.map((suggestion) => {
 					const [minutes, ...usage] = formatStarterEstimate(suggestion.kind, agents).split(" · ");
 					return {
-						title: suggestion.title,
+						...starterWords(suggestion),
 						minutes,
 						...(usage.length > 0 ? { usage: usage.join(" · ") } : {}),
-						why: suggestion.why,
 					};
 				}),
 			}),
 		);
 		return rows;
 	}
+}
+
+/**
+ * A starter's two lines as O09 words them. A file's one TODO or FIXME is named where it is and quoted: "Finish the TODO
+ * in src/api/export.ts:88" over "\"TODO: stream rows instead of buffering the whole file\"". Every other starter keeps
+ * the suggester's own words.
+ */
+export function starterWords(suggestion: TaskSuggestion): { title: string; why: string } {
+	const note = suggestion.kind === "todo" ? suggestion.note : undefined;
+	if (!note) return { title: suggestion.title, why: suggestion.why };
+	const at = suggestion.files[0];
+	return {
+		title: `Finish the ${note.marker} in ${at}:${note.line}`,
+		why: `"${note.marker}${note.text ? `: ${note.text}` : ""}"`,
+	};
 }
 
 /** One line of the offer, styled by what it is: the stepper, the lead, a starter, its reason, the keys. */

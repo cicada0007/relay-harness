@@ -18,7 +18,17 @@ describe("O03", () => {
 			// The installer's rows above (O03.installer.test.ts) and the blank row relay starts under.
 			dropHead: 9,
 			// Decision 9: signing in is required, so the keys have no "s skip".
-			exceptions: [{ row: 32, instead: noSkip(goldenBlock("O03")[32]), decision: 9 }],
+			exceptions: [
+				{ row: 32, instead: noSkip(goldenBlock("O03")[32]), decision: 9 },
+				// K23: one master logo, the install's capsule (O01), on O03's grid of dots.
+				...[
+					"    ·   ·   ·   ·      ▄▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄      ·   ·   ·   ·",
+					"  ·   ·   ·   ·      ▄▀                   ▀▄  ·   ·   ·   ·",
+					"    ·   ·   ·   ·    █                     █    ·   ·   ·   ·",
+					"  ·   ·   ·   ·      ▀▄        ▄▄▄        ▄▀  ·   ·   ·   ·",
+					"    ·   ·   ·   ·      ▀▀▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▀▀      ·   ·   ·   ·",
+				].map((instead, index) => ({ row: 12 + index, instead, decision: "K23" as const })),
+			],
 		});
 	});
 });

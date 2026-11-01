@@ -17,6 +17,7 @@
  */
 
 import { visibleWidth } from "@relay/tui";
+import chalk from "chalk";
 import { APP_NAME } from "../../config.js";
 import { ink } from "./components/repo-screen-parts.js";
 import { BANNER_FRAMES, FIRST_RUN_STAGES, type FirstRunStage, type MotionMode } from "./onboarding-stepper.js";
@@ -127,17 +128,29 @@ export function stepperNote(stage: FirstRunStage, extra?: string): string {
 
 /* ── O03 · the welcome ────────────────────────────────────────────────── */
 
-const LOGO = [
-	"   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄   ",
-	" ▄▀                  ▀▄ ",
-	"█                      █",
-	" ▀▄                  ▄▀ ",
-	"   ▀▀▀▀▀▀▀ ▀▀ ▀▀▀▀▀▀▀   ",
+/**
+ * The master logo (K23: the install's capsule, O01, is the reference): 25 columns by 5 rows. The installer draws the
+ * same rows (install.sh `relay_capsule_seg`).
+ */
+export const LOGO = [
+	"   ▄▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄   ",
+	" ▄▀                   ▀▄ ",
+	" █                     █ ",
+	" ▀▄        ▄▄▄        ▄▀ ",
+	"   ▀▀▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▀▀   ",
 ];
+
+/** Relay's own violets (Foundations §4a): the brand word, the arrows, the arrows' trail. Only the logo and its title. */
+export const brand = {
+	title: (text: string) => chalk.bold.hex("#8B7CF6")(text),
+	arrow: (text: string) => chalk.bold.hex("#6E56CF")(text),
+	trail: (text: string) => chalk.hex("#463A8A")(text),
+};
 
 /**
  * The welcome banner (O03): the capsule on a grid of dots, 11 rows. While it plays (15 frames at 10 a second, full
- * motion only) arrows slide two columns a frame and are handed across the capsule; settled, nothing moves.
+ * motion only) arrows slide two columns a frame, each with the master logo's two-dot trail behind it (O01), and are
+ * handed across the capsule; settled, nothing moves.
  */
 export function welcomeBanner(frame: number, motion: MotionMode): string[] {
 	const W = 60;
@@ -157,7 +170,7 @@ export function welcomeBanner(frame: number, motion: MotionMode): string[] {
 	];
 	const out: string[] = [];
 	for (let r = 0; r < ROWS; r++) {
-		const kind: Array<"" | "dot" | "logo" | "arrow"> = Array(W).fill("");
+		const kind: Array<"" | "dot" | "logo" | "arrow" | "trail"> = Array(W).fill("");
 		const chars: string[] = Array(W).fill(" ");
 		for (let c = inset[r]; c < W - inset[r]; c++) {
 			const onGrid = c % 4 === (r % 2 ? 2 : 0);
@@ -181,13 +194,14 @@ export function welcomeBanner(frame: number, motion: MotionMode): string[] {
 				if (baton.r !== r) continue;
 				let p = baton.s + 2 * t;
 				if (r >= TOP && r < TOP + 5 && p >= L0 - 2) p += 28;
-				for (const [c, ch] of [
-					[p - 1, "─"],
-					[p, "→"],
+				for (const [c, ch, k] of [
+					[p - 4, "·", "trail"],
+					[p - 2, "·", "trail"],
+					[p, "→", "arrow"],
 				] as const) {
-					if (c >= 0 && c < W) {
+					if (c >= 0 && c < W && kind[c] !== "logo") {
 						chars[c] = ch;
-						kind[c] = "arrow";
+						kind[c] = k;
 					}
 				}
 			}
@@ -203,8 +217,10 @@ export function welcomeBanner(frame: number, motion: MotionMode): string[] {
 					: runKind === "logo"
 						? ink.white(run)
 						: runKind === "arrow"
-							? theme.fg("accent", run)
-							: run;
+							? brand.arrow(run)
+							: runKind === "trail"
+								? brand.trail(run)
+								: run;
 			run = "";
 		};
 		const last = chars.map((ch) => ch !== " ").lastIndexOf(true);
@@ -225,7 +241,7 @@ export function welcomeBanner(frame: number, motion: MotionMode): string[] {
 /** "Welcome to Relay" and what it does, under the banner (O03). */
 export function welcomeRows(version: string, playing: boolean): string[] {
 	return [
-		`${G2}${theme.bold(theme.fg("mdLink", "Welcome to Relay"))}`,
+		`${G2}${brand.title("Welcome to Relay")}`,
 		`${G2}${ink.dim(playing ? "any key skips" : `relay ${version} · first run · this banner won't show again`)}`,
 		"",
 		`${G2}${ink.text("Give it a task.")}`,
@@ -513,23 +529,32 @@ export interface ProofCommandView {
 
 /** "● Proof commands   found in package.json · Relay runs these itself, never an agent" and the commands. */
 export function proofRows(source: string, commands: readonly ProofCommandView[]): string[] {
+	const column = commandColumn(commands.map((command) => command.command));
 	return [
 		`${ink.green("●")} ${ink.text("Proof commands")}   ${ink.dim(`found in ${source} · Relay runs these itself, never an agent`)}`,
 		"",
-		...commands.map((command) => `    ${ink.white(pad(command.command, 17, 3))}${ink.dim(command.what)}`),
+		...commands.map((command) => `    ${ink.white(pad(command.command, column))}${ink.dim(command.what)}`),
 	];
+}
+
+/**
+ * The width of the commands' column in O07's two lists: 17 as drawn ("pnpm typecheck" and three spaces), wider when a
+ * command is longer, so what each one runs, and its result, still start together.
+ */
+export function commandColumn(commands: readonly string[]): number {
+	return Math.max(17, ...commands.map((command) => visibleWidth(command) + 3));
 }
 
 /** "Run them once on main to check they pass?   ~40s · uses no AI" and its two choices on one line. */
 export function runOnMainRows(estimate: string | undefined, selected: number, answered?: number): string[] {
 	const first = "1. Run them now";
 	const second = "2. Skip, check on the first task";
+	// Answered, the choice stays as drawn, with the one taken marked (O07: "› 1. Run them now     2. Skip, …").
+	const at = answered ?? selected;
 	const choices =
-		answered !== undefined
-			? `${G2}${ink.white(`› ${answered === 0 ? first : second}`)}`
-			: selected === 0
-				? `${G2}${ink.white(`› ${first}`)}     ${ink.dim(second)}`
-				: `${G2}${ink.dim(`  ${first}`)}     ${ink.white(`› ${second}`)}`;
+		at === 0
+			? `${G2}${ink.white(`› ${first}`)}     ${ink.dim(second)}`
+			: `${G2}${ink.dim(`  ${first}`)}     ${ink.white(`› ${second}`)}`;
 	return [
 		`${G2}${ink.text("Run them once on main to check they pass?")}   ${ink.dim(`${estimate ? `${estimate} · ` : ""}uses no AI`)}`,
 		choices,
@@ -544,7 +569,7 @@ export interface BaselineRowView {
 }
 
 /** One proof command's run on main. */
-export function baselineRow(view: BaselineRowView, spinner = "⠋"): string {
+export function baselineRow(view: BaselineRowView, spinner = "⠋", column = 17): string {
 	const mark =
 		view.state === "pass"
 			? ink.green("✓")
@@ -553,7 +578,7 @@ export function baselineRow(view: BaselineRowView, spinner = "⠋"): string {
 				: view.state === "running"
 					? ink.white(spinner)
 					: ink.dim("○");
-	return `    ${mark} ${ink.text(pad(view.command, 17, 3))}${ink.dim(view.detail)}`;
+	return `    ${mark} ${ink.text(pad(view.command, column, 3))}${ink.dim(view.detail)}`;
 }
 
 /** "✓ main is green · 412 tests passed in 38s · used no AI", or red. */
@@ -604,8 +629,12 @@ export interface RulesView {
 const label = (text: string) => ink.dim(pad(text, 10));
 
 /**
- * The rules rows (O08), as drawn without the phone (decision 11): the rows stay where the canvas has them, so the
- * blank rows beside the pairing code are kept.
+ * The rules rows (O08), as the board writes them: one block, a blank row between groups only. Without the phone
+ * (decision 11) the "Tell me" group is its first two lines.
+ *
+ * **Amendment, 1 Nov 2026 (the written spec).** The rows no longer keep blank rows "beside the pairing code": those
+ * came from the match kit sampling the board at the QR's 17 px line pitch, not from the board, and with no QR drawn
+ * they only broke the block apart.
  */
 export function rulesRows(view: RulesView): string[] {
 	const tick = (on: boolean) => (on ? ink.green("✓") : ink.dim("○"));
@@ -614,18 +643,14 @@ export function rulesRows(view: RulesView): string[] {
 		"",
 		`${G2}${label("Allowed")}${ink.text(view.allowed.join(" · "))}`,
 		`${G2}${label("Never")}${ink.text(view.never.join(" · "))}`,
-		"",
 		`${G2}${" ".repeat(10)}${ink.dim("each agent works in its own sandboxed copy, with its own port and env")}`,
 		"",
 		`${G2}${label("Budget")}${ink.text("a task may use up to ")}${ink.white(`${view.taskPct}%`)}${ink.text(" of a 5-hour window, then it pauses")}`,
 		`${G2}${" ".repeat(10)}${ink.text("keep ")}${ink.white(`${view.weekPct}%`)}${ink.text(" of each weekly limit for your own work")}`,
-		"",
 		`${G2}${" ".repeat(10)}${ink.dim("never buy extra usage or fall back to a weaker model without asking")}`,
 		"",
 		`${G2}${label("Tell me")}${ink.text("when a task is proven, stopped, has a question, or hits a limit")}`,
 		`${G2}${" ".repeat(10)}${tick(view.bell)} ${ink.text("this terminal")} ${ink.dim("(bell)")}   ${tick(view.desktop)} ${ink.text("desktop")}`,
-		"",
-		"",
 		"",
 		`${G2}${label("Look")}${ink.text(`theme auto · motion ${view.motion} · inline`)}`,
 		`${G2}${" ".repeat(10)}${ink.dim(`follows your terminal · one spinner, /motion reduced or off · your scrollback stays`)}`,
