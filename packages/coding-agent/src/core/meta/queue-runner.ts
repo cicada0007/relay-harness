@@ -216,6 +216,8 @@ export interface MetaTaskRunnerOptions {
 	 * queue's default model), so the arm's row names it from its start rather than "default".
 	 */
 	relayModel?: string;
+	/** Added 1 Nov 2026 (decision 20). The model the person set for each official agent with /model. */
+	agentModels?: { claude?: string; codex?: string };
 	/**
 	 * Added in round 3 (D-98): the queue's E2B check machine, each check's sandbox from the repository's runnable
 	 * snapshot. Given only when the queue's checks run in the person's E2B account and no runner of theirs takes its place.
@@ -495,6 +497,9 @@ export class MetaTaskRunner implements TaskRunner {
 				...(e2b ? { e2b } : {}),
 				...(log ? { log } : {}),
 				...(planArm ? { plan: planArm } : {}),
+				...(agentModelFor(options.agentModels, harness)
+					? { defaultModel: agentModelFor(options.agentModels, harness) }
+					: {}),
 			});
 		const drivers: Partial<Record<HarnessId, ArmDriver>> = {
 			relay,
@@ -1338,4 +1343,14 @@ function questionNotify(given: QuestionNotify | false | undefined): QuestionNoti
 		notify: (transition) => getNotifyHub()?.notify(transition),
 		observe: (task, state) => getNotifyHub()?.observe(task, state),
 	};
+}
+
+/** The model the person set with /model for an official agent's harness (decision 20), when they set one. */
+function agentModelFor(
+	models: { claude?: string; codex?: string } | undefined,
+	harness: CliHarness,
+): string | undefined {
+	if (harness.id === "claude-code") return models?.claude;
+	if (harness.id === "codex") return models?.codex;
+	return undefined;
 }

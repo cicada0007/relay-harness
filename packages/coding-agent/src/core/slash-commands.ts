@@ -96,33 +96,99 @@ interface BuiltinSlashCommandAlias {
 }
 
 /**
- * The list a bare "/" answers with: thirteen commands, flat, in this order,
- * with no headings and no alias rows. Everything else a user could ever have
- * typed still works and is still found by typing it; it just does not sit on
- * the front page.
+ * THE COMMAND SET (decision 20, 1 Nov 2026: "make it how a developer would design this harness"). What a bare "/"
+ * lists, what /help prints and what the prompt's completion offers first: a short core, grouped, each row one plain
+ * line, with the `relay <verb>` that does the same thing from a shell where there is one. Claude Code, Codex, gh and
+ * git are the bar: the verbs a developer reaches for every week, and nothing they would have to read the manual for.
+ *
+ * Every other command still runs when typed and is written down under "/help all"; it just is not on the front page.
+ * Replaces the thirteen-row surface of 24 Oct 2026 and the canvas's palette (decision 12).
  */
 export interface SlashCommandSurfaceRow {
 	name: string;
 	description: string;
+	/** What the command takes, as its completion and /help show it: "<task>", "[chat|claude|codex] [model]". */
+	args?: string;
+	/** The shell command that does the same thing, without its arguments: "relay why". */
+	shell?: string;
 }
 
-export const SLASH_COMMAND_SURFACE: ReadonlyArray<SlashCommandSurfaceRow> = [
-	{ name: "new", description: "Start a new chat" },
-	{ name: "resume", description: "Open a previous chat" },
-	{ name: "rewind", description: "Go back to an earlier message" },
-	{ name: "compact", description: "Shorten this chat to free up room" },
-	{ name: "usage", description: "Tokens, cost, and how full this chat is" },
-	{ name: "connect", description: "Connect AI: Claude, ChatGPT, Copilot, or an API key" },
-	{ name: "account", description: "Your Relay account: sign in, and see who you are" },
-	{ name: "logout", description: "Sign out of a provider or a connected service" },
-	{ name: "model", description: "Pick the model and how hard it thinks" },
-	{ name: "mcp", description: "Connect and manage MCP tools" },
-	{ name: "settings", description: "How Relay looks and behaves" },
-	{ name: "help", description: "What every command does" },
-	// "Relay", not APP_NAME: the row above says "How Relay looks and behaves",
-	// and the binary is called relay-worker.
-	{ name: "quit", description: "Leave Relay" },
+export interface SlashCommandGroup {
+	label: string;
+	commands: ReadonlyArray<SlashCommandSurfaceRow>;
+}
+
+const shell = (verb: string): string => `${APP_NAME} ${verb}`;
+
+export const SLASH_COMMAND_GROUPS: ReadonlyArray<SlashCommandGroup> = [
+	{
+		label: "Chat",
+		commands: [
+			{ name: "new", description: "Start a new chat" },
+			{ name: "clear", description: "Clear the screen and start a new chat" },
+			{ name: "resume", args: "[chat]", description: "Pick a past chat in this repo and continue it" },
+			{ name: "chat", args: "[question]", description: "Ask about the code; nothing is changed" },
+			{ name: "rewind", description: "Go back to an earlier message" },
+			{ name: "compact", description: "Shorten this chat to free up room" },
+			{ name: "copy", description: "Copy the last answer" },
+		],
+	},
+	{
+		label: "Tasks",
+		commands: [
+			{ name: "status", description: "Tasks, the background service and your sign-ins", shell: shell("status") },
+			{ name: "watch", args: "[task]", description: "Follow a task as it works", shell: shell("watch") },
+			{ name: "diff", args: "<task>", description: "Review a task's change", shell: shell("diff") },
+			{ name: "merge", args: "<task>", description: "Merge a proven task's pull request", shell: shell("merge") },
+			{ name: "stop", args: "<task>", description: "Stop a task; its branch is kept", shell: shell("stop") },
+			{ name: "retry", args: "<task>", description: "Run a stopped task again", shell: shell("retry") },
+			{
+				name: "answer",
+				args: "<task> <answer>",
+				description: "Answer a question an agent asked",
+				shell: shell("answer"),
+			},
+			{ name: "why", args: "<task>", description: "Why this agent, and what was proven", shell: shell("why") },
+			{ name: "log", args: "<task>", description: "Every command a task ran, with exit codes", shell: shell("log") },
+		],
+	},
+	{
+		label: "Account and models",
+		commands: [
+			{
+				name: "login",
+				description: "Sign in to Relay, connect Claude, ChatGPT or an API key",
+				shell: shell("login"),
+			},
+			{ name: "logout", description: "Sign out of Relay or a connected AI", shell: shell("logout") },
+			{
+				name: "model",
+				args: "[chat|claude|codex] [model]",
+				description: "See and switch the model for chat and each agent",
+			},
+			{ name: "usage", description: "How full this chat is" },
+		],
+	},
+	{
+		label: "Relay",
+		commands: [
+			{ name: "settings", description: "Settings for this repo and this machine, saved as you go" },
+			{
+				name: "doctor",
+				description: "Check Relay's setup and say how to fix what is wrong",
+				shell: shell("doctor"),
+			},
+			{ name: "update", description: "Update Relay", shell: shell("update") },
+			{ name: "help", description: "Every command" },
+			{ name: "quit", description: "Leave Relay" },
+		],
+	},
 ];
+
+/** The command set as one flat list, in the order the groups list it. */
+export const SLASH_COMMAND_SURFACE: ReadonlyArray<SlashCommandSurfaceRow> = SLASH_COMMAND_GROUPS.flatMap(
+	(group) => group.commands,
+);
 
 const SURFACE_ROW_BY_NAME = new Map(SLASH_COMMAND_SURFACE.map((row) => [row.name, row] as const));
 
@@ -153,40 +219,15 @@ const ME_SLASH_COMMAND: BuiltinSlashCommand = {
  * `relay why 231`. Kept off the front page; /help lists them, and C11's palette will group them.
  */
 const TASK_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
-	{ name: "status", description: "This repository's tasks: what needs you, runs, waits" },
-	{
-		name: "watch",
-		description: "A task's log so far; relay watch follows it",
-		argumentHint: "[task]",
-		takesArgument: true,
-	},
-	{
-		name: "log",
-		description: "Every command a task ran, with exit codes",
-		argumentHint: "<task>",
-		takesArgument: true,
-	},
-	{
-		name: "answer",
-		description: "Answer a question an agent asked",
-		argumentHint: "<task> <answer>",
-		takesArgument: true,
-	},
-	{
-		name: "why",
-		description: "Why these agents and this pick, with Relay's checks",
-		argumentHint: "<task>",
-		takesArgument: true,
-	},
-	{
-		name: "diff",
-		description: "A task's change against the base branch",
-		argumentHint: "<task>",
-		takesArgument: true,
-	},
-	{ name: "merge", description: "Merge a proven task's pull request", argumentHint: "<task>", takesArgument: true },
-	{ name: "retry", description: "Run a stopped task again", argumentHint: "<task>", takesArgument: true },
-	{ name: "stop", description: "Stop a task; its branch is kept", argumentHint: "<task>", takesArgument: true },
+	{ name: "status", description: surfaced("status") },
+	{ name: "watch", description: surfaced("watch"), argumentHint: "[task]", takesArgument: true },
+	{ name: "log", description: surfaced("log"), argumentHint: "<task>", takesArgument: true },
+	{ name: "answer", description: surfaced("answer"), argumentHint: "<task> <answer>", takesArgument: true },
+	{ name: "why", description: surfaced("why"), argumentHint: "<task>", takesArgument: true },
+	{ name: "diff", description: surfaced("diff"), argumentHint: "<task>", takesArgument: true },
+	{ name: "merge", description: surfaced("merge"), argumentHint: "<task>", takesArgument: true },
+	{ name: "retry", description: surfaced("retry"), argumentHint: "<task>", takesArgument: true },
+	{ name: "stop", description: surfaced("stop"), argumentHint: "<task>", takesArgument: true },
 	{
 		name: "lessons",
 		description: "Accept or drop what Relay learned",
@@ -251,11 +292,12 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		argumentHint: "[instructions]",
 	},
 	{ name: "usage", description: surfaced("usage"), argumentHint: "[session]" },
-	// "Connect AI" (D-81, amended 24 Oct 2026): /connect is the name shown; /login still runs it, as an older name.
-	{ name: "login", displayName: "connect", description: surfaced("connect") },
+	// Decision 20 (1 Nov 2026): /login is one flow again, for the Relay account and every AI it uses. /connect, the
+	// name D-81 showed for connecting AI, still runs it as an older name.
+	{ name: "login", description: surfaced("login"), argumentHint: "[relay|claude|codex|api]", takesArgument: true },
 	{
 		name: "account",
-		description: surfaced("account"),
+		description: "Your Relay account: who is signed in, and its reporting",
 		argumentHint: "[status|login|logout|reporting]",
 		takesArgument: true,
 	},
@@ -263,20 +305,23 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	{
 		name: "model",
 		description: surfaced("model"),
-		argumentHint: "[thinking|priority|shortlist|search]",
+		argumentHint: "[chat|claude|codex] [model]",
 		takesArgument: true,
 	},
-	{ name: "mcp", description: surfaced("mcp"), takesArgument: true },
-	{ name: "settings", description: surfaced("settings") },
+	{ name: "mcp", description: "Connect and manage MCP tools", takesArgument: true },
+	{ name: "settings", description: surfaced("settings"), argumentHint: "[all]", takesArgument: true },
 	{ name: "help", description: surfaced("help"), argumentHint: "[all]" },
 	{ name: "quit", description: surfaced("quit") },
+	// Decision 20: Relay's own checks, in the chat (`relay doctor`'s report), and /chat (T20) as a command of the set.
+	{ name: "doctor", description: surfaced("doctor") },
+	{ name: "chat", description: surfaced("chat"), argumentHint: "[question]", takesArgument: true },
 	{
 		name: "goal",
 		description: "Give Relay something to keep working toward",
 		argumentHint: "[objective]",
 		takesArgument: true,
 	},
-	{ name: "copy", description: "Copy the last reply to the clipboard" },
+	{ name: "copy", description: surfaced("copy") },
 	{
 		name: "btw",
 		description: "Ask a question on the side; the answer stays out of this chat",
@@ -302,7 +347,7 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	{ name: "changelog", description: "Show what changed in each release" },
 	{
 		name: "update",
-		description: `Update ${APP_NAME} and installed packages`,
+		description: surfaced("update"),
 		argumentHint: "[source|--self|--extensions]",
 		takesArgument: true,
 	},
@@ -390,22 +435,15 @@ const BUILTIN_SLASH_COMMAND_ALIASES: ReadonlyArray<BuiltinSlashCommandAlias> = [
 	{ name: "side", aliasFor: "btw" },
 ];
 
-/**
- * How /help lays the surfaced commands out: the same rows a bare "/" answers
- * with, under three headings a reader can scan. /help and /quit stay out of
- * the groups — the reader is inside the one and the other is the door.
- */
-const SLASH_COMMAND_HELP_GROUPS: ReadonlyArray<{ label: string; commands: ReadonlyArray<string> }> = [
-	{ label: "chat", commands: ["new", "resume", "rewind", "compact", "usage"] },
-	{ label: "AI and account", commands: ["connect", "account", "logout", "mcp"] },
-	{ label: "model", commands: ["model", "settings"] },
-];
+/** How /help lays the surfaced commands out: the command set's own groups (decision 20). */
+const SLASH_COMMAND_HELP_GROUPS: ReadonlyArray<{ label: string; commands: ReadonlyArray<string> }> =
+	SLASH_COMMAND_GROUPS.map((group) => ({ label: group.label, commands: group.commands.map((row) => row.name) }));
 
-/** Surfaced rows /help's headings deliberately leave out. */
-const SLASH_COMMAND_HELP_UNGROUPED: ReadonlyArray<string> = ["help", "quit"];
+/** Surfaced rows /help's headings deliberately leave out: none, since /help and /quit sit under Relay. */
+const SLASH_COMMAND_HELP_UNGROUPED: ReadonlyArray<string> = [];
 
 /**
- * Every command that is off the front page, in the order /help lists them.
+ * Every command that is off the front page, in the order /help all lists them.
  *
  * Moving a command off the short list is only not a deletion if it is still
  * written down somewhere a reader can find it. buildBuiltinSlashCommands checks
@@ -413,28 +451,32 @@ const SLASH_COMMAND_HELP_UNGROUPED: ReadonlyArray<string> = ["help", "quit"];
  * command that leaves the front page cannot leave the product with it.
  */
 const SLASH_COMMAND_MORE: ReadonlyArray<string> = [
+	"account",
+	"mcp",
+	"queue",
+	"open",
+	"lessons",
+	"snapshot",
+	"undo",
+	"btw",
+	"name",
 	"goal",
 	"unattended",
 	"memory",
 	"repeat",
 	"keys",
 	"config",
+	"theme",
+	"motion",
+	"screen",
+	"fullscreen",
 	"logs",
 	"traces",
 	"system-prompt",
 	"changelog",
-	"update",
 	"reload",
-	"fullscreen",
-	"screen",
-	"motion",
 	"rlm-max-depth",
-	"btw",
-	"copy",
-	"name",
 	...(CLIENT_MODEL_ON ? ["me"] : []),
-	...TASK_SLASH_COMMANDS.map((command) => command.name),
-	...CANVAS_SLASH_COMMANDS.map((command) => command.name),
 ];
 
 function buildBuiltinSlashCommands(): ReadonlyArray<BuiltinSlashCommand> {
@@ -649,6 +691,9 @@ export function getSlashCommandHelp(): SlashCommandHelp {
 	const displayed = getDisplayedBuiltinSlashCommands();
 	const byName = new Map(displayed.map((command) => [command.name, command] as const));
 	const describe = (name: string): SlashCommandHelpRow => {
+		// A row of the command set says what it does in the set's words, older name or not (/clear runs /new).
+		const row = SURFACE_ROW_BY_NAME.get(name);
+		if (row) return { name, description: row.description };
 		const command = byName.get(name);
 		if (!command) throw new Error(`/help lists unknown command '/${name}'`);
 		return { name, description: command.description };
@@ -664,8 +709,8 @@ export function getSlashCommandHelp(): SlashCommandHelp {
 	}
 	for (const alias of BUILTIN_SLASH_COMMAND_ALIASES) {
 		const target = getBuiltinSlashCommandDisplayName(alias.aliasFor);
-		// The name a command moved to is the current name, not an older one.
-		if (alias.name === target) continue;
+		// The name a command moved to is the current name, not an older one; a name in the command set is a command.
+		if (alias.name === target || SURFACE_ROW_BY_NAME.has(alias.name)) continue;
 		record(target, { name: alias.name, runs: alias.args ? `${target} ${alias.args}` : target });
 	}
 	return {
