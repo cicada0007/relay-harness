@@ -80,8 +80,11 @@ export const DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION = 7;
 // carry the client's `launchEnv` (and `recoveryConfig`), and the supervisor relaunches the root before attaching.
 // Capability-gated: clients send the context only to a daemon that advertises it; an older daemon keeps answering
 // "Session worker is failed", and an older client never sends it, so the root waits for a fresh open as before.
-export const DAEMON_SCHEMA_REVISION = 29;
-export const DAEMON_SCHEMA_ID = "protocol-7-schema-29-0166c11b3c68";
+// Revision 30 (1 Nov 2026, T20) adds the read_only_chat capability: `start_side_question` may carry `mode: "chat"`, and
+// the daemon then runs the turn as /chat, on read-only tools; its side_question_event may carry the turn's `tools`.
+// Capability-gated: clients send the mode only to a daemon that advertises it; an older daemon is told to restart.
+export const DAEMON_SCHEMA_REVISION = 30;
+export const DAEMON_SCHEMA_ID = "protocol-7-schema-30-18649379e71b";
 
 export type DaemonProtocolName = typeof DAEMON_PROTOCOL_NAME;
 export type DaemonProtocolVersion = number;
