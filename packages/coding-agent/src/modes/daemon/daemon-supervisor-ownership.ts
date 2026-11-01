@@ -29,7 +29,7 @@ const SHUTDOWN_ADMISSION_LEASE_MS = 5000;
 const SHUTDOWN_ADMISSION_REFRESH_MS = 1000;
 const SHUTDOWN_ADMISSION_WAIT_MS = 50;
 
-type DaemonSupervisorOwnerPhase = "starting" | "owner" | "stopping";
+export type DaemonSupervisorOwnerPhase = "starting" | "owner" | "stopping";
 
 interface ProcessIdentity {
 	pid: number;
@@ -406,6 +406,49 @@ async function mutateDaemonSupervisorOwner(
 		writeOwnerRecord(directory, current);
 		return current;
 	});
+}
+
+/** What `relay doctor` and a starting client read about whoever owns a socket (1 Nov 2026). */
+export interface DaemonSupervisorOwnerInfo {
+	pid: number;
+	processStartId?: string;
+	appVersion: string;
+	phase: DaemonSupervisorOwnerPhase;
+	socketPath: string;
+	agentDir: string;
+	updatedAt: string;
+	/** The recorded process is still running (same pid and start time). */
+	alive: boolean;
+}
+
+/**
+ * The supervisors the registry (and the legacy registry) records for `socketPath`, newest first. Read-only and without
+ * the registry guard: records are written rename-atomically, and this only informs a decision the caller re-checks.
+ */
+export function readDaemonSupervisorOwnersForSocket(
+	socketPath: string,
+	registryDir: string = defaultDaemonSupervisorRegistryDir(),
+	legacyRegistryDir: string | undefined = legacyDaemonSupervisorRegistryDir(),
+): DaemonSupervisorOwnerInfo[] {
+	const normalized = normalizeSocketPath(socketPath);
+	const records = [
+		...readLegacyOwnersForSocket(registryDir, normalized),
+		...(legacyRegistryDir && legacyRegistryDir !== registryDir
+			? readLegacyOwnersForSocket(legacyRegistryDir, normalized)
+			: []),
+	];
+	return records
+		.map((record) => ({
+			pid: record.pid,
+			...(record.processStartId ? { processStartId: record.processStartId } : {}),
+			appVersion: record.appVersion,
+			phase: record.phase,
+			socketPath: record.socketPath,
+			agentDir: record.agentDir,
+			updatedAt: record.updatedAt,
+			alive: matchesExactProcessIdentity(record),
+		}))
+		.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }
 
 export async function acquireDaemonSupervisorOwnership(

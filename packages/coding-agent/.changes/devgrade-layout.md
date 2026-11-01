@@ -1,0 +1,3 @@
+- Fixed the chat's prompt and status line floating mid-screen: they are now always the terminal's last rows, at every size and after resizes, with the past in the terminal's own scrollback.
+- Fixed the header and Home being printed two or three times; stray stderr output during the chat now goes to `~/.relay/agent/logs/chat-stderr.log` instead of the screen.
+- Home rows at wide terminals show whole titles and put their keys next to the row instead of at the far right edge.

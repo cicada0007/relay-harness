@@ -69,6 +69,7 @@ import {
 	type WorkerRosterEntry,
 	workerRosterEntryFromSummary,
 } from "./agent-roster.js";
+import { closeServerWithin } from "./bounded-server-close.js";
 import { CommandRecoveryJournal, createCommandIdempotencyKey } from "./command-recovery-journal.js";
 import { CompactAssistantStreamReconstructor, isCompactAssistantDelta } from "./compact-session-stream.js";
 import { DAEMON_CATALOG_ROLE_ENV, DaemonCatalogClient } from "./daemon-catalog-process.js";
@@ -209,6 +210,14 @@ const OWNED_WORKER_DISCONNECT_GRACE_MS = 30_000;
 const IDLE_EVICTION_MAX_SWEEP_INTERVAL_MS = 5 * 60_000;
 const IDLE_EVICTION_MIN_SWEEP_INTERVAL_MS = 60_000;
 const IDLE_EVICTION_DRAIN_TIMEOUT_MS = 5_000;
+/**
+ * The longest a stop may take before the supervisor exits anyway (1 Nov 2026). A stop that hung kept the socket lock
+ * refreshed with nothing listening, so every later start failed until the person found and killed the process. Worker
+ * stops are bounded well inside this (5 s ask, 2 s grace, a forced kill), so only a hang reaches it.
+ */
+const SHUTDOWN_DEADLINE_MS = 90_000;
+/** How long the socket server gets to close on its own before its remaining connections are destroyed. */
+const SERVER_CLOSE_GRACE_MS = 2_000;
 const CHILD_PASSIVATION_PER_WORKER_CAP = 2;
 const SUPERVISOR_CONFIG_FILE_NAME = "supervisor-config";
 const WORKER_STARTUP_GATE_FD = 3;
@@ -477,6 +486,23 @@ function isSupervisorShutdownAdmissionCancelled(error: unknown): boolean {
 	);
 }
 
+/** Waits for `promise`, at most `ms`; a stop step that never settles must not hold the whole stop. */
+async function withinMs(promise: Promise<unknown> | undefined, ms: number): Promise<void> {
+	if (!promise) return;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		await Promise.race([
+			promise,
+			new Promise<void>((resolve) => {
+				timer = setTimeout(resolve, ms);
+				timer.unref?.();
+			}),
+		]);
+	} finally {
+		if (timer) clearTimeout(timer);
+	}
+}
+
 function delay(ms: number): Promise<void> {
 	return new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
 }
@@ -713,6 +739,8 @@ export class DaemonSupervisor {
 	private ownsSocketPath = false;
 	private socketIdentity?: DaemonSocketIdentity;
 	private socketLease?: DaemonSocketPathLease;
+	/** What a stop is doing now, for the log line when it overruns {@link SHUTDOWN_DEADLINE_MS}. */
+	private shutdownStep = "starting";
 	private ownership?: Awaited<ReturnType<typeof acquireDaemonSupervisorOwnership>>;
 	private cleanupPromise?: Promise<void>;
 	private shuttingDown = false;
@@ -2060,7 +2088,19 @@ export class DaemonSupervisor {
 				setImmediate(() => void this.shutdown(0, "detach", true, false, "update"));
 				return success(command.id, command.type);
 			case "shutdown":
-				setImmediate(() => void this.shutdown(0, "archive", false, command.force === true, "shutdown"));
+				// After a prepared update restart the stop is the update's: windows are told "update", so they reconnect to
+				// the successor instead of closing on "The Relay daemon shut down" (reproduced 1 Nov 2026: every update
+				// stranded the open chat).
+				setImmediate(
+					() =>
+						void this.shutdown(
+							0,
+							"archive",
+							false,
+							command.force === true,
+							this.updateRestartPhase === "prepared" ? "update" : "shutdown",
+						),
+				);
 				return success(command.id, "shutdown");
 			case "prepare_update_restart": {
 				const manifest = await this.prepareUpdateRestart();
@@ -6580,8 +6620,8 @@ export class DaemonSupervisor {
 		}
 		this.workers.clear();
 		this.openingWorkers.clear();
-		await this.runCleanupStep("daemon catalog", () => this.catalog.stop());
-		await this.runCleanupStep("daemon server", () => serverClosed);
+		await this.runCleanupStep("daemon catalog", () => withinMs(this.catalog.stop(), 10_000));
+		await this.runCleanupStep("daemon server", () => withinMs(serverClosed, SERVER_CLOSE_GRACE_MS));
 		await this.runCleanupStep("daemon socket", () => this.cleanupSocket());
 		await this.runCleanupStep("supervisor cache", () => {
 			rmSync(this.snapshotCacheRoot, { recursive: true, force: true });
@@ -6669,6 +6709,24 @@ export class DaemonSupervisor {
 	 *   archiving its session or cancelling its heartbeats, so the session opens again later;
 	 * - `detach` (`relay daemon restart`, with `relaunch`): leave them running for the successor, which adopts them.
 	 */
+	/**
+	 * The stop's last resort: if it has not finished in {@link SHUTDOWN_DEADLINE_MS}, say where it was stuck and exit.
+	 * The stop marker is already written, so workers read the exit as a stop; the socket lock is released by the exit
+	 * (or goes stale within seconds), so the next start takes over instead of failing on a held lock.
+	 */
+	private armShutdownWatchdog(exitCode: number): void {
+		const timer = setTimeout(() => {
+			try {
+				this.log(
+					`The stop did not finish within ${SHUTDOWN_DEADLINE_MS / 1000} s (stuck ${this.shutdownStep}); exiting so the next start can take over`,
+				);
+			} finally {
+				process.exit(exitCode);
+			}
+		}, SHUTDOWN_DEADLINE_MS);
+		timer.unref?.();
+	}
+
 	private async shutdown(
 		exitCode: number,
 		workers: "archive" | "preserve" | "detach",
@@ -6680,6 +6738,8 @@ export class DaemonSupervisor {
 			process.exit(exitCode);
 		}
 		this.shuttingDown = true;
+		this.armShutdownWatchdog(exitCode);
+		this.shutdownStep = "writing the stop marker";
 		if (workers !== "detach") {
 			// Before anything else: if this process dies mid-stop, its workers must still read it as a stop, not a crash.
 			await this.runCleanupStep("supervisor stop intent", () => writeDaemonSupervisorStopIntent(this.socketPath));
@@ -6691,6 +6751,9 @@ export class DaemonSupervisor {
 		this.routerLearning?.stop();
 		this.routerLearning = undefined;
 		await this.idleEvictionSweep?.catch(() => undefined);
+		// Whoever reads the owner record (a starting client, `relay doctor`) sees a stop, not a service that is up.
+		this.shutdownStep = "marking the owner record stopping";
+		await this.runCleanupStep("owner phase", () => withinMs(this.ownership?.updatePhase("stopping"), 2000));
 		if (closingReason) {
 			for (const client of this.clients) {
 				this.write(client, { type: "daemon_closing", reason: closingReason });
@@ -6699,6 +6762,7 @@ export class DaemonSupervisor {
 		for (const cleanup of this.signalCleanupHandlers) {
 			cleanup();
 		}
+		this.shutdownStep = "stopping the workers";
 		if (workers === "preserve") {
 			// Stop accepting connections and drop the attached clients first, so nothing can start a worker
 			// while the existing ones are being stopped.
@@ -6743,12 +6807,24 @@ export class DaemonSupervisor {
 				worker.client = undefined;
 			}
 		}
-		await this.catalog.stop();
+		this.shutdownStep = "stopping the session catalog";
+		await this.runCleanupStep("daemon catalog", () => withinMs(this.catalog.stop(), 10_000));
 		for (const client of this.clients) {
 			client.detachInput();
 			client.socket.end();
 		}
-		await new Promise<void>((resolveClose) => this.server?.close(() => resolveClose()) ?? resolveClose());
+		this.shutdownStep = "closing the socket server";
+		const serverClose = await closeServerWithin(
+			this.server,
+			() => [...this.clients].map((client) => client.socket),
+			SERVER_CLOSE_GRACE_MS,
+		);
+		if (serverClose !== "closed") {
+			this.log(
+				`The socket server did not close within ${SERVER_CLOSE_GRACE_MS} ms; closed its remaining connections (${serverClose}) so the stop could finish`,
+			);
+		}
+		this.shutdownStep = "releasing the socket";
 		if (workers !== "detach") {
 			// The stop is done. The marker is only for workers that could still be running; once every worker is
 			// confirmed stopped, remove it so a deliberate stop leaves nothing behind.

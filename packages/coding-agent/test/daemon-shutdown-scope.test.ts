@@ -128,7 +128,9 @@ function runCli(setup: Setup, args: string[], pathPrefix: string): Promise<{ cod
 	return new Promise((resolveRun) => {
 		const child = spawn(process.execPath, [tsxPath, cliPath, ...args], {
 			cwd: setup.agentDir,
-			env: { ...setup.env, PATH: `${pathPrefix}:${process.env.PATH ?? ""}` },
+			// Only system folders after the stand-ins: a copy of Relay installed on this machine is never in reach of
+			// `relay doctor --fix`.
+			env: { ...setup.env, PATH: `${pathPrefix}:${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin` },
 			stdio: ["ignore", "pipe", "ignore"],
 		});
 		children.add(child);
@@ -209,10 +211,15 @@ describe("relay doctor --fix across two Relay setups", () => {
 
 			const fixed = await runCli(first, ["doctor", "--fix", "--json"], binDir);
 			expect(fixed.code).toBe(0);
-			const result = JSON.parse(fixed.stdout) as {
-				reaped: Array<{ socketPath: string }>;
-				skipped: Array<{ socketPath: string; reason: string }>;
-			};
+			// `relay doctor --fix --json` keeps the cleanup's record under `cleanup` (D-111).
+			const result = (
+				JSON.parse(fixed.stdout) as {
+					cleanup: {
+						reaped: Array<{ socketPath: string }>;
+						skipped: Array<{ socketPath: string; reason: string }>;
+					};
+				}
+			).cleanup;
 			// Its own daemon is its default service, which --fix keeps. The other setup's idle daemon is not its
 			// default either, so before the scope it was stopped as an "idle orphaned service".
 			expect(result.reaped).toEqual([]);
@@ -231,10 +238,11 @@ describe("relay doctor --fix across two Relay setups", () => {
 			// --all looks at the other setup's sockets too (which of them it may stop depends on what it finds).
 			const everywhere = await runCli(first, ["doctor", "--fix", "--all", "--json"], binDir);
 			expect(everywhere.code).toBe(0);
-			const reachedAll = JSON.parse(everywhere.stdout) as {
-				reaped: Array<{ socketPath: string }>;
-				skipped: Array<{ socketPath: string }>;
-			};
+			const reachedAll = (
+				JSON.parse(everywhere.stdout) as {
+					cleanup: { reaped: Array<{ socketPath: string }>; skipped: Array<{ socketPath: string }> };
+				}
+			).cleanup;
 			expect(
 				[...reachedAll.reaped, ...reachedAll.skipped].some((entry) =>
 					entry.socketPath.startsWith(`${second.socketTmp}/`),

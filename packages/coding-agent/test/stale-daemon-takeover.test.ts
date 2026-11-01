@@ -107,7 +107,14 @@ describe("taking over a busy daemon from another version", () => {
 		await expect(takeOverStaleDaemon(SOCKET, "0.6.103", d)).resolves.toEqual({ kind: "exit", code: 1 });
 		expect(d.confirm).not.toHaveBeenCalled();
 		expect(d.restartWithSessions).not.toHaveBeenCalled();
-		expect(d.errors[0]).toContain('this relay is older (v0.6.102). Run "relay update"');
+		expect(d.errors[0]).toContain('this relay is older (v0.6.102). Run "relay doctor --fix"');
+	});
+
+	it("never stops a newer idle daemon either: two installs used to take turns replacing each other's service", async () => {
+		const d = deps({ clientVersion: "0.6.123", probe: vi.fn(async () => ({ reachable: true, activeSessions: [] })) });
+		await expect(takeOverStaleDaemon(SOCKET, "0.6.125", d)).resolves.toEqual({ kind: "exit", code: 1 });
+		expect(d.stop).not.toHaveBeenCalled();
+		expect(d.errors[0]).toContain("relay v0.6.125 is running in the background");
 	});
 
 	it("does not prompt without a terminal", async () => {

@@ -413,6 +413,19 @@ describe("T22 the main-is-red card", () => {
 		expect(calls.refreshed).toBe(1);
 	});
 
+	test("a chain stops at the verb that failed: no retry after a snapshot that did not change", async () => {
+		const { card, calls, host } = shown((host) => new RedMainCard(host, redMain, boardOf([redMain])));
+		const ran: string[] = [];
+		host.runTaskVerb = async (verb) => {
+			ran.push(verb);
+			return verb !== "snapshot";
+		};
+		card.handleKey("y", EMPTY);
+		await flush();
+		expect(ran).toEqual(["snapshot"]);
+		expect(calls.verbs).toEqual([]);
+	});
+
 	test("y allow is always offered: a next that is not a command chain falls back to the documented one", async () => {
 		const odd: TaskView = {
 			...redMain,

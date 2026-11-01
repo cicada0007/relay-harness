@@ -208,6 +208,7 @@ export async function runNotARepo(options: {
 		repos,
 		usage,
 		...(options.home ? { home: options.home } : {}),
+		...(isHomeFolder(options.cwd, options.home) ? { atHome: true } : {}),
 	};
 	const screen = new InlineScreen(options.write, () => options.size().rows);
 	let state = { selected: 0, leaving: false };
@@ -218,7 +219,7 @@ export async function runNotARepo(options: {
 	screen.draw(render());
 	return new Promise((resolve) => {
 		const stop = options.keys.listen((key) => {
-			const next = notARepoKey(state, key, repos);
+			const next = notARepoKey(state, key, repos, { atHome: data.atHome === true });
 			state = next.state;
 			if (!next.action) {
 				screen.draw(render());

@@ -255,7 +255,7 @@ relay send <agent> <message>
 relay schedule <list|add|edit|cancel>
 relay status
 relay service status
-relay doctor [--fix] [--all]
+relay doctor [--fix] [--all] [--json] [--verbose]
 relay shutdown [--all] [--force]
 relay login
 relay logout
@@ -273,6 +273,14 @@ relay config
 See [Relay Packages](packages.md) for package sources and security notes.
 
 `relay help` shows the eight commands of a task's whole life: `init`, `queue`, `status`, `watch`, `answer`, `why`, `merge` and `retry`. `relay help --all` shows every command and option.
+
+### When something is wrong: `relay doctor`
+
+`relay doctor` shows how Relay is set up on this machine: the copies of Relay installed (the native one in `~/.relay/bin`, an npm one), the background service (running, stopped, starting, or stuck holding its lock), who holds its lock, its socket, both versions, your sign-ins and where the logs are. Each problem is one line with the command that fixes it; it exits 1 while something is left to fix.
+
+`relay doctor --fix` does what loses no work: it ends a service that holds its lock but no longer answers, removes a dead socket, restarts an older idle service with this version, removes a second npm copy of Relay (`npm uninstall -g`; when npm cannot run it prints that command), and cleans up leftover services. `--json` prints the report for a script; `--verbose` adds every background-service socket on the machine.
+
+Starting a task checks the folder first. Not a git repository, no commits yet, a detached HEAD or uncommitted changes is said in one sentence with a one-key fix where one is safe (`g` runs `git init`, `c` makes the first commit or commits your changes); nothing is committed without the key. Esc goes back to the task.
 
 ### Tasks from the shell
 
