@@ -24,6 +24,7 @@
 import type { Component, OverlayHandle, OverlayOptions } from "@relay/tui";
 import { truncateToWidth } from "@relay/tui";
 import type { TaskBoard, TaskVerb } from "../../../cli/task-verbs.js";
+import { type AskingPrompt, PromptAnswers } from "./prompt-answers.js";
 
 /** M07: the live region above the prompt is at most this many rows; anything past it is cut. */
 export const LIVE_REGION_MAX_ROWS = 12;
@@ -66,8 +67,12 @@ export interface ChatSurfaceHost {
 	promptReplacement?(): Component | undefined;
 	/** Opens a link in the person's browser (a pull request). */
 	openUrl(url: string): void;
-	/** Runs a task verb in the chat exactly as its slash command does: `/why 214` prints into the chat. */
-	runTaskVerb(verb: TaskVerb, args?: string): Promise<void>;
+	/**
+	 * Runs a task verb in the chat exactly as its slash command does: `/why 214` prints into the chat. Resolves false
+	 * when the verb failed (1 Nov 2026), so a chain of verbs stops there; void or true is success.
+	 */
+	// biome-ignore lint/suspicious/noConfusingVoidType: hosts and fakes that predate the result still resolve void.
+	runTaskVerb(verb: TaskVerb, args?: string): Promise<boolean | void>;
 	/** Shows an overlay (C-f's Esc overlays). The component closes it with the handle. */
 	showOverlay(component: Component, options?: OverlayOptions): OverlayHandle;
 	/** One dim line in the status area, for a moment. */
@@ -210,6 +215,7 @@ export class ChatSurface {
 	private readonly blocks: LiveBlock[] = [];
 	private readonly segments: StatusSegment[] = [];
 	private readonly keys: ChatKeyHandler[] = [];
+	private readonly answers = new PromptAnswers();
 	private readonly boardListeners = new Set<(board: TaskBoard | undefined) => void>();
 	private readonly agentListeners = new Set<(event: ChatAgentEvent) => void>();
 	private readonly disposers: Dispose[] = [];
@@ -247,6 +253,39 @@ export class ChatSurface {
 	addKeyHandler(handler: ChatKeyHandler): Dispose {
 		this.keys.push(handler);
 		return () => this.remove(this.keys, handler);
+	}
+
+	/**
+	 * Added 1 Nov 2026 (developer-grade round): a question in the chat that waits for the person. While it asks, a word
+	 * typed into the prompt that names one of its keys ("yes", "no", "2", "queue") answers it on Enter, and the rest of
+	 * a word whose first key already answered ("es" after `y`) is not typed into the prompt (`prompt-answers.ts`).
+	 */
+	addPrompt(prompt: AskingPrompt): Dispose {
+		return this.answers.add(prompt);
+	}
+
+	/** The newest question that asks now, if any. */
+	askingPrompt(): AskingPrompt | undefined {
+		return this.answers.asking();
+	}
+
+	/**
+	 * Every key from the terminal comes here first (the chat's input listener): the answer layer, then the parts'
+	 * handlers (`dispatchKey`). True when either took it.
+	 */
+	routeKey(data: string, context: KeyContext): boolean {
+		const host = this.host;
+		if (host) {
+			try {
+				if (this.answers.route(data, context, host)) {
+					host.requestRender();
+					return true;
+				}
+			} catch {
+				// The answer layer never stops a key reaching the parts.
+			}
+		}
+		return this.dispatchKey(data, context);
 	}
 
 	/** Told each new board, and once now with the latest. */

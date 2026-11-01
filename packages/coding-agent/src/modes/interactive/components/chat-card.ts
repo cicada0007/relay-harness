@@ -33,6 +33,7 @@ import type { PlanProvider, TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
 import { box, type FrameTone, rule } from "./card-frame.js";
 import type { ChatSurfaceHost, KeyContext } from "./chat-surface.js";
+import { numberedKeys, type PromptKey } from "./prompt-answers.js";
 
 /** At this width and above a card uses its wide label column and shows every detail beside a choice. */
 export const CARD_WIDE = 100;
@@ -258,6 +259,68 @@ export abstract class ChatCard implements Component {
 		this.host.requestRender();
 	}
 
+	/**
+	 * Added 1 Nov 2026 (developer-grade round): the keys the menu shows, for typed answers (`prompt-answers.ts`). A row
+	 * of keys gives its letters (the capital, or "y", is the yes; "n" the no); a numbered menu its digits, with the yes
+	 * and no read from the choices' words ("Yes, add WebKit and retry", "Leave it for later"). Empty while not asking.
+	 */
+	answerKeys(): PromptKey[] {
+		const menu = this.menu();
+		if (!menu || !this.isActive()) return [];
+		const keys: PromptKey[] = [];
+		const lettered = menu.choices.filter((choice) => choice.key && !choice.key.startsWith("/"));
+		for (const choice of lettered) {
+			const key = choice.key as string;
+			const first = choice.label
+				.trim()
+				.toLowerCase()
+				.split(/[\s,.—-]+/u)[0];
+			keys.push({
+				key,
+				...(first && first.length > 1 ? { words: [first] } : {}),
+				...(key.toLowerCase() === "y" || (/^[A-Z]$/u.test(key) && !keys.some((each) => each.yes))
+					? { yes: true }
+					: {}),
+				...(key.toLowerCase() === "n" ? { no: true } : {}),
+			});
+		}
+		if (menu.style !== "keys") {
+			const numbered = numberedKeys(menu.choices.map((choice) => choice.label));
+			const lettersSayYes = keys.some((each) => each.yes);
+			const lettersSayNo = keys.some((each) => each.no);
+			for (const each of numbered) {
+				keys.push({
+					key: each.key,
+					...(each.words ? { words: each.words } : {}),
+					...(each.yes && !lettersSayYes ? { yes: true } : {}),
+					...(each.no && !lettersSayNo ? { no: true } : {}),
+				});
+			}
+		}
+		for (const extra of menu.extra ?? []) keys.push({ key: extra.key });
+		// A question with no "no" of its own ("Retry login-loops-safari with webkit?" offers yes, a branch, close):
+		// "no" is Esc, leave it for later, the safe answer (K19). The task stays in Needs you.
+		if (!keys.some((each) => each.no)) keys.push({ key: "\x1b", no: true });
+		return keys;
+	}
+
+	/** The person chose `key`, typed as a word or pressed: a digit picks that choice and confirms it. */
+	answer(key: string): void {
+		const menu = this.menu();
+		if (!menu || !this.isActive()) return;
+		if (/^[1-9]$/u.test(key) && menu.style !== "keys") {
+			const index = Number(key) - 1;
+			if (index < menu.choices.length) void this.choose(index);
+			return;
+		}
+		this.handleKey(key, { editorFocused: true, editorEmpty: true, streaming: false });
+	}
+
+	/** Words that change when the card acts on a key: asking, or the choice it settled on. */
+	answerState(): string {
+		return `${this.isActive()}:${this.outcome ?? ""}`;
+	}
+
 	/** The menu's keys, while the card is active and the prompt is empty. True when the card took the key. */
 	handleKey(data: string, context: KeyContext): boolean {
 		if (!this.isActive() || !context.editorFocused || !context.editorEmpty) return false;
@@ -323,7 +386,10 @@ export abstract class ChatCard implements Component {
 	protected async act(action: CardAction): Promise<void> {
 		switch (action.kind) {
 			case "verbs":
-				for (const step of action.steps) await this.host.runTaskVerb(step.verb, step.args);
+				// A chain (`snapshot … && retry`) stops at the first verb that failed, as `&&` does.
+				for (const step of action.steps) {
+					if ((await this.host.runTaskVerb(step.verb, step.args)) === false) break;
+				}
 				// A retry or a snapshot change moves the task: read the board now rather than at the next refresh.
 				void this.host.refreshBoard().catch(() => undefined);
 				return;

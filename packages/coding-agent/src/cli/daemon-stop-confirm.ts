@@ -12,6 +12,7 @@
 
 import { createInterface } from "node:readline";
 import chalk from "chalk";
+import { yesNoAnswer } from "../utils/yes-no.js";
 import { isSessionBusy, type RunningDaemonProbe } from "./daemon-launch.js";
 
 /** Prompt for a yes/no answer at a TTY. Empty/anything-but-yes resolves false (default No). */
@@ -25,12 +26,7 @@ export function promptYesNoWithDefault(message: string, defaultYes: boolean): Pr
 		const rl = createInterface({ input: process.stdin, output: process.stdout });
 		rl.question(`${message} ${defaultYes ? "[Y/n]" : "[y/N]"} `, (answer) => {
 			rl.close();
-			const normalized = answer.trim().toLowerCase();
-			if (normalized === "") {
-				resolve(defaultYes);
-				return;
-			}
-			resolve(normalized === "y" || normalized === "yes");
+			resolve(yesNoAnswer(answer, defaultYes));
 		});
 	});
 }

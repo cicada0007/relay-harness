@@ -142,6 +142,8 @@ import {
 	BACKGROUND_SERVICE_RECONNECTED,
 	BACKGROUND_SERVICE_RECONNECTING,
 	chatConnectionClosedMessage,
+	errorLine,
+	plainFailure,
 } from "../../core/friendly-errors.js";
 import { emptyGoalState, formatGoalUsage, GOAL_CONTEXT_PREVIEW_LABEL, type GoalState } from "../../core/goals.js";
 import { ensureKernelPython } from "../../core/kernel/bootstrap.js";
@@ -214,6 +216,7 @@ import {
 	SLASH_COMMAND_SURFACE,
 	TASK_SLASH_COMMAND_NAMES,
 } from "../../core/slash-commands.js";
+import { divertStrayStderr } from "../../core/stray-output.js";
 import { finishedFile, finishedOf, finishedOffBoard, noteFinished, readFinished } from "../../core/tasks/finished.js";
 import {
 	captureAgentCommandUsed,
@@ -228,7 +231,7 @@ import { getChangelogPath, parseChangelog } from "../../utils/changelog.js";
 import { copyToClipboard, describeCopy } from "../../utils/clipboard.js";
 import { readClipboardImage } from "../../utils/clipboard-image.js";
 import { copyDeviceCode } from "../../utils/device-code-clipboard.js";
-import { parseGitUrl } from "../../utils/git.js";
+import { findGitPaths, parseGitUrl } from "../../utils/git.js";
 import { detectNoBrowser, type NoBrowser } from "../../utils/headless.js";
 import { resizeImage } from "../../utils/image-resize.js";
 import { openUrl } from "../../utils/open-url.js";
@@ -402,7 +405,7 @@ import {
 import { UserMessageComponent } from "./components/user-message.js";
 import { UserMessageSelectorComponent } from "./components/user-message-selector.js";
 import { USER_PROMPT_PREFIX } from "./components/user-row.js";
-import { findSessionToContinue } from "./continue-hint.js";
+import { findSessionToContinue, formatLastChat } from "./continue-hint.js";
 import { CtrlCLadder, LADDER_ARM_MS } from "./control/ctrl-c-ladder.js";
 import { exitLines, runningAgents } from "./control/exit-words.js";
 import { INTERRUPTED_WORDS } from "./control/interrupted.js";
@@ -1212,7 +1215,7 @@ export class InteractiveMode {
 	/** Set once the editor text moved into the stash for the agents view, so it is not written twice. */
 	private promptDraftEditorInStash = false;
 	/** The folder's last recent session, selected in the agents view that ← opens from this empty chat. */
-	private continueTarget: { id: string } | undefined;
+	private continueTarget: { id: string; name?: string; firstMessage: string; modified: Date } | undefined;
 	private pendingSubmittedPromptStash: PromptStash | undefined;
 	private inputSubmissionGeneration = 0;
 	private inputSubmissionsPending = 0;
@@ -1429,6 +1432,8 @@ export class InteractiveMode {
 
 	private headerContainer: Container;
 
+	/** Puts stderr back after the chat diverted stray writes to a log (decision 19). */
+	private restoreStderr: (() => void) | undefined;
 	private builtInHeader: Component | undefined = undefined;
 
 	private customHeader: (Component & { dispose?(): void }) | undefined = undefined;
@@ -1472,6 +1477,9 @@ export class InteractiveMode {
 		this.version = VERSION;
 		this.ui = new TUI(new ProcessTerminal(), this.settingsManager.getShowHardwareCursor());
 		this.ui.setClearOnShrink(this.settingsManager.getClearOnShrink());
+		// Decision 19: the chat owns the whole terminal. The transcript fills it and the composer and status line are
+		// always its last rows, at any size; output stays inline, so the terminal's own scrollback keeps the past.
+		this.ui.setAnchorBottom(true);
 		this.ui.onCopy = (text) => {
 			void this.copyFullscreenSelection(text);
 		};
@@ -1649,8 +1657,9 @@ export class InteractiveMode {
 
 	/** Looks up, after the first frame, whether this empty chat should offer the folder's last session. */
 	private async loadContinueHint(): Promise<void> {
-		// ← reaches the session through the agents view, which only a daemon-backed chat has.
-		if (!this.options.returnToAgentsView || !this.isNewChat()) return;
+		// ← reaches the session through the agents view, which only a daemon-backed chat has; the line under the header
+		// that says where you left off (1 Nov 2026) shows either way.
+		if (!this.isNewChat()) return;
 		const cwd = this.getCurrentCwd();
 		const info = await findSessionToContinue({
 			sessionDir: this.connectionState?.sessionDir ?? getSessionsDir(),
@@ -2020,6 +2029,13 @@ export class InteractiveMode {
 		this.setupEditorSubmitHandler();
 
 		this.ui.start();
+		// Decision 19: a stray stderr write while the chat draws the terminal would land mid-screen; it goes to a log.
+		if (process.stderr.isTTY && process.stdout.isTTY) {
+			this.restoreStderr = divertStrayStderr({
+				logPath: path.join(getLogsDir(), "chat-stderr.log"),
+				isLive: () => this.isInitialized && !this.ui.isStopped,
+			});
+		}
 		this.chatScreen = new ChatScreen(
 			{
 				isTTY: process.stdout.isTTY === true,
@@ -2476,11 +2492,18 @@ export class InteractiveMode {
 		return {
 			version: this.version,
 			cwd: () => this.getCurrentCwd(),
-			branch: () => this.footerDataProvider.getGitBranch() ?? undefined,
+			// T01's words outside a repository ("~ · not a repo"), never a branch of the home folder (1 Nov 2026).
+			branch: () =>
+				this.footerDataProvider.getGitBranch() ??
+				(fs.existsSync(this.getCurrentCwd()) && findGitPaths(this.getCurrentCwd()) === null
+					? "not a repo"
+					: undefined),
 			agents: () => this.headerAgents,
-			// Design spec H13 (1 Nov 2026): no tips at rest. C01 and T03 draw nothing under the header, so the folder's last
-			// chat is no longer offered there ("Continue “…” (←)"); ← still selects it in the agents view.
-			hint: () => undefined,
+			// Design spec H13 (1 Nov 2026): no tips at rest. **Amendment, 1 Nov 2026 (developer-grade round):** where you
+			// left off is not a tip: reopening Relay in a folder says its last chat, how long ago, and how to pick it up
+			// ("Last chat here: “…” · 2h ago · /resume picks it up"), while this chat is still new. Home shows the tasks.
+			hint: () =>
+				this.continueTarget && this.isNewChat() ? formatLastChat(this.continueTarget, Date.now()) : undefined,
 		};
 	}
 
@@ -2607,7 +2630,7 @@ export class InteractiveMode {
 				editorEmpty: editorFocused && this.editor.getText().length === 0,
 				streaming: this.isAgentStreaming(),
 			};
-			return this.chatSurface.dispatchKey(data, context) ? { consume: true } : undefined;
+			return this.chatSurface.routeKey(data, context) ? { consume: true } : undefined;
 		});
 		void this.refreshTaskBoard();
 		this.taskBoardTimer = setInterval(() => void this.refreshTaskBoard(), TASK_BOARD_REFRESH_MS);
@@ -2623,8 +2646,14 @@ export class InteractiveMode {
 
 	/** Reads this repository's tasks through the task verbs' port, as `relay status` does. One read at a time. */
 	private refreshTaskBoard(): Promise<TaskBoard | undefined> {
-		this.taskBoardReading ??= queueTaskPorts(this.workRepoCwd(), { chat: true })
-			.board()
+		// The home folder, or any folder in no repository, has no tasks (1 Nov 2026): never read ~ as a repository.
+		const read = (): Promise<TaskBoard | undefined> => {
+			const repo = this.workRepoCwd();
+			return fs.existsSync(repo) && findGitPaths(repo) === null
+				? Promise.resolve(undefined)
+				: queueTaskPorts(repo, { chat: true }).board();
+		};
+		this.taskBoardReading ??= read()
 			.catch(() => undefined)
 			.then((board) => {
 				this.taskBoard = board;
@@ -6599,10 +6628,10 @@ export class InteractiveMode {
 					return;
 				}
 				// Decision 20: Relay's own checks in the chat, the same report as `relay doctor`.
-				if (commandName === "doctor" && !commandArgs) {
+				if (commandName === "doctor") {
 					this.echoLocalCommand(text);
 					this.editor.setText("");
-					await this.handleDoctorCommand();
+					await this.handleDoctorCommand(commandArgs);
 					return;
 				}
 				// /chat is run by the chat's own part; reached here, there is no chat surface to run it on.
@@ -9757,7 +9786,7 @@ export class InteractiveMode {
 
 	showError(errorMessage: string): void {
 		this.chatContainer.addChild(new Spacer(1));
-		this.chatContainer.addChild(new Text(theme.fg("error", `Error: ${errorMessage}`), 1, 0));
+		this.chatContainer.addChild(new Text(theme.fg("error", errorLine(errorMessage)), 1, 0));
 		this.ui.requestRender();
 	}
 
@@ -11105,6 +11134,7 @@ export class InteractiveMode {
 		options?: Parameters<ExtensionCommandContext["switchSession"]>[1],
 	): Promise<{ cancelled: boolean }> {
 		this.stopWorkingLoader();
+		const cwdBefore = this.getCurrentCwd();
 		try {
 			const result = options?.withSession
 				? await this.getLocalSessionHost().switchSession(sessionPath, {
@@ -11115,7 +11145,16 @@ export class InteractiveMode {
 				return result;
 			}
 			await this.renderCurrentSessionState();
-			this.showStatus("Resumed session");
+			// A chat belongs to the folder it was started in; resuming one from another folder moves this chat there.
+			// Never silently (1 Nov 2026): say where it works now, and how to start fresh where the person was.
+			const cwdAfter = this.getCurrentCwd();
+			if (cwdAfter !== cwdBefore) {
+				this.showWarning(
+					`This chat belongs to ${tildePath(cwdAfter)}, so it now works there, not in ${tildePath(cwdBefore)}. To work in ${tildePath(cwdBefore)}, quit and run relay there.`,
+				);
+			} else {
+				this.showStatus("Resumed session");
+			}
 			return result;
 		} catch (error: unknown) {
 			if (error instanceof MissingSessionCwdError) {
@@ -12907,53 +12946,44 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 		this.ui.requestRender();
 	}
 
-	/** /doctor: `relay doctor`'s report, run by this same Relay, printed in the chat. */
-	private async handleDoctorCommand(): Promise<void> {
-		const entrypoint = process.argv[1];
-		if (!entrypoint) {
-			this.showError(`Relay could not find its own program to run its checks. Run ${APP_NAME} doctor in a shell.`);
-			return;
-		}
-		this.showStatus("Checking Relay's setup…");
-		const result = await new Promise<{ code: number | null; out: string }>((resolveRun) => {
-			let out = "";
-			const child = spawn(process.execPath, [...process.execArgv, entrypoint, "doctor"], {
-				cwd: this.getCurrentCwd(),
-				env: process.env,
-				stdio: ["ignore", "pipe", "pipe"],
-			});
-			const timer = setTimeout(() => child.kill("SIGTERM"), 60_000);
-			child.stdout?.on("data", (chunk) => {
-				out += String(chunk);
-			});
-			child.stderr?.on("data", (chunk) => {
-				out += String(chunk);
-			});
-			child.on("error", () => {
-				clearTimeout(timer);
-				resolveRun({ code: null, out });
-			});
-			child.on("close", (code) => {
-				clearTimeout(timer);
-				resolveRun({ code, out });
-			});
-		});
-		const report = result.out.replace(/\s+$/u, "");
-		if (result.code === null || !report) {
-			this.showError(
-				`Relay's checks did not finish here. Run ${APP_NAME} doctor in a shell for the full report; logs are in ${getLogsDir()}.`,
+	/**
+	 * /doctor and /doctor --fix: `relay doctor`'s own report (`runDoctorCommand`, the reliability lane's checks), run in
+	 * this process and printed in the chat line by line. Removing a second copy of Relay is asked here, in the chat.
+	 */
+	private async handleDoctorCommand(args = ""): Promise<void> {
+		const words = splitSlashArgs(args);
+		const fix = words.includes("--fix") || words.includes("fix");
+		const verbose = words.includes("--verbose");
+		this.showStatus(fix ? "Checking Relay's setup and fixing what it safely can…" : "Checking Relay's setup…");
+		const lines: string[] = [];
+		try {
+			const { runDoctorCommand, defaultDoctorDeps } = await import("../../cli/doctor-command.js");
+			await runDoctorCommand(
+				{
+					fix,
+					all: false,
+					json: false,
+					verbose,
+					confirm: (question) => this.showExtensionConfirm("Relay doctor", question),
+				},
+				defaultDoctorDeps(),
+				(line) => lines.push(line),
 			);
+		} catch (error) {
+			this.showError(plainFailure(`Relay's checks did not finish (${APP_NAME} doctor in a shell runs them)`, error));
 			return;
 		}
+		const report = lines.join("\n").replace(/\s+$/u, "");
 		this.chatContainer.addChild(new Spacer(1));
-		this.chatContainer.addChild(new Text(report, 1, 0));
+		this.chatContainer.addChild(new Text(report || theme.fg("dim", "Relay's checks found nothing to say."), 1, 0));
 		this.ui.requestRender();
 	}
 
-	private async handleTaskVerbCommand(verb: TaskVerb, args: string): Promise<void> {
+	private async handleTaskVerbCommand(verb: TaskVerb, args: string): Promise<boolean> {
 		const lines: string[] = [];
+		let code: number;
 		try {
-			await runTaskVerb(
+			code = await runTaskVerb(
 				verb,
 				splitSlashArgs(args),
 				queueTaskPorts(this.getCurrentCwd(), {
@@ -12968,12 +12998,14 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 				}),
 			);
 		} catch (error) {
-			this.showError(error instanceof Error ? error.message : String(error));
-			return;
+			// Decision 21: one sentence with the command; a raw error goes to the client log.
+			this.showError(plainFailure(`/${verb} failed`, error));
+			return false;
 		}
 		this.chatContainer.addChild(new Spacer(1));
 		this.chatContainer.addChild(new Text(lines.join("\n"), 1, 0));
 		this.ui.requestRender();
+		return code === 0;
 	}
 
 	/** D-96: learns what a message says about the person, and says so in one dim line. Never in the way. */
@@ -13169,6 +13201,8 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 	}
 
 	stop(options: { preserveAltScreen?: boolean } = {}): void {
+		this.restoreStderr?.();
+		this.restoreStderr = undefined;
 		disposeNotifyHub();
 		this.connectionNotices?.close();
 		this.connectionNotices = undefined;
@@ -13210,4 +13244,9 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 			this.isInitialized = false;
 		}
 	}
+}
+
+function tildePath(path: string): string {
+	const home = os.homedir();
+	return path === home || path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 }

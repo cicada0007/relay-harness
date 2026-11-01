@@ -187,6 +187,9 @@ export interface TaskVerbPorts {
 
 /** Runs one verb. Returns the exit code; a mistake the person can fix is thrown as an Error with the fix in it. */
 export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVerbPorts): Promise<number> {
+	// `snapshot` has its own flags (`--add webkit`, `--allow-failing`): its words go to it as they are. Parsed here, the
+	// stop card's "Yes, add webkit and retry" failed with "Unknown option '--add'" (1 Nov 2026).
+	if (verb === "snapshot") return given.snapshot(args);
 	const { values, positionals } = parseArgs({
 		args,
 		strict: true,
@@ -394,8 +397,6 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 			);
 			return 0;
 		}
-		case "snapshot":
-			return ports.snapshot(args);
 		case "lessons":
 			return lessons(ports, positionals, json);
 	}

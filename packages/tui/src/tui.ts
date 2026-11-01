@@ -377,6 +377,15 @@ export class TUI extends Container {
 	private linear: { writer: LinearWriter; scroll: Component[]; dock: Component; settleTimer?: NodeJS.Timeout } | null =
 		null;
 	private preserveViewportOnNextRender = false; // One-shot: repaint visible viewport in place instead of replaying scrollback
+	// Bottom-anchored inline rendering (decision 19, foundations §4a): see setAnchorBottom().
+	private anchorBottom = false;
+	// The components' own lines of the last anchored frame, before the blank rows that anchor it to the bottom.
+	private previousContent: string[] = [];
+	// One quiet repaint of the whole screen a moment after anchored frames, so anything another writer left on it
+	// (a stray write, a child process) is painted over even on rows the chat did not change.
+	private healTimer: NodeJS.Timeout | undefined;
+	private lastCursorScreen: { row: number; col: number } | null = null;
+	static readonly HEAL_DELAY_MS = 1000;
 	private stopped = false;
 	private fullscreenLeftMouseDragged = false;
 	private fullscreenPressedHyperlink: string | null = null;
@@ -399,6 +408,7 @@ export class TUI extends Container {
 			hardwareCursorRow: number;
 			maxLinesRendered: number;
 			previousViewportTop: number;
+			previousContent: string[];
 		};
 	} | null = null;
 	private static readonly WHEEL_SCROLL_LINES = 3;
@@ -536,6 +546,34 @@ export class TUI extends Container {
 	 */
 	setClearOnShrink(enabled: boolean): void {
 		this.clearOnShrink = enabled;
+	}
+
+	/**
+	 * Bottom-anchored inline rendering (decision 19; foundations §4a "content anchored to the bottom, like a real
+	 * terminal"). Every frame fills the whole screen: when the content is shorter than the terminal, blank rows go above
+	 * it, so the last component (the composer and the status line) is always the last rows of the terminal, at any size
+	 * and after any resize. The output stays inline on the primary screen, so what scrolls off the top lands in the
+	 * terminal's own scrollback, written there once, and is read with the terminal's own scrolling and search.
+	 *
+	 * Because a frame always covers the screen, rows are painted by absolute position (CUP) rather than by moves
+	 * relative to where the last frame left the cursor. Output that bypasses the renderer (a stray write to stdout or
+	 * stderr, a child process) therefore can never shift later frames down the screen and leave a copy of the top of
+	 * the chat above them; the next change to a row simply paints over it.
+	 */
+	setAnchorBottom(enabled: boolean): void {
+		if (this.anchorBottom === enabled) return;
+		this.anchorBottom = enabled;
+		this.previousContent = [];
+		this.requestRender();
+	}
+
+	getAnchorBottom(): boolean {
+		return this.anchorBottom;
+	}
+
+	/** Whether the renderer is stopped (after stop(), until the next start()): the terminal is not the TUI's then. */
+	get isStopped(): boolean {
+		return this.stopped;
 	}
 
 	setFocus(component: Component | null): void {
@@ -742,12 +780,19 @@ export class TUI extends Container {
 			this.terminal.write(linear.writer.finish(this.applyLineResets(linear.scroll.flatMap((c) => c.render(width)))));
 		}
 		this.stopped = true;
+		if (this.healTimer) {
+			clearTimeout(this.healTimer);
+			this.healTimer = undefined;
+		}
 		if (this.renderTimer) {
 			clearTimeout(this.renderTimer);
 			this.renderTimer = undefined;
 		}
 		// Move cursor to the end of the content to prevent overwriting/artifacts on exit
-		if (!preserveAltScreen && this.previousLines.length > 0) {
+		if (!preserveAltScreen && this.anchorBottom && this.previousLines.length > 0) {
+			// An anchored frame ends on the last row of the screen.
+			this.terminal.write(`\x1b[${Math.max(1, this.terminal.rows)};1H\r\n`);
+		} else if (!preserveAltScreen && this.previousLines.length > 0) {
 			const targetRow = this.previousLines.length; // Line after the last content
 			const lineDiff = targetRow - this.hardwareCursorRow;
 			if (lineDiff > 0) {
@@ -834,6 +879,7 @@ export class TUI extends Container {
 				hardwareCursorRow: this.hardwareCursorRow,
 				maxLinesRendered: this.maxLinesRendered,
 				previousViewportTop: this.previousViewportTop,
+				previousContent: this.previousContent,
 			},
 		};
 		this.terminal.enterAltScreen();
@@ -863,6 +909,7 @@ export class TUI extends Container {
 		this.hardwareCursorRow = inlineState.hardwareCursorRow;
 		this.maxLinesRendered = inlineState.maxLinesRendered;
 		this.previousViewportTop = inlineState.previousViewportTop;
+		this.previousContent = inlineState.previousContent;
 		// synchronous so the flush also happens on shutdown, where a scheduled render never fires
 		if (options.flush !== false && !this.stopped) {
 			this.doRender();
@@ -900,6 +947,7 @@ export class TUI extends Container {
 		const rows = Math.max(1, this.terminal.rows);
 		this.terminal.write(`\r${"\n".repeat(rows)}\x1b[${rows}A`);
 		this.previousLines = [];
+		this.previousContent = [];
 		this.previousWidth = 0;
 		this.previousHeight = 0;
 		this.cursorRow = 0;
@@ -919,6 +967,7 @@ export class TUI extends Container {
 		const transcript = linear.scroll.flatMap((component) => component.render(width));
 		this.terminal.write(linear.writer.finish(this.applyLineResets(transcript)));
 		this.previousLines = [];
+		this.previousContent = [];
 		this.previousWidth = 0;
 		this.previousHeight = 0;
 		this.cursorRow = 0;
@@ -1751,6 +1800,147 @@ export class TUI extends Container {
 		}
 	}
 
+	/**
+	 * One bottom-anchored frame (see setAnchorBottom). The frame is the content with blank rows put in where needed so
+	 * it is at least a screen tall; the screen shows its last `rows` lines, and the lines above them are in the
+	 * terminal's scrollback ("committed"). Committed lines are never written again:
+	 * - the content grew: the screen rows are brought up to date in place, then the new lines are written below the
+	 *   last row, which scrolls the top rows into scrollback exactly once;
+	 * - the content shrank below what is committed (a loader line went away): blank rows go in at the top of the screen
+	 *   instead of drawing committed lines a second time, unless what is committed changed too (a rebuild), when the
+	 *   screen shows the last screenful of the new content;
+	 * - the first frame is written from where the cursor is, so the shell's own lines above it scroll into scrollback;
+	 * - a resize (or a forced redraw) repaints the screen from the top, since the terminal has reflowed it.
+	 */
+	private renderAnchored(): void {
+		this.overlaySelectionRegions = [];
+		const width = this.terminal.columns;
+		const height = Math.max(1, this.terminal.rows);
+		const content = this.render(width);
+		const previous = this.previousLines;
+		const first = previous.length === 0;
+		const resized = !first && (this.previousWidth !== width || this.previousHeight !== height);
+		const committed = first || resized ? 0 : Math.max(0, previous.length - this.previousHeight);
+
+		// Where the anchoring blank rows go: under the committed lines when they still stand, else at the very top.
+		let base = Math.max(0, content.length - height);
+		if (committed > 0 && content.length >= committed) {
+			let kept = content.length >= this.previousContent.length;
+			if (!kept) {
+				kept = true;
+				for (let i = 0; i < committed; i++) {
+					if (content[i] !== this.previousContent[i]) {
+						kept = false;
+						break;
+					}
+				}
+			}
+			if (kept) base = committed;
+		}
+		const pad = Math.max(0, height - (content.length - base));
+		// A copy: the cursor marker and the line resets below change the frame's lines in place.
+		let frame = [...content.slice(0, base), ...new Array<string>(pad).fill(""), ...content.slice(base)];
+
+		if (this.overlayStack.length > 0) frame = this.compositeOverlays(frame, width, height);
+		const cursorPos = this.extractCursorPosition(frame, height);
+		frame = this.applyLineResets(frame);
+		for (let i = 0; i < frame.length; i++) {
+			const line = frame[i];
+			if (!isImageLine(line) && visibleWidth(line) > width) frame[i] = sliceByColumn(line, 0, width, true);
+		}
+		const top = frame.length - height;
+
+		let buffer = "\x1b[?2026h";
+		const row = (screenRow: number, line: string) => `\x1b[${screenRow + 1};1H\x1b[2K${line}`;
+		if (first) {
+			buffer += `\r${frame.join("\r\n")}`;
+		} else if (resized) {
+			this.fullRedrawCount += 1;
+			buffer += this.deleteKittyImages(this.previousKittyImageIds);
+			for (let r = 0; r < height; r++) buffer += row(r, frame[top + r] ?? "");
+		} else {
+			const previousTop = previous.length - height;
+			// The screen shows previous[previousTop + r] on row r. Bring every row up to date where it changed.
+			const changed: number[] = [];
+			if (top >= previousTop) {
+				for (let r = 0; r < height; r++) {
+					if (frame[previousTop + r] !== previous[previousTop + r]) changed.push(r);
+				}
+			} else {
+				this.fullRedrawCount += 1;
+				for (let r = 0; r < height; r++) {
+					if (frame[top + r] !== previous[previousTop + r]) changed.push(r);
+				}
+			}
+			if (changed.length > 0) {
+				buffer += this.deleteChangedKittyImages(
+					previousTop + changed[0],
+					previousTop + changed[changed.length - 1],
+				);
+			}
+			const from = top >= previousTop ? previousTop : top;
+			for (const r of changed) buffer += row(r, frame[from + r] ?? "");
+			// New lines go below the last row: each one scrolls the top row into scrollback.
+			if (top > previousTop) {
+				buffer += `\x1b[${height};1H`;
+				for (let i = previousTop + height; i < frame.length; i++) buffer += `\r\n\x1b[2K${frame[i]}`;
+			}
+			this.noteLiveRows(changed.length);
+		}
+		// The hardware cursor: on the composer's marker when it is on screen, else hidden.
+		if (cursorPos && cursorPos.row >= top) {
+			buffer += `\x1b[${cursorPos.row - top + 1};${cursorPos.col + 1}H`;
+			this.hardwareCursorRow = cursorPos.row;
+		} else {
+			buffer += `\x1b[${height};1H`;
+			this.hardwareCursorRow = frame.length - 1;
+		}
+		buffer += "\x1b[?2026l";
+		this.emit(buffer);
+		if (cursorPos && this.showHardwareCursor) this.terminal.showCursor();
+		else this.terminal.hideCursor();
+
+		this.cursorRow = frame.length - 1;
+		this.maxLinesRendered = frame.length;
+		this.previousViewportTop = top;
+		this.previousLines = frame;
+		this.previousContent = content;
+		this.lastCursorScreen =
+			cursorPos && cursorPos.row >= top ? { row: cursorPos.row - top, col: cursorPos.col } : null;
+		this.scheduleHeal();
+		this.previousKittyImageIds = this.collectKittyImageIds(frame);
+		this.previousWidth = width;
+		this.previousHeight = height;
+	}
+
+	private scheduleHeal(): void {
+		if (this.healTimer) return;
+		this.healTimer = setTimeout(() => {
+			this.healTimer = undefined;
+			this.healAnchoredScreen();
+		}, TUI.HEAL_DELAY_MS);
+		this.healTimer.unref?.();
+	}
+
+	/**
+	 * Paints the last anchored frame over the whole screen again. Each row is written over itself and then erased to
+	 * its end (no erase first), so rows that are already right do not flicker, even without synchronized output.
+	 */
+	private healAnchoredScreen(): void {
+		if (this.stopped || !this.anchorBottom || this.fullscreen || this.linear) return;
+		const frame = this.previousLines;
+		const height = this.previousHeight;
+		if (frame.length === 0 || height !== this.terminal.rows || this.previousWidth !== this.terminal.columns) return;
+		if (this.previousKittyImageIds.size > 0) return;
+		const top = frame.length - height;
+		let buffer = "\x1b[?2026h";
+		for (let r = 0; r < height; r++) buffer += `\x1b[${r + 1};1H${frame[top + r] ?? ""}\x1b[K`;
+		const cursor = this.lastCursorScreen;
+		buffer += cursor ? `\x1b[${cursor.row + 1};${cursor.col + 1}H` : `\x1b[${height};1H`;
+		buffer += "\x1b[?2026l";
+		this.terminal.write(this.syncOutput ? buffer : buffer.replaceAll(SYNC_BEGIN, "").replaceAll(SYNC_END, ""));
+	}
+
 	private doRender(): void {
 		if (this.stopped) return;
 		if (this.linear) {
@@ -1760,6 +1950,11 @@ export class TUI extends Container {
 		if (this.fullscreen) {
 			this.preserveViewportOnNextRender = false;
 			this.renderFullscreen();
+			return;
+		}
+		if (this.anchorBottom) {
+			this.preserveViewportOnNextRender = false;
+			this.renderAnchored();
 			return;
 		}
 		// One-shot: consume here so it never leaks into a later render.

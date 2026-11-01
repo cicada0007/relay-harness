@@ -879,13 +879,16 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	},
 	{
 		path: ["doctor"],
-		usage: "doctor [--fix] [--all] [--json]",
-		brief: "Check Relay's background service, and clean up after it",
-		summary: "Inspect and safely clean up background services",
+		usage: "doctor [--fix] [--all] [--json] [--verbose]",
+		brief: "Check installs, the background service and sign-ins",
+		summary: "Check installs, the background service and sign-ins, and fix what it safely can",
+		description:
+			"Shows the copies of Relay on this machine, the background service (its version, its lock and who holds it, its socket), the sign-ins and where the logs are, with one line and one command for each problem. --fix ends a service that holds its lock but no longer answers, removes a dead socket, restarts an older idle service with this version, removes a second npm copy of Relay, and cleans up leftover services.",
 		options: [
-			"--fix   Remove stale sockets and stop idle orphaned services of this Relay",
+			"--fix   Fix what can be fixed without losing work",
 			"--all   With --fix, also clean up after other Relay setups on this machine",
 			"--json  Print JSON",
+			"--verbose  Also list every background-service socket on this machine",
 		],
 	},
 	{

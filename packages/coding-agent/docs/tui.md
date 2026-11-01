@@ -6,6 +6,10 @@ Extensions and custom tools can render custom TUI components for interactive use
 
 **Source:** [`packages/tui`](../../tui/)
 
+## The screen
+
+The chat draws inline on the terminal's primary screen and fills it: the transcript runs from the top, and the prompt and the status line are always the last rows, at any size and after resizes (`TUI.setAnchorBottom`). What scrolls off the top is in your terminal's own scrollback, so you scroll, search and copy past output the way you always do. Something that writes to the terminal behind Relay's back is painted over within a second; stray stderr output from inside the chat goes to `~/.relay/agent/logs/chat-stderr.log`.
+
 ## Component Interface
 
 All components implement:

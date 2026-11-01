@@ -7,7 +7,7 @@
  */
 
 import type { AssistantMessage } from "@relay/ai";
-import { APP_NAME } from "../config.js";
+import { APP_NAME, appendRotatingLog, getClientErrorLogPath } from "../config.js";
 import { CONNECT_HINT, providerDisplayName } from "./auth-guidance.js";
 import { type BlockerCode, providerBlocker } from "./counts/codes.js";
 
@@ -66,10 +66,99 @@ export const BACKGROUND_SERVICE_RECONNECTED = "Reconnected to Relay's background
 
 /** Said when reconnecting gave up; the error itself goes to the client log. */
 export function backgroundServiceLostMessage(): string {
-	return `Relay lost its background service and could not reconnect. Run ${APP_NAME} again to carry on.`;
+	return `Relay lost its background service and could not reconnect. Run ${APP_NAME} --continue to pick this chat up again; ${APP_NAME} doctor shows why.`;
+}
+
+/**
+ * Why a chat's session closed, in the decision-21 form (1 Nov 2026): what happened, the one command that carries on,
+ * and where the detail is. The session id, its file and the daemon log go to the client log, never to the chat (the
+ * old text was a wall of three paths).
+ */
+export type ChatSessionCloseCause =
+	| "killed"
+	| "shutdown"
+	| "completed"
+	| "replaced"
+	| "update"
+	| "update-reconnect-failed"
+	| "connection-lost";
+
+export function chatSessionClosedMessage(cause: ChatSessionCloseCause): string {
+	const carryOn = `run ${APP_NAME} --continue to pick it up`;
+	switch (cause) {
+		case "killed":
+			return `This chat's session was stopped from another window. It is saved: ${carryOn}.`;
+		case "shutdown":
+			return `Relay's background service stopped, so this chat was disconnected. It is saved: ${carryOn}; ${APP_NAME} doctor shows why it stopped.`;
+		case "completed":
+			return `This chat's session finished and closed. It is saved: ${carryOn}.`;
+		case "replaced":
+			return `Another window opened this chat's session, so this one let go. ${APP_NAME} --continue opens it here again.`;
+		case "update":
+		case "update-reconnect-failed":
+			return `Relay updated, but this window could not reconnect to the restarted background service. Your chat is saved: ${carryOn}; ${APP_NAME} doctor shows why.`;
+		case "connection-lost":
+			return `This chat lost its connection to Relay's background service. It is saved: ${carryOn}; ${APP_NAME} doctor shows why.`;
+	}
 }
 
 /** Said when a chat's connection closed with nothing more to say. */
 export function chatConnectionClosedMessage(): string {
 	return `This chat's connection closed. Run ${APP_NAME} again to carry on.`;
+}
+
+/**
+ * The error line the chat shows (decision 21). A plain sentence (one line, ending like a sentence, no stack frame, JSON
+ * body or "SomeError:" of its own) is shown as it is: "Error: " in front of "I couldn't start it: this repository has
+ * no commits yet. …" only repeated what the colour says. Anything else, an older raw message, keeps "Error: " so it
+ * still reads as one.
+ */
+export function errorLine(message: string): string {
+	const text = message.trim();
+	const plain =
+		text !== "" &&
+		!text.includes("\n") &&
+		/[.!?…)]$/u.test(text) &&
+		!/^[\w.]*(?:Error|Exception):/u.test(text) &&
+		!/\bat .+:\d+:\d+\)?/u.test(text) &&
+		!/[{[]\s*"/u.test(text);
+	return plain ? text : `Error: ${text}`;
+}
+
+/**
+ * Keeps the raw detail of a failure (stack, git's stderr) in the client log, so the chat can say one plain sentence
+ * and still point at the whole story. Never throws: the sentence is what matters.
+ */
+export function logClientError(what: string, error: unknown): void {
+	try {
+		const detail = error instanceof Error ? (error.stack ?? error.message) : String(error);
+		const stderr = (error as { stderr?: unknown })?.stderr;
+		appendRotatingLog(
+			getClientErrorLogPath(),
+			`[${new Date().toISOString()}] ${what}: ${detail}${typeof stderr === "string" && stderr ? `\n${stderr}` : ""}`,
+		);
+	} catch {
+		// The sentence is what matters.
+	}
+}
+
+/**
+ * "I couldn't start it: …" with the cause in plain words (decision 21). A message already written for a person is
+ * kept; a raw one (git's "Command failed: git rev-parse …", a stack, a wall of paths) becomes its one meaningful line,
+ * and the whole error goes to the client log, where `relay doctor` points.
+ */
+export function plainFailure(what: string, error: unknown): string {
+	const raw = error instanceof Error ? error.message : String(error);
+	const message = raw.trim().replace(/\.$/u, "");
+	if (!looksLikeRawError(message) && !message.includes("\n")) return `${what}: ${message}.`;
+	logClientError(what, error);
+	const gitLine =
+		`${typeof (error as { stderr?: unknown })?.stderr === "string" ? (error as { stderr: string }).stderr : ""}\n${raw}`
+			.split("\n")
+			.map((line) => line.trim())
+			.find((line) => /^(fatal|error):/u.test(line));
+	const cause = gitLine
+		? `git said "${gitLine.replace(/^(fatal|error):\s*/u, "").replace(/\.$/u, "")}"`
+		: "something failed";
+	return `${what}: ${cause}. Run ${APP_NAME} doctor to check this machine; the full error is in the client log.`;
 }

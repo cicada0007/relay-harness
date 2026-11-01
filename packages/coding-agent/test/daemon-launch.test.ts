@@ -240,7 +240,7 @@ describe("ensureInteractiveDaemonRunning", () => {
 		});
 		cleanups.push(daemon.close);
 
-		await expect(ensureInteractiveDaemonRunning(daemon.socketPath)).rejects.toThrow("incompatible");
+		await expect(ensureInteractiveDaemonRunning(daemon.socketPath)).rejects.toThrow("another build of");
 		expect(commands).not.toContain("list");
 		expect(commands).not.toContain("shutdown");
 	});

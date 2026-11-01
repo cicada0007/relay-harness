@@ -4,6 +4,7 @@
  */
 
 import { createInterface } from "node:readline";
+import { yesNoAnswer } from "../utils/yes-no.js";
 
 /**
  * Asks a yes-or-no question at the terminal; anything but yes is no. Undefined when nobody can answer: stdin or stdout
@@ -50,8 +51,7 @@ export function askInTerminal(
 			process.kill(process.pid, "SIGINT");
 		});
 		rl.question(`${question} [y/N] `, (answer) => {
-			const normalized = answer.trim().toLowerCase();
-			settle(normalized === "y" || normalized === "yes");
+			settle(yesNoAnswer(answer, false));
 		});
 	});
 }

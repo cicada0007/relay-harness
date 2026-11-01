@@ -347,12 +347,17 @@ export function bareVerbLine(verb: string, views: readonly TaskView[]): string {
 /** This repository's past chats, from the session files on this machine (as `continue-hint.ts` reads them). */
 export async function listPastChats(cwd: string, sessionDir?: string): Promise<PastChat[]> {
 	const sessions = await SessionManager.list(cwd, sessionDir);
-	return sessions.map((session) => ({
-		path: session.path,
-		id: session.id,
-		...(session.name ? { name: session.name } : {}),
-		modified: session.modified,
-		messageCount: session.messageCount,
-		firstMessage: session.firstMessage,
-	}));
+	// The same chats the "Last chat here: … /resume picks it up" line counts (`findSessionToContinue`): top-level
+	// chats only (a sub-agent's session is not a chat) and never one the person archived, so the line's chat is
+	// always the first row here.
+	return sessions
+		.filter((session) => (session.rlmDepth ?? 0) === 0 && session.state?.status !== "archived")
+		.map((session) => ({
+			path: session.path,
+			id: session.id,
+			...(session.name ? { name: session.name } : {}),
+			modified: session.modified,
+			messageCount: session.messageCount,
+			firstMessage: session.firstMessage,
+		}));
 }

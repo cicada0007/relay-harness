@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
 	packageCommands: [] as string[][],
 	psCalls: [] as boolean[],
 	reapCalls: [] as Array<[boolean, boolean]>,
+	doctorCalls: [] as Array<{ fix: boolean; all: boolean; json: boolean }>,
 	shutdownCalls: [] as Array<[boolean, boolean, boolean]>,
 	mcpCommands: [] as string[][],
 	logoutCommands: [] as string[][],
@@ -60,6 +61,13 @@ vi.mock("../src/core/settings-manager.js", () => ({
 	},
 }));
 
+vi.mock("../src/cli/doctor-command.js", () => ({
+	runDoctorCommand: async (options: { fix: boolean; all: boolean; json: boolean }) => {
+		mocks.doctorCalls.push(options);
+		return 0;
+	},
+}));
+
 vi.mock("../src/cli/daemon-ps.js", () => ({
 	runPs: async (json: boolean) => {
 		mocks.psCalls.push(json);
@@ -85,6 +93,7 @@ describe("public command routing", () => {
 		mocks.packageCommands.length = 0;
 		mocks.psCalls.length = 0;
 		mocks.reapCalls.length = 0;
+		mocks.doctorCalls.length = 0;
 		mocks.shutdownCalls.length = 0;
 		mocks.mcpCommands.length = 0;
 		mocks.logoutCommands.length = 0;
@@ -456,9 +465,9 @@ describe("public command routing", () => {
 		]);
 	});
 
-	it("routes doctor fixes through the safe cleanup path", async () => {
+	it("routes doctor to the doctor, with its options", async () => {
 		await handlePublicCommand(["doctor", "--fix", "--json"]);
-		expect(mocks.reapCalls).toEqual([[true, false]]);
+		expect(mocks.doctorCalls).toEqual([{ fix: true, all: false, json: true, verbose: false }]);
 	});
 
 	it("rejects the old daemon hierarchy with migration guidance", async () => {

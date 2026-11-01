@@ -36,3 +36,23 @@ export function formatContinueHint(info: Pick<SessionInfo, "name" | "firstMessag
 	const title = raw.length > TITLE_MAX_CHARS ? `${raw.slice(0, TITLE_MAX_CHARS - 1).trimEnd()}…` : raw;
 	return `Continue “${title}” (←)`;
 }
+
+/** "2h ago", "5 min ago", "just now": how long since a chat's last activity. */
+export function agoWords(ms: number): string {
+	const minutes = Math.floor(Math.max(0, ms) / 60_000);
+	if (minutes < 1) return "just now";
+	if (minutes < 60) return `${minutes} min ago`;
+	const hours = Math.floor(minutes / 60);
+	if (hours < 48) return `${hours}h ago`;
+	return `${Math.floor(hours / 24)} days ago`;
+}
+
+/**
+ * Added 1 Nov 2026 (developer-grade round): reopening Relay in a folder says where you left off, under the header,
+ * while the new chat is empty: "Last chat here: “add rate limiting to upload” · 2h ago · /resume picks it up".
+ */
+export function formatLastChat(info: Pick<SessionInfo, "name" | "firstMessage" | "modified">, now: number): string {
+	const raw = (info.name?.trim() || info.firstMessage).replace(/\s+/g, " ").trim() || "your last chat";
+	const title = raw.length > TITLE_MAX_CHARS ? `${raw.slice(0, TITLE_MAX_CHARS - 1).trimEnd()}…` : raw;
+	return `Last chat here: “${title}” · ${agoWords(now - info.modified.getTime())} · /resume picks it up`;
+}
