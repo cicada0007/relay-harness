@@ -205,12 +205,46 @@ export function workedTaskOf(view: TaskView, log: readonly TaskLogEntry[] | unde
 	return { view, arms: activities, relay };
 }
 
+/**
+ * The agent that parked the task's question (C06): it waits on the person, so it is not working. Its name when the
+ * question says it, else the task's only agent still going. Spec 1 Nov 2026 (Foundations §3): needs your answer is
+ * static, never a spinner or "Working".
+ */
+export function askerOf(view: TaskView): string | undefined {
+	if (view.state !== "needs-answer") return undefined;
+	if (view.question?.arm) return view.question.arm;
+	const going = view.arms.filter((arm) => !arm.ended);
+	return going.length === 1 ? going[0]?.name : undefined;
+}
+
+/** True while this agent waits on the person's answer. */
+export function isParked(view: TaskView, arm: ArmView): boolean {
+	return !arm.ended && askerOf(view) === arm.name;
+}
+
+/** Relay checks the task's attempts and no agent is still working on it: the verifying card's moment (C07, T12). */
+export function relayChecking(view: TaskView): boolean {
+	return (
+		view.phase === "verifying" &&
+		view.arms.length > 0 &&
+		view.arms.every(
+			(arm) =>
+				arm.ended !== undefined ||
+				arm.phase === "said-done" ||
+				arm.phase === "verifying" ||
+				(arm.checks?.length ?? 0) > 0,
+		)
+	);
+}
+
 /** The tasks being worked on a board, newest start first: running, or with a question while others keep going. */
 export function workedTasks(board: TaskBoard | undefined): WorkedTask[] {
 	if (!board) return [];
 	return board.views
 		.filter(
-			(view) => view.state === "running" || (view.state === "needs-answer" && view.arms.some((arm) => !arm.ended)),
+			(view) =>
+				view.state === "running" ||
+				(view.state === "needs-answer" && view.arms.some((arm) => !arm.ended && !isParked(view, arm))),
 		)
 		.sort((left, right) => (right.times.startedAt ?? 0) - (left.times.startedAt ?? 0))
 		.map((view) => workedTaskOf(view, board.logs?.[view.id]));
@@ -297,13 +331,31 @@ function detailWidth(length: number): number {
 	return DETAIL_COLUMN - length >= 4 ? DETAIL_COLUMN : length + 2;
 }
 
+/**
+ * The state word in its column: padded to `column`, or, when it is longer, whole and followed by two spaces. A state
+ * word is never cut: "◌ no output for 1m30s" cut to "no output …" says nothing (T04, T08; design spec 1 Nov 2026).
+ */
+export function wordCell(word: string, column: number): string {
+	const width = visibleWidth(word);
+	return width < column ? word + " ".repeat(column - width) : `${word}  `;
+}
+
 /** What an agent is doing, as T08 and T10 word it, with whether its cell moves. */
 export function rowState(activity: ArmActivity, now: number): { word: string; moving: boolean; stalled: boolean } {
 	const { arm } = activity;
 	const state = armState(activity, now);
 	if (state.glyph === "stalled") return { word: state.word, moving: false, stalled: true };
-	if (arm.ended || arm.phase === "said-done") return { word: state.word, moving: false, stalled: false };
-	if (arm.phase === "verifying") return { word: "Verifying", moving: true, stalled: false };
+	if (arm.ended) return { word: state.word, moving: false, stalled: false };
+	// Relay checking its commit (said done, checks running): "Verifying", whole, in the 11-cell column (T04 "⠹
+	// Verifying", T10 "⠧ Verifying  said done · not verified yet · Relay checking a clean copy", T12).
+	if (
+		state.word.startsWith("Verifying") ||
+		arm.phase === "verifying" ||
+		(arm.phase === "said-done" && state.glyph === "spinner")
+	) {
+		return { word: "Verifying", moving: true, stalled: false };
+	}
+	if (arm.phase === "said-done") return { word: state.word, moving: false, stalled: false };
 	const { live } = agentRows(activity.entries, arm.name);
 	return { word: liveWord(live), moving: true, stalled: false };
 }
@@ -323,7 +375,11 @@ function toolColumn(activity: ArmActivity): { tool: string; size: string } | und
 	if (!last) return undefined;
 	if (last.kind === "edit") return { tool: `${last.verb} ${last.path}`, size: sized(last.path) };
 	if (last.kind === "run") return { tool: `Bash ${last.command}`, size: "" };
-	if (last.kind === "read") return { tool: `Read ${pathList(last.paths).shown}`, size: "" };
+	// Foundations §8: the targets, then "+N" for the rest; never a bare count, never the rest dropped.
+	if (last.kind === "read") {
+		const { shown, more } = pathList(last.paths);
+		return { tool: `Read ${shown}${more > 0 ? ` +${more}` : ""}`, size: "" };
+	}
 	if (last.kind === "search") return { tool: `Grep "${last.pattern}"`, size: "" };
 	return undefined;
 }
@@ -397,6 +453,11 @@ export class ArmBlocks implements Component {
 	private readonly deferred = new Set<string>();
 	/** C04's ctrl+t: the race blocks' task lines unfolded into their steps. */
 	private expanded = false;
+	/**
+	 * Tasks Relay was already verifying when the chat opened. Any other task Relay verifies has the verifying card in
+	 * the chat (`task-cards.ts`), with its own live line, so its agents' lines go (C07, T12: one line per task).
+	 */
+	private readonly verifyingAtOpen = new Set<string>();
 
 	constructor(
 		private readonly host: ChatSurfaceHost,
@@ -404,7 +465,12 @@ export class ArmBlocks implements Component {
 	) {}
 
 	setBoard(board: TaskBoard | undefined): void {
-		this.tasks = workedTasks(board);
+		if (!this.started && board) {
+			for (const view of board.views) if (relayChecking(view)) this.verifyingAtOpen.add(view.id);
+		}
+		this.tasks = workedTasks(board).filter(
+			(task) => this.verifyingAtOpen.has(task.view.id) || !relayChecking(task.view),
+		);
 		if (this.picking && !this.tasks.some((task) => task.view.id === this.picking?.taskId)) this.picking = undefined;
 		if (this.tasks.length === 0) {
 			this.pending = undefined;
@@ -599,6 +665,7 @@ export class ArmBlocks implements Component {
 		this.stopClock?.();
 		this.stopClock = undefined;
 		if (this.detaching && this.tasks.length > 0) {
+			detachNoteGiven = true;
 			const note = detachNote(this.tasks);
 			const write =
 				this.options.afterExit ?? ((text: string) => process.once("exit", () => process.stdout.write(text)));
@@ -734,7 +801,9 @@ export class ArmBlocks implements Component {
 	/** C04's line above the prompt: "⠹ Working on upload-limits · 2 agents 4m 12s · Claude 5% · codex 4% of 5h · esc to interrupt". */
 	private workingLine(task: WorkedTask, width: number, now: number, offset: number): string {
 		const { view } = task;
-		const count = task.arms.filter((activity) => !activity.arm.ended).length || task.arms.length;
+		const count =
+			task.arms.filter((activity) => !activity.arm.ended && !isParked(view, activity.arm)).length ||
+			task.arms.length;
 		const glyph = runningGlyph(this.tick, { offset });
 		const elapsed = view.times.startedAt === undefined ? "" : formatElapsed(now - view.times.startedAt);
 		const shares = providerShares(task);
@@ -778,6 +847,14 @@ export class ArmBlocks implements Component {
 	/** One agent's row: T08 (what it does, its plan step, its tokens) or T10 (its detail, change, files and usage). */
 	private armRow(task: WorkedTask, activity: ArmActivity, width: number, now: number, offset: number): string {
 		const { arm } = activity;
+		if (isParked(task.view, arm)) {
+			// C06, T08: the asker is static and loud, its question in quotes; the others keep going.
+			const asked = task.view.question?.text;
+			return cutTo(
+				`${theme.fg("text", `  ${padTo(arm.name, NAME_COLUMN)}`)}${theme.bold(theme.fg("warning", "?"))} ${theme.fg("warning", "needs your answer")}${asked ? ` ${theme.fg("text", `"${asked}"`)}` : ""}`,
+				width,
+			);
+		}
 		const state = rowState(activity, now);
 		const glyph = state.stalled
 			? theme.fg("warning", STALLED_GLYPH)
@@ -805,7 +882,8 @@ export class ArmBlocks implements Component {
 			const pad = " ".repeat(Math.max(0, detailWidth(visibleWidth(detailText)) - visibleWidth(detailText)));
 			const tail = [padTo(change, CHANGE_COLUMN), padTo(files, FILES_COLUMN), usage].join("");
 			return cutTo(
-				`${theme.fg("text", `${name}${glyph} ${padTo(state.word, RACE_WORD_COLUMN)}`)}${detail}${pad}${theme.fg("text", tail.trimEnd())}`,
+				// A longer word ("no output for 14m20s", M02) keeps its whole self rather than being cut to the column.
+				`${theme.fg("text", name)}${glyph}${(state.stalled ? (text: string) => theme.fg("warning", text) : (text: string) => theme.fg("text", text))(` ${wordCell(state.word, RACE_WORD_COLUMN)}`)}${detail}${pad}${theme.fg("text", tail.trimEnd())}`,
 				width,
 			);
 		}
@@ -813,7 +891,7 @@ export class ArmBlocks implements Component {
 		const toolText = tool ? `${tool.tool}${tool.size ? `  ${tool.size}` : ""}` : "";
 		const step = arm.step ? `${arm.step.index}/${arm.step.of} · ${arm.step.text}` : "";
 		const tokens = arm.tokens === undefined ? "" : `${formatCount(arm.tokens)} tok`;
-		const head = `${name}${glyph} ${padTo(state.word, WORD_COLUMN)}`;
+		const head = `${name}${glyph} ${wordCell(state.word, WORD_COLUMN)}`;
 		// Columns drop from the right as the row narrows: tokens, then the plan step (T23).
 		const columns = [
 			{ text: toolText, width: TOOL_COLUMN, colour: "text" as const },
@@ -949,6 +1027,16 @@ export function stopWords(activity: ArmActivity): string {
 export function stopQuestion(name: string): string {
 	const key = (label: string, verb: string) => `${theme.bold(theme.fg("text", label))} ${theme.fg("muted", verb)}`;
 	return `${theme.bold(theme.fg("text", `? Stop ${name}?`))}   ${key("y", "stop")}   ${key("N", "keep running")}   ${key("esc", "cancel")}`;
+}
+
+let detachNoteGiven = false;
+
+/**
+ * Whether the chat closing now has T11's "Detached. …" note to give (the second ^D while agents work). The chat then
+ * says nothing more on its way out: M04's "relay closed · N agents running" is the ctrl+c ladder's words, not ^D's.
+ */
+export function detachNoteGivenOnExit(): boolean {
+	return detachNoteGiven;
 }
 
 /** T11: what the shell is told after the second ^D while agents work. */

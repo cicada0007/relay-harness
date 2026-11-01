@@ -24,8 +24,10 @@
  *   applies to this session at once as well. With no file yet it says so and writes nothing.
  * - Budgets are plan % (decision 4), never dollars. "notify" lists the bell and the desktop; the phone appears once
  *   phone push exists (decision 11).
- * - It is a block in the chat, not an overlay (the canvas draws it so): the key row is its last row while it has the
- *   keyboard; Esc gives the keyboard back to the prompt and the block stays in the chat as it was, without the key row.
+ * - It is a block in the chat, not an overlay (the canvas draws it so). While it has the keyboard its key row stands in
+ *   the prompt's place, between the prompt's two rules (T24's bottom group; design spec 09b, 1 Nov 2026), so no prompt
+ *   shows that typing would not reach; a chat that can't replace the prompt gets the key row as the block's last row.
+ *   Esc gives the keyboard back to the prompt and the block stays in the chat as it was, without the key row.
  *
  * Amended 30 Oct 2026 (match the canvas): it was an Esc overlay over the raw file's sections; the canvas draws the
  * sections AGENTS, BUDGETS, TASKS, GITHUB, TERMINAL and LEARNING.
@@ -588,6 +590,8 @@ export class ConfigBlock implements Component, Focusable {
 	private failure: string | undefined;
 	private selected = 0;
 	private live = true;
+	/** T24: the key row in the prompt's place, while it holds that place. */
+	private inPrompt: ConfigKeysRow | undefined;
 
 	constructor(
 		private readonly context: ChatViewContext,
@@ -645,10 +649,30 @@ export class ConfigBlock implements Component, Focusable {
 		this.context.host.requestRender();
 	}
 
+	/**
+	 * Puts the key row in the prompt's place, with the keyboard, when the chat can and no other part holds the place;
+	 * false when it can't (the block then has the keyboard and draws the key row itself).
+	 */
+	takePrompt(): boolean {
+		const host = this.context.host;
+		if (!host.replacePrompt || this.inPrompt) return false;
+		if (host.promptReplacement?.() !== undefined || host.editorText() !== "") return false;
+		this.inPrompt = new ConfigKeysRow(this);
+		host.replacePrompt(this.inPrompt);
+		return true;
+	}
+
 	private close(): void {
 		this.live = false;
-		this.context.host.focusEditor();
-		this.context.host.requestRender();
+		const host = this.context.host;
+		const row = this.inPrompt;
+		this.inPrompt = undefined;
+		if (row && (host.promptReplacement?.() === undefined || host.promptReplacement?.() === row)) {
+			host.replacePrompt?.(undefined);
+		} else {
+			host.focusEditor();
+		}
+		host.requestRender();
 	}
 
 	private async step(item: Extract<ConfigItem, { kind: "number" }>, direction: 1 | -1): Promise<void> {
@@ -742,8 +766,25 @@ export class ConfigBlock implements Component, Focusable {
 				out.push(`    ${line.runs.map((run) => paintWhy(run.text, run.role)).join("")}`);
 			}
 		}
-		if (this.live) out.push("", configKeys());
+		if (this.live && !this.inPrompt) out.push("", configKeys());
 		return out.map((line) => truncateToWidth(line, width, "…"));
+	}
+
+	invalidate(): void {}
+}
+
+/** T24's key row in the prompt's place: it draws the keys and hands every key to the block. */
+class ConfigKeysRow implements Component, Focusable {
+	focused = false;
+
+	constructor(private readonly block: ConfigBlock) {}
+
+	handleInput(data: string): void {
+		this.block.handleInput(data);
+	}
+
+	render(width: number): string[] {
+		return [truncateToWidth(configKeys(), width, "…")];
 	}
 
 	invalidate(): void {}
@@ -753,7 +794,7 @@ export class ConfigBlock implements Component, Focusable {
 export function openConfig(context: ChatViewContext, options: ConfigBlockOptions = {}): ConfigBlock {
 	const block = new ConfigBlock(context, options);
 	context.host.appendToChat(block);
-	context.host.focus(block);
+	if (!block.takePrompt()) context.host.focus(block);
 	void block.load();
 	return block;
 }

@@ -9,6 +9,7 @@
  *   `ask_to_start = "hard"`. Today's task card asks before every task (T20), so without that line it says "every task".
  */
 
+import type { Component } from "@relay/tui";
 import { beforeAll, describe, expect, test } from "vitest";
 import type { ArmOutcome } from "../../../src/core/meta/types.js";
 import {
@@ -183,6 +184,35 @@ describe("T24 · /config", () => {
 		const opened = openConfig({ host, ports: setup().ports }, { facts: async () => FACTS });
 		expect(appended.at(-1)).toBe(opened);
 		expect(calls.focused).toBe(opened);
+	});
+
+	test("in a chat that can, the key row stands in the prompt's place (row 37), with the keyboard; esc gives it back", async () => {
+		const { host, calls, appended } = canvasHost({ board: BOARD });
+		let inPrompt: (Component & { handleInput?(data: string): void }) | undefined;
+		const chat = {
+			...host,
+			replacePrompt: (component: Component | undefined) => {
+				inPrompt = component;
+				calls.focused = component ?? "editor";
+			},
+			promptReplacement: () => inPrompt,
+		};
+		const ports = setup().ports;
+		const opened = openConfig({ host: chat, ports }, { facts: async () => FACTS });
+		await opened.load();
+		expect(appended.at(-1)).toBe(opened);
+		expect(inPrompt).toBeDefined();
+		expect(calls.focused).toBe(inPrompt);
+		expect(plainRows(inPrompt!.render(137))).toEqual([goldenRows("T24")[37]]);
+		// The block no longer draws the key row itself.
+		expect(plainRows(opened.render(137)).join("\n")).not.toContain("esc back · changes are saved as you go");
+		// Keys reach the block through the prompt's place; esc gives the prompt back.
+		inPrompt!.handleInput?.("m");
+		expect(calls.status.at(-1)).toContain("runs on the model its own CLI is set to");
+		inPrompt!.handleInput?.(ESC);
+		expect(inPrompt).toBeUndefined();
+		expect(calls.focused).toBe("editor");
+		expect(opened.isLive).toBe(false);
 	});
 
 	test("a setting the file does not have is added under its section; nothing else moves", () => {

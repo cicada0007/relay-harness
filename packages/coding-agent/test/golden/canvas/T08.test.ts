@@ -7,10 +7,17 @@
 
 import { setMotionMode } from "@relay/tui";
 import { beforeAll, describe, expect, test } from "vitest";
-import { ArmBlocks, workedTasks } from "../../../src/modes/interactive/components/arm-blocks.js";
+import {
+	type ArmActivity,
+	ArmBlocks,
+	rowState,
+	wordCell,
+	workedTasks,
+} from "../../../src/modes/interactive/components/arm-blocks.js";
 import { RaceBlock } from "../../../src/modes/interactive/components/race-block.js";
 import { at, liveHost, SNAPSHOT, t08Board, t10Board } from "./running-fixtures.js";
-import { expectGoldenRows, useRelayTheme } from "./running-golden.js";
+import { expectGoldenRows, golden, useRelayTheme } from "./running-golden.js";
+import { expectSpecRows } from "./spec-golden.js";
 
 beforeAll(() => {
 	process.env.TZ = "UTC";
@@ -54,11 +61,29 @@ describe("T08 · running, live region", () => {
 });
 
 describe("T10 · stopping an agent (s)", () => {
-	test("once an agent said done, the steps are ticks (rows 1–5)", () => {
-		expectGoldenRows(
+	test("once an agent said done, the steps stay quiet dots, without /why to expand (rows 1–5; K18)", () => {
+		// K18 (design spec §12, decision 14): green only for Relay's checks. T10 draws these finished steps as green
+		// ticks; the spec's resolution is a quiet "●", so each row is the canvas's with its tick a quiet dot.
+		const design = golden("T10").rows;
+		expectSpecRows(
 			"T10",
 			stepsAt(() => t10Board(), at(7, 20)),
-			{ at: 1 },
+			{
+				at: 1,
+				amend: [2, 3, 4, 5].map((row) => {
+					const text = design[row]!.replace(/^✓/u, "●").trimEnd();
+					const label = text.slice(2, 16).trimEnd();
+					return {
+						row,
+						k: "K18" as const,
+						text,
+						runs: [
+							{ col: 0, text: "●", role: "dim" },
+							{ col: 2, text: label, role: "dim" },
+						],
+					};
+				}),
+			},
 		);
 	});
 
@@ -88,5 +113,39 @@ describe("T10 · stopping an agent (s)", () => {
 		blocks.handleKey("s", { editorFocused: true, editorEmpty: true, streaming: false });
 		blocks.handleKey("o", { editorFocused: true, editorEmpty: false, streaming: false });
 		expect(typed).toEqual(["s", "o"]);
+	});
+});
+
+describe("the live rows against the written spec (1 Nov 2026)", () => {
+	test("a state word is never cut: a long one is whole, then two spaces", () => {
+		expect(wordCell("Working", 16)).toBe(`Working${" ".repeat(9)}`);
+		expect(wordCell("no output for 1m30s", 16)).toBe("no output for 1m30s  ");
+		expect(wordCell("Verifying", 11)).toBe("Verifying  ");
+	});
+
+	test("said done while Relay's checks run on a clean copy is Verifying, and its cell moves (T04, T10)", () => {
+		const activity = {
+			arm: { name: "codex", phase: "said-done", checks: [{ name: "pnpm test", passed: null }] },
+			entries: [],
+		} as unknown as ArmActivity;
+		expect(rowState(activity, 0)).toEqual({ word: "Verifying", moving: true, stalled: false });
+		const waiting = { arm: { name: "codex", phase: "said-done" }, entries: [] } as unknown as ArmActivity;
+		expect(rowState(waiting, 0).moving).toBe(false);
+	});
+
+	test("the Started step's models follow its text with one space, whatever the machine is called", () => {
+		const task = workedTasks(t08Board())[0]!;
+		const rows = new RaceBlock({
+			task: () => task,
+			now: () => at(4, 12),
+			tick: () => 1,
+			columns: () => 137,
+			rows: () => 40,
+			base: () => "main",
+			machine: () => "laptop",
+			snapshot: () => SNAPSHOT,
+		}).render(137);
+		const started = rows.map((row) => row.replace(/\x1b\[[0-9;]*m/gu, "")).find((row) => row.startsWith("● Started"));
+		expect(started).toMatch(/on this laptop · \d\d:\d\d · gpt-6\.1-sol/u);
 	});
 });

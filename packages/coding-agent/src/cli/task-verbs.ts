@@ -18,11 +18,13 @@
 
 import { parseArgs } from "node:util";
 import type { TaskLogEntry } from "@relay/supervisor";
+import { PlainStatusLog, type PlainTaskRow } from "@relay/tui";
 import { APP_NAME } from "../config.js";
 import type { TaskAnswer } from "../core/tasks/answers.js";
 import type { PlanUsage, TaskView } from "../core/tasks/view.js";
 import type { TaskLogLine } from "./task-log.js";
 import {
+	awaitsReview,
 	boardOrder,
 	type Clock,
 	cut,
@@ -33,6 +35,7 @@ import {
 	formatLogLine,
 	formatRows,
 	type LessonRow,
+	reattachLines,
 	taskRef,
 	taskRow,
 	watchEndLine,
@@ -119,6 +122,12 @@ export interface TaskVerbPorts {
 	width?: number;
 	/** In the chat: /watch prints what is there instead of following. */
 	chat?: boolean;
+	/**
+	 * Added 1 Nov 2026 (M01). Output is not a live terminal (not a TTY, TERM=dumb, CI): `watch` adds M01's plain state
+	 * lines, one per state change plus a heartbeat per running task every 60 s ("17:52:04 upload-limits codex running
+	 * 4m12s").
+	 */
+	plain?: boolean;
 	/** The tasks of the repository here, or undefined when here is not a git repository. */
 	board(): Promise<TaskBoard | undefined>;
 	/** The log of one task, or of every task, oldest first. */
@@ -134,6 +143,12 @@ export interface TaskVerbPorts {
 	openUrl(url: string): void;
 	/** Merges the task's pull request; says into which branch and with which commit. */
 	merge(view: TaskView): Promise<{ base: string; sha?: string }>;
+	/**
+	 * Added 1 Nov 2026 (P4 option 2, P5's first line): asks GitHub to merge the pull request once its reviewer approves
+	 * and CI is green (GitHub's auto-merge, squash), so Relay never merges before the approval. Throws GitHub's reason
+	 * when it will not, and then nothing is merged.
+	 */
+	mergeWhenApproved?(view: TaskView): Promise<void>;
 	/**
 	 * Added 30 Oct 2026 (C12, match the canvas). Merges a proven task that has no pull request on this machine: its
 	 * branch, squashed, into the base branch checked out here. Unset where Relay can only merge through GitHub.
@@ -201,6 +216,9 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 			})) {
 				ports.print(line);
 			}
+			// T11: in a shell, how to get back to what runs (the chat has its own keys for it).
+			const reattach = ports.chat ? [] : reattachLines(views);
+			if (reattach.length > 0) for (const line of ["", ...reattach]) ports.print(line);
 			return 0;
 		}
 		case "log": {
@@ -268,6 +286,24 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 				for (const line of learned) ports.print(line);
 				return 0;
 			}
+			// P4: "Fine as is — merge once @api-team approves" never merges before the approval (L3).
+			const reviewer = awaitsReview(view);
+			if (reviewer) {
+				if (!ports.mergeWhenApproved) {
+					throw new Error(
+						`PR #${view.pullRequest.number} waits on ${reviewer}, so Relay won't merge it before they approve. Merge it on GitHub once they do.`,
+					);
+				}
+				await ports.mergeWhenApproved(view);
+				if (json) {
+					printJson({ task: view.id, pullRequest: view.pullRequest, merged: false, mergesWhenApproved: reviewer });
+					return 0;
+				}
+				ports.print(
+					`● PR #${view.pullRequest.number} is waiting on ${reviewer}. Relay will merge it when they approve and CI is green.`,
+				);
+				return 0;
+			}
 			const merged = await ports.merge(view);
 			// D-109: what Relay learned from it, while lessons are on: the outcome recorded, and any lesson proposed.
 			const learned = (await ports.afterMerge?.(view, merged).catch(() => undefined)) ?? [];
@@ -275,9 +311,8 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 				printJson({ task: view.id, pullRequest: view.pullRequest, merged: true, ...merged });
 				return 0;
 			}
-			ports.print(
-				`Merged PR #${view.pullRequest.number} into ${merged.base} (squash)${merged.sha ? ` · ${merged.sha.slice(0, 7)}` : ""}`,
-			);
+			// P4's first line: "✓ Merged PR #233 · dark mode flicker · squash into main".
+			ports.print(`✓ Merged PR #${view.pullRequest.number} · ${view.title} · squash into ${merged.base}`);
 			for (const line of learned) ports.print(line);
 			return 0;
 		}
@@ -431,6 +466,17 @@ async function watch(ports: TaskVerbPorts, ref: string | undefined, json: boolea
 	let lines = await ports.logLines(view?.id);
 	for (const line of lines.slice(-WATCH_TAIL)) emit(line, board);
 	let seen = lines.length;
+	// M01: with no live terminal, one plain line per state change, and a heartbeat per running task every 60 s.
+	const states = ports.plain && !json && !ports.chat ? new PlainStatusLog() : undefined;
+	const stateLines = (current: TaskBoard) => {
+		if (!states) return;
+		const shown = view ? current.views.filter((each) => each.id === view?.id) : current.views;
+		// The time as the log lines around it say it (the person's time zone), not the process's.
+		const now = ports.now();
+		for (const line of states.update(shown.map(plainRow), now))
+			ports.print(`${ports.clock(now, true)}${line.slice(line.indexOf(" "))}`);
+	};
+	stateLines(board);
 	for (;;) {
 		if (view) {
 			const end = watchEndLine(view);
@@ -460,7 +506,27 @@ async function watch(ports: TaskVerbPorts, ref: string | undefined, json: boolea
 		lines = await ports.logLines(view?.id);
 		for (const line of lines.slice(seen)) emit(line, board);
 		seen = Math.max(seen, lines.length);
+		stateLines(board);
 	}
+}
+
+/** M01's state word, with no spaces: running, needs-answer, said-done, proven, stopped, waiting, queued, stalled. */
+function plainRow(view: TaskView): PlainTaskRow {
+	const agent = view.arms.filter((arm) => !arm.ended).map((arm) => arm.name)[0] ?? view.arms[0]?.name;
+	const base = { id: view.id, name: view.name, ...(agent ? { agent } : {}) };
+	if (view.state === "running") {
+		if (view.phase === "said-done") return { ...base, state: "said-done", detail: "not-verified" };
+		if (view.phase === "stalled") return { ...base, state: "stalled" };
+		if (view.phase === "verifying") return { ...base, state: "verifying" };
+		return {
+			...base,
+			state: "running",
+			...(view.times.startedAt === undefined ? {} : { startedAt: view.times.startedAt }),
+		};
+	}
+	if (view.state === "needs-answer")
+		return { ...base, state: "needs-answer", ...(view.question ? { detail: `"${view.question.text}"` } : {}) };
+	return { ...base, state: view.state };
 }
 
 /** `relay answer <task> <text>`: keeps the answer for the agent that asked; a choice's number picks that choice. */

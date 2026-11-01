@@ -126,7 +126,7 @@ describe("Coding Agent Tools", () => {
 			expect(diff).toContain("LINE 100");
 			expect(diff).toContain("LINE 300");
 			expect(diff).toContain("LINE 500");
-			expect(diff).toContain("...");
+			expect(diff).toMatch(/⋯ \d+ unchanged lines/u);
 			expect(diff).not.toContain("line 250");
 			expect(diff.split("\n").length).toBeLessThan(50);
 		});

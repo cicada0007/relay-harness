@@ -119,6 +119,8 @@ export interface AttemptRecord {
 export interface PullRequestRef {
 	number: number;
 	url: string;
+	/** Still a draft on GitHub: Relay opens every pull request as one, and marks it ready once L1 is proven (K10). */
+	draft?: boolean;
 }
 
 export interface TaskBudgets {

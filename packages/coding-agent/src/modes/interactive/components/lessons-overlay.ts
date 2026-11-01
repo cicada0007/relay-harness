@@ -89,8 +89,8 @@ export class LessonsBlock implements Component, Focusable {
 					id: "lessons",
 					side: "left",
 					order: 40,
-					// T16: "idle · 0 need you · 3 active lessons · 2 proposed".
-					zeroNeedYou: true,
+					// T16: "idle · 3 active lessons · 2 proposed". The canvas also says "0 need you"; the spec hides the
+					// needs-you count at 0 (K17, 1 Nov 2026), so the segment doesn't ask for it.
 					render: () => (this.isOpen() && this.listed ? dim(countWords(this.listed)) : undefined),
 				}),
 			);

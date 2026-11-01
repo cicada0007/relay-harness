@@ -33,7 +33,7 @@ import {
 	latestCodexReading,
 } from "../src/core/plan-usage/codex.js";
 import { KeepAwake, keepAwakeCommand } from "../src/core/plan-usage/keep-awake.js";
-import { formatPlanMeter, meterRole, meterTier } from "../src/core/plan-usage/status.js";
+import { cloudSegment, formatPlanMeter, meterRole, meterTier } from "../src/core/plan-usage/status.js";
 import { PlanUsageStore, reportPlanReading, setPlanUsageSink } from "../src/core/plan-usage/store.js";
 import { mergeReading, type PlanReading } from "../src/core/plan-usage/types.js";
 import { readWaiting, TaskWaiting } from "../src/core/plan-usage/waiting.js";
@@ -357,6 +357,35 @@ describe("the plan meter on the status line (D-107, M03)", () => {
 		expect(formatPlanMeter([claude, codex], { columns: 50, now: NOW })).toBe("");
 	});
 
+	it("adds the cloud segment last, only with cloud time in use, and drops it first (Foundations §5, R03)", () => {
+		const cloud = { availableMinutes: 552, usedMinutes: 48 };
+		expect(formatPlanMeter([claude, codex], { columns: 137, now: NOW, cloud })).toBe(
+			"claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%  │  cloud 9h 12m",
+		);
+		// No cloud time used this month, or none on the plan: no segment.
+		expect(formatPlanMeter([claude, codex], { columns: 137, now: NOW, cloud: { ...cloud, usedMinutes: 0 } })).toBe(
+			"claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%",
+		);
+		expect(cloudSegment({ availableMinutes: 0, usedMinutes: 600 })).toBeUndefined();
+		// Short room: the cloud goes before any provider value narrows.
+		expect(formatPlanMeter([claude, codex], { columns: 137, room: 60, now: NOW, cloud })).toBe(
+			"claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%",
+		);
+		// Under an hour, "42m"; amber at 80% used, red at 95%.
+		const roles: string[] = [];
+		cloudSegment({ availableMinutes: 42, usedMinutes: 558 }, (role, text) => {
+			roles.push(`${role}:${text}`);
+			return text;
+		});
+		expect(roles).toEqual(["dim:cloud", "warn:42m"]);
+		roles.length = 0;
+		cloudSegment({ availableMinutes: 20, usedMinutes: 580 }, (role, text) => {
+			roles.push(`${role}:${text}`);
+			return text;
+		});
+		expect(roles).toEqual(["dim:cloud", "alert:20m"]);
+	});
+
 	it("shows ↻ once a 5-hour value reaches 50%, and narrows by M03's order when the room is short", () => {
 		const half = reading({ fiveHourPct: 62 });
 		expect(formatPlanMeter([half], { columns: 137, now: NOW })).toBe("claude 5h 62% ↻21:00 · wk 52%");
@@ -480,5 +509,22 @@ describe("first run on a plan (D-107, decision 4)", () => {
 			"At most   25% of your 5-hour window, keeping 20% of the week · it works while this terminal is open",
 		);
 		expect(rows(false)?.[2]).toBe("At most   $25 a task · it works while this terminal is open");
+	});
+});
+
+describe("one source for the plan usage on screen", () => {
+	it("the stand-in's numbers win where set, else the meter's reading (status line = first run = relay plans)", async () => {
+		const { planReadingsNow } = await import("../src/core/plan-usage/readings.js");
+		const store = {
+			latest: (provider: "claude" | "codex") =>
+				({ provider, fiveHourPct: 34, weekPct: 52, resetsAt: undefined, at: 1 }) as PlanReading,
+		};
+		const env = { RELAY_PLAN_USAGE_FAKE: JSON.stringify({ claude: { fiveHourPct: 12, weekPct: 30 } }) };
+		const readings = planReadingsNow(store, env, 5);
+		expect(readings.map((each) => [each.provider, each.fiveHourPct, each.weekPct])).toEqual([
+			["claude", 12, 30],
+			["codex", 34, 52],
+		]);
+		expect(planReadingsNow(store, {}, 5).map((each) => each.fiveHourPct)).toEqual([34, 34]);
 	});
 });

@@ -288,6 +288,10 @@ describe("the plan and the receipt", () => {
 			"",
 			"That's your first proven change. Next time, hand me something bigger.",
 		]);
+		// H1: on a plan the receipt says no dollars.
+		expect(formatFirstTaskReceipt(verified, { onPlan: true })[0]).toBe(
+			"✓ Done: Fix the failing login test  in 6m 10s",
+		);
 		const parked = {
 			...base,
 			status: "parked",

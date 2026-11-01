@@ -9,7 +9,7 @@
  *     ╰──────────────────────────────────────────────────────────────────────────────╯
  *
  *     ● Opening checkout in your browser · relay never sees your card
- *       relay.dev/checkout/[code]   didn't open? copy this link
+ *       https://relayevals.com/upgrade?plan=pro&interval=year   didn't open? copy this link   (K3: relayevals.com)
  *       ⠼ Waiting for checkout… · 48s · esc cancel
  *
  *     ✓ Pro is on · $144 billed yearly · manage it in relay plans

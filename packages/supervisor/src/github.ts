@@ -379,6 +379,44 @@ export async function createPullRequest(
 	return { number: created.number, url: created.html_url };
 }
 
+/**
+ * Marks a draft pull request ready for review (K10: Relay opens a draft, and marks it ready once L1 is proven). GitHub's
+ * REST API cannot do this, so it is the GraphQL mutation on the pull request's node id. True when the pull request is
+ * ready afterwards, including one that already was; a closed or merged one is left alone.
+ */
+export async function markPullRequestReady(
+	token: string,
+	fullName: string,
+	number: number,
+	api?: string,
+): Promise<boolean> {
+	const pull = await request<{ node_id?: string; draft?: boolean; state?: string }>(
+		token,
+		`/repos/${fullName}/pulls/${number}`,
+		{ api },
+	);
+	if (pull.draft !== true) return pull.state !== "closed";
+	if (!pull.node_id) return false;
+	const answer = await request<{
+		data?: { markPullRequestReadyForReview?: { pullRequest?: { isDraft?: boolean } } };
+		errors?: Array<{ message?: string }>;
+	}>(token, "/graphql", {
+		method: "POST",
+		body: {
+			query: "mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } } }",
+			variables: { id: pull.node_id },
+		},
+		api,
+	});
+	if (answer.errors?.length) {
+		throw new GitHubError(
+			`GitHub could not mark pull request #${number} ready: ${answer.errors.map((error) => error.message ?? "").join("; ")}`,
+			422,
+		);
+	}
+	return answer.data?.markPullRequestReadyForReview?.pullRequest?.isDraft === false;
+}
+
 export interface MergedPullRequest {
 	number: number;
 	url: string;

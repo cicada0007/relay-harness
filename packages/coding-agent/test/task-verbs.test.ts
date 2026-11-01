@@ -73,6 +73,7 @@ interface Fake {
 	answers: TaskAnswer[];
 	opened: string[];
 	merged: string[];
+	whenApproved: string[];
 	retried: string[];
 	stopped: string[];
 	lessonCalls: string[];
@@ -89,6 +90,7 @@ function fake(options: {
 	now?: number;
 	width?: number;
 	chat?: boolean;
+	plain?: boolean;
 	planUsage?: PlanUsage[];
 	diff?: TaskDiff;
 	lessons?: TaskLessons;
@@ -102,6 +104,7 @@ function fake(options: {
 		answers: [],
 		opened: [],
 		merged: [],
+		whenApproved: [],
 		retried: [],
 		stopped: [],
 		lessonCalls: [],
@@ -116,6 +119,7 @@ function fake(options: {
 		clock: utcClock,
 		...(options.width === undefined ? {} : { width: options.width }),
 		...(options.chat ? { chat: true } : {}),
+		...(options.plain ? { plain: true } : {}),
 		async board(): Promise<TaskBoard> {
 			return {
 				repo: "scriptonia",
@@ -136,6 +140,9 @@ function fake(options: {
 		async merge(view) {
 			state.merged.push(view.id);
 			return { base: "main", sha: "9d2f4b7e1c0a" };
+		},
+		async mergeWhenApproved(view) {
+			state.whenApproved.push(view.id);
 		},
 		...(options.learned ? { afterMerge: async () => options.learned ?? [] } : {}),
 		async diff() {
@@ -222,7 +229,7 @@ describe("relay status (T11, M02)", () => {
 	it("says how to start when there are no tasks", async () => {
 		const { printed } = await run("status", [], { boards: [[]], now: RACE_START });
 		expect(printed).toEqual([
-			"scriptonia · 0 running · 0 need you",
+			"scriptonia · 0 running",
 			"",
 			'No tasks here yet. Hand one to Relay: relay queue add "<what to do>"',
 		]);
@@ -389,6 +396,24 @@ describe("relay watch", () => {
 		expect(printed.at(-1)).toBe("Nothing is running in scriptonia; 1 queued, and relay queue run starts them.");
 	});
 
+	it("adds M01's plain state lines when output is not a live terminal: one per change, no spinner", async () => {
+		const { printed } = await run("watch", ["upload-limits"], {
+			boards: [[uploadLimitsRacing], [uploadLimitsVerifying], [uploadLimitsProven]],
+			events: UPLOAD_LIMITS_EVENTS,
+			width: 137,
+			plain: true,
+		});
+		const states = printed.filter((line) => /^\d\d:\d\d:\d\d upload-limits /u.test(line));
+		expect(states.map((line) => line.split(" ").slice(1, 4).join(" "))).toEqual([
+			"upload-limits codex running",
+			"upload-limits codex verifying",
+			"upload-limits codex proven",
+		]);
+		expect(states[0]).toMatch(/ running \d+(h\d\dm|m\d\ds|s)$/u);
+		expect(states.join("\n")).not.toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/u);
+		expect(states[0]).toMatch(/^09:18:12 /u);
+	});
+
 	it("prints what is there in the chat, and says how to follow it from a shell", async () => {
 		const { printed, sleeps } = await run("watch", ["upload-limits"], {
 			boards: [[uploadLimitsRacing]],
@@ -472,10 +497,22 @@ describe("relay open, merge, diff, retry and stop", () => {
 	it("merges only a proven task's pull request (C12)", async () => {
 		const { printed, merged } = await run("merge", ["231"], { boards: [BOARD] });
 		expect(merged).toEqual(["upload-limits"]);
-		expect(printed).toEqual(["Merged PR #231 into main (squash) · 9d2f4b7"]);
+		expect(printed).toEqual(["✓ Merged PR #231 · Per-user rate limit on POST /api/upload · squash into main"]);
 		await expect(run("merge", ["230"], { boards: [BOARD] })).rejects.toThrow(
 			"#230 is needs-answer, not proven, so Relay won't merge it. relay why 230 says where it is.",
 		);
+	});
+
+	it("P4: never merges before the reviewer approves; GitHub merges it once they do", async () => {
+		const waiting: TaskView = { ...pr231, proof: { ...pr231.proof!, level: "L2", approver: "@api-team" } };
+		const { printed, merged, whenApproved } = await run("merge", ["231"], { boards: [[waiting]] });
+		expect(merged).toEqual([]);
+		expect(whenApproved).toEqual(["upload-limits"]);
+		expect(printed).toEqual([
+			"● PR #231 is waiting on @api-team. Relay will merge it when they approve and CI is green.",
+		]);
+		const approved: TaskView = { ...waiting, proof: { ...waiting.proof!, level: "L3" } };
+		expect((await run("merge", ["231"], { boards: [[approved]] })).merged).toEqual(["upload-limits"]);
 	});
 
 	it("says what Relay learned from the merge, after it (D-109)", async () => {
@@ -484,7 +521,10 @@ describe("relay open, merge, diff, retry and stop", () => {
 			'Lesson proposed · from your edit to PR #231: "Put numeric limits in config/limits.ts, not inline."',
 		];
 		const { printed } = await run("merge", ["231"], { boards: [BOARD], learned });
-		expect(printed).toEqual(["Merged PR #231 into main (squash) · 9d2f4b7", ...learned]);
+		expect(printed).toEqual([
+			"✓ Merged PR #231 · Per-user rate limit on POST /api/upload · squash into main",
+			...learned,
+		]);
 	});
 
 	it("drops a lesson, and accepts one in new words", async () => {

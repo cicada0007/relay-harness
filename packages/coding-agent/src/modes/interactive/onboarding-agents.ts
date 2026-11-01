@@ -31,6 +31,7 @@ import {
 import { codexLoginExists } from "../../core/found-ai.js";
 import { findOnPath } from "../../core/meta/router/harnesses.js";
 import { latestCodexReading } from "../../core/plan-usage/codex.js";
+import { planUsageFromEnv } from "../../core/plan-usage/readings.js";
 import { PlanUsageStore } from "../../core/plan-usage/store.js";
 import { type PlanReading, type PlanUsage, toPlanUsage } from "../../core/plan-usage/types.js";
 
@@ -518,22 +519,8 @@ async function agentBinary(name: AgentName, options: DefaultAgentsPortsOptions):
 	return found?.executable.path;
 }
 
-/**
- * The plan usage a stand-in sets for captures and tests, in place of the plan meter: RELAY_PLAN_USAGE_FAKE as JSON,
- * `{"claude":{"fiveHourPct":12,"weekPct":30}}`. With it unset, the meter's own reading is used.
- */
-export function planUsageFromEnv(name: AgentName, env: NodeJS.ProcessEnv = process.env): PlanUsage | undefined {
-	const raw = env.RELAY_PLAN_USAGE_FAKE;
-	if (!raw) return undefined;
-	try {
-		const parsed = JSON.parse(raw) as Record<string, { fiveHourPct?: unknown; weekPct?: unknown }>;
-		const entry = parsed[name];
-		if (!entry || typeof entry.fiveHourPct !== "number" || typeof entry.weekPct !== "number") return undefined;
-		return { provider: name, fiveHourPct: entry.fiveHourPct, weekPct: entry.weekPct, resetsAt: undefined };
-	} catch {
-		return undefined;
-	}
-}
+/** The stand-in's plan usage (RELAY_PLAN_USAGE_FAKE): one source with the status line (`core/plan-usage/readings.ts`). */
+export { planUsageFromEnv };
 
 /**
  * What the plan meter knows of an agent's plan (D-107): the latest reading any Relay process on this machine kept in

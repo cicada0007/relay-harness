@@ -286,7 +286,8 @@ relay why <task>             # Why these agents, why this pick, what was proven 
 relay diff <task>            # Its change against the base branch (a stopped task: the closest work kept)
 relay open <task>            # Open its pull request
 relay merge <task>           # Squash-merge a proven task's pull request, with your GitHub sign-in;
-                             # with no pull request, its branch into the base branch checked out here
+                             # with no pull request, its branch into the base branch checked out here;
+                             # one waiting on a reviewer merges only once they approve (GitHub auto-merge)
 relay retry <task>           # Run a stopped task again
 relay stop <task>            # Stop it at the end of its agents' turns; its branch is kept
 relay snapshot [--rebuild]   # The clean machine its checks run in (relay queue runnable)

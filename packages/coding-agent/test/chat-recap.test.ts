@@ -20,6 +20,7 @@ import {
 	awayWords,
 	choiceOf,
 	RecapChoices,
+	readyToMerge,
 	recapCountWords,
 	recapLines,
 	recapOf,
@@ -170,12 +171,28 @@ describe("the recap's contents", () => {
 		expect(usageAt([], LEFT)).toBeUndefined();
 	});
 
-	test("choices: answer and merge go in the prompt, the stop and a draft's proof are read now", () => {
+	test("choices: the answer goes in the prompt; a merge chosen here merges; a proof opens P4; a stop is read now", () => {
 		expect(choiceOf(issue230)).toMatchObject({ verb: "answer", args: "230 ", kind: "prefill" });
 		expect(choiceOf(issue214)).toMatchObject({ verb: "why", args: "214", kind: "run" });
-		expect(choiceOf(pr231)).toMatchObject({ label: "Merge PR #231", verb: "merge", kind: "prefill" });
+		expect(choiceOf(pr231)).toMatchObject({ label: "Merge PR #231", verb: "merge", kind: "run" });
 		const draft: TaskView = { ...pr231, pullRequest: { ...pr231.pullRequest!, draft: true } };
-		expect(choiceOf(draft)).toMatchObject({ label: "Read the proof for PR #231", verb: "why", kind: "run" });
+		expect(choiceOf(draft)).toMatchObject({ label: "Read the proof for PR #231", verb: "why", kind: "proof" });
+	});
+
+	test("P3: a proven PR that waits on a reviewer says so, and offers its proof, not a merge", () => {
+		const waiting: TaskView = {
+			...pr231,
+			proof: { ...pr231.proof!, level: "L2", approver: "@api-team" },
+			times: pr233.times,
+		};
+		expect(readyToMerge(waiting)).toBe(false);
+		expect(choiceOf(waiting)).toMatchObject({ label: "Read the proof for PR #231", kind: "proof" });
+		const made = recapOf({ board: board([waiting, pr233]), summary: AWAY })!;
+		const rows = plain(recapLines(made, 137, BACK)).join("\n");
+		expect(rows).toContain("PR #231   proven L2 · Relay's tests + your CI · review from @api-team");
+		expect(made.choices.map((choice) => choice.label)).toEqual(["Merge PR #233", "Read the proof for PR #231"]);
+		const approved: TaskView = { ...waiting, proof: { ...waiting.proof!, level: "L3" } };
+		expect(readyToMerge(approved)).toBe(true);
 	});
 
 	test("away time reads 42m, or the clock after a long stretch", () => {
@@ -252,11 +269,11 @@ describe("the recap block", () => {
 		choices.handleInput("\x1b[B");
 		choices.handleInput("\r");
 		await flush();
-		expect(calls.editor).toBe("/merge 219");
+		expect(calls.verbs).toEqual(["merge 219"]);
 		expect(done).toBe(1);
 		choices.handleInput("3");
 		await flush();
-		expect(calls.verbs).toEqual(["why 214"]);
+		expect(calls.verbs).toEqual(["merge 219", "why 214"]);
 		choices.handleInput("\x1b");
 		expect(done).toBe(3);
 	});

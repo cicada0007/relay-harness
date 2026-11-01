@@ -888,6 +888,7 @@ Decided 17 Sep 2026, when the founder asked for the admin panel to be "like" the
     - Budgets above a ceiling are refused by `add`, `plan`, `retry`, `budget` and the panel.
     - A run clamps each attempt to the ceilings, and stops starting tasks when a daily or monthly ceiling is reached (`stopReason: "ceiling"`, exit code 4).
   - **Autonomy.** `propose` opens draft pull requests and `deliver` stays the default. `observe` and `merge` are refused everywhere until the engine enforces them.
+    - **Amendment, 1 Nov 2026 (K10, the founder's written spec).** Every pull request now opens as a draft, and `deliver` marks it ready for review once L1 is proven: Relay's own checks ran on the pushed commit and all passed (`provenL1`). `propose`, or a workflow that asks for drafts, keeps it a draft. If GitHub refuses to mark it ready, the pull request stays a draft and says so; the task keeps it.
   - **Retention and learning.** `pruneQueueHistory` deletes finished runs, their reports and finished tasks' sessions past `retentionDays`, never the newest run or a live queue. `relay learning` snapshots, restores and forgets refine's entries, and pauses refine.
   - New CLI: `relay queue move | budget | split | cancel | message | quarantine | unquarantine | policy | prune`, `relay policy` and `relay learning`.
 - **Pages.**
@@ -2993,6 +2994,8 @@ Decided 30 Oct 2026, the founder's decision 4 for the harness redesign (slices E
 
 **Amendment, 30 Oct 2026 (the audit's fixes).** The session strip (`session-strip.ts`) was never drawn and is removed; the meter is on the status line (`status.ts`). Not done, and more than a day, so left for its own slice: a Relay arm on the Claude plan held to the plan share, and the router recording and learning in plan %. The router's sets are compared against the task's dollar budget (`learn.ts`, `route.ts`), and one set can mix an arm on a plan with one on an API key, so it needs a decision on how a plan share and dollars compare in one set before the units can change.
 
+**Amendment, 1 Nov 2026 (the written design spec: Foundations §5, R03, K15, K17, decision 14).** The meter ends with the Relay plan's cloud time, "  │  cloud 9h 12m" (under an hour "42m"), bright, amber at 80% used and red at 95% (`cloudSegment`), read from the plan cache at most once a minute. It shows only when the plan has cloud minutes left and some were used this month, since the boards of a Pro user who works locally draw none, and it is the first thing to go when the line is short (where it sits in M03's order is not drawn). On the same line the needs-you count is hidden at 0 (K17), and the window title keeps its static counts with motion off (K15) and says "1 needs you" for one.
+
 ### D-108 Parked questions: an agent asks the person, and nothing waits on the answer
 
 Decided 30 Oct 2026, slice E7 of the harness redesign (redesign SPEC §5, Wave 2; the canvas's C06 and T04). Inside the meta-harness, so off with it (`RELAY_META`). Engine only: the chat's question card is C-d's.
@@ -3027,6 +3030,8 @@ A person's steering messages and an arm's questions take turns: a round that ask
 - The repair try (D-103) does not ask; its arm is told nobody will answer, as before.
 
 **Amendment, 30 Oct 2026 (the audit's fixes).** A queue run by the background service has no hub, so the chat tells its questions: a chat part (`components/question-notify.ts`) watches the board the chat reads, and a task that turns to `needs-answer` while the chat is open is told once through the chat's hub, in M03's words. The hub tells each transition once per task, so a question the run in this chat told already is not told again; one waiting when the chat opens is Home's. With no chat open nothing rings; the phone stays M03's.
+
+**Amendment, 1 Nov 2026 (the written design spec, C06).** While the question card asks, a sentence typed in the prompt is the answer in the person's own words, sent as `/answer <task> <text>`; a slash command stays a command (C06 States: "typing in the composer = tell claude what to do instead"). The own-words choice reads "Write my own…" (spec K22). The asking agent is not working: it leaves the chat's live lines and, where a row shows it, reads `? needs your answer "…"`, still (Foundations §3).
 
 ### D-109 Lessons for arms: proposed from what happened to a task, accepted by the person, written to AGENTS.md and CLAUDE.md, and given to every agent
 
