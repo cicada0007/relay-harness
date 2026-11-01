@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.6.126] - 2026-11-02
+
+- Fixed the chat's prompt and status line floating mid-screen: they are now always the terminal's last rows, at every size and after resizes, with the past in the terminal's own scrollback.
+- Fixed the header and Home being printed two or three times; stray stderr output during the chat now goes to `~/.relay/agent/logs/chat-stderr.log` instead of the screen.
+- Home rows at wide terminals show whole titles and put their keys next to the row instead of at the far right edge.
+- Fixed typing "yes" at a question in the chat: the task card started the task on the `y`, then sent "es" to the chat. Every question in the chat (the task card, a card's "What now?" menu, a parked question, a stop, the plan-limit and main-is-red cards, the stop-an-agent question, the recap's choices, "Keep this lesson?") now answers to what you type: `y`, `yes`, `yeah`, `sure`, `ok` for yes, `n`, `no`, `nope` for no, a digit shown, a letter shown, or a choice's own word (`queue`, `edit`, `retry`), pressed as a key or typed into the prompt and sent with Enter. The rest of a word whose first key already answered, and its Enter, are not typed into the prompt.
+- The task card's keys answer even after the prompt took the keyboard back, and what you type while Relay is still reading a task goes into the prompt instead of being dropped. A question or a `/command` sent while the card asks goes where it would; the card keeps asking.
+- A message that points at something said earlier ("update it in github", "fix that please") no longer becomes a task whose only requirement is the sentence: after a conversation it goes to the chat, which knows what "it" is; said first, Relay asks what "it" should be. A task whose requirements name nothing Relay could check ("fix the bug") asks what done looks like instead of showing a card.
+- A task said in a folder that is not a git repository says so and keeps your words, instead of a card that fails on start.
+- A start or queue that fails no longer prints git's raw output: one sentence says what went wrong and what fixes it (a repository with no commits: make a first commit), and the card asks again, so `y` retries. After a start, the line that says how to follow the task (`/watch <task>`, `/status`) is never cut.
+- The home folder is never taken for a project, even when it is a git repository (a `git init` in ~ by accident): `relay` in ~ shows the recent repos, the status line says `~ · not a repo` instead of your user name and a branch, and folders under ~ that are not repositories are not read as part of one.
+- Reopening Relay in a folder says where you left off under the header while the chat is new: "Last chat here: “…” · 2h ago · /resume picks it up". Home still shows the tasks.
+- `[Y/n]` and `[y/N]` questions at a plain terminal read yes and no the same way (Enter is the default shown).
+- The command set is designed for developers (decision 20): `/`, `/help` and completion show the same four groups (Chat, Tasks, Account and models, Relay), each command with the `relay <verb>` that does the same; commands with no customer value are off the list and still run when typed (`/help all`).
+- `/login` is one list again: your Relay account, claude's and codex's own logins (installing one after asking) and the chat's AI. `/logout` lists what is signed in, Relay account included.
+- `/model` shows the chat's model and the model each agent runs tasks on, with the plan each pays with; `/model claude opus` sets claude's for every repo on this machine, used from its next task.
+- `/resume` picks one of this repo's past chats inline, with when and its first line; `/resume all` is every repo's. `/clear` is a command of its own.
+- `/settings` is the one place for settings (this machine, then this repo's `.relay/config.toml`, saved as you go); `m` on an agent picks its model instead of saying to change it elsewhere. `/status` adds the background service and the sign-ins under the tasks; `/doctor` prints `relay doctor` in the chat.
+- Typing the space after a command's name opens its completion: the tasks a verb can act on, `/model`'s places and models, `/resume`'s chats.
+- Fixed: `/settings` (`/config`) said a repository had no `.relay/config.toml` when it had one, because its first frame was drawn before the file was read and scrolled out of reach.
+- Fixed the background service hanging forever while it stopped for an update: it held its lock with nothing listening, so every later start said "did not answer in 5 seconds". A stop now always finishes (its socket server closes within seconds, and a stop that still overruns exits after 90 s), and a start that finds a service stuck like this from an older version ends it and starts a new one.
+- Fixed updates stranding open chats: the window now reconnects to the restarted service by itself, and reopens its chat there when the update did not bring it back.
+- Fixed two copies of Relay (the native one and an older npm one) taking turns replacing each other's background service: a newer service is never replaced by an older Relay, and Relay says once that two copies are installed.
+- Changed `relay doctor` to show this Relay's installs, background service, lock owner, socket, versions, sign-ins and logs, with one line and one command per problem; `relay doctor --fix` ends a stuck service, removes a dead socket, restarts an older idle service, and removes a second npm copy.
+- Changed starting a task in a folder that isn't ready (not a git repository, no commits yet, a detached HEAD, uncommitted changes) to say so in one sentence with a one-key fix (`g` git init, `c` first commit or commit the changes) instead of git's raw error. Nothing is committed without the key.
+- Changed errors when a chat loses the background service, or a task cannot start, to one sentence with the command that carries on; the session file, the log paths and the raw error go to the client log.
+- Changed `/doctor` in the chat to run `relay doctor`'s own checks in the chat (no second process), and `/doctor --fix` to fix what it safely can, asking in the chat before it removes a second copy of Relay.
+- Changed error lines in the chat to show a plain sentence as it is, without "Error:" in front.
+- Fixed `/resume` listing sub-agent and archived chats, so the chat the "Last chat here" line names is always its first row.
+- Fixed typing y, "yes" or Enter at "This repo has no commits yet" doing nothing: it now says which key makes the first commit (and "commit", "no" typed in the prompt answer it).
+- Fixed "yes" typed fast at the task card adding the task twice and putting the "s" into the first requirement: the card takes the answer the moment it is given, before it checks the folder.
+- Fixed words typed at a menu (/login, /model, /resume, a Yes/No question) being ignored, so Enter took the first row: a number picks its row, yes and no pick the rows that say so (no backs out of a menu without one), a row's name picks it, and other words say so instead of acting.
+
 ## [0.6.125] - 2026-11-01
 
 - Pull requests open as drafts and are marked ready for review once Relay's own checks prove L1 (K10); a `propose` run or a workflow asking for drafts keeps them drafts.

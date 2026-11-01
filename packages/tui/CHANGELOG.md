@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.126] - 2026-11-02
+
+- Added `TUI.setAnchorBottom()`: bottom-anchored inline frames that always fill the screen, painted by row position, so the last component stays on the terminal's last rows at every size and output written by others can no longer leave copies of the top behind.
+
 ## [0.6.123] - 2026-10-30
 
 - Changed the license: Relay is closed source, under the Relay Terms; the notices for the third-party code it includes now ship in THIRD_PARTY_NOTICES.
