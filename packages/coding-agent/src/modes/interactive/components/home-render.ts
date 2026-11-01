@@ -42,8 +42,6 @@ const KEYS_FROM_RIGHT = 33;
 const LABEL_COLUMN = 10;
 const TITLE_COLUMN = 25;
 const NARROW_TITLE_COLUMN = 20;
-/** A task named by its own title says it once, across the label and title columns (T04 "stream-exports"). */
-const ONCE_COLUMN = LABEL_COLUMN + TITLE_COLUMN;
 const ARM_NAME_COLUMN = 9;
 
 // ── colour (T00) ──
@@ -290,18 +288,59 @@ export interface RowOptions {
 	hints?: boolean;
 	/** For a queued row: the task it starts after (T04 "starts after stream-exports"). */
 	queuedAfter?: string;
+	/** The board's own columns (boardLines): the title column fits the titles and the keys sit after the content. */
+	layout?: WideLayout;
+}
+
+/** Where a wide board's titles end and its keys start, shared by every row so the columns line up. */
+export interface WideLayout {
+	titleColumn: number;
+	keysAt: number;
+}
+
+/** The label and title columns of a wide row, or the task's name across both when it says it once. */
+function rowNames(view: TaskView, titleColumn: number): string {
+	const onceColumn = LABEL_COLUMN + titleColumn;
+	return saysOnce(view)
+		? padTo(cutTo(view.name, onceColumn - 2), onceColumn)
+		: `${padTo(cutTo(rowLabel(view), LABEL_COLUMN - 1), LABEL_COLUMN)}${padTo(cutTo(view.title, titleColumn - 2), titleColumn)}`;
+}
+
+/**
+ * The columns of a wide board (decision 19, founder screenshot 6): the title column is as wide as the longest title
+ * needs, up to a share of the terminal, so a title is not cut at 23 characters on a wide screen; the keys start three
+ * columns after the longest row's content rather than at the far right edge, so no wide gap separates a row from its
+ * keys. Keys never push past the right edge.
+ */
+export function wideLayout(
+	views: readonly TaskView[],
+	options: { width: number; now: number; hints: boolean; queuedAfter?: string },
+): WideLayout {
+	const { width } = options;
+	const longestTitle = views.reduce(
+		(longest, view) => (saysOnce(view) ? longest : Math.max(longest, visibleWidth(view.title))),
+		0,
+	);
+	const cap = Math.max(TITLE_COLUMN, Math.floor((width - 4 - LABEL_COLUMN) * 0.45));
+	const titleColumn = Math.min(cap, Math.max(TITLE_COLUMN, longestTitle + 2));
+	const hintsWidth = options.hints
+		? views.reduce((most, view) => Math.max(most, visibleWidth(hintWords(view))), 0)
+		: 0;
+	const content = views.reduce((most, view) => {
+		const after = view.state === "queued" ? options.queuedAfter : undefined;
+		return Math.max(most, 4 + LABEL_COLUMN + titleColumn + visibleWidth(wideDetail(view, options.now, after)));
+	}, 0);
+	const keysAt = hintsWidth > 0 ? Math.min(content + 3, width - hintsWidth - 1) : width;
+	return { titleColumn, keysAt };
 }
 
 /** One task's lines at 100 columns and more (T04). */
 export function wideRow(view: TaskView, options: RowOptions): string[] {
 	const { now, width, motion, index } = options;
-	const label = rowLabel(view);
-	const names = saysOnce(view)
-		? padTo(cutTo(view.name, ONCE_COLUMN - 2), ONCE_COLUMN)
-		: `${padTo(cutTo(label, LABEL_COLUMN - 1), LABEL_COLUMN)}${padTo(cutTo(view.title, TITLE_COLUMN - 2), TITLE_COLUMN)}`;
-	const head = `  ${wideGlyph(view, motion, index)} ${paint.text(names)}`;
+	const titleColumn = options.layout?.titleColumn ?? TITLE_COLUMN;
+	const head = `  ${wideGlyph(view, motion, index)} ${paint.text(rowNames(view, titleColumn))}`;
 	const hints = options.hints ? hintWords(view) : "";
-	const keysAt = Math.max(visibleWidth(head) + 8, width - KEYS_FROM_RIGHT);
+	const keysAt = Math.max(visibleWidth(head) + 8, options.layout?.keysAt ?? width - KEYS_FROM_RIGHT);
 	const room = (hints ? keysAt - 2 : width - 1) - visibleWidth(head);
 	const detail = cutTo(wideDetail(view, now, options.queuedAfter), room);
 	let line = `${head}${detail}`;
@@ -509,6 +548,10 @@ export function boardLines(views: readonly TaskView[], options: BoardOptions): s
 	const wide = width >= HOME_WIDE;
 	const lines: string[] = [];
 	const firstRunning = views.find((view) => view.state === "running")?.name;
+	const onBoard = views.filter((view) => !isMerged(view)).slice(0, options.foldAfter);
+	const layout = wide
+		? wideLayout(onBoard, { width, now: options.now, hints: options.hints, queuedAfter: firstRunning })
+		: undefined;
 	let shown = 0;
 	let hidden = 0;
 	let provenShown = 0;
@@ -531,6 +574,7 @@ export function boardLines(views: readonly TaskView[], options: BoardOptions): s
 				selected: view.id === options.selectedId,
 				hints: options.hints && (wide || view.id === options.selectedId),
 				...(view.state === "queued" && firstRunning ? { queuedAfter: firstRunning } : {}),
+				...(layout ? { layout } : {}),
 			};
 			rows.push(...(wide ? wideRow(view, rowOptions) : narrowRow(view, rowOptions)));
 		}
