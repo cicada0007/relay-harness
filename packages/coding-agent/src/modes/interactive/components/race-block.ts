@@ -128,8 +128,11 @@ const STEP_LABEL_COLUMN = 16;
 const STEP_TAIL_COLUMN = 64;
 
 /**
- * T08's and T10's steps under the request: Understood, Snapshot, Route, Started. While every agent still works they
- * are quiet dots (T08, with "/why to expand"); once one has said it is done they are ticks (T10).
+ * T08's and T10's steps under the request: Understood, Snapshot, Route, Started, as quiet dots (T08, with "/why to
+ * expand").
+ *
+ * **Amendment, 1 Nov 2026 (design spec K18, decision 14).** T10 and T12 draw these steps as green ticks once an agent
+ * has said it is done. Green is only for Relay's own checks, so a finished setup step stays a quiet ●.
  */
 export function stepRows(
 	task: WorkedTask,
@@ -137,7 +140,7 @@ export function stepRows(
 ): string[] {
 	const done = racing(task);
 	const row = (label: string, text: string, tail?: string) => {
-		const head = done ? `${theme.fg("success", "✓")} ${theme.fg("muted", label)}` : theme.fg("muted", `● ${label}`);
+		const head = theme.fg("muted", `● ${label}`);
 		const pad = " ".repeat(Math.max(1, STEP_LABEL_COLUMN - visibleWidth(`● ${label}`)));
 		let line = `${head}${pad}${theme.fg("text", text)}`;
 		if (tail) {

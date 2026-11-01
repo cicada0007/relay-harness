@@ -50,7 +50,14 @@ describe("T09 · watching the task log", () => {
 		const rows = view.render(137);
 		expect(rows).toHaveLength(40);
 		expectGoldenRows("T09", rows.slice(0, 23), { at: 0 });
-		expectGoldenRows("T09", rows.slice(35, 40), { at: 35 });
+		expectGoldenRows("T09", rows.slice(35, 40), {
+			at: 35,
+			exceptions: [{ row: 39, decision: 14, why: "K17: the needs-you count is hidden at 0" }],
+		});
+		// Row 39 is the design's but for its "· 0 need you" (K17).
+		const status = (rows[39] ?? "").replace(/\x1b\[[0-9;]*m/gu, "");
+		expect(status).toMatch(/^scriptonia main · upload-limits · watching claude {2,}claude 5h 33% · wk 51%/u);
+		expect(status).not.toContain("need you");
 	});
 
 	test("/stop asks before stopping claude; esc asks too; ctrl+] then d goes back to the chat", async () => {

@@ -89,6 +89,7 @@ function fake(options: {
 	now?: number;
 	width?: number;
 	chat?: boolean;
+	plain?: boolean;
 	planUsage?: PlanUsage[];
 	diff?: TaskDiff;
 	lessons?: TaskLessons;
@@ -116,6 +117,7 @@ function fake(options: {
 		clock: utcClock,
 		...(options.width === undefined ? {} : { width: options.width }),
 		...(options.chat ? { chat: true } : {}),
+		...(options.plain ? { plain: true } : {}),
 		async board(): Promise<TaskBoard> {
 			return {
 				repo: "scriptonia",
@@ -222,7 +224,7 @@ describe("relay status (T11, M02)", () => {
 	it("says how to start when there are no tasks", async () => {
 		const { printed } = await run("status", [], { boards: [[]], now: RACE_START });
 		expect(printed).toEqual([
-			"scriptonia · 0 running · 0 need you",
+			"scriptonia · 0 running",
 			"",
 			'No tasks here yet. Hand one to Relay: relay queue add "<what to do>"',
 		]);
@@ -387,6 +389,24 @@ describe("relay watch", () => {
 		});
 		expect(sleeps).toBe(1);
 		expect(printed.at(-1)).toBe("Nothing is running in scriptonia; 1 queued, and relay queue run starts them.");
+	});
+
+	it("adds M01's plain state lines when output is not a live terminal: one per change, no spinner", async () => {
+		const { printed } = await run("watch", ["upload-limits"], {
+			boards: [[uploadLimitsRacing], [uploadLimitsVerifying], [uploadLimitsProven]],
+			events: UPLOAD_LIMITS_EVENTS,
+			width: 137,
+			plain: true,
+		});
+		const states = printed.filter((line) => /^\d\d:\d\d:\d\d upload-limits /u.test(line));
+		expect(states.map((line) => line.split(" ").slice(1, 4).join(" "))).toEqual([
+			"upload-limits codex running",
+			"upload-limits codex verifying",
+			"upload-limits codex proven",
+		]);
+		expect(states[0]).toMatch(/ running \d+(h\d\dm|m\d\ds|s)$/u);
+		expect(states.join("\n")).not.toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/u);
+		expect(states[0]).toMatch(/^09:18:12 /u);
 	});
 
 	it("prints what is there in the chat, and says how to follow it from a shell", async () => {

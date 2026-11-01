@@ -16,6 +16,8 @@ export interface TerminalState {
 	fullscreenStartPending?: boolean;
 	/** The tmux setup hint is printed once, ever. */
 	tmuxHintShown?: boolean;
+	/** H13: the newest version the one-line update hint has named, so each version's hint shows once. */
+	updateHintVersion?: string;
 }
 
 export function terminalStatePath(agentDir = getAgentDir()): string {
