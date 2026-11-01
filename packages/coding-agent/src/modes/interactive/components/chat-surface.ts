@@ -87,6 +87,31 @@ export interface ChatSurfaceHost {
 	 * PTY), then draws the chat again exactly as it was.
 	 */
 	handOver?<T>(run: () => Promise<T>): Promise<T>;
+	/**
+	 * Added 1 Nov 2026 (T20, decision 15): asks one /chat turn of the chat's own model, on read-only tools. `onEvent`
+	 * hears it running (the answer and tool calls so far), then how it ended. Unset where there is no model.
+	 */
+	askChat?(turn: ChatTurnRequest, onEvent: (event: ChatTurnUpdate) => void): Promise<void>;
+	/** Stops a /chat turn that is still answering. */
+	abortChat?(id: string): void;
+	/** The chat's own model, for /chat's header: "codex (gpt-6.1-sol, your ChatGPT plan)". */
+	chatModel?(): { provider: string; id: string; name?: string } | undefined;
+}
+
+/** One /chat question, with the turns before it in this /chat. */
+export interface ChatTurnRequest {
+	id: string;
+	question: string;
+	previousTurns?: Array<{ question: string; answer: string }>;
+}
+
+/** A /chat turn as it runs: the answer and the read-only tool calls so far. */
+export interface ChatTurnUpdate {
+	id: string;
+	answer: string;
+	status: "running" | "complete" | "cancelled" | "error";
+	errorMessage?: string;
+	tools?: Array<{ name: string; target: string }>;
 }
 
 /** A block in the live region just above the prompt. Blocks draw in `order`, lowest first. */

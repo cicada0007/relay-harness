@@ -50,6 +50,8 @@ import {
 import type { TaskRequirement } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
 import { rule } from "./card-frame.js";
+import { chatModeOf } from "./chat-mode.js";
+import { chatTaskQuestion, chatTaskView, relayLine, youRows } from "./chat-mode-views.js";
 import type { ChatAgentEvent, ChatSurface, ChatSurfaceHost, ChatSurfacePart } from "./chat-surface.js";
 import type { TaskStartPorts } from "./task-card-ports.js";
 import {
@@ -70,7 +72,8 @@ import {
 	requestRow,
 } from "./task-card-views.js";
 
-export type CardLayout = "card" | "handoff" | "fields";
+/** `chat`: T20, the task offered from /chat (`chat-mode.ts`), on any width. */
+export type CardLayout = "card" | "handoff" | "fields" | "chat";
 
 /**
  * Which drawing of the moment the chat shows (the canvas draws three): C03's card after a conversation, P1's hand-off
@@ -99,6 +102,12 @@ export interface TaskCardDeps {
 	check?(requirement: string): Promise<string | undefined>;
 	/** True when the task comes out of a conversation in this chat (C03), not as its first words (P1). */
 	afterConversation?: boolean;
+	/**
+	 * Added 1 Nov 2026 (T20): the task was said in /chat. The card draws T20's rows ("That's a task, not a question.
+	 * From this conversation:") and asks "? Start it as a task?   Y start   e edit requirements   n keep chatting";
+	 * `n` sends the words to /chat as a question (`sendToChat` is /chat's then).
+	 */
+	chat?: boolean;
 }
 
 /** One task card in the chat. */
@@ -176,6 +185,7 @@ export class TaskCard implements Component, Focusable {
 
 	/** The layout at the width last drawn. */
 	layout(width = this.width || this.host.columns()): CardLayout {
+		if (this.deps.chat) return "chat";
 		return chooseLayout(width, this.deps.afterConversation === true);
 	}
 
@@ -220,6 +230,8 @@ export class TaskCard implements Component, Focusable {
 	 * where T05 draws a hint.
 	 */
 	statusWords(): string | undefined {
+		// T20: /chat's own words stay on the status line ("chat · 1 running").
+		if (this.deps.chat && this.phase.kind !== "editing") return undefined;
 		if (this.phase.kind === "editing") return `${this.draft?.name ?? "task"} · not started · editing requirements`;
 		if (this.phase.kind !== "gate") return undefined;
 		return `${this.draft?.name ?? "task"} · not started, your call`;
@@ -255,6 +267,7 @@ export class TaskCard implements Component, Focusable {
 		if (!draft) return undefined;
 		if (this.phase.kind === "editing") return editingKeys(width);
 		if (this.phase.kind === "gate" && this.layout(width) === "fields") return fieldsQuestion(draft, width);
+		if (this.phase.kind === "gate" && this.layout(width) === "chat") return chatTaskQuestion(width);
 		return undefined;
 	}
 
@@ -280,6 +293,7 @@ export class TaskCard implements Component, Focusable {
 		// P1: while the hand-off asks, its box is the bottom of the screen; the prompt gives way (after this frame).
 		if (this.wantsPromptPlace() !== (this.promptHold !== undefined)) queueMicrotask(() => this.syncPromptPlace());
 		const draft = this.draft;
+		if ((this.phase.kind === "understanding" || !draft) && this.deps.chat) return this.chatReading(width);
 		if (this.phase.kind === "understanding" || !draft) {
 			const lines: string[] = [
 				"",
@@ -357,12 +371,33 @@ export class TaskCard implements Component, Focusable {
 				const lines = handoffView(draft, width, selected, this.host.now());
 				return asking ? lines : lines.slice(0, lines.length - (HANDOFF_MENU.length + 3));
 			}
+			case "chat": {
+				const lines = chatTaskView(draft, width, runningNow(this.host));
+				// Without a prompt to stand in (a host that cannot replace it), the question closes the rows.
+				return asking && !this.inPrompt ? [...lines, "", chatTaskQuestion(width)] : lines;
+			}
 			default:
 				return fieldsView(draft, width, {
 					question: asking && !this.inPrompt,
 					fullRead: this.phase.kind === "gate" && this.phase.fullRead === true,
 				});
 		}
+	}
+
+	/** T20 while the request is read: the person's words, then Relay's "That reads as a task." line. */
+	private chatReading(width: number): string[] {
+		const lines = ["", ...youRows(this.request, width), ""];
+		if (this.phase.kind === "understanding") {
+			const seconds = Math.floor((this.host.now() - this.startedAt) / 1000);
+			const glyph = theme.fg("working", runningGlyph(this.tick));
+			lines.push(
+				relayLine(
+					`${glyph} ${theme.fg("text", "That reads as a task.")} ${theme.fg("dim", `Reading it the way Relay will test it · ${seconds}s · esc back to chat`)}`,
+					width,
+				),
+			);
+		} else if (this.phase.kind === "failed") lines.push(relayLine(theme.fg("warning", this.phase.line), width));
+		return lines;
 	}
 
 	/** The choices of the layout shown, in order. */
@@ -624,6 +659,11 @@ class TaskCardPrompt implements Component, Focusable {
 	invalidate(): void {}
 }
 
+/** How many tasks run now, by the chat's last read of the board (T20's "runs alongside the 1 task already running"). */
+function runningNow(host: ChatSurfaceHost): number {
+	return host.board()?.views.filter((view) => view.state === "running").length ?? 0;
+}
+
 /** What `r` says: the route is the router's, chosen at the start. */
 function routeNote(draft: TaskDraft): string {
 	if (draft.route.every((row) => row.agent === "relay")) {
@@ -746,6 +786,9 @@ export function taskCardPart(options: TaskCardPartOptions = {}): ChatSurfacePart
 						if (text.trim() && !/^[/!]/u.test(text.trim())) conversation = true;
 						return false;
 					}
+					// T20: said in /chat, the card is drawn in /chat's form and its `n` asks /chat.
+					const chatMode = chatModeOf(surface);
+					const inChat = chatMode?.active() === true;
 					const card = new TaskCard(host, text.trim(), {
 						understand: (request) =>
 							understand(
@@ -755,7 +798,12 @@ export function taskCardPart(options: TaskCardPartOptions = {}): ChatSurfacePart
 						start: start(host),
 						check: (requirement) => check(requirement, host),
 						afterConversation: conversation || host.isStreaming(),
+						...(inChat ? { chat: true } : {}),
 						sendToChat: (message) => {
+							if (inChat && chatMode?.active()) {
+								chatMode.ask(message, { echo: false });
+								return;
+							}
 							host.setEditorText(message);
 							host.typeIntoEditor("\r");
 						},

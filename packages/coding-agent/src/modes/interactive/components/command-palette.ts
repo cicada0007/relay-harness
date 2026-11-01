@@ -78,7 +78,7 @@ export function t18Items(): PaletteItem[] {
 		["snapshot", "build or check the snapshot"],
 		["lessons", "accept or remove lessons"],
 		["config", "agents, budgets, scope"],
-		["chat", "talk about the code, change nothing", { needsWords: true }],
+		["chat", "talk about the code, change nothing"],
 		["status", "what's running, waiting, needs your answer"],
 		["usage", "5-hour and weekly limits, per agent"],
 		["copy", "last answer or a code block, as markdown"],

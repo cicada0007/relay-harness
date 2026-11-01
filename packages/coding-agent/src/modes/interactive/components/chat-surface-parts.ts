@@ -10,6 +10,7 @@
 import { answerLinePart } from "./answer-line.js";
 import { armBlocksPart } from "./arm-blocks.js";
 import { recapPart } from "./away-recap.js";
+import { chatModePart } from "./chat-mode.js";
 import type { ChatSurfacePart } from "./chat-surface.js";
 import { controlPart } from "./control-part.js";
 import { learnedPart } from "./learned-card.js";
@@ -25,6 +26,8 @@ import { taskCardsPart } from "./task-cards.js";
 export const CHAT_SURFACE_PARTS: readonly ChatSurfacePart[] = [
 	// C-b: a chat message that reads as a task opens its card and gate (C03, T06, T07, T20).
 	taskCardPart(),
+	// T20: /chat, the chat's own model on read-only tools (decision 15); its ↵ is asked before the task card's.
+	chatModePart(),
 	// C02: the answer line under each reply of the chat's own agent (who answered, tool calls, plan share, changes).
 	answerLinePart(),
 	// C-d, C-e: the question, plan-limit, main-is-red, verifying, proven and stop cards (`task-cards.ts`).

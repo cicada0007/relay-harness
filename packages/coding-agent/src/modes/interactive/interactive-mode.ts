@@ -1260,6 +1260,8 @@ export class InteractiveMode {
 	private streamingMessage: AssistantMessage | undefined = undefined;
 	private sideQuestionComponent: SideQuestionComponent | undefined;
 	private sideQuestionEvent: AgentConnectionSideQuestionEvent | undefined;
+	/** T20: the /chat turns running, by id, and who hears their events (`ChatSurfaceHost.askChat`). */
+	private readonly readOnlyChatListeners = new Map<string, (event: AgentConnectionSideQuestionEvent) => void>();
 	private sideQuestionTurns: AgentConnectionSideQuestionEvent[] = [];
 	private activeSideQuestionId: string | undefined;
 	// Set while a ! bash command runs inside the side conversation: its
@@ -2486,6 +2488,25 @@ export class InteractiveMode {
 			planMeter: (columns, room) => this.renderPlanMeter(columns, room),
 			branch: () => this.footerDataProvider.getGitBranch() ?? undefined,
 			handOver: (run) => this.runWithTerminalHandedOver(run),
+			// T20, decision 15: a /chat turn runs on the chat's own model with read-only tools (core/chat-mode).
+			askChat: async (turn, onEvent) => {
+				this.readOnlyChatListeners.set(turn.id, onEvent);
+				try {
+					await this.agentConnection.startSideQuestion(turn.id, turn.question, turn.previousTurns, {
+						mode: "chat",
+					});
+				} catch (error) {
+					this.readOnlyChatListeners.delete(turn.id);
+					throw error;
+				}
+			},
+			abortChat: (id) => {
+				void this.agentConnection.abortSideQuestion(id).catch(() => undefined);
+			},
+			chatModel: () => {
+				const model = this.getCurrentModel();
+				return model ? { provider: model.provider, id: model.id, name: model.name } : undefined;
+			},
 		};
 		try {
 			const kind = this.welcome;
@@ -6317,6 +6338,13 @@ export class InteractiveMode {
 	}
 
 	private handleSideQuestionEvent(event: AgentConnectionSideQuestionEvent): void {
+		// T20: a /chat turn's events go to the chat mode that asked, not to the /btw pane.
+		const chatListener = this.readOnlyChatListeners.get(event.id);
+		if (chatListener) {
+			if (event.status !== "running") this.readOnlyChatListeners.delete(event.id);
+			chatListener(event);
+			return;
+		}
 		if (event.id === this.activeSideQuestionId && event.status !== "running") {
 			this.activeSideQuestionId = undefined;
 		}

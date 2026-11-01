@@ -113,6 +113,8 @@ export type DaemonServerCapability =
 	// The daemon honors previousTurns on start_side_question (multi-turn side
 	// conversations). Clients must check before sending follow-up transcripts.
 	| "side_question_transcript"
+	// The daemon honors mode: "chat" on start_side_question (T20's /chat: the turn runs on read-only tools).
+	| "read_only_chat"
 	// The daemon honors transient and runId on execute_bash (side-conversation
 	// bash: never recorded into the session, and its bash_start/bash_end events
 	// carry the transient marker and echoed runId so clients correlate runs by
@@ -164,6 +166,7 @@ export const DAEMON_DEFAULT_SERVER_CAPABILITIES: readonly DaemonServerCapability
 	"heartbeat_management",
 	"model_catalog",
 	"side_question_transcript",
+	"read_only_chat",
 	"transient_bash",
 	"session_input_admission",
 	"prompt_admission_cancellation",
@@ -542,6 +545,8 @@ export type DaemonCommand =
 			sideQuestionId: string;
 			question: string;
 			previousTurns?: AgentConnectionSideQuestionTurn[];
+			/** T20's /chat: the turn runs on read-only tools (decision 15). */
+			mode?: "chat";
 	  }
 	| { id?: string; type: "abort_side_question"; activeSessionId: string; sideQuestionId: string }
 	| {

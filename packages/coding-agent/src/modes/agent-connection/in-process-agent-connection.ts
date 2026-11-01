@@ -5,6 +5,7 @@ import type { AgentSessionMessageDelivery, AgentSessionMessageSafetyStatus } fro
 import type { AgentSessionRuntime } from "../../core/agent-session-runtime.js";
 import type { AgentAutonomousStatus } from "../../core/autonomous.js";
 import type { BashResult } from "../../core/bash-executor.js";
+import { startReadOnlyChat } from "../../core/chat-mode/run.js";
 import type { CompactionResult } from "../../core/compaction/index.js";
 import type { ContextTreeNode } from "../../core/context-tree.js";
 import type {
@@ -61,6 +62,8 @@ import type {
 	AgentConnectionSessionListCallbacks,
 	AgentConnectionSessionTreeNode,
 	AgentConnectionSessionWatcher,
+	AgentConnectionSideQuestionEvent,
+	AgentConnectionSideQuestionOptions,
 	AgentConnectionSideQuestionTurn,
 	AgentConnectionSlashCommand,
 	AgentConnectionSnapshot,
@@ -393,17 +396,21 @@ export class InProcessAgentConnection implements AgentConnection {
 		id: string,
 		question: string,
 		previousTurns?: AgentConnectionSideQuestionTurn[],
+		options?: AgentConnectionSideQuestionOptions,
 	): Promise<void> {
 		if (this.sideQuestionRuns.has(id)) {
 			throw new Error(`Side question already exists: ${id}`);
 		}
-		const run = startSideQuestion(
-			this.session.agent,
-			id,
-			question,
-			(event) => this.emit({ type: "side_question_event", event }),
-			previousTurns,
-		);
+		const onEvent = (event: AgentConnectionSideQuestionEvent) => this.emit({ type: "side_question_event", event });
+		// T20, decision 15: a /chat turn runs on read-only tools in the session's own folder.
+		const run =
+			options?.mode === "chat"
+				? startReadOnlyChat(
+						this.session.agent,
+						{ id, question, cwd: this.session.sessionManager.getCwd(), previousTurns },
+						onEvent,
+					)
+				: startSideQuestion(this.session.agent, id, question, onEvent, previousTurns);
 		this.sideQuestionRuns.set(id, run);
 		const removeRun = () => {
 			this.sideQuestionRuns.delete(id);

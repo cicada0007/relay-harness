@@ -89,6 +89,7 @@ import type {
 	AgentConnectionSessionTreeNode,
 	AgentConnectionSessionWatcher,
 	AgentConnectionSideQuestionEvent,
+	AgentConnectionSideQuestionOptions,
 	AgentConnectionSideQuestionTurn,
 	AgentConnectionSlashCommand,
 	AgentConnectionSnapshot,
@@ -1085,7 +1086,12 @@ export class DaemonAgentConnection implements AgentConnection {
 		id: string,
 		question: string,
 		previousTurns?: AgentConnectionSideQuestionTurn[],
+		options?: AgentConnectionSideQuestionOptions,
 	): Promise<void> {
+		if (options?.mode === "chat" && !this.client.supportsServerCapability("read_only_chat")) {
+			// An older daemon would answer as a side question, without /chat's read-only tools; say so instead.
+			throw new Error("the daemon is running an older build without /chat; restart the daemon and try again");
+		}
 		if (previousTurns?.length && !this.client.supportsServerCapability("side_question_transcript")) {
 			// An older daemon would silently ignore previousTurns and answer the
 			// follow-up without the side-conversation context; fail loudly instead.
@@ -1101,6 +1107,7 @@ export class DaemonAgentConnection implements AgentConnection {
 				sideQuestionId: id,
 				question,
 				previousTurns,
+				...(options?.mode ? { mode: options.mode } : {}),
 			});
 		} catch (error) {
 			this.activeSideQuestionIds.delete(id);
