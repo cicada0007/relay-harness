@@ -212,6 +212,7 @@ import {
 	SLASH_COMMAND_SURFACE,
 	TASK_SLASH_COMMAND_NAMES,
 } from "../../core/slash-commands.js";
+import { divertStrayStderr } from "../../core/stray-output.js";
 import { finishedFile, finishedOf, finishedOffBoard, noteFinished, readFinished } from "../../core/tasks/finished.js";
 import {
 	captureAgentCommandUsed,
@@ -1392,6 +1393,8 @@ export class InteractiveMode {
 
 	private headerContainer: Container;
 
+	/** Puts stderr back after the chat diverted stray writes to a log (decision 19). */
+	private restoreStderr: (() => void) | undefined;
 	private builtInHeader: Component | undefined = undefined;
 
 	private customHeader: (Component & { dispose?(): void }) | undefined = undefined;
@@ -1435,6 +1438,9 @@ export class InteractiveMode {
 		this.version = VERSION;
 		this.ui = new TUI(new ProcessTerminal(), this.settingsManager.getShowHardwareCursor());
 		this.ui.setClearOnShrink(this.settingsManager.getClearOnShrink());
+		// Decision 19: the chat owns the whole terminal. The transcript fills it and the composer and status line are
+		// always its last rows, at any size; output stays inline, so the terminal's own scrollback keeps the past.
+		this.ui.setAnchorBottom(true);
 		this.ui.onCopy = (text) => {
 			void this.copyFullscreenSelection(text);
 		};
@@ -1968,6 +1974,13 @@ export class InteractiveMode {
 		this.setupEditorSubmitHandler();
 
 		this.ui.start();
+		// Decision 19: a stray stderr write while the chat draws the terminal would land mid-screen; it goes to a log.
+		if (process.stderr.isTTY && process.stdout.isTTY) {
+			this.restoreStderr = divertStrayStderr({
+				logPath: path.join(getLogsDir(), "chat-stderr.log"),
+				isLive: () => this.isInitialized && !this.ui.isStopped,
+			});
+		}
 		this.chatScreen = new ChatScreen(
 			{
 				isTTY: process.stdout.isTTY === true,
@@ -12709,6 +12722,8 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 	}
 
 	stop(options: { preserveAltScreen?: boolean } = {}): void {
+		this.restoreStderr?.();
+		this.restoreStderr = undefined;
 		disposeNotifyHub();
 		this.connectionNotices?.close();
 		this.connectionNotices = undefined;
