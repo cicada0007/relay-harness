@@ -1758,6 +1758,26 @@ describe("DaemonAgentConnection", () => {
 		expect(sent?.previousTurns).toEqual([{ question: "What changed?", answer: "The parser." }]);
 	});
 
+	it("sends a /chat turn (T20) only to a daemon that runs it on read-only tools", async () => {
+		const oldDaemonClient = new FakeDaemonClient();
+		const oldConnection = new DaemonAgentConnection(asDaemonClient(oldDaemonClient), "active-original");
+		// An older daemon would answer it as a side question, without /chat's tool set.
+		await expect(oldConnection.startSideQuestion("chat-1", "Why?", undefined, { mode: "chat" })).rejects.toThrow(
+			"older build without /chat",
+		);
+		expect(oldDaemonClient.requests).toHaveLength(0);
+
+		const newDaemonClient = new FakeDaemonClient();
+		newDaemonClient.serverCapabilities.add("read_only_chat");
+		const newConnection = new DaemonAgentConnection(asDaemonClient(newDaemonClient), "active-original");
+		await newConnection.startSideQuestion("chat-1", "Why?", undefined, { mode: "chat" });
+		const sent = newDaemonClient.requests.find(
+			(command): command is Extract<DaemonCommand, { type: "start_side_question" }> =>
+				command.type === "start_side_question",
+		);
+		expect(sent?.mode).toBe("chat");
+	});
+
 	it("gates transient bash on the daemon capability", async () => {
 		const oldDaemonClient = new FakeDaemonClient();
 		const oldConnection = new DaemonAgentConnection(asDaemonClient(oldDaemonClient), "active-original");

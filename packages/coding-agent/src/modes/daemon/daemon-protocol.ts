@@ -80,8 +80,11 @@ export const DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION = 7;
 // carry the client's `launchEnv` (and `recoveryConfig`), and the supervisor relaunches the root before attaching.
 // Capability-gated: clients send the context only to a daemon that advertises it; an older daemon keeps answering
 // "Session worker is failed", and an older client never sends it, so the root waits for a fresh open as before.
-export const DAEMON_SCHEMA_REVISION = 29;
-export const DAEMON_SCHEMA_ID = "protocol-7-schema-29-0166c11b3c68";
+// Revision 30 (1 Nov 2026, T20) adds the read_only_chat capability: `start_side_question` may carry `mode: "chat"`, and
+// the daemon then runs the turn as /chat, on read-only tools; its side_question_event may carry the turn's `tools`.
+// Capability-gated: clients send the mode only to a daemon that advertises it; an older daemon is told to restart.
+export const DAEMON_SCHEMA_REVISION = 30;
+export const DAEMON_SCHEMA_ID = "protocol-7-schema-30-18649379e71b";
 
 export type DaemonProtocolName = typeof DAEMON_PROTOCOL_NAME;
 export type DaemonProtocolVersion = number;
@@ -113,6 +116,8 @@ export type DaemonServerCapability =
 	// The daemon honors previousTurns on start_side_question (multi-turn side
 	// conversations). Clients must check before sending follow-up transcripts.
 	| "side_question_transcript"
+	// The daemon honors mode: "chat" on start_side_question (T20's /chat: the turn runs on read-only tools).
+	| "read_only_chat"
 	// The daemon honors transient and runId on execute_bash (side-conversation
 	// bash: never recorded into the session, and its bash_start/bash_end events
 	// carry the transient marker and echoed runId so clients correlate runs by
@@ -164,6 +169,7 @@ export const DAEMON_DEFAULT_SERVER_CAPABILITIES: readonly DaemonServerCapability
 	"heartbeat_management",
 	"model_catalog",
 	"side_question_transcript",
+	"read_only_chat",
 	"transient_bash",
 	"session_input_admission",
 	"prompt_admission_cancellation",
@@ -542,6 +548,8 @@ export type DaemonCommand =
 			sideQuestionId: string;
 			question: string;
 			previousTurns?: AgentConnectionSideQuestionTurn[];
+			/** T20's /chat: the turn runs on read-only tools (decision 15). */
+			mode?: "chat";
 	  }
 	| { id?: string; type: "abort_side_question"; activeSessionId: string; sideQuestionId: string }
 	| {

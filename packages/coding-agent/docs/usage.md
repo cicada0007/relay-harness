@@ -78,6 +78,7 @@ The rest are off the front page but complete and run exactly the same:
 |---------|-------------|
 | `/copy` | Copy the last reply to the clipboard |
 | `/btw <question>` | Ask a question on the side; the answer stays out of this chat |
+| `/chat [question]` | Talk about the code, change nothing: the chat's model answers with read-only tools (read, search, list, git history). A task said there is offered as one ("? Start it as a task?"), never started by itself. Esc leaves |
 | `/name [name]` | Set or show the name of this chat |
 | `/keys` | Show every keyboard shortcut |
 | `/config` | This repository's `.relay/config.toml`: budgets, notifications and look |

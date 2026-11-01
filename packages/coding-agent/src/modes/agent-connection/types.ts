@@ -471,6 +471,13 @@ export interface AgentConnectionSideQuestionEvent {
 	answer: string;
 	status: "running" | "complete" | "cancelled" | "error";
 	errorMessage?: string;
+	/** /chat turns only (T20): the read-only tool calls made so far, each with what it read. */
+	tools?: Array<{ name: string; target: string }>;
+}
+
+/** Added 1 Nov 2026 (T20, decision 15): `mode: "chat"` runs the turn as /chat, on read-only tools. */
+export interface AgentConnectionSideQuestionOptions {
+	mode?: "chat";
 }
 
 export interface AgentConnectionSideQuestionTurn {
@@ -706,7 +713,12 @@ export interface AgentConnection {
 
 	prompt(message: string, options?: AgentConnectionPromptOptions): Promise<void>;
 	promptAndWait(message: string, options?: AgentConnectionPromptOptions): Promise<void>;
-	startSideQuestion(id: string, question: string, previousTurns?: AgentConnectionSideQuestionTurn[]): Promise<void>;
+	startSideQuestion(
+		id: string,
+		question: string,
+		previousTurns?: AgentConnectionSideQuestionTurn[],
+		options?: AgentConnectionSideQuestionOptions,
+	): Promise<void>;
 	abortSideQuestion(id: string): Promise<boolean>;
 	steer(message: string, images?: ImageContent[]): Promise<void>;
 	followUp(message: string, images?: ImageContent[]): Promise<void>;

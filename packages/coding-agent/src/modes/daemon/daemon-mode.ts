@@ -72,6 +72,7 @@ import {
 	type CreateAgentSessionRuntimeFactory,
 	createAgentSessionRuntime,
 } from "../../core/agent-session-runtime.js";
+import { startReadOnlyChat } from "../../core/chat-mode/run.js";
 import { countBlocked } from "../../core/counts/sender.js";
 import {
 	type AgentCronJob,
@@ -113,7 +114,7 @@ import {
 } from "../../core/session-manager.js";
 import { resolveSessionPath } from "../../core/session-resolver.js";
 import type { SessionStats } from "../../core/session-stats.js";
-import { type SideQuestionRun, startSideQuestion } from "../../core/side-question.js";
+import { type SideQuestionEvent, type SideQuestionRun, startSideQuestion } from "../../core/side-question.js";
 import { killTrackedDetachedChildren } from "../../utils/shell.js";
 import {
 	getWithdrawnListCachePath,
@@ -4438,22 +4439,36 @@ export class AgentDaemon {
 				if (this.hasActiveSideQuestionFor(client, state.activeSessionId)) {
 					throw new Error("A side question is already running for this client and session");
 				}
-				const run = startSideQuestion(
-					state.runtime.session.agent,
-					command.sideQuestionId,
-					command.question,
-					(event) => {
-						this.write(client, {
-							type: "side_question_event",
-							activeSessionId: state.activeSessionId,
-							event,
-						});
-						if (event.status !== "running") {
-							this.sideQuestionRuns.delete(event.id);
-						}
-					},
-					command.previousTurns,
-				);
+				const onSideQuestionEvent = (event: SideQuestionEvent) => {
+					this.write(client, {
+						type: "side_question_event",
+						activeSessionId: state.activeSessionId,
+						event,
+					});
+					if (event.status !== "running") {
+						this.sideQuestionRuns.delete(event.id);
+					}
+				};
+				// T20, decision 15: a /chat turn runs on read-only tools in the session's own folder.
+				const run =
+					command.mode === "chat"
+						? startReadOnlyChat(
+								state.runtime.session.agent,
+								{
+									id: command.sideQuestionId,
+									question: command.question,
+									cwd: state.runtime.session.sessionManager.getCwd(),
+									previousTurns: command.previousTurns,
+								},
+								onSideQuestionEvent,
+							)
+						: startSideQuestion(
+								state.runtime.session.agent,
+								command.sideQuestionId,
+								command.question,
+								onSideQuestionEvent,
+								command.previousTurns,
+							);
 				this.sideQuestionRuns.set(command.sideQuestionId, {
 					run,
 					client,

@@ -8,11 +8,13 @@
  *   /snapshot         build or check the snapshot (`relay snapshot`)
  *   /undo [scope]     M04: turn, files or effects
  *   /theme [choice]   M05: auto, light, dark, high-contrast; colour-blind safe or default diffs
+ *   /chat [question]  T20: talk about the code, change nothing (decision 15; `chat-mode.ts`)
  *
  * A command returns false when the line is not for it (the chat's own command, if any, runs it then).
  */
 
 import { parseSlashCommand, resolveSlashCommand } from "../../../core/slash-commands.js";
+import { chatModeOf } from "./chat-mode.js";
 import type { ChatViewContext } from "./overlay-ports.js";
 import { runOpenCommand, runQueueCommand, runSnapshotCommand } from "./task-commands.js";
 import { runThemeCommand } from "./theme-command.js";
@@ -26,7 +28,16 @@ export const CHAT_COMMANDS: Readonly<Record<string, ChatCommandRun>> = {
 	snapshot: runSnapshotCommand,
 	undo: runUndoCommand,
 	theme: runThemeCommand,
+	chat: runChatModeCommand,
 };
+
+/** `/chat [question]`: into /chat, asking the question when there is one (T20). */
+export function runChatModeCommand(context: ChatViewContext, args: string): boolean {
+	const mode = chatModeOf(context.surface);
+	if (!mode) return false;
+	mode.enter(args);
+	return true;
+}
 
 /** Runs a typed line ("/queue fix the flaky test") when it is one of these. True when it was. */
 export function runChatCommand(context: ChatViewContext, text: string): boolean {
