@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import type { AgentMessage, ThinkingLevel } from "@relay/agent-core";
 import type { ImageContent, ServiceTier, Transport } from "@relay/ai";
 import { appendRotatingLog, getAgentLogPath, getClientErrorLogPath, getDaemonLogPath } from "../../config.js";
@@ -16,7 +17,7 @@ import type {
 	AgentHeartbeatManagementAction,
 	AgentHeartbeatUpdateAction,
 } from "../../core/cron-jobs.js";
-import { backgroundServiceLostMessage } from "../../core/friendly-errors.js";
+import { backgroundServiceLostMessage, chatSessionClosedMessage } from "../../core/friendly-errors.js";
 import type { AcpMcpServerConfig } from "../../core/mcp/acp-mcp-types.js";
 import type { RefinementResult } from "../../core/refinement/index.js";
 import type { DeleteSessionFileResult } from "../../core/session-file-actions.js";
@@ -120,6 +121,12 @@ export const DAEMON_SNAPSHOT_TIMEOUT_MS = 30_000;
 const MAX_IGNORED_SNAPSHOT_IDS = 128;
 const UPDATE_RECONNECT_TIMEOUT_MS = 120000;
 const UPDATE_RECONNECT_RETRY_MS = 100;
+/**
+ * How long a window waits, once it reaches the updated service, for its session to come back before it opens it again
+ * itself. An empty chat is discarded by the update (nothing to restore), and the window used to wait the full two
+ * minutes for it and then close on an error (reproduced 1 Nov 2026).
+ */
+const UPDATE_REOPEN_AFTER_MS = 8000;
 const MAX_COMPLETED_SNAPSHOTS = 128;
 const OWNED_SESSION_DISPOSE_RECONNECT_WAIT_MS = 10_000;
 const updateTransportReconnects = new WeakMap<DaemonTransportClient, Promise<void>>();
@@ -1895,28 +1902,34 @@ export class DaemonAgentConnection implements AgentConnection {
 		}
 	}
 
+	/**
+	 * Decision 21 (1 Nov 2026): the chat reads one sentence with the command that carries on; the session id, its file,
+	 * the daemon log and the underlying error go to the client log, where `relay doctor` points.
+	 */
 	private formatDaemonSessionClosedError(reason: DaemonSessionClosedReason): string {
-		const explanation: Record<DaemonSessionClosedReason, string> = {
-			killed:
-				"The daemon stopped this agent session. Its transcript remains saved and can be reopened from Agents View.",
-			shutdown:
-				"The Relay daemon shut down while this window was attached. The session transcript remains saved; restart Relay and reopen it from Agents View.",
-			completed:
-				"The daemon closed this agent session after it completed. Its transcript remains available from Agents View.",
-			replaced:
-				"The daemon replaced this agent session with another session. Reopen the current session from Agents View.",
-			update:
-				"The Relay daemon restarted for an update, but this window did not restore automatically. The session transcript remains saved; restart Relay and reopen it from Agents View.",
-		};
-		return `${explanation[reason]} ${this.formatDaemonDiagnosticContext()}`;
+		this.logCloseDetail(`session closed (${reason})`);
+		return chatSessionClosedMessage(reason);
 	}
 
 	private formatDaemonConnectionClosedError(error: Error): string {
-		return `Lost connection to the Relay daemon. Cause: ${formatErrorSentence(error)} The session transcript remains saved; restart Relay or reopen the session from Agents View. ${this.formatDaemonDiagnosticContext()}`;
+		this.logCloseDetail(`connection closed: ${formatErrorSentence(error)}`);
+		return chatSessionClosedMessage("connection-lost");
 	}
 
 	private formatUpdateReconnectError(error: unknown): string {
-		return `The Relay daemon restarted for an update, but this window could not reconnect to its restored session before the recovery timeout expired. Last error: ${formatErrorSentence(error)} The session transcript remains saved; restart Relay and reopen it from Agents View. ${this.formatDaemonDiagnosticContext()}`;
+		this.logCloseDetail(`could not reconnect after the update restart: ${formatErrorSentence(error)}`);
+		return chatSessionClosedMessage("update-reconnect-failed");
+	}
+
+	private logCloseDetail(what: string): void {
+		try {
+			appendRotatingLog(
+				getClientErrorLogPath(),
+				`[${new Date().toISOString()}] chat ${what} ${this.formatDaemonDiagnosticContext()}`,
+			);
+		} catch {
+			// The sentence on screen is what matters.
+		}
 	}
 
 	private formatDaemonDiagnosticContext(): string {
@@ -1975,11 +1988,15 @@ export class DaemonAgentConnection implements AgentConnection {
 		}
 		const deadline = Date.now() + UPDATE_RECONNECT_TIMEOUT_MS;
 		let lastError: unknown;
+		let firstListedAt: number | undefined;
 		while (!this.disposed && Date.now() < deadline) {
 			try {
 				await this.client.reconnect(1000);
 				if (this.disposed) {
 					return;
+				}
+				if (firstListedAt !== undefined && Date.now() - firstListedAt >= UPDATE_REOPEN_AFTER_MS) {
+					if (await this.reopenSessionAfterUpdate()) return;
 				}
 				// This loop owns the retry: a socket close must reject these instead of parking them behind a hello it can never produce.
 				const response = await this.client.request({ type: "list" }, 30000, { recoverable: false });
@@ -1989,6 +2006,7 @@ export class DaemonAgentConnection implements AgentConnection {
 				if (!response.success) {
 					throw deserializeDaemonError(response);
 				}
+				firstListedAt ??= Date.now();
 				const sessions = readSessionSummaries(response.data);
 				const restored = sessions.find(
 					(summary) =>
@@ -2025,6 +2043,52 @@ export class DaemonAgentConnection implements AgentConnection {
 			return;
 		}
 		throw lastError ?? new Error("the restored session did not become available");
+	}
+
+	/**
+	 * The updated service is up but did not bring this window's session back: open it again here, from its file when
+	 * it was saved, or as a new chat in the same folder when it was empty. False when this window cannot (no runtime
+	 * context to open a session with, or the session is being restored after all), so the caller keeps waiting.
+	 */
+	private async reopenSessionAfterUpdate(): Promise<boolean> {
+		const config = this.options.residentRecoveryConfig;
+		if (!config) return false;
+		const sessionPath =
+			this.attachedSessionFile && existsSync(this.attachedSessionFile) ? this.attachedSessionFile : undefined;
+		const response = await this.client.request(
+			{
+				type: "create",
+				config,
+				...(sessionPath ? { sessionPath } : {}),
+				env: collectDaemonClientEnv(),
+				lifecycle: "resident",
+				launchEnv: collectDaemonLaunchEnv(),
+			},
+			60_000,
+			{ recoverable: false },
+		);
+		if (!response.success) {
+			const error = deserializeDaemonError(response);
+			// The successor is restoring it after all: the list will show it.
+			if (error instanceof SessionAlreadyActiveError) return false;
+			throw error;
+		}
+		const summary = response.data as { activeSessionId?: unknown } | undefined;
+		if (!summary || typeof summary.activeSessionId !== "string") {
+			throw new Error("the updated service did not open this chat again");
+		}
+		if (this.disposed) return true;
+		this.activeSessionId = summary.activeSessionId;
+		this.lastEventSequence = undefined;
+		this.lastEventCursor = undefined;
+		this.retiredEventGenerations.clear();
+		await this.attach({ recoverable: false });
+		if (this.disposed) return true;
+		const snapshot = await this.getInitialSnapshot({ recoverable: false });
+		if (this.disposed) return true;
+		this.updateRestartPending = false;
+		void this.emit({ type: "session_resynced", snapshot });
+		return true;
 	}
 
 	private getSnapshotAssembly(snapshotId: string): DaemonSnapshotAssembly {

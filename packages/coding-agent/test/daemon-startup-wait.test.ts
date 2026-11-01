@@ -41,6 +41,27 @@ describe("waitForInteractiveDaemon", () => {
 		}
 	});
 
+	it("keeps waiting past the first wait while a start it made is still under way, up to the ceiling", async () => {
+		let resolveReady!: () => void;
+		const ready = new Promise<void>((resolve) => {
+			resolveReady = resolve;
+		});
+		setTimeout(() => resolveReady(), 120);
+		await expect(waitForInteractiveDaemon(ready, 30, { stillStarting: () => true, maxMs: 2000 })).resolves.toEqual({
+			kind: "ready",
+		});
+	});
+
+	it("still gives up at the ceiling when the start never finishes", async () => {
+		const started = Date.now();
+		const outcome = await waitForInteractiveDaemon(new Promise<void>(() => {}), 30, {
+			stillStarting: () => true,
+			maxMs: 150,
+		});
+		expect(outcome).toMatchObject({ kind: "unavailable", why: "slow" });
+		expect(Date.now() - started).toBeLessThan(1500);
+	});
+
 	it("hands an older service back for the takeover, as before", async () => {
 		const stale = new StaleDaemonError("/tmp/relay-501/daemon.sock");
 		await expect(waitForInteractiveDaemon(Promise.reject(stale), 1000)).resolves.toEqual({
@@ -58,6 +79,8 @@ describe("daemonUnavailableNotice", () => {
 			expect(notice).not.toMatch(/daemon|socket|EINVAL|Error|\n/u);
 			expect(notice.endsWith(".")).toBe(true);
 			expect(notice).toContain("runs in this terminal");
+			// Decision 21: the command that shows why.
+			expect(notice).toContain("relay doctor");
 		}
 	});
 });

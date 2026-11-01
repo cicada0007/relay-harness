@@ -36,8 +36,11 @@ import {
 	motionClock,
 	runningGlyph,
 	truncateToWidth,
+	wrapTextWithAnsi,
 } from "@relay/tui";
 import { APP_NAME } from "../../../config.js";
+import { plainFailure } from "../../../core/friendly-errors.js";
+import { gitFailureLine, type RepoIssue, repoIssueWords } from "../../../core/repo-preflight.js";
 import {
 	acceptsOffer,
 	afterAcceptance,
@@ -90,7 +93,9 @@ type Phase =
 	| { kind: "editing"; state: EditingState; original: TaskRequirement[] }
 	| { kind: "starting"; how: "start" | "queue" }
 	| { kind: "settled"; line: string; folded?: boolean }
-	| { kind: "failed"; line: string };
+	| { kind: "failed"; line: string }
+	/** The folder is not ready for a task (repo-preflight.ts): one sentence and its keys; nothing changes without one. */
+	| { kind: "not-ready"; how: "start" | "queue"; only?: string; issue: RepoIssue; fixing?: boolean; note?: string };
 
 export interface TaskCardDeps {
 	/** Reads the request the way Relay will test it. */
@@ -250,6 +255,11 @@ export class TaskCard implements Component, Focusable {
 	}
 
 	handleInput(data: string): void {
+		if (this.phase.kind === "not-ready") {
+			this.notReadyKey(data, this.phase);
+			this.syncPrompt();
+			return;
+		}
 		if (this.phase.kind === "gate") this.gateKey(data, this.phase);
 		else if (this.phase.kind === "editing") this.editKey(data, this.phase);
 		else if (this.phase.kind === "understanding" && (matchesKey(data, "escape") || matchesKey(data, "ctrl+c"))) {
@@ -266,6 +276,7 @@ export class TaskCard implements Component, Focusable {
 		const draft = this.draft;
 		if (!draft) return undefined;
 		if (this.phase.kind === "editing") return editingKeys(width);
+		if (this.phase.kind === "not-ready") return this.notReadyKeys(this.phase, width);
 		if (this.phase.kind === "gate" && this.layout(width) === "fields") return fieldsQuestion(draft, width);
 		if (this.phase.kind === "gate" && this.layout(width) === "chat") return chatTaskQuestion(width);
 		return undefined;
@@ -340,6 +351,9 @@ export class TaskCard implements Component, Focusable {
 				break;
 			case "failed":
 				lines.push("", cutLine(theme.fg("warning", this.phase.line), width));
+				break;
+			case "not-ready":
+				lines.push("", ...this.notReadyLines(this.phase, width));
 				break;
 		}
 		return lines.map((line) => truncateToWidth(line, width, ""));
@@ -577,9 +591,69 @@ export class TaskCard implements Component, Focusable {
 		this.draft = editDraft(this.draft, texts);
 	}
 
-	private async go(how: "start" | "queue", only?: string): Promise<void> {
+	/** The sentence, wrapped, and the keys that answer it (each one does what it says; Esc goes back to the card). */
+	private notReadyLines(phase: Extract<Phase, { kind: "not-ready" }>, width: number): string[] {
+		const words = repoIssueWords(phase.issue);
+		const lines = wrapTextWithAnsi(theme.fg("warning", words.sentence), Math.max(20, width - 2)).map((line) =>
+			cutLine(line, width),
+		);
+		if (phase.note) lines.push(cutLine(theme.fg("warning", phase.note), width));
+		// In the prompt's place when the card holds it (T06/T20 layouts); under the sentence otherwise.
+		if (!this.inPrompt) lines.push(this.notReadyKeys(phase, width));
+		return lines;
+	}
+
+	private notReadyKeys(phase: Extract<Phase, { kind: "not-ready" }>, width: number): string {
+		const words = repoIssueWords(phase.issue);
+		if (phase.fixing) return cutLine(theme.fg("dim", `${words.key?.does ?? "Fixing"}…`), width);
+		const keys = [
+			...(words.key ? [`${words.key.key} ${words.key.does}`] : []),
+			...(words.startAnyway ? [`enter ${phase.how === "start" ? "start" : "queue"} anyway`] : []),
+			"esc back",
+		];
+		return cutLine(theme.fg("dim", keys.join(" · ")), width);
+	}
+
+	private notReadyKey(data: string, phase: Extract<Phase, { kind: "not-ready" }>): void {
+		if (phase.fixing) return;
+		const words = repoIssueWords(phase.issue);
+		if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c") || data === "n" || data === "N") {
+			this.phase = { kind: "gate", selected: 0 };
+			this.host.requestRender();
+			return;
+		}
+		if (words.startAnyway && (matchesKey(data, "enter") || data === "y" || data === "Y")) {
+			void this.go(phase.how, phase.only, true);
+			return;
+		}
+		if (words.key && data.toLowerCase() === words.key.key) {
+			this.phase = { ...phase, fixing: true, note: undefined };
+			this.host.requestRender();
+			void (async () => {
+				try {
+					await this.deps.start.fix?.(phase.issue);
+				} catch (error) {
+					this.phase = { ...phase, fixing: false, note: `git said: ${gitFailureLine(error)}` };
+					this.host.requestRender();
+					return;
+				}
+				await this.go(phase.how, phase.only);
+			})();
+		}
+	}
+
+	private async go(how: "start" | "queue", only?: string, skipPreflight = false): Promise<void> {
 		const draft = this.draft;
 		if (!draft) return;
+		if (!skipPreflight && this.deps.start.preflight) {
+			const ready = await this.deps.start.preflight().catch(() => undefined);
+			if (ready?.issue) {
+				this.phase = { kind: "not-ready", how, ...(only ? { only } : {}), issue: ready.issue };
+				this.syncPrompt();
+				this.host.requestRender();
+				return;
+			}
+		}
 		this.phase = { kind: "starting", how };
 		this.host.focusEditor();
 		this.host.requestRender();
@@ -615,7 +689,7 @@ export class TaskCard implements Component, Focusable {
 		} catch (error) {
 			this.phase = {
 				kind: "failed",
-				line: `I couldn't ${how === "start" ? "start" : "queue"} it: ${messageOf(error)}`,
+				line: plainFailure(`I couldn't ${how === "start" ? "start" : "queue"} it`, error),
 			};
 			this.host.requestRender();
 		}
@@ -721,6 +795,8 @@ export function taskCardPart(options: TaskCardPartOptions = {}): ChatSurfacePart
 				return {
 					add: async (draft, choice) => (await real()).add(draft, choice),
 					run: async () => (await real()).run(),
+					preflight: async () => (await real()).preflight?.() ?? { notes: [] },
+					fix: async (issue) => (await real()).fix?.(issue),
 				};
 			};
 			const check =

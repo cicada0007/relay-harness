@@ -15,8 +15,10 @@ import { type Args, type Mode, parseArgs } from "./cli/args.js";
 import { formatTopLevelHelp } from "./cli/command-registry.js";
 import {
 	ensureInteractiveDaemonRunning,
+	isDaemonLaunchUnderWay,
 	isDaemonSessionSummary,
 	listActiveDaemonSessionSummaries,
+	NewerDaemonRunningError,
 	probeRunningDaemonSessions,
 	StaleDaemonError,
 	shutdownDaemonAndWait,
@@ -35,6 +37,7 @@ import { buildInitialMessage } from "./cli/initial-message.js";
 import { listModels } from "./cli/list-models.js";
 import { installOwnedSessionRecoveryTracking, isOwnedSessionWorkerProcess } from "./cli/owned-session-worker.js";
 import { handlePublicCommand } from "./cli/public-command.js";
+import { findRelayInstalls, secondInstallNoticeOnce } from "./cli/relay-installs.js";
 import { openRepoScreens } from "./cli/repo-screens.js";
 import {
 	looksLikeSessionPath,
@@ -505,13 +508,28 @@ async function awaitInteractiveDaemonOrRunInTerminal(
 	socketPath: string,
 ): Promise<DaemonReadyResult | { runInTerminal: string }> {
 	if (!daemonReady) return { ready: daemonReady };
-	const outcome = await waitForInteractiveDaemon(daemonReady);
+	const outcome = await waitForInteractiveDaemon(daemonReady, undefined, {
+		stillStarting: () => isDaemonLaunchUnderWay(socketPath),
+	});
 	if (outcome.kind === "ready") return { ready: daemonReady };
+	if (outcome.kind === "stale" && outcome.error instanceof NewerDaemonRunningError) {
+		// Never replace a newer service: the chat runs here, and says which command settles the two installs.
+		logDaemonUnavailable(socketPath, "failed", `${outcome.error.message} (${outcome.error.detail})`);
+		return { runInTerminal: `${outcome.error.message} This chat runs in this terminal only until then.` };
+	}
 	if (outcome.kind === "stale") return takeOverStaleDaemonOrExit(outcome.error);
 	// D-72: counted once, here, where the person is told: in the chat, as its first line.
 	countBlocked("DAEMON_START_FAILED");
 	logDaemonUnavailable(socketPath, outcome.why, outcome.detail);
 	return { runInTerminal: daemonUnavailableNotice(outcome.why) };
+}
+
+function safeSecondInstallNotice(): string | undefined {
+	try {
+		return secondInstallNoticeOnce(findRelayInstalls());
+	} catch {
+		return undefined;
+	}
 }
 
 function validateForkFlags(parsed: Args): void {
@@ -1660,6 +1678,9 @@ export async function main(args: string[], options?: MainOptions) {
 	}
 	// Set when the background service did not answer: the chat then runs in this terminal, below, and says why.
 	let chatInTerminal: string | undefined;
+	// Decision 22: two copies of Relay share one background service and stop each other's chats. Said once per set of
+	// copies, in the chat; `relay doctor --fix` keeps one.
+	const installNotice = appMode === "interactive" ? safeSecondInstallNotice() : undefined;
 	if (useDaemonInteractive) {
 		// Asked here rather than in a chat, because the agents view may be what opens first.
 		const modelCatalog = createInteractiveModelCatalog(agentDir);
@@ -1819,6 +1840,7 @@ export async function main(args: string[], options?: MainOptions) {
 				const interactiveMode = new InteractiveMode({
 					agentConnection,
 					daemonSocketPath,
+					...(installNotice ? { startupNotice: installNotice } : {}),
 					uiServices: daemonUiServices,
 					promptStashStore,
 					promptStashSessionId: summary.sessionId,
@@ -2038,7 +2060,7 @@ export async function main(args: string[], options?: MainOptions) {
 
 		const interactiveMode = new InteractiveMode({
 			agentConnection: new InProcessAgentConnection(runtime),
-			startupNotice: chatInTerminal,
+			startupNotice: [chatInTerminal, installNotice].filter(Boolean).join(" ") || undefined,
 			localSessionHost: createInteractiveModeLocalSessionHost(runtime),
 			promptStashStore: new ClientPromptStashStore(
 				parsed.noSession ? undefined : new PromptDraftFiles(join(agentDir, "drafts")),

@@ -51,11 +51,14 @@ import { toPlanUsage } from "../../../core/plan-usage/types.js";
 import { startUnattendedRun, type UnattendedStart } from "../../../core/queue/control.js";
 import { checkQueuePlan } from "../../../core/queue/plan-gate.js";
 import { taskText } from "../../../core/queue/task-text.js";
+import { fixRepoIssue, preflightRepo, type RepoIssue, type RepoPreflight } from "../../../core/repo-preflight.js";
 import type { DraftAgent, DraftPorts, TaskDraft } from "../../../core/tasks/draft.js";
 import type { PlanProvider } from "../../../core/tasks/view.js";
 import { AGENT_NAMES, defaultAgentsPorts } from "../onboarding-agents.js";
 
 const execFileAsync = promisify(execFile);
+
+export type { RepoIssue, RepoPreflight };
 
 /** How the card adds and starts a task. Real ones are `queueStartPorts`; tests give fakes. */
 export interface TaskStartPorts {
@@ -66,6 +69,10 @@ export interface TaskStartPorts {
 	add(draft: TaskDraft, choice?: { only?: string[] }): Promise<{ taskId: string; name: string }>;
 	/** Starts the queue's run, attached to this chat. "already-running" when a run is working the queue and takes it. */
 	run(): Promise<"started" | "already-running">;
+	/** Is the folder ready for a task (git, a commit, a branch, a clean tree)? Checked before `add` (1 Nov 2026). */
+	preflight?(): Promise<RepoPreflight>;
+	/** The fix behind an issue's one key (git init, a first commit, committing the changes). */
+	fix?(issue: RepoIssue): Promise<void>;
 }
 
 export interface QueueStartOptions {
@@ -92,6 +99,8 @@ export function queueStartPorts(cwd: string, options: QueueStartOptions = {}): T
 		return identity;
 	};
 	return {
+		preflight: () => preflightRepo(cwd),
+		fix: (issue) => fixRepoIssue(cwd, issue),
 		async add(draft, choice) {
 			const repo = await here();
 			await checkQueuePlan({ agentDir, home, repo, what: "add" });

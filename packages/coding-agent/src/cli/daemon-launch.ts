@@ -23,7 +23,9 @@ import {
 	DAEMON_WORKER_SUPERVISOR_SOCKET_ENV,
 	DAEMON_WORKER_TOKEN_ENV,
 } from "../modes/daemon/daemon-worker-protocol.js";
+import { comparePackageVersions } from "../utils/version-check.js";
 import { isHelpCommandRequest, PUBLIC_COMMAND_NAMES, REMOVED_COMMAND_NAMES } from "./command-registry.js";
+import { recoverStuckDaemonOwner } from "./daemon-service-state.js";
 import { createCliSubprocessEnv, formatCurrentCliCommand } from "./subprocess-launch.js";
 
 const DAEMON_STARTUP_TIMEOUT_MS = 30_000;
@@ -146,26 +148,55 @@ async function queryActiveDaemonSessions(
 	return { sessions, busyClientOwnedSessionCount: busyClientOwnedSessionCount ?? 0 };
 }
 
-/** Thrown when a stale-version daemon can't be replaced. The message is user-facing. */
+/**
+ * Thrown when a background service from another Relay version is running and could not be replaced. The message is
+ * user-facing (decision 21): one sentence and the command; `detail` holds both builds' identities for the log.
+ */
 export class StaleDaemonError extends Error {
+	readonly detail: string;
+
 	constructor(
 		readonly socketPath: string,
 		readonly hello?: DaemonHello,
 	) {
-		const daemonIdentity = hello
-			? `Daemon: v${hello.appVersion ?? "unknown"}, protocol ${hello.protocol.version}, schema ${hello.schemaId ?? "legacy"}, ` +
-				`build ${hello.runtime?.buildId ?? "unknown"}, PID ${hello.supervisorPid ?? "unknown"}, ` +
-				`executable ${hello.runtime?.launcherPath ?? hello.runtime?.entrypointPath ?? hello.runtime?.executablePath ?? "unknown"}`
-			: `Daemon: unknown build on ${socketPath}`;
-		const client = getDaemonRuntimeIdentity();
+		const daemonVersion = !hello?.appVersion
+			? "another version"
+			: hello.appVersion === VERSION
+				? `another build of v${hello.appVersion}`
+				: `v${hello.appVersion}`;
 		super(
-			`An incompatible Relay daemon is running.\n\n${daemonIdentity}\n` +
-				`Client: v${VERSION}, protocol ${DAEMON_PROTOCOL_VERSION}, schema ${DAEMON_SCHEMA_ID}, build ${client.buildId}, ` +
-				`executable ${client.launcherPath ?? client.entrypointPath ?? client.executablePath}\n\nRun:\n` +
-				`${formatCurrentCliCommand(["shutdown", "--force"])}\n\nThen retry the original command.`,
+			`Relay's background service is busy and runs ${daemonVersion}, so this stale service could not be replaced by v${VERSION}. Run ${formatCurrentCliCommand(["doctor"])} to see it, or ${formatCurrentCliCommand(["shutdown"])} to stop it, then start Relay again.`,
 		);
 		this.name = "StaleDaemonError";
+		const client = getDaemonRuntimeIdentity();
+		this.detail =
+			(hello
+				? `daemon v${hello.appVersion ?? "unknown"}, protocol ${hello.protocol.version}, schema ${hello.schemaId ?? "legacy"}, ` +
+					`build ${hello.runtime?.buildId ?? "unknown"}, pid ${hello.supervisorPid ?? "unknown"}, ` +
+					`executable ${hello.runtime?.launcherPath ?? hello.runtime?.entrypointPath ?? hello.runtime?.executablePath ?? "unknown"}`
+				: `daemon: unknown build on ${socketPath}`) +
+			`; client v${VERSION}, protocol ${DAEMON_PROTOCOL_VERSION}, schema ${DAEMON_SCHEMA_ID}, build ${client.buildId}, ` +
+			`executable ${client.launcherPath ?? client.entrypointPath ?? client.executablePath}`;
 	}
+}
+
+/**
+ * A newer Relay's background service is running: an older client must never stop or replace it (two installs used to
+ * take turns replacing each other's service, and every turn cut off the other's windows). The newer one stays; this
+ * client says so once and runs in its own terminal.
+ */
+export class NewerDaemonRunningError extends StaleDaemonError {
+	constructor(socketPath: string, hello: DaemonHello) {
+		super(socketPath, hello);
+		this.name = "NewerDaemonRunningError";
+		this.message = `A newer Relay (v${hello.appVersion}) runs the background service and this relay is v${VERSION}, so two copies of Relay are installed. Run ${formatCurrentCliCommand(["doctor", "--fix"])} to keep just one.`;
+	}
+}
+
+/** Whether `daemonVersion` is a newer release than this client. */
+export function isNewerThanClient(daemonVersion: string | undefined, clientVersion: string = VERSION): boolean {
+	if (!daemonVersion) return false;
+	return (comparePackageVersions(daemonVersion, clientVersion) ?? 0) > 0;
 }
 
 interface DaemonProcessIdentity {
@@ -337,14 +368,41 @@ async function shutdownStaleDaemonIfNotBusy(socketPath: string): Promise<boolean
 	return shutdownDaemonAndWait(socketPath);
 }
 
+/**
+ * Sockets whose service this process is bringing up right now: ending a stuck one, or a spawned supervisor that has
+ * not failed. The chat keeps waiting past its 5 seconds while this says so (see daemon-startup-wait.ts).
+ */
+const launchesUnderWay = new Set<string>();
+
+export function isDaemonLaunchUnderWay(socketPath: string): boolean {
+	return launchesUnderWay.has(socketPath);
+}
+
 async function ensureDaemonRunning(socketPath: string, spawnCwd?: string): Promise<void> {
 	const probe = await probeDaemonVersion(socketPath);
 	if (probe.status === "current") {
 		return;
 	}
 	if (probe.status === "stale") {
+		if (probe.hello && isNewerThanClient(probe.hello.appVersion)) {
+			logDaemonLaunch(`leaving the newer background service v${probe.hello.appVersion} on ${socketPath} running`);
+			throw new NewerDaemonRunningError(socketPath, probe.hello);
+		}
 		const stopped = await shutdownStaleDaemonIfNotBusy(socketPath);
 		if (!stopped) throw new StaleDaemonError(socketPath, probe.hello);
+	}
+	if (probe.status === "absent") {
+		// Nothing answers. If a supervisor still holds the socket lock while serving nothing (stuck in a stop), a new one
+		// would wait 15 s for the lock and fail; end the stuck one first (see daemon-service-state.ts).
+		launchesUnderWay.add(socketPath);
+		const recovery = await recoverStuckDaemonOwner(socketPath).finally(() => launchesUnderWay.delete(socketPath));
+		if (recovery.kind === "ended") {
+			logDaemonLaunch(
+				`ended stuck background service v${recovery.owner.appVersion} (pid ${recovery.owner.pid}) with ${recovery.signal}`,
+			);
+		} else if (recovery.kind === "failed") {
+			logDaemonLaunch(`could not end stuck background service pid ${recovery.owner.pid}: ${recovery.reason}`);
+		}
 	}
 
 	const entrypoint = process.argv[1];
@@ -392,6 +450,9 @@ async function ensureDaemonRunning(socketPath: string, spawnCwd?: string): Promi
 		childFailure ??= { type: "exit", code, signal };
 	});
 	child.unref();
+	launchesUnderWay.add(socketPath);
+	child.once("exit", () => launchesUnderWay.delete(socketPath));
+	child.once("error", () => launchesUnderWay.delete(socketPath));
 
 	const throwIfFailed = () => {
 		if (!childFailure) {
@@ -415,6 +476,7 @@ async function ensureDaemonRunning(socketPath: string, spawnCwd?: string): Promi
 	while (Date.now() < Math.min(deadline, exitDeadline ?? Number.POSITIVE_INFINITY)) {
 		const started = await probeDaemonVersion(socketPath);
 		if (started.status === "current") {
+			launchesUnderWay.delete(socketPath);
 			return;
 		}
 		if (childFailure) {
@@ -423,6 +485,7 @@ async function ensureDaemonRunning(socketPath: string, spawnCwd?: string): Promi
 		await delay(25);
 	}
 
+	launchesUnderWay.delete(socketPath);
 	throwIfFailed();
 	throw new Error(
 		`Timed out waiting for daemon to start on ${socketPath}.${readDaemonLogTail(socketPath, logOffset)}`,

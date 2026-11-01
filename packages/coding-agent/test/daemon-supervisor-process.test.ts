@@ -1633,7 +1633,7 @@ describe("daemon supervisor resident workers", () => {
 		await new Promise((resolveDelay) => setTimeout(resolveDelay, 2000));
 		expect(await canConnect(socketPath)).toBe(false);
 		expect(closedErrors).toHaveLength(1);
-		expect(closedErrors[0]).toContain("The Relay daemon shut down while this window was attached.");
+		expect(closedErrors[0]).toContain("Relay's background service stopped, so this chat was disconnected.");
 		connection.dispose();
 		client.close();
 		workerPids.delete(workerPid);

@@ -62,6 +62,7 @@ import {
 	wrapTextWithAnsi,
 } from "@relay/tui";
 import { APP_NAME } from "../../config.js";
+import { plainFailure } from "../../core/friendly-errors.js";
 import { PLAN_TASK_SHARE_PCT, PLAN_WEEK_RESERVE_PCT } from "../../core/plan-usage/budget.js";
 import type { UnattendedStart } from "../../core/queue/control.js";
 import { FRESH_SETUP_ENV, isFreshProject, SET_UP_TASK } from "../../core/queue/fresh-setup.js";
@@ -504,9 +505,7 @@ export class FirstTaskController {
 			if (this.disposed) return;
 			this.showPlan(prepared);
 		} catch (error) {
-			this.say(
-				theme.fg("warning", `I couldn't start that: ${error instanceof Error ? error.message : String(error)}`),
-			);
+			this.say(theme.fg("warning", plainFailure("I couldn't start that", error)));
 		}
 	}
 
@@ -627,9 +626,7 @@ export class FirstTaskController {
 				this.say(theme.fg("muted", "A run is already working this queue; your task is in it."));
 			}
 		} catch (error) {
-			this.say(
-				theme.fg("warning", `I couldn't start it: ${error instanceof Error ? error.message : String(error)}`),
-			);
+			this.say(theme.fg("warning", plainFailure("I couldn't start it", error)));
 			return;
 		}
 		const working = new Text(theme.fg("success", formatFirstTaskWorking(run.task, 0)), 1, 0);

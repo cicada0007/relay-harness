@@ -134,7 +134,7 @@ export function withOverlayVerbs(host: ChatSurfaceHost, ports?: () => OverlayPor
 	const runTaskVerb: ChatSurfaceHost["runTaskVerb"] = async (verb, args) => {
 		if (OVERLAY_VERBS.has(verb)) {
 			const request = overlayRequest(`/${verb}${args ? ` ${args}` : ""}`, host.board());
-			if (request && openTaskOverlay(host, portsNow(), request)) return;
+			if (request && openTaskOverlay(host, portsNow(), request)) return true;
 		}
 		return host.runTaskVerb(verb, args);
 	};
