@@ -235,7 +235,8 @@ export function awayLine(data: RecapData, now: number): string {
 	const sep = theme.fg("muted", " · ");
 	const parts: string[] = [];
 	if (data.counts.proven > 0) parts.push(theme.fg("success", `✓ ${data.counts.proven} proven`));
-	if (data.counts.needsYou > 0) parts.push(theme.fg("warning", `? ${data.counts.needsYou} needs you`));
+	if (data.counts.needsYou > 0)
+		parts.push(theme.fg("warning", `? ${data.counts.needsYou} ${data.counts.needsYou === 1 ? "needs" : "need"} you`));
 	if (data.counts.stopped > 0) parts.push(theme.fg("error", `✗ ${data.counts.stopped} stopped`));
 	for (const each of data.used) if (!each.reset) parts.push(theme.fg("muted", `${each.provider} 5h +${each.pct}%`));
 	const head = `${theme.bold(theme.fg("text", "While you were away"))} ${theme.fg("muted", awayWords(data.awayMs, data.since, now))}`;

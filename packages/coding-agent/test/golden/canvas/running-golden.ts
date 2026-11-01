@@ -187,7 +187,8 @@ export function cellsOf(line: string): Cells {
 export interface Exception {
 	/** The design row (0-based). */
 	row: number;
-	decision: 9 | 10 | 11 | 12;
+	/** 14 is the design spec's conflict list (K1–K30), named in `why`. */
+	decision: 9 | 10 | 11 | 12 | 14;
 	why: string;
 }
 
@@ -213,9 +214,29 @@ export function expectGoldenRows(
 		skipRows?: readonly number[];
 		/** Rows whose text must match but whose colours another lane's theme decides (named in the test). */
 		colourSkipRows?: readonly number[];
+		/**
+		 * Decision 14, design spec K18: green is only for Relay's checks. On these rows the design's green ✓ for a step
+		 * that is not a check is drawn as a quiet ● (the rest of the row as drawn).
+		 */
+		k18Rows?: readonly number[];
 	},
 ): void {
-	const { rows, roles } = golden(id);
+	const { rows: drawn, roles: drawnRoles } = golden(id);
+	const k18 = new Set(options.k18Rows ?? []);
+	const rows = drawn.map((text, row) => (k18.has(row) ? text.replace("✓", "●") : text));
+	const roles = new Map(
+		[...drawnRoles].map(([row, design]) => [
+			row,
+			k18.has(row)
+				? {
+						...design,
+						runs: design.runs.map((run) =>
+							run.text === "✓" && run.role === "green" ? { ...run, role: "dim" } : run,
+						),
+					}
+				: design,
+		]),
+	);
 	const skip = new Set([...(options.exceptions ?? []).map((exception) => exception.row), ...(options.skipRows ?? [])]);
 	const want: string[] = [];
 	const got: string[] = [];

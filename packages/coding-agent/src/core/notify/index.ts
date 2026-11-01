@@ -23,8 +23,6 @@ export interface NotifyHubOptions {
 	write: (data: string) => void;
 	/** The terminal's own title setter (OSC 2; saves and restores the person's title). */
 	setTitle: (title: string) => void;
-	/** True while motion is off: the title is left alone (M01, M03). */
-	motionOff?: () => boolean;
 	env?: NodeJS.ProcessEnv;
 	now?: () => number;
 }
@@ -45,7 +43,7 @@ export class NotifyHub {
 			focus: getTerminalFocus,
 			away: this.away,
 		});
-		this.title = new TitleWriter({ setTitle: options.setTitle, motionOff: options.motionOff });
+		this.title = new TitleWriter({ setTitle: options.setTitle });
 	}
 
 	/** Report a task transition; it notifies at most once. */

@@ -99,6 +99,8 @@ export function queueTaskPorts(
 		print?: (line: string) => void;
 		chat?: boolean;
 		width?: number;
+		/** Output is not a live terminal (M01): `watch` adds one plain line per state change. */
+		plain?: boolean;
 		/** The chat's start of the queue's run (`queueStartPorts().run`), so a retry there works the task at once. */
 		startRun?: () => Promise<"started" | "already-running">;
 	} = {},
@@ -130,6 +132,7 @@ export function queueTaskPorts(
 		clock: localClock,
 		...(options.width === undefined ? {} : { width: options.width }),
 		...(options.chat ? { chat: true } : {}),
+		...(options.plain ? { plain: true } : {}),
 		...(options.startRun ? { startRun: options.startRun } : {}),
 		async board() {
 			const found = await repoHere();

@@ -223,7 +223,12 @@ export function formatBoard(input: {
 	const views = boardOrder(input.views);
 	const needYou = views.filter((view) => SECTIONS[0]!.states.includes(view.state)).length;
 	const running = views.filter((view) => view.state === "running").length;
-	const lines = [`${input.repo} · ${running} running · ${needYou} ${needYou === 1 ? "needs" : "need"} you`];
+	// K17 (design spec, decision 14, 1 Nov 2026): the needs-you count is hidden at 0.
+	const lines = [
+		[input.repo, `${running} running`, needYou > 0 ? `${needYou} ${needYou === 1 ? "needs" : "need"} you` : ""]
+			.filter(Boolean)
+			.join(" · "),
+	];
 	if (views.length === 0) {
 		lines.push("", `No tasks here yet. Hand one to Relay: ${APP_NAME} queue add "<what to do>"`);
 	}
@@ -243,6 +248,30 @@ export function formatBoard(input: {
 		lines.push("", planUsageLine(input.planUsage));
 	}
 	return lines.map((line) => (input.width === undefined ? line : cut(line, input.width)));
+}
+
+/**
+ * T11's "Re-attach" block, under `relay status` in a shell while a task runs here: how to follow it again, and how to
+ * open one of its agents' own screens (the agent still working, else its first):
+ *
+ *     Re-attach  relay attach upload-limits (the board for that task) · relay attach upload-limits claude (claude's own screen)
+ *                inside an agent, keys go to it · ctrl+] then d detach · ctrl+] then b board · relay on its own opens everything
+ *
+ * Nothing when no task runs here.
+ */
+export function reattachLines(views: readonly TaskView[]): string[] {
+	const running = boardOrder(views).find((view) => view.state === "running");
+	if (!running) return [];
+	const ref = taskRef(running);
+	const agent = (
+		running.arms.find((arm) => !arm.ended && arm.phase !== "said-done" && arm.phase !== "verifying") ??
+		running.arms[0]
+	)?.name;
+	const own = agent ? ` · ${APP_NAME} attach ${ref} ${agent} (${agent}'s own screen)` : "";
+	return [
+		`Re-attach  ${APP_NAME} attach ${ref} (the board for that task)${own}`,
+		`           inside an agent, keys go to it · ctrl+] then d detach · ctrl+] then b board · ${APP_NAME} on its own opens everything`,
+	];
 }
 
 /** One log line: "09:22:05  codex   ✓ pnpm test  exit 0 · …", with the task's name first when the log has several. */

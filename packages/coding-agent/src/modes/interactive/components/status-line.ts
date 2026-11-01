@@ -50,7 +50,17 @@ export const STATUS_WIDE = 100;
 /** Between the meter and "? keys" (T03). */
 const KEYS_GAP = 4;
 
-/** The states that need the person (M02's Needs you section): an answer, a stop to look at, a proof to merge. */
+/**
+ * The states that need the person (M02's Needs you section): an answer, a stop to look at, a proof to merge.
+ *
+ * **Amendment, 1 Nov 2026 (the written design spec): the one rule for the needs-you COUNT, everywhere it is shown**
+ * (status line, window title, `relay status`, the watch view, the agent transcript): the rows of the Needs you section,
+ * these three states. Foundations §3 makes all three the states that notify; decision 13 puts the T-pages status line
+ * on every screen, and the T and C boards count the section (T04 "3 need you" over ?, ✗, ✓; T23 and C01 "2 need you"
+ * over ✗ and ✓; T13 "1 needs you" over a proven task; T15 over a stopped one). M03's Data table ("counts of needs
+ * your answer"), M01, M02 and P3 count only the open question; they are the exceptions. The recap's "? 1 needs you · ✗ 1
+ * stopped · ✓ 1 proven" is a breakdown by state, not this count.
+ */
 export const NEEDS_YOU_STATES: readonly TaskState[] = ["needs-answer", "stopped", "proven"];
 
 /**
@@ -294,13 +304,17 @@ export function countWords(
 }
 
 /**
- * The needs-you count: its number inverse (T00: inverse means "waiting for you"), "1 needs you", "3 need you"; with
- * `zero`, "0 need you" in plain words when nothing does (nothing is waiting, so nothing is inverse); else "".
+ * The needs-you count: its number inverse (T00: inverse means "waiting for you"), "1 needs you", "3 need you"; "" when
+ * nothing needs the person.
+ *
+ * **Amendment, 1 Nov 2026 (design spec K17, decision 14).** The count is hidden at 0, on every screen: "0 need you" is
+ * never drawn, though T09–T12, T16, T19–T21 and C07–C10 draw it. `zero` is kept for the callers that still pass it
+ * and no longer changes anything.
  */
-export function needYouWords(board: TaskBoard | undefined, zero = false): string {
+export function needYouWords(board: TaskBoard | undefined, _zero = false): string {
 	const needing = board ? board.views.filter((view) => NEEDS_YOU_STATES.includes(view.state)) : [];
 	const count = needing.length;
-	if (count === 0) return zero && board ? theme.fg("muted", "0 need you") : "";
+	if (count === 0) return "";
 	// T22: one task, stopped on main's red tests, waiting for the answer to "allow these and continue?".
 	const asks = count === 1 && needing[0]!.stop?.kind === "red-main";
 	const words = asks ? "needs your answer" : count === 1 ? "needs you" : "need you";

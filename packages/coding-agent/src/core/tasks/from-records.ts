@@ -162,7 +162,18 @@ export function taskViewFromRecords(records: TaskRecords): TaskView {
 			// E1: `step`, `tokens`, `phase` and `change` come from the task's log, below.
 		};
 		if (row) {
-			const proven = outcome ? (outcome.proven ?? outcome.verified) : provenOf(pick?.checks[spec.id]);
+			const checked = pick?.checks[spec.id];
+			let proven = outcome ? (outcome.proven ?? outcome.verified) : provenOf(checked);
+			// An attempt stopped before its checks finished (another was proven first, or it was cancelled) is not
+			// verified, not failed: `verified: false` only says not every check passed (H5, C08 "✗ stopped … not
+			// verified"; spec 1 Nov 2026). It failed only when a check Relay ran on it failed.
+			if (
+				proven === false &&
+				(row.ending === "superseded" || row.ending === "cancelled") &&
+				!(checked ?? []).some((check) => check.passed === false)
+			) {
+				proven = undefined;
+			}
 			arm.ended = {
 				ending: row.ending,
 				picked: row.picked || spec.id === picked,

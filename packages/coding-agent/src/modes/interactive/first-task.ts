@@ -300,12 +300,17 @@ export function formatFirstTaskWorking(task: Pick<Task, "title" | "status" | "at
 	return `● ${what}: ${task.title} · ${formatElapsed(elapsedMs)}${attempt}`;
 }
 
-/** The receipt once the task ends: what changed, the proof, the cost and time, and what was not done. */
-export function formatFirstTaskReceipt(task: Task): string[] {
+/**
+ * The receipt once the task ends: what changed, the proof, the cost and time, and what was not done.
+ *
+ * **Amendment, 1 Nov 2026 (design spec H1, decision 4).** On a Claude or ChatGPT plan the receipt says no dollars: AI
+ * usage is plan limits, never dollars. The cost follows only on an API key (`onPlan` false or unknown).
+ */
+export function formatFirstTaskReceipt(task: Task, options: { onPlan?: boolean } = {}): string[] {
 	const startedAt = task.startedAt ?? task.history[0]?.startedAt ?? task.createdAt;
 	const elapsed = formatElapsed((task.finishedAt ?? task.updatedAt) - startedAt);
 	const spent = task.history.reduce((sum, record) => sum + (record.costUsd ?? 0), 0);
-	const cost = spent > 0 ? ` · $${spent.toFixed(2)}` : "";
+	const cost = spent > 0 && options.onPlan !== true ? ` · $${spent.toFixed(2)}` : "";
 	const last = task.history.at(-1);
 	if (task.status === "verified") {
 		const diff = last?.diff;
@@ -713,7 +718,7 @@ export class FirstTaskController {
 		this.stopWatching();
 		for (const component of this.working ?? []) this.host.container.removeChild(component);
 		this.working = undefined;
-		const [lead, ...rest] = formatFirstTaskReceipt(task);
+		const [lead, ...rest] = formatFirstTaskReceipt(task, { onPlan: this.host.onPlan?.() === true });
 		const good = task.status === "verified";
 		this.say(good ? theme.fg("success", lead ?? "") : theme.fg("warning", lead ?? ""));
 		for (const line of rest) this.say(theme.fg(line.startsWith("That's") ? "muted" : "text", line), 0);

@@ -1,11 +1,11 @@
 /**
- * C08 · Proven, 140 × 44: the proven card (rows 12–32) and its "What now?" box (rows 33–39). Rows 0–11 (the agents'
- * folded lines) and 40 (the status line) are other lanes'.
+ * C08 · Proven, 140 × 44: each agent's claim and Relay's proof (rows 9–11, spec 1 Nov 2026), the proven card (rows
+ * 12–32) and its "What now?" box (rows 33–39). Row 40 (the status line) is the foundations lane's.
  */
 
 import { beforeAll, describe, expect, test } from "vitest";
 import { ProvenCard } from "../../../src/modes/interactive/components/proven-card.js";
-import { at, fakeChat, golden, rolesOf, screenDiffs, truecolorTheme } from "./results-kit.js";
+import { at, fakeChat, golden, plain, rolesOf, screenDiffs, truecolorTheme } from "./results-kit.js";
 import { c08View } from "./results-views.js";
 
 const g = golden("C08");
@@ -30,14 +30,14 @@ function render(): string[] {
 describe("C08 · the proven card", () => {
 	beforeAll(truecolorTheme);
 
-	test("rows 12–39 are the canvas's, except /copy's note and one detail column", () => {
+	test("rows 9–39 are the canvas's, except /copy's note and one detail column", () => {
 		const lines = render();
-		expect(lines).toHaveLength(28);
-		expect(screenDiffs(g, 12, 39, lines)).toEqual(EXCEPTIONS);
+		expect(lines).toHaveLength(31);
+		expect(screenDiffs(g, 9, 39, lines)).toEqual(EXCEPTIONS);
 	});
 
 	test("each coloured run takes its role from the theme", () => {
-		expect(rolesOf(g, 12, 39, render(), [34])).toEqual([]);
+		expect(rolesOf(g, 9, 39, render(), [34])).toEqual([]);
 	});
 
 	test("keys: enter reviews the diff, l opens the log, merge goes to the prompt; the status line has the hint", async () => {
@@ -63,9 +63,21 @@ describe("C08 · the proven card", () => {
 			undefined,
 		);
 		chat.push(l2);
-		const top = l2.render(140)[0] ?? "";
+		const top = l2.render(140).find((line) => line.includes("╭─")) ?? "";
 		expect(top).toContain("Proven L2 of 3");
 		expect(top).toContain("L3 is your approval");
 		expect(l2.menu()?.choices.map((choice) => choice.label)).toContain("Merge PR #231");
+	});
+
+	test("a race loss reads stopped and not verified, never failed (H5, spec 1 Nov 2026)", () => {
+		const { host, chat } = fakeChat(at(9, 24, 12));
+		const card = new ProvenCard(host, c08View, undefined);
+		chat.push(card);
+		const text = card.render(140).map(plain).join("\n");
+		expect(text).toContain(
+			"claude  said done at 07:50 · 3 files · +71 · not verified · its check stopped when codex was proven",
+		);
+		expect(text).toMatch(/claude +✗ stopped +when codex was proven/u);
+		expect(text).not.toContain("failed when");
 	});
 });

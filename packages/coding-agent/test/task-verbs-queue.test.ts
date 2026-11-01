@@ -210,7 +210,7 @@ describe("the task verbs on a real queue", () => {
 		git(repo, "init", "-q", "-b", "main");
 		const { printed, ports: here } = ports(repo);
 		await runTaskVerb("status", [], here);
-		expect(printed[0]).toBe("empty · 0 running · 0 need you");
+		expect(printed[0]).toBe("empty · 0 running");
 		const outside = ports(root);
 		await expect(runTaskVerb("status", [], outside.ports)).rejects.toThrow(/^Not a repo/u);
 	});

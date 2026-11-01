@@ -278,6 +278,8 @@ export const c07View: TaskView = {
 			plan: { provider: "codex" },
 			usage5hPct: 11,
 			commit: "a4c9e12",
+			change: { files: 4, added: 74, removed: 2 },
+			saidDoneAt: at(7, 2),
 			phase: "verifying",
 			checks: [
 				{ name: "Reproduce", kind: "reproduce", passed: true, detail: "R1–R4 fail on main a41e1c" },
@@ -309,6 +311,8 @@ export const c07View: TaskView = {
 			plan: { provider: "claude" },
 			usage5hPct: 9,
 			commit: "7b31d08",
+			change: { files: 3, added: 71, removed: 0 },
+			saidDoneAt: at(7, 50),
 			phase: "verifying",
 			checks: [
 				{ name: "Reproduce", kind: "reproduce", passed: true, detail: "R1–R4 fail on main a41e1c" },

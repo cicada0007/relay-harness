@@ -15,3 +15,6 @@ Queued
   ○ #219           Dark mode flicker                               queued · from GitHub
 
 claude 5h 44% · wk 54%  │  codex 5h 29% · wk 32%
+
+Re-attach  relay attach 229 (the board for that task) · relay attach 229 codex (codex's own screen)
+           inside an agent, keys go to it · ctrl+] then d detach · ctrl+] then b board · relay on its own opens everything

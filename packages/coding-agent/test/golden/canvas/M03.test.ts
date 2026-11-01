@@ -26,11 +26,12 @@ const snippet = (n: number) => {
 	return found;
 };
 
-const ROLES: Record<MeterRole, "muted" | "warning" | "error"> = {
+const ROLES: Record<MeterRole, "muted" | "warning" | "error" | "text"> = {
 	quiet: "muted",
 	warn: "warning",
 	alert: "error",
 	dim: "muted",
+	bright: "text",
 };
 const paint = (role: MeterRole, text: string) => theme.fg(ROLES[role], text);
 

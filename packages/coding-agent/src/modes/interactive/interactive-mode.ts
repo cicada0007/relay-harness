@@ -171,7 +171,8 @@ import { parseNewSessionCommand } from "../../core/new-session-command.js";
 import { disposeNotifyHub, formatWindowTitle, getNotifyHub, installNotifyHub } from "../../core/notify/index.js";
 import { isPlanModel } from "../../core/plan-usage/budget.js";
 import { latestCodexReading } from "../../core/plan-usage/codex.js";
-import { formatPlanMeter, type MeterRole } from "../../core/plan-usage/status.js";
+import { planReadingsNow } from "../../core/plan-usage/readings.js";
+import { type CloudTime, cloudSegment, formatPlanMeter, type MeterRole } from "../../core/plan-usage/status.js";
 import { PlanUsageStore, setPlanUsageSink } from "../../core/plan-usage/store.js";
 import { parseCommandArgs } from "../../core/prompt-templates.js";
 import { checkProviderConnection } from "../../core/provider-check.js";
@@ -179,6 +180,7 @@ import { startUnattendedRun } from "../../core/queue/control.js";
 import { readOrgPolicy, writeOrgPolicy, writeSpendCeilings } from "../../core/queue/policy.js";
 import type { DeviceLoginPorts, DeviceLoginReason, SignInProvider } from "../../core/relay-account/device-login.js";
 import { describeRelayLogout, logOutOfRelay } from "../../core/relay-account/logout.js";
+import { cachedPlan } from "../../core/relay-account/plan.js";
 import { signInFirstEnabled } from "../../core/relay-account/sign-in-first.js";
 import { resolveRelayAccountStatus } from "../../core/relay-account/status.js";
 import {
@@ -271,6 +273,7 @@ import {
 	formatUpdateAvailableNotice,
 	formatWithdrawnListWarning,
 	formatWithdrawnNotice,
+	shouldShowUpdateHint,
 } from "../shared/startup-notices.js";
 import { AGENT_ACTIVITY_LABELS, AgentActivityTracker, formatTokenCount } from "./agent-activity.js";
 import {
@@ -281,6 +284,7 @@ import {
 	ProviderAuthFlows,
 } from "./auth-flows.js";
 import { AgentMessageComponent } from "./components/agent-message.js";
+import { detachNoteGivenOnExit } from "./components/arm-blocks.js";
 import { AssistantMessageComponent } from "./components/assistant-message.js";
 import { BashExecutionComponent } from "./components/bash-execution.js";
 import { BorderedLoader } from "./components/bordered-loader.js";
@@ -373,7 +377,7 @@ import {
 import { UserMessageComponent } from "./components/user-message.js";
 import { UserMessageSelectorComponent } from "./components/user-message-selector.js";
 import { USER_PROMPT_PREFIX } from "./components/user-row.js";
-import { findSessionToContinue, formatContinueHint } from "./continue-hint.js";
+import { findSessionToContinue } from "./continue-hint.js";
 import { CtrlCLadder, LADDER_ARM_MS } from "./control/ctrl-c-ladder.js";
 import { exitLines, runningAgents } from "./control/exit-words.js";
 import { INTERRUPTED_WORDS } from "./control/interrupted.js";
@@ -431,7 +435,6 @@ import type { ClientPromptStashStore, PromptStash, PromptStashState } from "./pr
 import { PythonWarmup } from "./python-ready.js";
 import { QueueSelection, type QueueSelectionItem } from "./queue-selection.js";
 import { RelaySignInDriver } from "./relay-sign-in-flow.js";
-import { formatResumeHint } from "./resume-hint.js";
 import { SpendGateController } from "./spend-gate.js";
 import { resolveDisplayOptions } from "./theme/display.js";
 import {
@@ -1171,9 +1174,7 @@ export class InteractiveMode {
 	private promptDraftTimer: ReturnType<typeof setTimeout> | undefined;
 	/** Set once the editor text moved into the stash for the agents view, so it is not written twice. */
 	private promptDraftEditorInStash = false;
-	/** "Continue “<title>” (←)" while this new chat is empty and the folder's last session was recent. */
-	private continueHint: string | undefined;
-	/** The session the hint names, selected in the agents view that ← opens from this empty chat. */
+	/** The folder's last recent session, selected in the agents view that ← opens from this empty chat. */
 	private continueTarget: { id: string } | undefined;
 	private pendingSubmittedPromptStash: PromptStash | undefined;
 	private inputSubmissionGeneration = 0;
@@ -1549,8 +1550,6 @@ export class InteractiveMode {
 		installNotifyHub({
 			write: (data) => this.ui.terminal.write(data),
 			setTitle: (title) => this.ui.terminal.setTitle(title),
-			// Until the motion setting lands (M01), RELAY_MOTION=off is the only way to say "off".
-			motionOff: () => process.env.RELAY_MOTION === "off",
 		});
 		this.ui.addInputListener(() => {
 			getNotifyHub()?.noteKey();
@@ -1620,7 +1619,6 @@ export class InteractiveMode {
 			currentSessionFile: this.connectionState?.sessionFile,
 		});
 		if (!info || !this.isNewChat()) return;
-		this.continueHint = formatContinueHint(info);
 		this.continueTarget = info;
 		this.ui.requestRender();
 	}
@@ -2192,7 +2190,8 @@ export class InteractiveMode {
 
 			void newVersionPromise
 				?.then((newVersion) => {
-					if (newVersion) {
+					// H13: the update hint once per version, never at every start.
+					if (newVersion && shouldShowUpdateHint(newVersion)) {
 						this.showNewVersionNotification(newVersion);
 					}
 				})
@@ -2425,8 +2424,9 @@ export class InteractiveMode {
 			cwd: () => this.getCurrentCwd(),
 			branch: () => this.footerDataProvider.getGitBranch() ?? undefined,
 			agents: () => this.headerAgents,
-			// The folder's last chat, offered while this one is still empty (it was the splash's start hint).
-			hint: () => (this.continueHint && this.isNewChat() ? this.continueHint : undefined),
+			// Design spec H13 (1 Nov 2026): no tips at rest. C01 and T03 draw nothing under the header, so the folder's last
+			// chat is no longer offered there ("Continue “…” (←)"); ← still selects it in the agents view.
+			hint: () => undefined,
 		};
 	}
 
@@ -2631,16 +2631,45 @@ export class InteractiveMode {
 	}
 
 	/** The status line's right side: "claude 5h 34% · wk 52% │ codex 5h 18% · wk 30%", coloured by M03's rules. */
+	/** The Relay plan's cloud minutes this month, read from the plan cache at most once a minute (no network). */
+	private cloudTime(): CloudTime | undefined {
+		const now = Date.now();
+		if (!this.cloudTimeRead || now - this.cloudTimeRead.at >= 60_000) {
+			let cloud: CloudTime | undefined;
+			try {
+				const sandbox = cachedPlan(undefined, now).plan.sandbox;
+				cloud = sandbox
+					? { availableMinutes: sandbox.availableMinutes, usedMinutes: sandbox.usedMinutes }
+					: undefined;
+			} catch {
+				cloud = undefined;
+			}
+			this.cloudTimeRead = { at: now, cloud };
+		}
+		return this.cloudTimeRead.cloud;
+	}
+
+	private cloudTimeRead: { at: number; cloud: CloudTime | undefined } | undefined;
+
 	private renderPlanMeter(columns: number, room: number): string | undefined {
-		const readings = this.planUsage?.list() ?? [];
-		if (readings.length === 0) return undefined;
-		const roles: Record<MeterRole, "dim" | "muted" | "warning" | "error"> = {
+		// One source with first run's check and `relay plans` (`readings.ts`): the stand-in's numbers where it sets any.
+		const readings = planReadingsNow(this.planUsage);
+		// Foundations §5, R03: "  │  cloud 9h 12m" when the person has cloud time.
+		const cloud = this.cloudTime();
+		if (readings.length === 0 && !cloudSegment(cloud)) return undefined;
+		const roles: Record<MeterRole, "dim" | "muted" | "warning" | "error" | "text"> = {
 			quiet: "muted",
 			warn: "warning",
 			alert: "error",
 			dim: "dim",
+			bright: "text",
 		};
-		return formatPlanMeter(readings, { columns, room, paint: (role, text) => theme.fg(roles[role], text) });
+		return formatPlanMeter(readings, {
+			columns,
+			room,
+			cloud,
+			paint: (role, text) => theme.fg(roles[role], text),
+		});
 	}
 
 	/** Reads the per-task cap for the status line: "cap $25 a task", or nothing when there is none. */
@@ -8906,9 +8935,6 @@ export class InteractiveMode {
 		this.unregisterSignalHandlers();
 		this.clearCtrlCExitHint({ render: false });
 
-		// Fetch while the connection is still alive; exit must not fail on a stats error.
-		const sessionStats = await this.agentConnection.getSessionStats().catch(() => undefined);
-
 		// Drain any in-flight Kitty key release events before stopping.
 		// This prevents escape sequences from leaking to the parent shell over slow SSH.
 		await this.ui.terminal.drainInput(1000);
@@ -8921,12 +8947,12 @@ export class InteractiveMode {
 		}
 		// D-72: what this terminal counted and has not sent yet, given its two seconds; the next run sends anything left.
 		await flushUsageCountsBeforeExit();
-		const resumeHint = formatResumeHint(sessionStats);
-		if (resumeHint) {
-			console.log(resumeHint);
-		}
+		// Design spec (1 Nov 2026, §7, M04, T11): the shell is told only what the boards draw. The "Resume this session
+		// with: relay --resume <id>" line is drawn on none of them, so it is no longer printed (`/resume` and
+		// `relay --resume` still work); and after T11's "Detached. …" note the ladder's words are not said again.
 		// M04, rung 4: the screen closes, background agents keep running, and the shell is told so.
-		for (const line of exitLines(runningAgents(this.taskBoard?.views), {
+		const agents = detachNoteGivenOnExit() ? 0 : runningAgents(this.taskBoard?.views);
+		for (const line of exitLines(agents, {
 			dim: (text) => theme.fg("muted", text),
 			bright: (text) => theme.bold(theme.fg("text", text)),
 		})) {
@@ -12599,7 +12625,7 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 			await this.renderCurrentSessionState();
 			for (const [id, image] of retainedImages) this.pastedImages.set(id, image);
 			this.chatContainer.addChild(new Spacer(1));
-			this.chatContainer.addChild(new Text(`${theme.fg("success", "✓ New session started")}`, 1, 1));
+			this.chatContainer.addChild(new Text(`${theme.fg("muted", "● New session started")}`, 1, 1));
 			this.ui.requestRender();
 			const images = options.prompt ? this.collectImagesFor(options.prompt) : undefined;
 			if (options.name) await this.agentConnection.setSessionName(options.name);
@@ -12646,7 +12672,7 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 
 			this.chatContainer.addChild(new Spacer(1));
 			this.chatContainer.addChild(
-				new Text(`${theme.fg("success", "✓ Debug log written")}\n${theme.fg("muted", debugLogPath)}`, 1, 1),
+				new Text(`${theme.fg("muted", "● Debug log written")}\n${theme.fg("muted", debugLogPath)}`, 1, 1),
 			);
 			this.ui.requestRender();
 		} catch (error: unknown) {
