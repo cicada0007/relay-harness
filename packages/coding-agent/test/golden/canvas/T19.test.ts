@@ -40,8 +40,11 @@ describe("T19 · keys", () => {
 		expect(rows.slice(6, 8)).toEqual(golden.slice(6, 8));
 		// WRITING has no # row (not built), so "^O" stays on the row under "@" alone.
 		expect(rows[8]).toBe(golden[8]!.replace("#    pick agents", " ".repeat(16)));
-		// The second band as drawn, ^L included.
-		expect(rows.slice(9)).toEqual(golden.slice(9));
+		// The second band as drawn, ^L included. K19 (design spec §12): the safe choice is the default, so "Y    the
+		// default, always" says when it isn't.
+		expect(rows.slice(9, 11)).toEqual(golden.slice(9, 11));
+		expect(rows[11]).toBe(golden[11]!.replace("Y    the default, always   ", "Y    default · N if risky  "));
+		expect(rows.slice(12)).toEqual(golden.slice(12));
 		expectRole(lines[0], "Keys", "white");
 		expectRole(lines[0], "the same letter means the same thing on every screen", "dim");
 		expectRole(lines[2], "WRITING", "dim");

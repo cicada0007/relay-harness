@@ -9,13 +9,15 @@
  *     ^J   new line · ⇧↵ too      ⇥    queue · after the turn  d    review the diff here    ↵    choose
  *     …
  *     QUESTIONS                   CTRL+C, ONE STEP PER PRESS                                ATTACHED TO AN AGENT
- *     Y    the default, always    ^C   cancel the running work · your draft stays           ^]   leader when attached · …
+ *     Y    default · N if risky   ^C   cancel the running work · your draft stays           ^]   leader when attached · …
  *
  *     ? this list, built from your own ~/.relay/keys.json · edit that file to rebind   esc close
  *
  * Built from the person's own bindings (`~/.relay/keys.json`): a rebound key shows as rebound, a second key as
  * "· ⇧↵ too", and a row whose action has no key in this build is left out rather than promised. The letters on cards
- * (o, d, m, r, c, w, s) and in questions (Y, n, e) are the cards' own and never rebound. Four columns from 115 cells,
+ * (o, d, m, r, c, w, s) and in questions (Y, n, e) are the cards' own and never rebound. The canvas's "Y    the
+ * default, always" is "Y    default · N if risky": the safe choice is the default, so a destructive question (T10's
+ * "? Stop claude?", T22's "Allow these 3 …?") defaults to N (design spec K19, 1 Nov 2026). Four columns from 115 cells,
  * two from 56, one below; nothing wraps. Esc or ? closes.
  */
 
@@ -131,7 +133,7 @@ export function keyBands(): KeySection[][] {
 			{
 				title: "QUESTIONS",
 				rows: [
-					{ key: "Y", does: "the default, always" },
+					{ key: "Y", does: "default · N if risky" },
 					{ key: "n", does: "no" },
 					{ key: "e", does: "edit before answering" },
 				],

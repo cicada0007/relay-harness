@@ -34,6 +34,7 @@ import {
 	formatLogLine,
 	formatRows,
 	type LessonRow,
+	reattachLines,
 	taskRef,
 	taskRow,
 	watchEndLine,
@@ -208,6 +209,9 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 			})) {
 				ports.print(line);
 			}
+			// T11: in a shell, how to get back to what runs (the chat has its own keys for it).
+			const reattach = ports.chat ? [] : reattachLines(views);
+			if (reattach.length > 0) for (const line of ["", ...reattach]) ports.print(line);
 			return 0;
 		}
 		case "log": {

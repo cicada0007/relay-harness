@@ -348,9 +348,13 @@ export function narrowRow(view: TaskView, options: RowOptions): string[] {
 	const title = padTo(cutTo(view.title, NARROW_TITLE_COLUMN), NARROW_TITLE_COLUMN + 1);
 	let line: string;
 	switch (view.state) {
-		case "needs-answer":
-			line = `  ${paint.you("?")} ${paint.text(`${label}${title}`)}${paint.bright("needs your answer")}`;
+		case "needs-answer": {
+			// T00: a needs-your-answer row carries the question in quotes, narrow too ("? #230   needs your answer "UTC or
+			// the viewer's timezone?""); the row is cut at the edge, nothing wraps.
+			const asked = view.question?.text ? ` "${view.question.text}"` : "";
+			line = `  ${paint.you("?")} ${paint.text(`${label}${title}`)}${paint.bright("needs your answer")}${paint.text(asked)}`;
 			break;
+		}
 		case "stopped": {
 			const failing = view.proof?.checks.filter((check) => check.passed === false).length ?? 0;
 			const why = failing > 0 ? `${failing} failing` : (view.stop?.cause ?? "");
@@ -531,6 +535,11 @@ export function boardLines(views: readonly TaskView[], options: BoardOptions): s
 			rows.push(...(wide ? wideRow(view, rowOptions) : narrowRow(view, rowOptions)));
 		}
 		if (rows.length > 0) lines.push(paint.bright(section.title), ...rows, "");
+	}
+	// T05: something needs the person and nothing else is going on, so the empty sections are said in one quiet line
+	// rather than drawn ("Nothing running. Nothing queued.").
+	if (lines.length > 0 && !views.some((view) => ["running", "waiting", "queued"].includes(view.state))) {
+		lines.push(paint.quiet("Nothing running. Nothing queued."), "");
 	}
 	const history = options.history;
 	if (wide) {

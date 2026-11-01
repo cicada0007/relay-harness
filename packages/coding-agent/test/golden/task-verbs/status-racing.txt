@@ -5,3 +5,6 @@ Running
 
 Queued
   ○ #219           Dark mode flicker                               queued · from GitHub
+
+Re-attach  relay attach upload-limits (the board for that task) · relay attach upload-limits codex (codex's own screen)
+           inside an agent, keys go to it · ctrl+] then d detach · ctrl+] then b board · relay on its own opens everything

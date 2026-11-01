@@ -129,23 +129,26 @@ const STEP_LABEL_COLUMN = 16;
 const STEP_TAIL_COLUMN = 64;
 
 /**
- * T08's and T10's steps under the request: Understood, Snapshot, Route, Started, as quiet dots (T08, with "/why to
- * expand").
+ * T08's and T10's steps under the request: Understood, Snapshot, Route, Started. They are quiet dots: these are
+ * finished steps, not Relay's checks. While every agent still works the Understood row offers "/why to expand" (T08);
+ * once one has said it is done it doesn't (T10, T12).
  *
- * **Amendment, 1 Nov 2026 (design spec K18, decision 14).** T10 and T12 draw these steps as green ticks once an agent
- * has said it is done. Green is only for Relay's own checks, so a finished setup step stays a quiet ●.
+ * **Amendment, 1 Nov 2026 (design spec K18, decision 14).** T10, T11 and T12 draw these steps as green ticks once an
+ * agent has said it is done. Green is only for Relay's own checks, so a finished setup step stays a quiet ●.
  */
 export function stepRows(
 	task: WorkedTask,
 	options: { snapshot?: { id: string; cached: boolean } | undefined; machine: string; started?: boolean },
 ): string[] {
 	const done = racing(task);
-	const row = (label: string, text: string, tail?: string) => {
+	// `follows`: the tail goes on after the text ("09:14 · gpt-6.1-sol and opus-5.5, as configured"); otherwise it
+	// stands at its own column ("/why to expand").
+	const row = (label: string, text: string, tail?: string, follows = false) => {
 		const head = theme.fg("muted", `● ${label}`);
 		const pad = " ".repeat(Math.max(1, STEP_LABEL_COLUMN - visibleWidth(`● ${label}`)));
 		let line = `${head}${pad}${theme.fg("text", text)}`;
 		if (tail) {
-			const gap = Math.max(1, STEP_TAIL_COLUMN - STEP_LABEL_COLUMN - visibleWidth(text));
+			const gap = follows ? 1 : Math.max(1, STEP_TAIL_COLUMN - STEP_LABEL_COLUMN - visibleWidth(text));
 			line += `${" ".repeat(gap)}${theme.fg("muted", tail)}`;
 		}
 		return line;
@@ -177,7 +180,7 @@ export function stepRows(
 			.map((activity) => activity.arm.model)
 			.filter((model) => model && model !== "default")
 			.map(shortModelName);
-		rows.push(row("Started", where, models.length > 0 ? `· ${andList(models)}, as configured` : undefined));
+		rows.push(row("Started", where, models.length > 0 ? `· ${andList(models)}, as configured` : undefined, true));
 	}
 	return rows;
 }

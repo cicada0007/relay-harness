@@ -331,14 +331,30 @@ function detailWidth(length: number): number {
 	return DETAIL_COLUMN - length >= 4 ? DETAIL_COLUMN : length + 2;
 }
 
+/**
+ * The state word in its column: padded to `column`, or, when it is longer, whole and followed by two spaces. A state
+ * word is never cut: "◌ no output for 1m30s" cut to "no output …" says nothing (T04, T08; design spec 1 Nov 2026).
+ */
+export function wordCell(word: string, column: number): string {
+	const width = visibleWidth(word);
+	return width < column ? word + " ".repeat(column - width) : `${word}  `;
+}
+
 /** What an agent is doing, as T08 and T10 word it, with whether its cell moves. */
 export function rowState(activity: ArmActivity, now: number): { word: string; moving: boolean; stalled: boolean } {
 	const { arm } = activity;
 	const state = armState(activity, now);
 	if (state.glyph === "stalled") return { word: state.word, moving: false, stalled: true };
 	if (arm.ended) return { word: state.word, moving: false, stalled: false };
-	// Relay checking its commit (said done, checks running): "Verifying", whole, in the 11-cell column (T10, T12).
-	if (state.word.startsWith("Verifying")) return { word: "Verifying", moving: true, stalled: false };
+	// Relay checking its commit (said done, checks running): "Verifying", whole, in the 11-cell column (T04 "⠹
+	// Verifying", T10 "⠧ Verifying  said done · not verified yet · Relay checking a clean copy", T12).
+	if (
+		state.word.startsWith("Verifying") ||
+		arm.phase === "verifying" ||
+		(arm.phase === "said-done" && state.glyph === "spinner")
+	) {
+		return { word: "Verifying", moving: true, stalled: false };
+	}
 	if (arm.phase === "said-done") return { word: state.word, moving: false, stalled: false };
 	const { live } = agentRows(activity.entries, arm.name);
 	return { word: liveWord(live), moving: true, stalled: false };
@@ -867,7 +883,7 @@ export class ArmBlocks implements Component {
 			const tail = [padTo(change, CHANGE_COLUMN), padTo(files, FILES_COLUMN), usage].join("");
 			return cutTo(
 				// A longer word ("no output for 14m20s", M02) keeps its whole self rather than being cut to the column.
-				`${theme.fg("text", `${name}${glyph} ${padTo(state.word, Math.max(RACE_WORD_COLUMN, visibleWidth(state.word) + 2))}`)}${detail}${pad}${theme.fg("text", tail.trimEnd())}`,
+				`${theme.fg("text", name)}${glyph}${(state.stalled ? (text: string) => theme.fg("warning", text) : (text: string) => theme.fg("text", text))(` ${wordCell(state.word, RACE_WORD_COLUMN)}`)}${detail}${pad}${theme.fg("text", tail.trimEnd())}`,
 				width,
 			);
 		}
@@ -875,7 +891,7 @@ export class ArmBlocks implements Component {
 		const toolText = tool ? `${tool.tool}${tool.size ? `  ${tool.size}` : ""}` : "";
 		const step = arm.step ? `${arm.step.index}/${arm.step.of} · ${arm.step.text}` : "";
 		const tokens = arm.tokens === undefined ? "" : `${formatCount(arm.tokens)} tok`;
-		const head = `${name}${glyph} ${padTo(state.word, WORD_COLUMN)}`;
+		const head = `${name}${glyph} ${wordCell(state.word, WORD_COLUMN)}`;
 		// Columns drop from the right as the row narrows: tokens, then the plan step (T23).
 		const columns = [
 			{ text: toolText, width: TOOL_COLUMN, colour: "text" as const },

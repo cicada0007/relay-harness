@@ -11,11 +11,14 @@
  * queued before it, or how to start the queue when no run is working it (or it is paused).
  *
  * `relay queue add` keeps its plain line; this is the sentence form only.
+ *
+ * The lead glyph is a quiet "●", not the canvas's green "✓": queuing a task is not one of Relay's checks, and green only
+ * ever comes from those (design spec K18, 1 Nov 2026).
  */
 
 import type { QueueFile, Task } from "@relay/supervisor";
 import { APP_NAME } from "../config.js";
-import { theme } from "../modes/interactive/theme/theme.js";
+import { initTheme, theme } from "../modes/interactive/theme/theme.js";
 
 export interface QueuedFacts {
 	/** Understand's reading, when it has one: "small", "1 agent", "R1–R2", "~2% of Codex". */
@@ -40,9 +43,22 @@ function nameOf(task: Task): string {
 	return task.source?.kind === "issue" ? `#${task.source.number}` : task.slug;
 }
 
+/**
+ * The shell has no theme until something sets one: `relay queue "<text>"` said "Theme not initialized" after adding
+ * the task (T11, found 1 Nov 2026), so the person saw an error for a task that was queued.
+ */
+function ensureTheme(): void {
+	try {
+		theme.fg("text", "");
+	} catch {
+		initTheme();
+	}
+}
+
 /** T11's row. `created` false: it was already queued, said as `relay queue add` says it. */
 export function queuedRow(task: Task, created: boolean, queue: QueueFile, facts: QueuedFacts): string {
 	if (!created) return `${task.id}  already in the queue  ${task.title}`;
+	ensureTheme();
 	const source = task.source;
 	const issue = source?.kind === "issue";
 	const name = source?.kind === "issue" ? `#${source.number} ${task.title}` : task.slug;

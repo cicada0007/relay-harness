@@ -12,7 +12,8 @@ import type { OverlayPorts } from "../../../src/modes/interactive/components/ove
 import { WatchOverlay } from "../../../src/modes/interactive/components/watch-overlay.js";
 import { theme } from "../../../src/modes/interactive/theme/theme.js";
 import { ID, liveHost, meter, T09_NOW, t09Board } from "./running-fixtures.js";
-import { expectGoldenRows, useRelayTheme } from "./running-golden.js";
+import { expectGoldenRows, golden, useRelayTheme } from "./running-golden.js";
+import { expectSpecRows } from "./spec-golden.js";
 
 beforeAll(() => {
 	process.env.TZ = "UTC";
@@ -50,14 +51,15 @@ describe("T09 · watching the task log", () => {
 		const rows = view.render(137);
 		expect(rows).toHaveLength(40);
 		expectGoldenRows("T09", rows.slice(0, 23), { at: 0 });
-		expectGoldenRows("T09", rows.slice(35, 40), {
+		// K17 (design spec §12): the needs-you count hides at 0, so the status line ends at "watching claude".
+		const design = golden("T09").rows[39]!;
+		const [left, right] = design.trimEnd().split(/ {4,}(?=claude 5h)/u) as [string, string];
+		const shorter = left.replace(" · 0 need you", "");
+		const status = `${shorter}${" ".repeat(137 - shorter.length - right.length)}${right}`;
+		expectSpecRows("T09", rows.slice(35, 40), {
 			at: 35,
-			exceptions: [{ row: 39, decision: 14, why: "K17: the needs-you count is hidden at 0" }],
+			amend: [{ row: 39, k: "K17", text: status }],
 		});
-		// Row 39 is the design's but for its "· 0 need you" (K17).
-		const status = (rows[39] ?? "").replace(/\x1b\[[0-9;]*m/gu, "");
-		expect(status).toMatch(/^scriptonia main · upload-limits · watching claude {2,}claude 5h 33% · wk 51%/u);
-		expect(status).not.toContain("need you");
 	});
 
 	test("/stop asks before stopping claude; esc asks too; ctrl+] then d goes back to the chat", async () => {
@@ -67,6 +69,13 @@ describe("T09 · watching the task log", () => {
 		view.handleInput("\r");
 		await flush();
 		expect(view.render(137).join("\n")).toContain("? Stop claude?");
+		// T10's question row, keys spelled out: N (keep running) is the default, esc cancels.
+		expect(
+			view
+				.render(137)
+				.join("\n")
+				.replace(/\x1b\[[0-9;]*m/gu, ""),
+		).toContain("y stop   N keep running   esc cancel");
 		view.handleInput("y");
 		expect(verbs).toEqual(["stop upload-limits claude"]);
 		view.handleInput("\x1b");
