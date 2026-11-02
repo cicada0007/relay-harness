@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.127] - 2026-11-03
+
+- Fixed pressing Y on the chat's task card in the native build (`~/.relay/bin/relay`): the card folded and nothing started, and the task stayed queued, because the run the chat starts refused its own `--attached-to` option. Every process Relay starts of itself (the task's run, the background service, the remote agent, workflow runs, `/update` and its relaunch) now gets exactly the arguments meant for it in the native build.
+- When the run a task card starts stops before it takes the task, the chat now says so in one line: the cause, that the task is still queued, and where the run's log is; `y` tries again without adding the task twice. A run that stops later, after the card folded, is said under the request.
+
 ## [0.6.126] - 2026-11-02
 
 - Fixed the chat's prompt and status line floating mid-screen: they are now always the terminal's last rows, at every size and after resizes, with the past in the terminal's own scrollback.
