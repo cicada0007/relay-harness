@@ -15,7 +15,8 @@ import { closeSync, mkdirSync, openSync, renameSync, statSync } from "node:fs";
 import { link, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type DaemonInfo, discoverDaemons } from "../../cli/daemon-ps.js";
-import { APP_NAME, ENV_AGENT_DIR, getAgentDir } from "../../config.js";
+import { createCliSubprocessLaunchSpec } from "../../cli/subprocess-launch.js";
+import { APP_NAME, ENV_AGENT_DIR, getAgentDir, isBunBinary } from "../../config.js";
 import { AuditLog, panelAuditFile } from "../../panel/audit.js";
 import { GitHubReader } from "../../panel/github-reader.js";
 import { PanelState } from "../../panel/state.js";
@@ -123,14 +124,22 @@ export async function startRemoteAgent(
 	const running = await remoteAgentPid(agentDir);
 	if (running) return { alreadyRunning: running, logFile };
 	const entrypoint = input.entrypoint ?? process.argv[1];
-	if (!entrypoint) throw new Error(`Cannot find the ${APP_NAME} entry point to start the remote agent.`);
+	if (!entrypoint && !isBunBinary)
+		throw new Error(`Cannot find the ${APP_NAME} entry point to start the remote agent.`);
 	mkdirSync(agentDir, { recursive: true });
 	rotateLog(logFile);
 	const output = openSync(logFile, "a", 0o600);
 	try {
 		// The environment is passed on whole: a queue run this agent starts needs the same provider keys as one started
 		// from a terminal.
-		const child = spawn(process.execPath, [...(input.execArgv ?? process.execArgv), entrypoint, "remote", "run"], {
+		// Through the one launch helper: a native build is started without its virtual entry path (3 Nov 2026).
+		const launch = createCliSubprocessLaunchSpec(
+			["remote", "run"],
+			process.execPath,
+			input.execArgv ?? process.execArgv,
+			entrypoint,
+		);
+		const child = spawn(launch.command, launch.args, {
 			cwd: agentDir,
 			detached: true,
 			stdio: ["ignore", output, output],

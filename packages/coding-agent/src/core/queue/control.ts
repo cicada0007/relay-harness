@@ -7,7 +7,7 @@
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -62,7 +62,8 @@ import {
 	writeBlueprint,
 	writeSetupRecord,
 } from "@relay/supervisor";
-import { APP_NAME, VERSION } from "../../config.js";
+import { createCliSubprocessLaunchSpec } from "../../cli/subprocess-launch.js";
+import { APP_NAME, isBunBinary, VERSION } from "../../config.js";
 
 /** How long blueprint detection may spend trying each command. */
 export const DETECT_TIMEOUT_MS = 20 * 60 * 1000;
@@ -632,6 +633,13 @@ export interface UnattendedStart {
 	alreadyRunning?: number;
 	pid?: number;
 	logFile: string;
+	/** Where this start's lines begin in `logFile`, so a stop's cause is read from this run's lines only. */
+	logStart?: number;
+	/**
+	 * Settles when the started run's process ends, however soon (3 Nov 2026): a caller that waits for the run to take
+	 * the queue can tell "it stopped at once" from "it is working" (`waitForRunStart`).
+	 */
+	exited?: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
 }
 
 /**
@@ -667,7 +675,7 @@ export async function startUnattendedRun(input: {
 		return { alreadyRunning: running, logFile };
 	}
 	const entrypoint = input.entrypoint ?? process.argv[1];
-	if (!entrypoint) {
+	if (!entrypoint && !isBunBinary) {
 		throw new Error(`Cannot find the ${APP_NAME} entry point to start an unattended run.`);
 	}
 	mkdirSync(logDir, { recursive: true });
@@ -679,22 +687,115 @@ export async function startUnattendedRun(input: {
 		...(input.attachedTo === undefined ? ["--started-unattended"] : ["--attached-to", String(input.attachedTo)]),
 		...(input.model && input.attachedTo !== undefined ? ["--model", input.model] : []),
 	];
+	const logStart = fileSize(logFile);
 	const output = openSync(logFile, "a");
 	try {
-		const child = spawn(
+		// Through the one launch helper: a native build is started without its virtual entry path (3 Nov 2026).
+		const launch = createCliSubprocessLaunchSpec(
+			["queue", "run", ...forwarded],
 			process.execPath,
-			[...(input.execArgv ?? process.execArgv), entrypoint, "queue", "run", ...forwarded],
-			{
-				cwd: input.repoPath,
-				detached: true,
-				stdio: ["ignore", output, output],
-				env: input.env ?? process.env,
-			},
+			input.execArgv ?? process.execArgv,
+			entrypoint,
 		);
+		const child = spawn(launch.command, launch.args, {
+			cwd: input.repoPath,
+			detached: true,
+			stdio: ["ignore", output, output],
+			env: input.env ?? process.env,
+		});
+		const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
+			child.once("exit", (code, signal) => resolve({ code, signal }));
+			child.once("error", () => resolve({ code: null, signal: null }));
+		});
 		child.unref();
-		return { ...(child.pid === undefined ? {} : { pid: child.pid }), logFile };
+		return { ...(child.pid === undefined ? {} : { pid: child.pid }), logFile, logStart, exited };
 	} finally {
 		closeSync(output);
+	}
+}
+
+/** How long a start waits for its run to take the queue before it counts it as working (`waitForRunStart`). */
+export const RUN_START_WAIT_MS = 10_000;
+
+/** What became of a run just started: it took the queue (or is still starting), or it stopped before it did. */
+export type RunStartOutcome = { kind: "started" } | { kind: "stopped"; cause?: string; logFile: string };
+
+/**
+ * WAITS FOR A RUN JUST STARTED TO TAKE THE QUEUE (3 Nov 2026, decision 21).
+ *
+ * 0.6.126's chat said nothing when the run it started died at once ("Unknown option: --attached-to"): the card
+ * folded, no agent block came, and the task sat queued. Now the start waits until the run holds the queue (its pid
+ * file), or its process ends first, which is the run stopping before it took anything; the cause is the last telling
+ * line it wrote to the log. After `waitMs` with neither, it counts as started: a run still loading is not a failure.
+ */
+export async function waitForRunStart(
+	queueDir: string,
+	started: UnattendedStart,
+	options: { waitMs?: number; pollMs?: number } = {},
+): Promise<RunStartOutcome> {
+	if (started.alreadyRunning !== undefined || !started.exited) return { kind: "started" };
+	const waitMs = options.waitMs ?? RUN_START_WAIT_MS;
+	const pollMs = options.pollMs ?? 150;
+	let ended = false;
+	void started.exited.then(() => {
+		ended = true;
+	});
+	const deadline = Date.now() + waitMs;
+	while (Date.now() < deadline) {
+		if ((await runningSupervisorPid(queueDir)) !== undefined) return { kind: "started" };
+		if (ended) break;
+		await new Promise((resolve) => setTimeout(resolve, pollMs));
+	}
+	if (!ended) return { kind: "started" };
+	// It ended: a run that took the queue and finished already is fine; one that never took it stopped.
+	if ((await runningSupervisorPid(queueDir)) !== undefined) return { kind: "started" };
+	return {
+		kind: "stopped",
+		logFile: started.logFile,
+		...(() => {
+			const cause = readRunStopCause(started.logFile, started.logStart ?? 0);
+			return cause ? { cause } : {};
+		})(),
+	};
+}
+
+/**
+ * Why a run stopped, from what it wrote to its log since `from`: the last line that says something went wrong (an
+ * error, a refusal), else its last line, without timestamps, "Error:" prefixes or stack frames.
+ */
+export function runStopCause(logText: string): string | undefined {
+	const lines = logText
+		.split("\n")
+		.map((line) => line.trim())
+		.filter(
+			(line) =>
+				line !== "" &&
+				!line.startsWith("at ") &&
+				!/^Queue for /u.test(line) &&
+				!/^last run report/u.test(line) &&
+				!/^\^+$/u.test(line),
+		)
+		.map((line) => line.replace(/^\[[^\]]+\]\s*/u, "").replace(/^(?:Error|error):\s*/u, ""));
+	const wrong = lines.filter((line) =>
+		/\b(no model|not|cannot|can't|couldn't|failed|error|refused|unknown|off)\b/iu.test(line),
+	);
+	return (wrong.at(-1) ?? lines.at(-1))?.slice(0, 300);
+}
+
+/** `runStopCause` of the log from byte `from`; undefined when it cannot be read. */
+export function readRunStopCause(logFile: string, from: number): string | undefined {
+	try {
+		return runStopCause(readFileSync(logFile).subarray(from).toString("utf8"));
+	} catch {
+		return undefined;
+	}
+}
+
+function fileSize(file: string): number {
+	try {
+		return statSync(file).size;
+	} catch {
+		return 0;
 	}
 }
 

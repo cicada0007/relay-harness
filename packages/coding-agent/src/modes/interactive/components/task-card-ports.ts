@@ -48,7 +48,7 @@ import {
 import { verifyRules } from "../../../core/meta/verify/switch.js";
 import { PlanUsageStore } from "../../../core/plan-usage/store.js";
 import { toPlanUsage } from "../../../core/plan-usage/types.js";
-import { startUnattendedRun, type UnattendedStart } from "../../../core/queue/control.js";
+import { startUnattendedRun, type UnattendedStart, waitForRunStart } from "../../../core/queue/control.js";
 import { checkQueuePlan } from "../../../core/queue/plan-gate.js";
 import { taskText } from "../../../core/queue/task-text.js";
 import { fixRepoIssue, preflightRepo, type RepoIssue, type RepoPreflight } from "../../../core/repo-preflight.js";
@@ -75,6 +75,20 @@ export interface TaskStartPorts {
 	fix?(issue: RepoIssue): Promise<void>;
 }
 
+/**
+ * The run the card started stopped before it took the queue (3 Nov 2026, decision 21): the task is added and still
+ * queued. Its message is the one line the card shows (`startProblem`).
+ */
+export class RunDidNotStartError extends Error {
+	constructor(
+		readonly reason: string | undefined,
+		readonly logFile: string,
+	) {
+		super(`the run stopped before it took the task${reason ? `: ${reason.replace(/\.$/u, "")}` : ""}`);
+		this.name = "RunDidNotStartError";
+	}
+}
+
 export interface QueueStartOptions {
 	/** `~/.relay/agent`. */
 	agentDir?: string;
@@ -82,6 +96,8 @@ export interface QueueStartOptions {
 	supervisorHome?: string;
 	/** The queue's run; attached to this process unless given. */
 	startRun?: (input: { repoPath: string; queueDir: string }) => Promise<UnattendedStart>;
+	/** How long `run` waits for the run to take the queue (`waitForRunStart`); its own default unless given. */
+	startWaitMs?: number;
 	now?: () => number;
 }
 
@@ -141,7 +157,13 @@ export function queueStartPorts(cwd: string, options: QueueStartOptions = {}): T
 			const queueDir = queueDirFor(home, repo);
 			const start = options.startRun ?? ((input) => startUnattendedRun({ ...input, attachedTo: process.pid }));
 			const started = await start({ repoPath: repo.path, queueDir });
-			return started.alreadyRunning ? "already-running" : "started";
+			if (started.alreadyRunning) return "already-running";
+			// Never a silent vanish (3 Nov 2026): a run that stops before it takes the queue is said, with its cause.
+			const outcome = await waitForRunStart(queueDir, started, {
+				...(options.startWaitMs === undefined ? {} : { waitMs: options.startWaitMs }),
+			});
+			if (outcome.kind === "stopped") throw new RunDidNotStartError(outcome.cause, outcome.logFile);
+			return "started";
 		},
 	};
 }

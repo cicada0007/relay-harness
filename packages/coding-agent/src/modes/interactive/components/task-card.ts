@@ -134,6 +134,11 @@ export class TaskCard implements Component, Focusable {
 	focused = false;
 	private phase: Phase = { kind: "understanding" };
 	private draft: TaskDraft | undefined;
+	/**
+	 * The task this card added, once it is in the queue (3 Nov 2026): a start whose run did not take it is tried again
+	 * with y without adding it a second time.
+	 */
+	private added: { taskId: string; name: string } | undefined;
 	private tick = 0;
 	private stopClock: (() => void) | undefined;
 	private readonly startedAt: number;
@@ -765,7 +770,8 @@ export class TaskCard implements Component, Focusable {
 		this.host.focusEditor();
 		this.host.requestRender();
 		try {
-			const added = await this.deps.start.add(draft, only ? { only: [only] } : undefined);
+			const added = this.added ?? (await this.deps.start.add(draft, only ? { only: [only] } : undefined));
+			this.added = added;
 			if (how === "queue") {
 				this.settle(`${theme.fg("dim", "○")} ${theme.fg("text", `Queued ${added.name}, not started.`)}`, false, [
 					theme.fg("dim", `  /status shows it · ${APP_NAME} queue run starts it · keep chatting here`),
@@ -944,6 +950,13 @@ export function notReadyAnswerKeys(issue: RepoIssue): PromptKey[] {
  * the error's first line, without the command that failed, and where the detail is.
  */
 export function startProblem(how: "start" | "queue", error: unknown): string {
+	// The run started and stopped before it took the task (3 Nov 2026): the task is queued, and the card says why.
+	if (error instanceof Error && error.name === "RunDidNotStartError") {
+		const { reason, logFile } = error as Error & { reason?: string; logFile?: string };
+		const why = reason ? `its run stopped at once (${reason.replace(/\.$/u, "")})` : "its run stopped at once";
+		const log = logFile ? `, and the run's log is ${displayFolder(logFile)}` : "";
+		return `Your task didn't start: ${why}. It's still queued: press y to try again; ${APP_NAME} doctor checks this install${log}.`;
+	}
 	const message = messageOf(error);
 	if (
 		/unknown revision|ambiguous argument 'HEAD'|does not have any commits|bad default revision 'HEAD'/iu.test(message)
