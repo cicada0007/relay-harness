@@ -619,6 +619,10 @@ step("Check", "npm", ["run", "check:release"]);
    with every platform's native bindings so each binary carries its own. Both packs below take them. */
 const binariesOut = "packages/coding-agent/binaries";
 step("Build native binaries", "bash", ["scripts/build-binaries.sh", "--skip-install", "--skip-build"]);
+/* 0.6.126 shipped a native build whose task card started nothing: it ran its children with the bundle's virtual entry
+   path as their first argument, which tests run from source never see. Every child launch is checked inside a
+   bun-compiled build before anything is packed (3 Nov 2026). */
+step("Check native child launches", "node", ["scripts/check-binary-launch.mjs"]);
 step(
 	"Pack production release",
 	"npm",

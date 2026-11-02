@@ -19,6 +19,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { createCliSubprocessLaunchSpec } from "../../cli/subprocess-launch.js";
 import { type AgentCronJob, AgentCronJobStore, AgentCronScheduler } from "../cron-jobs.js";
 import { type LoadedWorkflow, triggerSchedule } from "./format.js";
 import { workflowsEnabled } from "./switch.js";
@@ -123,15 +124,16 @@ export interface WorkflowFire {
 
 /** Starts `relay workflow run <name> --fired-by <trigger>` in the repository, detached, its output in the fires log. */
 export function spawnWorkflowFire(agentDir: string, fire: WorkflowFire): number | undefined {
-	const entrypoint = process.argv[1];
-	if (!entrypoint) throw new Error("Cannot find the Relay entry point to run a workflow.");
 	mkdirSync(join(agentDir, "workflows"), { recursive: true });
 	const log = openSync(join(agentDir, "workflows", "fires.log"), "a");
-	const child = spawn(
-		process.execPath,
-		[...process.execArgv, entrypoint, "workflow", "run", fire.name, "--fired-by", fire.firedBy],
-		{ cwd: fire.repo, detached: true, stdio: ["ignore", log, log], env: process.env },
-	);
+	// Through the one launch helper: a native build is started without its virtual entry path (3 Nov 2026).
+	const launch = createCliSubprocessLaunchSpec(["workflow", "run", fire.name, "--fired-by", fire.firedBy]);
+	const child = spawn(launch.command, launch.args, {
+		cwd: fire.repo,
+		detached: true,
+		stdio: ["ignore", log, log],
+		env: process.env,
+	});
 	child.unref();
 	return child.pid;
 }

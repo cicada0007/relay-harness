@@ -52,6 +52,7 @@ import {
 	resolveDaemonUpdateRestartSocketPath,
 } from "../../cli/daemon-update-restart.js";
 import { runMeCommand } from "../../cli/me-command.js";
+import { createCliSubprocessLaunchSpec } from "../../cli/subprocess-launch.js";
 import { queueTaskPorts } from "../../cli/task-ports.js";
 import type { TaskBoard } from "../../cli/task-verbs.js";
 import { runTaskVerb, splitSlashArgs, type TaskVerb } from "../../cli/task-verbs.js";
@@ -59,7 +60,6 @@ import {
 	APP_NAME,
 	getAgentDir,
 	getAgentTracesLogPath,
-	getBinaryInstall,
 	getDebugLogPath,
 	getLogsDir,
 	getSessionsDir,
@@ -11373,12 +11373,6 @@ export class InteractiveMode {
 	}
 
 	private async handleUpdateCommand(args: string): Promise<void> {
-		const entrypoint = process.argv[1];
-		if (!entrypoint) {
-			this.showError("Cannot determine current CLI entrypoint for update");
-			return;
-		}
-
 		const updateArgs = parseCommandArgs(args);
 		const includesSelf = updateArgsIncludeSelf(updateArgs);
 		const updateCwd = this.getCurrentCwd();
@@ -11387,20 +11381,25 @@ export class InteractiveMode {
 			resolveDaemonUpdateRestartSocketPath(this.options.daemonSocketPath),
 		);
 		const updateChildArgs = includesSelf ? buildUpdateChildArgs(updateArgs, daemonSocketPath) : updateArgs;
+		// Through the one launch helper: a native build is started without its virtual entry path, which it took as
+		// its first argument (3 Nov 2026).
+		let updateLaunch: { command: string; args: string[] };
+		try {
+			updateLaunch = createCliSubprocessLaunchSpec(["update", ...updateChildArgs]);
+		} catch (error) {
+			this.showError(error instanceof Error ? error.message : String(error));
+			return;
+		}
 		this.stopWorkingLoader();
 		await this.ui.terminal.drainInput(1000).catch(() => undefined);
 		this.ui.stop();
 
 		const updateEnv = includesSelf ? { ...process.env, [SELF_UPDATE_INTERACTIVE_CHILD_ENV]: "1" } : process.env;
-		const updateResult = spawnSync(
-			process.execPath,
-			[...process.execArgv, entrypoint, "update", ...updateChildArgs],
-			{
-				stdio: "inherit",
-				cwd: updateCwd,
-				env: updateEnv,
-			},
-		);
+		const updateResult = spawnSync(updateLaunch.command, updateLaunch.args, {
+			stdio: "inherit",
+			cwd: updateCwd,
+			env: updateEnv,
+		});
 		const updateExitCode = updateResult.status ?? (updateResult.signal ? 1 : 0);
 		const selfUpdateNotAttempted =
 			includesSelf && !updateResult.error && updateExitCode === SELF_UPDATE_NOT_ATTEMPTED_EXIT_CODE;
@@ -11446,16 +11445,14 @@ export class InteractiveMode {
 					);
 				}
 			}
-			// A native build relaunches through its link, which the update just moved to the new version (I2).
-			const relaunchResult = spawnSync(
-				getBinaryInstall()?.link ?? process.execPath,
-				[...process.execArgv, entrypoint, ...relaunchArgs],
-				{
-					stdio: "inherit",
-					cwd: updateCwd,
-					env: process.env,
-				},
-			);
+			// A native build relaunches through its link, which the update just moved to the new version (I2), with its
+			// arguments alone (3 Nov 2026): the launch helper does both.
+			const relaunch = createCliSubprocessLaunchSpec(relaunchArgs);
+			const relaunchResult = spawnSync(relaunch.command, relaunch.args, {
+				stdio: "inherit",
+				cwd: updateCwd,
+				env: process.env,
+			});
 			if (relaunchResult.error) {
 				console.error(`Failed to relaunch ${APP_NAME}: ${relaunchResult.error.message}`);
 				process.exit(1);

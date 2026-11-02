@@ -23,6 +23,7 @@
 		"check:versions": "node scripts/check-version-lockstep.mjs",
 		"check:licenses": "node scripts/check-licenses.mjs",
 		"check:browser-smoke": "node scripts/check-browser-smoke.mjs",
+		"check:binary-launch": "node scripts/check-binary-launch.mjs",
 		"check:release": "npm run build && npm run check && npm run check:tests",
 		"check:tests": "npm --prefix packages/coding-agent run test:gate",
 		"profile:tui": "node scripts/profile-coding-agent-node.mjs --mode tui",

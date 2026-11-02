@@ -10,6 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TaskPriority } from "@relay/supervisor";
 import stripAnsi from "strip-ansi";
+import { createCliSubprocessLaunchSpec } from "../cli/subprocess-launch.js";
+import { isBunBinary } from "../config.js";
 
 export interface CliJobView {
 	id: string;
@@ -37,10 +39,12 @@ export function spawnRelay(
 	execArgv: readonly string[] = process.execArgv,
 ): RelayCommandRunner {
 	return (args, cwd, line) => {
-		if (!entrypoint) {
+		if (!entrypoint && !isBunBinary) {
 			throw new Error("Cannot find the relay entry point to run the command.");
 		}
-		const child = spawn(process.execPath, [...execArgv, entrypoint, ...args], {
+		// Through the one launch helper: a native build is started without its virtual entry path (3 Nov 2026).
+		const launch = createCliSubprocessLaunchSpec(args, process.execPath, execArgv, entrypoint);
+		const child = spawn(launch.command, launch.args, {
 			cwd,
 			stdio: ["ignore", "pipe", "pipe"],
 			env: process.env,

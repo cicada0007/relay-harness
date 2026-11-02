@@ -31,7 +31,7 @@
  */
 
 import { execFile } from "node:child_process";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import {
@@ -64,7 +64,7 @@ import {
 import { APP_NAME } from "../../config.js";
 import { plainFailure } from "../../core/friendly-errors.js";
 import { PLAN_TASK_SHARE_PCT, PLAN_WEEK_RESERVE_PCT } from "../../core/plan-usage/budget.js";
-import type { UnattendedStart } from "../../core/queue/control.js";
+import { readRunStopCause, runStopCause, type UnattendedStart } from "../../core/queue/control.js";
 import { FRESH_SETUP_ENV, isFreshProject, SET_UP_TASK } from "../../core/queue/fresh-setup.js";
 import type { AgentName } from "./onboarding-agents.js";
 import { firstTaskKeysRow, firstTaskRows, stepperRow } from "./onboarding-canvas.js";
@@ -652,7 +652,7 @@ export class FirstTaskController {
 					(await runningSupervisorPid(run.queueDir)) === undefined
 				) {
 					this.stopWatching();
-					working.setText(theme.fg("warning", formatRunStopped(readRunCause(logFile, logStart))));
+					working.setText(theme.fg("warning", formatRunStopped(readRunStopCause(logFile, logStart))));
 				}
 				this.host.requestRender();
 			} catch {
@@ -900,39 +900,15 @@ export const PYTHON_SETUP_MB = 230;
 /**
  * Why the run ended before it took the task, from the lines it wrote to its log since it started: the last line that
  * says something went wrong, without its timestamp, "Error: " or a stack trace. Undefined when the log says nothing.
+ * The queue's own (`core/queue/control.ts`), which the task card's start reads too (3 Nov 2026).
  */
-export function runStopCause(logText: string): string | undefined {
-	const lines = logText
-		.split("\n")
-		.map((line) => line.trim())
-		.filter(
-			(line) =>
-				line !== "" &&
-				!line.startsWith("at ") &&
-				!/^Queue for /u.test(line) &&
-				!/^last run report/u.test(line) &&
-				!/^\^+$/u.test(line),
-		)
-		.map((line) => line.replace(/^\[[^\]]+\]\s*/u, "").replace(/^(?:Error|error):\s*/u, ""));
-	const wrong = lines.filter((line) =>
-		/\b(no model|not|cannot|can't|couldn't|failed|error|refused|unknown|off)\b/iu.test(line),
-	);
-	return (wrong.at(-1) ?? lines.at(-1))?.slice(0, 300);
-}
+export { runStopCause };
 
 /** The line when the run ended without the task: the cause, then how to start it again. */
 export function formatRunStopped(cause: string | undefined): string {
 	const again = `${APP_NAME} queue run starts it again; ${APP_NAME} queue list shows where it is.`;
 	if (!cause) return `The run stopped before it took your task. ${again}`;
 	return `The run stopped before it took your task: ${cause.replace(/\.$/u, "")}. Your task is still queued; ${again}`;
-}
-
-function readRunCause(logFile: string, from: number): string | undefined {
-	try {
-		return runStopCause(readFileSync(logFile).subarray(from).toString("utf8"));
-	} catch {
-		return undefined;
-	}
 }
 
 function fileSize(file: string): number {
