@@ -39,6 +39,7 @@ import {
 	type OmittedCommand,
 	parseBlueprint,
 	pendingSetupCommands,
+	QueueStore,
 	type RepoIdentity,
 	readSetupRecord,
 	recordFoundBlueprint,
@@ -714,48 +715,64 @@ export async function startUnattendedRun(input: {
 	}
 }
 
-/** How long a start waits for its run to take the queue before it counts it as working (`waitForRunStart`). */
+/** How long a start waits for its run to take the task before it lets the chat go on (`waitForRunStart`). */
 export const RUN_START_WAIT_MS = 10_000;
 
-/** What became of a run just started: it took the queue (or is still starting), or it stopped before it did. */
-export type RunStartOutcome = { kind: "started" } | { kind: "stopped"; cause?: string; logFile: string };
+/** What became of a run just started: it took the task, it is still getting ready, or it stopped before taking it. */
+export type RunStartOutcome =
+	| { kind: "started" }
+	/** Still getting ready after the wait (detecting the repository, a sandbox image): `later` says how it ends. */
+	| { kind: "starting"; later: Promise<RunStartOutcome> }
+	| { kind: "stopped"; cause?: string; logFile: string };
 
 /**
- * WAITS FOR A RUN JUST STARTED TO TAKE THE QUEUE (3 Nov 2026, decision 21).
+ * WAITS FOR A RUN JUST STARTED TO TAKE THE TASK (3 Nov 2026, decision 21).
  *
- * 0.6.126's chat said nothing when the run it started died at once ("Unknown option: --attached-to"): the card
- * folded, no agent block came, and the task sat queued. Now the start waits until the run holds the queue (its pid
- * file), or its process ends first, which is the run stopping before it took anything; the cause is the last telling
- * line it wrote to the log. After `waitMs` with neither, it counts as started: a run still loading is not a failure.
+ * 0.6.126's chat said nothing when the run it started stopped: the card folded, no agent block came, and the task sat
+ * queued. A run can stop before it takes the task for many reasons (it refused its own arguments, the repository has
+ * no command to verify with, the plan), so the start watches the task itself: once it leaves "queued" the run took it;
+ * if the run's process ends while the task is still queued, the run stopped without it, and the cause is the last
+ * telling line it wrote to its log. A run still getting ready after `waitMs` is "starting", and `later` keeps
+ * watching, without a deadline, so a stop after the wait is said too.
+ *
+ * Without `taskId` (a run started for the whole queue) the run has taken the queue once it holds its pid file.
  */
 export async function waitForRunStart(
 	queueDir: string,
 	started: UnattendedStart,
-	options: { waitMs?: number; pollMs?: number } = {},
+	options: { taskId?: string; waitMs?: number; pollMs?: number } = {},
 ): Promise<RunStartOutcome> {
 	if (started.alreadyRunning !== undefined || !started.exited) return { kind: "started" };
-	const waitMs = options.waitMs ?? RUN_START_WAIT_MS;
 	const pollMs = options.pollMs ?? 150;
 	let ended = false;
 	void started.exited.then(() => {
 		ended = true;
 	});
-	const deadline = Date.now() + waitMs;
-	while (Date.now() < deadline) {
-		if ((await runningSupervisorPid(queueDir)) !== undefined) return { kind: "started" };
-		if (ended) break;
-		await new Promise((resolve) => setTimeout(resolve, pollMs));
-	}
-	if (!ended) return { kind: "started" };
-	// It ended: a run that took the queue and finished already is fine; one that never took it stopped.
-	if ((await runningSupervisorPid(queueDir)) !== undefined) return { kind: "started" };
+	const taken = async (): Promise<boolean> => {
+		if (options.taskId === undefined) return (await runningSupervisorPid(queueDir)) !== undefined;
+		const task = (await new QueueStore(queueDir).read().catch(() => undefined))?.tasks.find(
+			(each) => each.id === options.taskId,
+		);
+		// A task the store cannot show is not one this watch can speak for.
+		return task === undefined || task.status !== "queued";
+	};
+	const stopped = (): RunStartOutcome => {
+		const cause = readRunStopCause(started.logFile, started.logStart ?? 0);
+		return { kind: "stopped", logFile: started.logFile, ...(cause ? { cause } : {}) };
+	};
+	const watch = async (deadline: number): Promise<RunStartOutcome | undefined> => {
+		while (Date.now() < deadline) {
+			if (await taken()) return { kind: "started" };
+			if (ended) return (await taken()) ? { kind: "started" } : stopped();
+			await new Promise((resolve) => setTimeout(resolve, pollMs));
+		}
+		return undefined;
+	};
+	const first = await watch(Date.now() + (options.waitMs ?? RUN_START_WAIT_MS));
+	if (first) return first;
 	return {
-		kind: "stopped",
-		logFile: started.logFile,
-		...(() => {
-			const cause = readRunStopCause(started.logFile, started.logStart ?? 0);
-			return cause ? { cause } : {};
-		})(),
+		kind: "starting",
+		later: (async () => (await watch(Number.POSITIVE_INFINITY)) ?? { kind: "started" })(),
 	};
 }
 
@@ -777,7 +794,8 @@ export function runStopCause(logText: string): string | undefined {
 		)
 		.map((line) => line.replace(/^\[[^\]]+\]\s*/u, "").replace(/^(?:Error|error):\s*/u, ""));
 	const wrong = lines.filter((line) =>
-		/\b(no model|not|cannot|can't|couldn't|failed|error|refused|unknown|off)\b/iu.test(line),
+		// "no" for "has no test, lint or build command" (3 Nov 2026), which came after "saved …, not committed".
+		/\b(no|not|cannot|can't|couldn't|failed|error|refused|unknown|off)\b/iu.test(line),
 	);
 	return (wrong.at(-1) ?? lines.at(-1))?.slice(0, 300);
 }

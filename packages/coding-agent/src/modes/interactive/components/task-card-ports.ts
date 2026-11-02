@@ -67,12 +67,22 @@ export interface TaskStartPorts {
 	 * "Just codex": the agents the person chose, kept with the task's understanding for the run.
 	 */
 	add(draft: TaskDraft, choice?: { only?: string[] }): Promise<{ taskId: string; name: string }>;
-	/** Starts the queue's run, attached to this chat. "already-running" when a run is working the queue and takes it. */
-	run(): Promise<"started" | "already-running">;
+	/**
+	 * Starts the queue's run, attached to this chat. "already-running" when a run is working the queue and takes it.
+	 * With `watch`, it waits a moment for the run to take that task and throws `RunDidNotStartError` when the run stops
+	 * without it; a run still getting ready after the wait calls `watch.stopped` if it stops later (3 Nov 2026).
+	 */
+	run(watch?: RunWatch): Promise<"started" | "already-running">;
 	/** Is the folder ready for a task (git, a commit, a branch, a clean tree)? Checked before `add` (1 Nov 2026). */
 	preflight?(): Promise<RepoPreflight>;
 	/** The fix behind an issue's one key (git init, a first commit, committing the changes). */
 	fix?(issue: RepoIssue): Promise<void>;
+}
+
+/** The task a start watches, and what to call when its run stops without it after `run` has returned. */
+export interface RunWatch {
+	taskId: string;
+	stopped(error: RunDidNotStartError): void;
 }
 
 /**
@@ -151,18 +161,25 @@ export function queueStartPorts(cwd: string, options: QueueStartOptions = {}): T
 			await saveUnderstanding(queueDir, understanding);
 			return { taskId: task.id, name: task.slug };
 		},
-		async run() {
+		async run(watch) {
 			const repo = await here();
 			await checkQueuePlan({ agentDir, home, repo, what: "run" });
 			const queueDir = queueDirFor(home, repo);
 			const start = options.startRun ?? ((input) => startUnattendedRun({ ...input, attachedTo: process.pid }));
 			const started = await start({ repoPath: repo.path, queueDir });
 			if (started.alreadyRunning) return "already-running";
-			// Never a silent vanish (3 Nov 2026): a run that stops before it takes the queue is said, with its cause.
+			if (!watch) return "started";
+			// Never a silent vanish (3 Nov 2026): a run that stops before it takes the task is said, with its cause.
 			const outcome = await waitForRunStart(queueDir, started, {
+				taskId: watch.taskId,
 				...(options.startWaitMs === undefined ? {} : { waitMs: options.startWaitMs }),
 			});
 			if (outcome.kind === "stopped") throw new RunDidNotStartError(outcome.cause, outcome.logFile);
+			if (outcome.kind === "starting") {
+				void outcome.later.then((later) => {
+					if (later.kind === "stopped") watch.stopped(new RunDidNotStartError(later.cause, later.logFile));
+				});
+			}
 			return "started";
 		},
 	};

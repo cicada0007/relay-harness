@@ -97,7 +97,7 @@ type Phase =
 	| { kind: "gate"; selected: number; note?: string; problem?: string; fullRead?: boolean }
 	| { kind: "editing"; state: EditingState; original: TaskRequirement[] }
 	| { kind: "starting"; how: "start" | "queue" }
-	| { kind: "settled"; line: string; more?: string[]; folded?: boolean }
+	| { kind: "settled"; line: string; more?: string[]; folded?: boolean; stopped?: string }
 	/** Added 1 Nov 2026: Understand found nothing Relay could check; the card asks one question instead of offering. */
 	| { kind: "unclear"; line: string }
 	| { kind: "failed"; line: string }
@@ -422,8 +422,13 @@ export class TaskCard implements Component, Focusable {
 			return ["", ...(this.inPrompt ? editing.slice(0, -2) : editing)];
 		}
 		// Started and attached to this chat: the request alone; the race block under it says the rest (T08, C04).
-		if (this.phase.kind === "settled" && this.phase.folded)
-			return ["", cutLine(theme.fg("text", `› ${draft.request}`), width)];
+		if (this.phase.kind === "settled" && this.phase.folded) {
+			const request = ["", cutLine(theme.fg("text", `› ${draft.request}`), width)];
+			// Its run stopped after the card folded (3 Nov 2026): said under the request, never a silent vanish.
+			return this.phase.stopped
+				? [...request, "", ...wrapRows(theme.fg("warning", this.phase.stopped), width)]
+				: request;
+		}
 		const lines = ["", ...this.body(draft, width)];
 		switch (this.phase.kind) {
 			case "gate":
@@ -777,7 +782,10 @@ export class TaskCard implements Component, Focusable {
 					theme.fg("dim", `  /status shows it · ${APP_NAME} queue run starts it · keep chatting here`),
 				]);
 			} else {
-				const run = await this.deps.start.run();
+				const run = await this.deps.start.run({
+					taskId: added.taskId,
+					stopped: (error) => this.stoppedLater(error),
+				});
 				const agents = only ? [only] : draft.route.map((row) => row.agent);
 				const who =
 					agents.length > 1
@@ -816,6 +824,14 @@ export class TaskCard implements Component, Focusable {
 			if (this.host.editorText() === "") this.host.focus(this);
 			this.host.requestRender();
 		}
+	}
+
+	/** The run started for this card stopped without the task after the card folded: one line under the request. */
+	private stoppedLater(error: unknown): void {
+		logClientError("a started task's run stopped before it took the task", error);
+		if (this.phase.kind !== "settled") return;
+		this.phase = { ...this.phase, stopped: laterStopProblem(error) };
+		this.host.requestRender();
 	}
 
 	/** Esc: the card closes, the message goes back in the prompt as a draft. */
@@ -953,7 +969,9 @@ export function startProblem(how: "start" | "queue", error: unknown): string {
 	// The run started and stopped before it took the task (3 Nov 2026): the task is queued, and the card says why.
 	if (error instanceof Error && error.name === "RunDidNotStartError") {
 		const { reason, logFile } = error as Error & { reason?: string; logFile?: string };
-		const why = reason ? `its run stopped at once (${reason.replace(/\.$/u, "")})` : "its run stopped at once";
+		const why = reason
+			? `its run stopped before it took it (${reason.replace(/\.$/u, "")})`
+			: "its run stopped before it took it";
 		const log = logFile ? `, and the run's log is ${displayFolder(logFile)}` : "";
 		return `Your task didn't start: ${why}. It's still queued: press y to try again; ${APP_NAME} doctor checks this install${log}.`;
 	}
@@ -971,6 +989,19 @@ export function startProblem(how: "start" | "queue", error: unknown): string {
 	const reason = lines.find((line) => !/^Command failed:/u.test(line)) ?? lines[0] ?? "an unknown error";
 	const first = reason.replace(/^(?:fatal|error):\s*/iu, "");
 	return `I couldn't ${how} it: ${first.length > 160 ? `${first.slice(0, 159)}…` : first}. Press y to try again; ${APP_NAME} doctor shows the detail.`;
+}
+
+/**
+ * A run that stopped without the task after the card folded (3 Nov 2026): the card no longer asks, so the line names
+ * the command that starts it again.
+ */
+export function laterStopProblem(error: unknown): string {
+	const { reason, logFile } = error as { reason?: string; logFile?: string };
+	const why = reason
+		? `its run stopped before it took it (${reason.replace(/\.$/u, "")})`
+		: "its run stopped before it took it";
+	const log = logFile ? `, and the run's log is ${displayFolder(logFile)}` : "";
+	return `Your task didn't start: ${why}. It's still queued: ${APP_NAME} queue run starts it again; ${APP_NAME} doctor checks this install${log}.`;
 }
 
 function messageOf(error: unknown): string {
@@ -1013,7 +1044,7 @@ export function taskCardPart(options: TaskCardPartOptions = {}): ChatSurfacePart
 				};
 				return {
 					add: async (draft, choice) => (await real()).add(draft, choice),
-					run: async () => (await real()).run(),
+					run: async (watch) => (await real()).run(watch),
 					preflight: async () => (await real()).preflight?.() ?? { notes: [] },
 					fix: async (issue) => (await real()).fix?.(issue),
 				};

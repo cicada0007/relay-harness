@@ -51,6 +51,10 @@ import { getPackageDir, getThemeDir } from "./config.js";
 
 Do not resolve packaged assets directly from `__dirname`.
 
+## Starting Relay as a Child Process
+
+When Relay starts itself as a child (the queue's run, the background service and its workers, the remote agent, workflow fires, the panel's jobs, `/update` and its relaunch), build the command with `createCliSubprocessLaunchSpec` from `src/cli/subprocess-launch.ts`, never `spawn(process.execPath, [entrypoint, …])` by hand. In the native build `process.argv[1]` is the bundle's virtual path (`/$bunfs/root/relay`), and a child given it reads it as its first argument (0.6.126: the task card's run refused `--attached-to`). Tests run from source cannot see this, so `npm run check:binary-launch` compiles a probe with bun and checks each launcher's child arguments; the release runs it after building the native binaries.
+
 ## Debugging
 
 The hidden `/debug` command writes `~/.relay/agent/relay-debug.log` with rendered TUI lines, their visible widths, and the current agent messages. Daemon, worker, client, and provider diagnostic logs live under `~/.relay/agent/logs/`.
