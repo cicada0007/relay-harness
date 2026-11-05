@@ -205,8 +205,20 @@ describe("the draft", () => {
 			{ name: "codex" as const, plan: "ChatGPT Pro" },
 		];
 		expect(draftRoute("hard", agents, true)).toEqual([
-			{ agent: "codex", plan: { provider: "codex", name: "ChatGPT Pro" }, estimatePct: 10, minutes: 8 },
-			{ agent: "claude", plan: { provider: "claude", name: "Claude Max" }, estimatePct: 15, minutes: 9 },
+			{
+				agent: "codex",
+				plan: { provider: "codex", name: "ChatGPT Pro" },
+				estimatePct: 10,
+				minutes: 8,
+				model: "high effort",
+			},
+			{
+				agent: "claude",
+				plan: { provider: "claude", name: "Claude Max" },
+				estimatePct: 15,
+				minutes: 9,
+				model: "opus",
+			},
 		]);
 		expect(draftRoute("easy", agents, true).map((row) => row.agent)).toEqual(["codex"]);
 		expect(draftRoute("hard", agents, false)).toEqual([{ agent: "relay" }]);
@@ -300,7 +312,11 @@ async function openCard(message = REQUEST, draftPorts: DraftPorts = ports()) {
 	const { host, chat, calls } = fakeHost();
 	const { start, added, runs } = fakeStart();
 	surface.attach(host, [
-		taskCardPart({ understand: (request) => understandRequest(request, draftPorts), start: () => start }),
+		taskCardPart({
+			askToStart: () => "every",
+			understand: (request) => understandRequest(request, draftPorts),
+			start: () => start,
+		}),
 	]);
 	calls.editor = message;
 	const took = surface.dispatchKey(ENTER, { editorFocused: true, editorEmpty: false, streaming: false });
@@ -341,7 +357,7 @@ describe("the card in the chat", () => {
 		}
 		const surface = new ChatSurface();
 		const { host, calls } = fakeHost();
-		surface.attach(host, [taskCardPart({ understand: async () => ({}) as TaskDraft })]);
+		surface.attach(host, [taskCardPart({ askToStart: () => "every", understand: async () => ({}) as TaskDraft })]);
 		calls.editor = REQUEST;
 		expect(surface.dispatchKey(ENTER, { editorFocused: true, editorEmpty: false, streaming: true })).toBe(false);
 		calls.editor = "add a limit to @src/api/up";
@@ -358,7 +374,7 @@ describe("the card in the chat", () => {
 		expect(text).toMatch(/Lesson\s+Redis only through lib\/redis/u);
 		expect(text).toMatch(/R4\s+anonymous uploads are limited by IP\s+inferred · src\/api\/upload\.ts:4/u);
 		expect(text).toMatch(/Assumed\s+store is Redis/u);
-		expect(text).toMatch(/Route\s+codex\s+~\d+% of 5h\s+ChatGPT Pro/u);
+		expect(text).toMatch(/Route\s+codex\s+\w+ effort\s+~\d+% of 5h\s+ChatGPT Pro/u);
 		expect(text).toContain("up to 25% of a 5-hour window, then it pauses");
 		expect(text).not.toContain("$");
 		const question = lines.find((line) => line.startsWith("?"));
@@ -407,7 +423,11 @@ describe("the card in the chat", () => {
 		const { host, chat, calls } = fakeHost();
 		const { start } = fakeStart();
 		surface.attach(host, [
-			taskCardPart({ understand: (request) => understandRequest(request, ports()), start: () => start }),
+			taskCardPart({
+				askToStart: () => "every",
+				understand: (request) => understandRequest(request, ports()),
+				start: () => start,
+			}),
 		]);
 		calls.editor = "why does upload.ts accept anonymous uploads at all?";
 		expect(surface.dispatchKey(ENTER, { editorFocused: true, editorEmpty: false, streaming: false })).toBe(false);
@@ -444,6 +464,7 @@ describe("the card in the chat", () => {
 		const asked: string[] = [];
 		surface.attach(host, [
 			taskCardPart({
+				askToStart: () => "every",
 				understand: (request) => {
 					asked.push(request);
 					return understandRequest(request, ports());
@@ -481,7 +502,9 @@ describe("the card in the chat", () => {
 		// Without an offer, "yes" is just chat.
 		const other = new ChatSurface();
 		const second = fakeHost();
-		other.attach(second.host, [taskCardPart({ understand: async () => ({}) as TaskDraft })]);
+		other.attach(second.host, [
+			taskCardPart({ askToStart: () => "every", understand: async () => ({}) as TaskDraft }),
+		]);
 		second.calls.editor = "yes thanks";
 		expect(other.dispatchKey(ENTER, { editorFocused: true, editorEmpty: false, streaming: false })).toBe(false);
 	});
@@ -561,14 +584,14 @@ describe("the card in the chat", () => {
 		const surface = new ChatSurface();
 		const { host, chat, calls } = fakeHost();
 		const { start, runs } = fakeStart();
-		surface.attach(host, [taskCardPart({ understand, start: () => start })]);
+		surface.attach(host, [taskCardPart({ askToStart: () => "every", understand, start: () => start })]);
 		calls.editor = REQUEST;
 		surface.dispatchKey(ENTER, { editorFocused: true, editorEmpty: false, streaming: false });
 		await flush();
 		const card = chat[0] as TaskCard;
 		const text = plain(card.render(110)).join("\n");
-		expect(text).toMatch(/Route\s+codex\s+~10% of 5h\s+ChatGPT Pro/u);
-		expect(text).toMatch(/\s+claude\s+~15% of 5h\s+Claude Max/u);
+		expect(text).toMatch(/Route\s+codex\s+high effort\s+~10% of 5h\s+ChatGPT Pro/u);
+		expect(text).toMatch(/\s+claude\s+opus\s+~15% of 5h\s+Claude Max/u);
 		expect(text).toContain("up to 25% of a 5-hour window each, then it pauses · first proven stops the other");
 		expect(text).toContain("? Start 2 agents with these requirements?");
 		const handoff = plain(card.render(139)).join("\n");
@@ -637,6 +660,7 @@ describe("the card in the chat", () => {
 		const { host, chat, calls } = fakeHost();
 		surface.attach(host, [
 			taskCardPart({
+				askToStart: () => "every",
 				understand: async () => {
 					throw new Error("git is not installed");
 				},
@@ -725,7 +749,7 @@ describe("the card's choices behind the canvas (C03, T07)", () => {
 			...(await understandRequest(request, ports())),
 			route: draftRoute("hard", agents, true),
 		});
-		surface.attach(host, [taskCardPart({ understand, start: () => start })]);
+		surface.attach(host, [taskCardPart({ askToStart: () => "every", understand, start: () => start })]);
 		calls.editor = "what does upload.ts do?";
 		surface.dispatchKey(ENTER, { editorFocused: true, editorEmpty: false, streaming: false });
 		calls.editor = REQUEST;
@@ -776,6 +800,7 @@ describe("the card's choices behind the canvas (C03, T07)", () => {
 		const asked: string[] = [];
 		surface.attach(host, [
 			taskCardPart({
+				askToStart: () => "every",
 				understand: (request) => {
 					asked.push(request);
 					return understandRequest(request, ports());
@@ -808,6 +833,7 @@ describe("the card's choices behind the canvas (C03, T07)", () => {
 			const { host, chat, calls } = fakeHost();
 			surface.attach(host, [
 				taskCardPart({
+					askToStart: () => "every",
 					understand: (request) => understandRequest(request, ports()),
 					start: () => fakeStart().start,
 					check: async (requirement) =>
@@ -858,7 +884,11 @@ describe("a folder that is not ready for a task (1 Nov 2026: git's raw 'ambiguou
 			},
 		};
 		surface.attach(host, [
-			taskCardPart({ understand: (request) => understandRequest(request, ports()), start: () => start }),
+			taskCardPart({
+				askToStart: () => "every",
+				understand: (request) => understandRequest(request, ports()),
+				start: () => start,
+			}),
 		]);
 		calls.editor = REQUEST;
 		surface.dispatchKey(ENTER, { editorFocused: true, editorEmpty: false, streaming: false });
@@ -969,5 +999,45 @@ describe("a folder that is not ready for a task (1 Nov 2026: git's raw 'ambiguou
 		const text = [...plain(card.render(137)), card.promptRow(137) ?? ""].join("\n");
 		expect(text).toContain("Switch to a branch (git switch main), then start again.");
 		expect(stripAnsi(card.promptRow(137) ?? "")).toBe("esc back");
+	});
+});
+
+describe("starting on its own (6 Nov 2026)", () => {
+	async function openWith(ask: "never" | "hard" | "every") {
+		const surface = new ChatSurface();
+		const { host, chat, calls } = fakeHost();
+		const { start, added, runs } = fakeStart();
+		surface.attach(host, [
+			taskCardPart({
+				askToStart: () => ask,
+				understand: (request) => understandRequest(request, ports()),
+				start: () => start,
+			}),
+		]);
+		calls.editor = REQUEST;
+		surface.dispatchKey(ENTER, { editorFocused: true, editorEmpty: false, streaming: false });
+		for (let i = 0; i < 6; i++) await flush();
+		const card = chat.find((each): each is TaskCard => each instanceof TaskCard);
+		return { card, calls, added, runs };
+	}
+
+	test("never: the requirements are shown and the task starts with no key pressed", async () => {
+		const { card, calls, added, runs } = await openWith("never");
+		expect(card?.state()).toBe("settled");
+		expect(added).toHaveLength(1);
+		expect(runs()).toBe(1);
+		// The keyboard stays with the prompt: nothing waits for an answer.
+		expect(calls.focused).toBe("editor");
+		const shown = stripAnsi((card?.render(137) ?? []).join("\n"));
+		expect(shown).toContain("R1");
+		expect(shown).toContain("Started upload-limits");
+		expect(shown).toContain("Started on its own · /stop upload-limits stops it");
+		expect(shown).not.toContain("? Start");
+	});
+
+	test("every: the card still asks, and nothing is added until yes", async () => {
+		const { card, added } = await openWith("every");
+		expect(card?.state()).toBe("gate");
+		expect(added).toHaveLength(0);
 	});
 });

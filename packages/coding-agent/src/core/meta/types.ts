@@ -178,6 +178,17 @@ export interface ArmSpec {
 	budgetUsd: number;
 	/** Where its copy of the repository is: a git worktree on this machine, or an E2B machine. */
 	where: "local" | "e2b";
+	/**
+	 * Added 6 Nov 2026 (auto model). The model and reasoning effort the router picked for this task's difficulty
+	 * (`router/auto-model.ts`), used while the person has not set the agent's model with /model. Unset: the agent's own.
+	 */
+	auto?: AutoModel;
+}
+
+/** What the router picks for an agent on a task (6 Nov 2026): a model as the agent names it, and how hard it thinks. */
+export interface AutoModel {
+	model?: string;
+	effort?: "low" | "medium" | "high";
 }
 
 /** The router's plan for one task (D-101). */

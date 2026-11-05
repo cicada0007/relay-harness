@@ -12907,11 +12907,12 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 		this.pastChats = { at: Date.now(), chats };
 		const rows = resumeRows(chats, Date.now(), this.connectionState?.sessionFile);
 		if (rows.length === 0) {
-			this.showStatus("No other chats in this repo yet. /resume all lists every chat on this machine.");
+			this.showWarning("No past chats on this machine yet. Every chat you have is kept, and /resume lists it here.");
 			return;
 		}
+		const here = chats.filter((chat) => !chat.elsewhere && chat.messageCount > 0).length;
 		const pick = await this.pickRow(
-			`Resume a chat\n${rows.length} past chat${rows.length === 1 ? "" : "s"} in this repo, newest first. /resume all lists every repo's.`,
+			`Resume a chat\n${rows.length} past chat${rows.length === 1 ? "" : "s"}, newest first${here > 0 && here < rows.length ? ", this folder's first" : ""}. A chat from another folder works in that folder.`,
 			rows,
 		);
 		if (pick) await this.handleResumeSession(pick);

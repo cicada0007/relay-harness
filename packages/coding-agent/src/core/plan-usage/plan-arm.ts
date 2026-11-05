@@ -19,7 +19,7 @@
  */
 
 import { startCli } from "../meta/arms/cli-process.js";
-import { type CliHarness, type HarnessStream, harnessModel } from "../meta/arms/harnesses.js";
+import { armModel, type CliHarness, type HarnessStream } from "../meta/arms/harnesses.js";
 import type { ArmRunInput, ArmRunOutput } from "../meta/arms/run-arms.js";
 import { isRecord, parseJsonLine } from "../meta/arms/steps.js";
 import type { ArmStep } from "../meta/types.js";
@@ -77,7 +77,12 @@ interface Round {
 export function sameModel(left: string, right: string): boolean {
 	const a = left.replace(/^[\w-]+\//u, "");
 	const b = right.replace(/^[\w-]+\//u, "");
-	return a === b || a.startsWith(b) || b.startsWith(a);
+	if (a === b || a.startsWith(b) || b.startsWith(a)) return true;
+	// Claude Code's short names (`--model opus`, the auto model's pick, 6 Nov 2026) are the newest of that family:
+	// "opus" is the same model as "claude-opus-5-5", never a switch.
+	const family = (short: string, full: string) =>
+		/^(opus|sonnet|haiku)$/u.test(short) && new RegExp(`(^|-)${short}(-|$)`, "u").test(full);
+	return family(a, b) || family(b, a);
 }
 
 /** The prompt an arm goes on with after a wait. */
@@ -137,7 +142,7 @@ async function workArmOnPlan(
 	share.start(plan.store.latest(provider), clock.now());
 	const branch = checkpointBranch(input.task.id, input.arm.id);
 	const what = `${input.task.id} arm ${input.arm.id} (${harness.name})`;
-	const asked = harnessModel(input.arm.model);
+	const asked = armModel(input.arm, undefined).model;
 	let prompt = input.prompt;
 	// After a restart, the work an earlier run kept at a limit is laid into this fresh copy first.
 	if (await restoreCheckpoint(input.worktree, input.task.baseCommit, branch).catch(() => false)) {
@@ -275,7 +280,7 @@ async function runRound(
 ): Promise<Round> {
 	const provider = harness.planProvider;
 	const share = plan.shares.of(input.task.id, provider);
-	const asked = harnessModel(input.arm.model);
+	const { model: asked, effort } = armModel(input.arm, undefined);
 	const stream = harness.stream(asked, env);
 	let limit: PlanLimit | undefined;
 	let lastRejected: PlanLimit | undefined;
@@ -327,6 +332,7 @@ async function runRound(
 			prompt,
 			cwd: input.worktree,
 			...(asked ? { model: asked } : {}),
+			...(effort ? { effort } : {}),
 			budgetUsd: Number.POSITIVE_INFINITY,
 			keepSession: true,
 			...(network ? { network: true } : {}),

@@ -49,6 +49,7 @@ import { armName } from "../../../core/tasks/from-records.js";
 import type { PlanUsage, TaskView } from "../../../core/tasks/view.js";
 import { AGENT_NAMES, defaultAgentsPorts } from "../onboarding-agents.js";
 import { theme } from "../theme/theme.js";
+import { ASK_TO_START_CHOICES, ASK_TO_START_DEFAULT, askToStartOf } from "./ask-to-start.js";
 import { keyChar } from "./overlay-frame.js";
 import type { ChatViewContext } from "./overlay-ports.js";
 import { paintWhy } from "./why-overlay.js";
@@ -516,7 +517,7 @@ export function configLines(text: string | undefined, facts: ConfigFacts | undef
 
 	// TASKS
 	const racing = facts ? facts.agents.filter((agent) => agent.on).length : 0;
-	const ask = settingOf(rows, "tasks", "ask_to_start", "every");
+	const ask = askToStartOf(settingOf(rows, "tasks", "ask_to_start", ASK_TO_START_DEFAULT));
 	const failures = settingOf(rows, "proof", "known_failures", "none");
 	out.push(
 		blank(),
@@ -530,11 +531,13 @@ export function configLines(text: string | undefined, facts: ConfigFacts | undef
 		{
 			...labelled(
 				"ask to start",
-				...(ask === "hard"
-					? [r("hard tasks only", "white"), r("     small and medium tasks start without the question", "dim")]
-					: [r("every task", "white")]),
+				...(ask === "every"
+					? [r("every task", "white"), r("     each task waits for your yes", "dim")]
+					: ask === "hard"
+						? [r("hard tasks only", "white"), r("     small and medium tasks start without the question", "dim")]
+						: [r("never", "white"), r("     tasks start once their requirements are written", "dim")]),
 			),
-			items: [{ kind: "choice", section: "tasks", key: "ask_to_start", value: ask, choices: ["every", "hard"] }],
+			items: [{ kind: "choice", section: "tasks", key: "ask_to_start", value: ask, choices: ASK_TO_START_CHOICES }],
 		},
 		labelled("questions", r("parked, you're notified, other work continues · nothing waits on you mid-run", "dim")),
 		labelled("allowed failures", r(failures)),

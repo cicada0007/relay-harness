@@ -84,6 +84,7 @@ export async function t20Chat(
 	const surface = new ChatSurface();
 	surface.attach(host, [
 		taskCardPart({
+			askToStart: () => "every",
 			understand: async () => anonymousUploadsT20(),
 			start: () => ({
 				add: async (draft) => {

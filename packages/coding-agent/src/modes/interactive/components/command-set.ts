@@ -10,10 +10,11 @@
  *   /status   after the tasks: the background service and the sign-ins
  */
 
+import { homedir } from "node:os";
 import { getModels } from "@relay/ai";
 import type { AutocompleteItem } from "@relay/tui";
 import { APP_NAME } from "../../../config.js";
-import { SessionManager } from "../../../core/session-manager.js";
+import { type SessionInfo, SessionManager } from "../../../core/session-manager.js";
 import type { TaskView } from "../../../core/tasks/view.js";
 
 export type AgentName = "claude" | "codex";
@@ -254,6 +255,8 @@ export interface PastChat {
 	modified: Date;
 	messageCount: number;
 	firstMessage: string;
+	/** Added 6 Nov 2026: the folder it was started in, when that is not the folder Relay is in now. */
+	elsewhere?: string;
 }
 
 /** One line of a chat: its name when it has one, else its first message, on one line. */
@@ -262,14 +265,24 @@ function chatTitle(chat: PastChat): string {
 	return text.length > 72 ? `${text.slice(0, 71)}…` : text;
 }
 
-/** /resume's rows: newest first, "2h ago   12 messages   first line". The chat open now is left out. */
+/**
+ * /resume's rows: this folder's chats first, newest first, "2h ago   12 msg   first line"; then every other chat on
+ * this machine, with the folder it belongs to (6 Nov 2026: most chats were started in ~, and a list of only this
+ * folder's was empty). The chat open now is left out.
+ */
 export function resumeRows(chats: readonly PastChat[], now: number, current?: string): PickerRow[] {
 	return chats
 		.filter((chat) => chat.path !== current && chat.messageCount > 0)
 		.map((chat) => ({
 			id: chat.path,
-			line: `${ago(chat.modified.getTime(), now).padEnd(11)}${`${chat.messageCount} msg`.padEnd(9)}${chatTitle(chat)}`,
+			line: `${ago(chat.modified.getTime(), now).padEnd(11)}${`${chat.messageCount} msg`.padEnd(9)}${chatTitle(chat)}${chat.elsewhere ? `  · ${tildeFolder(chat.elsewhere)}` : ""}`,
 		}));
+}
+
+/** "~/linkly" for a folder under the home folder. */
+function tildeFolder(path: string): string {
+	const home = homedir();
+	return path === home ? "~" : path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 }
 
 /** Completions for `/resume `: the same chats, by id, each with when and its first line. */
@@ -344,20 +357,32 @@ export function bareVerbLine(verb: string, views: readonly TaskView[]): string {
 	return `/${verb} needs a task: ${named}${fits.length > 4 ? ` · ${fits.length - 4} more` : ""}. Type /${verb} and a space to pick one.`;
 }
 
-/** This repository's past chats, from the session files on this machine (as `continue-hint.ts` reads them). */
-export async function listPastChats(cwd: string, sessionDir?: string): Promise<PastChat[]> {
-	const sessions = await SessionManager.list(cwd, sessionDir);
-	// The same chats the "Last chat here: … /resume picks it up" line counts (`findSessionToContinue`): top-level
-	// chats only (a sub-agent's session is not a chat) and never one the person archived, so the line's chat is
-	// always the first row here.
-	return sessions
-		.filter((session) => (session.rlmDepth ?? 0) === 0 && session.state?.status !== "archived")
-		.map((session) => ({
-			path: session.path,
-			id: session.id,
-			...(session.name ? { name: session.name } : {}),
-			modified: session.modified,
-			messageCount: session.messageCount,
-			firstMessage: session.firstMessage,
-		}));
+/**
+ * The past chats /resume offers, from the session files on this machine (as `continue-hint.ts` reads them): this
+ * folder's first, then, unless `hereOnly`, every other folder's (6 Nov 2026), each newest first. Top-level chats only (a
+ * sub-agent's session is not a chat) and never one the person archived, so the "Last chat here" line's chat is always
+ * the first row.
+ */
+export async function listPastChats(
+	cwd: string,
+	sessionDir?: string,
+	options: { hereOnly?: boolean } = {},
+): Promise<PastChat[]> {
+	const shown = (session: SessionInfo) => (session.rlmDepth ?? 0) === 0 && session.state?.status !== "archived";
+	const asChat = (session: SessionInfo, elsewhere: boolean): PastChat => ({
+		path: session.path,
+		id: session.id,
+		...(session.name ? { name: session.name } : {}),
+		modified: session.modified,
+		messageCount: session.messageCount,
+		firstMessage: session.firstMessage,
+		...(elsewhere && session.cwd ? { elsewhere: session.cwd } : {}),
+	});
+	const here = (await SessionManager.list(cwd, sessionDir)).filter(shown);
+	if (options.hereOnly) return here.map((session) => asChat(session, false));
+	const seen = new Set(here.map((session) => session.path));
+	const others = (await SessionManager.listAll(undefined, sessionDir).catch(() => [] as SessionInfo[])).filter(
+		(session) => shown(session) && !seen.has(session.path),
+	);
+	return [...here.map((session) => asChat(session, false)), ...others.map((session) => asChat(session, true))];
 }

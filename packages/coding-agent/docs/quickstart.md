@@ -175,6 +175,8 @@ Once Relay starts, type a request and press Enter:
 Summarize this repository and tell me how to run its checks.
 ```
 
+A request that reads as a change to the repository ("add rate limiting to the upload route") becomes a task. Relay writes the requirements it will test, shows them, and starts the task right away; there is nothing to confirm. It picks each agent's model for the task (Claude Code: Sonnet for easy tasks, Opus otherwise; Codex: its own model, thinking harder on harder tasks) unless you set one with `/model`. To be asked before a task starts, set `/settings › ask to start` to `hard` or `every`.
+
 Relay gives the model one built-in tool, `ipython`. The long-lived kernel is a control environment for reading and editing files, running project commands, inspecting data, retaining Python state, and invoking installed skills. The kernel runtime is bootstrapped automatically on first use; set `RELAY_KERNEL_PYTHON` to use an existing Python environment with `relay-runtime`.
 
 Relay runs in your current working directory and can modify files there. Use git or another checkpointing workflow if you want easy rollback.

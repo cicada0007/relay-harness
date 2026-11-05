@@ -13,6 +13,7 @@
  */
 
 import { slugify } from "@relay/supervisor";
+import { autoModelFor } from "../meta/router/auto-model.js";
 import type { SimilarTasks, TaskDifficulty, TaskKind } from "../meta/types.js";
 import { type ContractAnswer, contractFiles, type ShownFile } from "../meta/understand/contract.js";
 import type { ModelReply } from "../meta/understand/model.js";
@@ -115,8 +116,15 @@ export function draftRoute(difficulty: TaskDifficulty, agents: readonly DraftAge
 		plan: { provider: agent.name, ...(agent.plan ? { name: agent.plan } : {}) },
 		estimatePct: estimate[agent.name],
 		minutes: agent.name === "codex" ? estimate.codexMinutes : estimate.claudeMinutes,
-		...(agent.model ? { model: agent.model } : {}),
+		// The model it runs on: the one set with /model, else the router's pick for this difficulty (6 Nov 2026).
+		model: agent.model ?? autoModelLabel(agent.name, difficulty),
 	}));
+}
+
+/** The card's words for the router's pick: "opus", "sonnet", "high effort". */
+export function autoModelLabel(agent: PlanProvider, difficulty: TaskDifficulty): string {
+	const pick = autoModelFor(agent === "claude" ? "claude-code" : "codex", difficulty);
+	return pick?.model ?? (pick?.effort ? `${pick.effort} effort` : "its own");
 }
 
 /** What understanding a request reads. Tests give their own; the chat gives git, the queue and the fast tier. */
