@@ -15,8 +15,11 @@
  *   Y yes   n no   e edit requirements   r change route   q queue it"; ctrl+o shows every file read.
  *
  * The letter keys of T06 work on every layout, so a person who knows them never has to look. Behind every choice:
- * - **Never auto-start** (T20). Nothing is added to the queue until the person says yes or queue. `n` sends the message
- *   to the chat as it was, so asking was never a cost; Esc puts it back in the prompt, as a draft.
+ * - **Starts on its own** (amended 6 Nov 2026, founder: asking every time was the friction; it reversed T20's "never
+ *   auto-start"). Once the requirements are written the card shows them and starts the task, unless the repository's
+ *   `[tasks] ask_to_start` says to ask (`ask-to-start.ts`: `never` by default, `hard`, `every`). When it asks, nothing
+ *   is added to the queue until the person says yes or queue; `n` sends the message to the chat as it was; Esc puts it
+ *   back in the prompt, as a draft. A task said in /chat always asks (there the question is whether it is a task).
  * - **Editing** (T07, "2." or `e`): the card folds to one line; the selected line takes typing, ↑↓ move, ⌫ on an empty
  *   line removes it, the last row adds one, ctrl+g puts the list in your editor, ↵ saves and starts, Esc goes back to
  *   the question with the edits kept. A changed line is restated as a test by the model that wrote the list ("checked
@@ -56,6 +59,7 @@ import {
 import type { TaskRequirement } from "../../../core/tasks/view.js";
 import { displayFolder, findGitPaths } from "../../../utils/git.js";
 import { theme } from "../theme/theme.js";
+import { type AskToStart, readAskToStart, startsOnItsOwn } from "./ask-to-start.js";
 import { rule } from "./card-frame.js";
 import { chatModeOf } from "./chat-mode.js";
 import { chatTaskQuestion, chatTaskView, relayLine, youRows } from "./chat-mode-views.js";
@@ -127,6 +131,8 @@ export interface TaskCardDeps {
 	 * `n` sends the words to /chat as a question (`sendToChat` is /chat's then).
 	 */
 	chat?: boolean;
+	/** Added 6 Nov 2026: whether the card asks before starting (`ask-to-start.ts`). Unset: it always asks. */
+	askToStart?(): AskToStart;
 }
 
 /** One task card in the chat. */
@@ -139,6 +145,8 @@ export class TaskCard implements Component, Focusable {
 	 * with y without adding it a second time.
 	 */
 	private added: { taskId: string; name: string } | undefined;
+	/** The card started the task without asking (6 Nov 2026): the requirements stay shown above "Started". */
+	private startedOnItsOwn = false;
 	private tick = 0;
 	private stopClock: (() => void) | undefined;
 	private readonly startedAt: number;
@@ -173,6 +181,17 @@ export class TaskCard implements Component, Focusable {
 				this.phase = { kind: "unclear", line: UNCLEAR_LINE };
 				if (this.host.editorText() === "") this.host.setEditorText(this.request);
 				else this.host.focusEditor();
+			} else if (
+				!this.deps.chat &&
+				this.deps.askToStart !== undefined &&
+				startsOnItsOwn(this.deps.askToStart(), draft.profile.difficulty)
+			) {
+				// No question: the requirements are shown and the task starts (6 Nov 2026). A folder that is not ready,
+				// or a start that fails, still stops at the card with what to do.
+				this.startedOnItsOwn = true;
+				this.phase = { kind: "gate", selected: 0 };
+				this.gateAt = this.host.now();
+				void this.go("start");
 			} else {
 				this.phase = { kind: "gate", selected: 0 };
 				this.gateAt = this.host.now();
@@ -767,6 +786,8 @@ export class TaskCard implements Component, Focusable {
 			const ready = await this.deps.start.preflight().catch(() => undefined);
 			if (ready?.issue) {
 				this.phase = { kind: "not-ready", how, ...(only ? { only } : {}), issue: ready.issue };
+				// A card that started on its own never had the keyboard: it takes it now, for the fix's key.
+				if (this.startedOnItsOwn && this.host.editorText() === "") this.host.focus(this);
 				this.syncPrompt();
 				this.host.requestRender();
 				return;
@@ -802,6 +823,19 @@ export class TaskCard implements Component, Focusable {
 							theme.fg(
 								"dim",
 								`  /watch ${added.name} follows it · /status shows every task · keep chatting here`,
+							),
+						],
+					);
+				} else if (this.startedOnItsOwn) {
+					// Started without a question (6 Nov 2026): the requirements stay on the card, since nobody was asked to
+					// read them, and the line says how to stop it and how to be asked next time.
+					this.settle(
+						`${theme.fg("working", "●")} ${theme.fg("text", `Started ${added.name}`)} ${theme.fg("dim", `· ${who} · attached to this chat · /watch ${added.name}`)}`,
+						false,
+						[
+							theme.fg(
+								"dim",
+								`  Started on its own · /stop ${added.name} stops it · /settings › ask to start to be asked first`,
 							),
 						],
 					);
@@ -1017,6 +1051,8 @@ export interface TaskCardPartOptions {
 	check?: (requirement: string, host: ChatSurfaceHost) => Promise<string | undefined>;
 	/** True when the folder is in no git repository, so a task cannot run there; the real check unless given. */
 	outsideProject?: (cwd: string) => boolean;
+	/** Whether a card asks before starting (6 Nov 2026); the repository's `[tasks] ask_to_start` unless given. */
+	askToStart?: (host: ChatSurfaceHost) => AskToStart;
 }
 
 /**
@@ -1199,6 +1235,7 @@ export function taskCardPart(options: TaskCardPartOptions = {}): ChatSurfacePart
 						check: (requirement) => check(requirement, host),
 						afterConversation: conversation || host.isStreaming(),
 						...(inChat ? { chat: true } : {}),
+						askToStart: () => (options.askToStart ? options.askToStart(host) : readAskToStart(host.cwd())),
 						sendToChat: (message) => {
 							if (inChat && chatMode?.active()) {
 								chatMode.ask(message, { echo: false });

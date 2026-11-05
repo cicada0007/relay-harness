@@ -531,11 +531,19 @@ describe("the starting table (D-101)", () => {
 	it("gives an easy task and a medium one one Codex arm, Claude Code without Codex, Relay without either, with the checks' share kept back", () => {
 		const easy = plan("docs", "easy");
 		expect(easy.arms).toEqual([
-			{ id: "a1", harness: "codex", model: "default", strategy: "direct", budgetUsd: 8, where: "local" },
+			{
+				id: "a1",
+				harness: "codex",
+				model: "default",
+				strategy: "direct",
+				budgetUsd: 8,
+				where: "local",
+				auto: { effort: "medium" },
+			},
 		]);
 		expect(easy.budgetUsd).toBe(10);
 		expect(easy.reason).toBe(
-			"An easy docs change: one Codex attempt. One agent: codex when it is signed in here, else claude, else Relay's own. On easy tasks a second attempt added nothing in Relay's tests and doubled the cost. This is Relay's starting table until 5 easy docs changes worked the same way have finished here; none have so far. It may spend up to $8.00, with $2.00 kept for checking the result.",
+			"An easy docs change: one Codex attempt. One agent: codex when it is signed in here, else claude, else Relay's own. On easy tasks a second attempt added nothing in Relay's tests and doubled the cost. This is Relay's starting table until 5 easy docs changes worked the same way have finished here; none have so far. It may spend up to $8.00, with $2.00 kept for checking the result. For a task this small: Codex at medium effort, unless you set a model with /model.",
 		);
 		expect(plan("feature", "medium").arms.map((arm) => `${arm.harness}:${arm.strategy}`)).toEqual(["codex:direct"]);
 		expect(plan("docs", "easy", CODEX_ONLY).arms.map((arm) => `${arm.harness}:${arm.strategy}`)).toEqual([

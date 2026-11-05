@@ -43,7 +43,7 @@ import { usdText } from "../../sandbox/e2b-pricing.js";
 import type { EnvdProcess, FetchLike, SandboxCommandRun } from "../../sandbox/envd.js";
 import type { HarnessId } from "../types.js";
 import { findOnPath, runCliOnce, startCli } from "./cli-process.js";
-import { type CliHarness, type HarnessStream, harnessModel } from "./harnesses.js";
+import { armModel, type CliHarness, type HarnessStream } from "./harnesses.js";
 import { ARM_PROXY_SCRIPT, ModelProxyHost, type ProxyUpstream } from "./model-proxy.js";
 import type { PricedProvider } from "./pricing.js";
 import type { ArmDriver, ArmRunInput, ArmRunOutput, ArmSandboxUse } from "./run-arms.js";
@@ -146,8 +146,10 @@ async function runHere(options: CliArmOptions, input: ArmRunInput): Promise<ArmR
 	if (options.plan) {
 		const billing = await settleWithin(harness.billing(ready, env, input.worktree), SIGN_IN_CHECK_MS);
 		if (billing === "plan") {
+			// The plan's run takes the model this arm resolves to, the person's /model setting included (6 Nov 2026).
+			const resolved = armModel(input.arm, options.defaultModel);
 			const output = await runArmOnPlan(
-				input,
+				{ ...input, arm: { ...input.arm, auto: resolved } },
 				harness,
 				ready,
 				env,
@@ -180,7 +182,7 @@ function withVersion(harness: CliHarness, version: string | undefined, output: A
 async function runInstalled(options: CliArmOptions, input: ArmRunInput, ready: string): Promise<ArmRunOutput> {
 	const { harness } = options;
 	const env = options.env ?? process.env;
-	const model = harnessModel(input.arm.model) ?? options.defaultModel;
+	const { model, effort } = armModel(input.arm, options.defaultModel);
 	const stream = harness.stream(model, env);
 	const budget = input.arm.budgetUsd;
 	// What the arm may spend now: its budget, or less once a person lowers the task's (D-98's amendment).
@@ -223,6 +225,7 @@ async function runInstalled(options: CliArmOptions, input: ArmRunInput, ready: s
 			prompt: input.prompt,
 			cwd: input.worktree,
 			...(model ? { model } : {}),
+			...(effort ? { effort } : {}),
 			budgetUsd: budget,
 			...(options.network ? { network: true } : {}),
 		}),
@@ -390,7 +393,7 @@ async function runInSandbox(
 			`${harness.name} could not be installed in the sandbox: ${lastLines(installedThere.output) || `exit ${installedThere.exitCode ?? "without a code"}`}`,
 		);
 	}
-	const model = harnessModel(input.arm.model) ?? options.defaultModel;
+	const { model, effort } = armModel(input.arm, options.defaultModel);
 	// The proxy starts in the arm's copy of the repository there, and the harness under it starts where the proxy did.
 	const settings = {
 		cmd: [
@@ -399,6 +402,7 @@ async function runInSandbox(
 				prompt: input.prompt,
 				cwd: ".",
 				...(model ? { model } : {}),
+				...(effort ? { effort } : {}),
 				budgetUsd: input.arm.budgetUsd,
 			}),
 		],

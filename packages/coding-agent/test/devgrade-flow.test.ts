@@ -128,6 +128,7 @@ function chat(options: { columns?: number; outsideProject?: boolean } = {}) {
 	};
 	surface.attach(host, [
 		taskCardPart({
+			askToStart: () => "every",
 			understand: (request) => draftOf(request),
 			start: () => start,
 			check: async () => undefined,

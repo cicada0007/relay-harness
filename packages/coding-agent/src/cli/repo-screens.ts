@@ -28,13 +28,7 @@ import {
 } from "@relay/supervisor";
 import { VERSION } from "../config.js";
 import { probeDeclaredHarness, readDeclaredHarnesses } from "../core/meta/arms/declared.js";
-import {
-	displayPath,
-	type NotARepoData,
-	notARepoKey,
-	readRecentRepos,
-	renderNotARepo,
-} from "../modes/interactive/components/not-a-repo.js";
+import { readRecentRepos } from "../modes/interactive/components/not-a-repo.js";
 import {
 	type RepoFirstRunData,
 	renderRepoFirstRun,
@@ -185,58 +179,21 @@ function branchOf(path: string): string | undefined {
 	return branch && branch !== "HEAD" ? branch : undefined;
 }
 
-/* ── T01 ─────────────────────────────────────────────────────────────────── */
-
-export type NotARepoOutcome = { open: string } | { exit: true } | undefined;
-
-/** T01: undefined when there is no recent repo to offer (the chat opens here, as before). */
-export async function runNotARepo(options: {
-	cwd: string;
-	ports: RepoScreenPorts;
-	write: (text: string) => void;
-	keys: TerminalKeys;
-	size: () => { columns: number; rows: number };
-	home?: string;
-}): Promise<NotARepoOutcome> {
-	const repos = readRecentRepos(supervisorHome(), branchOf);
-	if (repos.length === 0) return undefined;
-	const [agents, usage] = await Promise.all([readScreenAgents(options.ports, false), readUsage(options.ports)]);
-	const data: NotARepoData = {
-		version: VERSION,
-		where: displayPath(options.cwd, options.home),
-		agents,
-		repos,
-		usage,
-		...(options.home ? { home: options.home } : {}),
-		...(isHomeFolder(options.cwd, options.home) ? { atHome: true } : {}),
-	};
-	const screen = new InlineScreen(options.write, () => options.size().rows);
-	let state = { selected: 0, leaving: false };
-	const render = () => {
-		const { columns, rows } = options.size();
-		return renderNotARepo(data, state, columns, rows);
-	};
-	screen.draw(render());
-	return new Promise((resolve) => {
-		const stop = options.keys.listen((key) => {
-			const next = notARepoKey(state, key, repos, { atHome: data.atHome === true });
-			state = next.state;
-			if (!next.action) {
-				screen.draw(render());
-				return;
-			}
-			stop();
-			// The list goes; the chat (or the shell) starts on a clean screen under the command.
-			screen.end([]);
-			if (next.action.kind === "exit") resolve({ exit: true });
-			else if (next.action.kind === "open") resolve({ open: next.action.path });
-			else {
-				git(options.cwd, ["init", "-q"]);
-				resolve({ open: options.cwd });
-			}
-		});
-	});
+/**
+ * The folder `relay` opens in when it is started outside a repository (6 Nov 2026): from the home folder, the most
+ * recently used repo that is still a repository on disk; otherwise, and when there is none, the folder itself.
+ */
+export function startFolder(
+	cwd: string,
+	recent: readonly { path: string }[],
+	isRepo: (path: string) => boolean,
+	home?: string,
+): string {
+	if (!isHomeFolder(cwd, home)) return cwd;
+	return recent.find((repo) => existsSync(repo.path) && isRepo(repo.path))?.path ?? cwd;
 }
+
+/* ── T01 ─────────────────────────────────────────────────────────────────── */
 
 /* ── T02 ─────────────────────────────────────────────────────────────────── */
 
@@ -452,12 +409,18 @@ export async function openRepoScreens(options: {
 	let cwd = options.cwd;
 	let top = repoTop(cwd);
 	if (!top) {
-		const outcome = await runNotARepo({ cwd, ports, write, keys, size });
-		if (!outcome) return cwd;
-		if ("exit" in outcome) return "exit";
-		cwd = outcome.open;
-		process.chdir(cwd);
-		top = repoTop(cwd);
+		// 6 Nov 2026 (founder: the repo picker was friction): no screen to get past. From the home folder the chat opens
+		// in the repo used last; in any other folder it opens right there.
+		const opened = startFolder(
+			cwd,
+			readRecentRepos(supervisorHome(), branchOf),
+			(path) => repoTop(path) !== undefined,
+		);
+		if (opened !== cwd) {
+			cwd = opened;
+			process.chdir(cwd);
+			top = repoTop(cwd);
+		}
 	}
 	if (top && needsRepoFirstRun(top, options.firstRunSettled)) {
 		const end = await runRepoFirstRun({ top, ports, write, keys, size });

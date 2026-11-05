@@ -52,6 +52,7 @@ import { startUnattendedRun, type UnattendedStart, waitForRunStart } from "../..
 import { checkQueuePlan } from "../../../core/queue/plan-gate.js";
 import { taskText } from "../../../core/queue/task-text.js";
 import { fixRepoIssue, preflightRepo, type RepoIssue, type RepoPreflight } from "../../../core/repo-preflight.js";
+import { SettingsManager } from "../../../core/settings-manager.js";
 import type { DraftAgent, DraftPorts, TaskDraft } from "../../../core/tasks/draft.js";
 import type { PlanProvider } from "../../../core/tasks/view.js";
 import { AGENT_NAMES, defaultAgentsPorts } from "../onboarding-agents.js";
@@ -237,9 +238,19 @@ async function signedInAgents(agentDir: string, env: NodeJS.ProcessEnv): Promise
 		runOnTerminal: async () => null,
 	});
 	const found = await Promise.all(AGENT_NAMES.map((name) => ports.detect(name).catch(() => undefined)));
+	// The model each was set to with /model (decision 20), shown on the card in place of the router's pick.
+	let pinned: { claude?: string; codex?: string } = {};
+	try {
+		pinned = SettingsManager.create(process.cwd(), agentDir).getAgentModels();
+	} catch {
+		// No settings: the router's pick.
+	}
 	return found
 		.filter((status) => status?.installed === true && status.signedIn)
-		.map((status) => ({ name: status!.name, ...(status!.plan ? { plan: status!.plan } : {}) }));
+		.map((status) => {
+			const model = pinned[status!.name as "claude" | "codex"];
+			return { name: status!.name, ...(status!.plan ? { plan: status!.plan } : {}), ...(model ? { model } : {}) };
+		});
 }
 
 /** How an agent did on tasks of a kind here, from the router's outcome store: proven of tried. */

@@ -41,7 +41,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Billing } from "../../plan-usage/budget.js";
 import type { PlanProvider } from "../../plan-usage/types.js";
-import type { ArmStep, HarnessId } from "../types.js";
+import type { ArmSpec, ArmStep, HarnessId } from "../types.js";
 import { runCliOnce } from "./cli-process.js";
 import { PROXY_ADDRESS, PROXY_PLACEHOLDER_KEY, type ProxyUpstream } from "./model-proxy.js";
 import { anthropicUsage, openaiUsage, type PricedProvider, type TokenUsage, usageCostUsd } from "./pricing.js";
@@ -85,6 +85,8 @@ export interface HarnessRun {
 	 * plan. Claude Code says its usage in its output, so it never needs one.
 	 */
 	keepSession?: boolean;
+	/** Added 6 Nov 2026 (auto model). How hard the harness thinks, for one that takes it (Codex). Unset: its own. */
+	effort?: "low" | "medium" | "high";
 }
 
 export interface CliHarness {
@@ -137,6 +139,23 @@ export function harnessModel(model: string): string | undefined {
 	if (!model || model === "default") return undefined;
 	const slash = model.indexOf("/");
 	return slash >= 0 ? model.slice(slash + 1) : model;
+}
+
+/**
+ * The model an arm runs on (6 Nov 2026): the router's own model for it when it named one, else the one the person set
+ * with /model, else the router's pick for the task's difficulty (`router/auto-model.ts`), else the agent's own. The
+ * router's effort goes with its pick only: a model the person chose runs as they set it.
+ */
+export function armModel(
+	arm: Pick<ArmSpec, "model" | "auto">,
+	pinned: string | undefined,
+): { model?: string; effort?: "low" | "medium" | "high" } {
+	const chosen = harnessModel(arm.model) ?? pinned;
+	if (chosen) return { model: chosen };
+	return {
+		...(arm.auto?.model ? { model: arm.auto.model } : {}),
+		...(arm.auto?.effort ? { effort: arm.auto.effort } : {}),
+	};
 }
 
 /** A budget as a flag takes it: cents, never below one. */
@@ -263,6 +282,7 @@ export const CODEX: CliHarness = {
 			// D-107: an arm on the person's plan keeps its session file, which says the plan's windows.
 			...(run.keepSession ? [] : ["--ephemeral"]),
 			...(run.model ? ["-m", run.model] : []),
+			...(run.effort ? ["-c", `model_reasoning_effort="${run.effort}"`] : []),
 			run.prompt,
 		];
 	},
@@ -288,6 +308,7 @@ export const CODEX: CliHarness = {
 			"-c",
 			'model_providers.relay.wire_api="responses"',
 			...(run.model ? ["-m", run.model] : []),
+			...(run.effort ? ["-c", `model_reasoning_effort="${run.effort}"`] : []),
 			run.prompt,
 		],
 		env: { OPENAI_API_KEY: PROXY_PLACEHOLDER_KEY },

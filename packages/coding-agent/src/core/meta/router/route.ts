@@ -48,6 +48,7 @@ import type {
 	RoutePlan,
 	TaskProfile,
 } from "../types.js";
+import { autoModelFor, autoModelWords } from "./auto-model.js";
 import { explorationFor } from "./explore.js";
 import { featuresOf, repositoryWords, type TaskFeatures } from "./features.js";
 import { HarnessWatch, harnessWatchEnabled, versionGate } from "./harness-watch.js";
@@ -209,7 +210,21 @@ export function planRoute(input: RouteInput): RoutePlan {
 				? `It may spend up to ${usd(each)}${reserve > 0 ? `, with ${usd(reserve)} kept for checking the result` : ""}.`
 				: `Each may spend up to ${usd(each)}${reserve > 0 ? `, with ${usd(reserve)} kept for checking the results` : ""}.`,
 	);
-	return { arms: specs(arms, each, input), budgetUsd: total, reason: why.join(" ") };
+	const planned = specs(arms, each, input);
+	const picks = [
+		...new Set(planned.flatMap((arm) => (arm.auto ? [autoModelWords(harnessName(arm.harness), arm.auto)] : []))),
+	];
+	if (picks.length > 0) {
+		why.push(
+			`For a task this ${profile.difficulty === "easy" ? "small" : profile.difficulty}: ${joinWords(picks)}, unless you set a model with /model.`,
+		);
+	}
+	return { arms: planned, budgetUsd: total, reason: why.join(" ") };
+}
+
+/** "a", "a and b", "a, b and c". */
+function joinWords(words: readonly string[]): string {
+	return words.length <= 1 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
 }
 
 /**
@@ -226,15 +241,20 @@ function distinctRelay(chosen: readonly ArmChoice[], preferred: ReadonlyArray<Ar
 
 function specs(arms: readonly ArmChoice[], each: number, input: RouteInput): ArmSpec[] {
 	const e2b = Boolean(input.e2b && input.profile.runnable.ok && input.profile.runnable.snapshotId);
-	return arms.map((arm, index) => ({
-		id: `a${index + 1}`,
-		harness: arm.harness,
-		model: "default",
-		strategy: arm.strategy,
-		budgetUsd: each,
-		// Claude Code and Codex run on the person's own install and login, so on this machine.
-		where: e2b && arm.harness === "relay" ? "e2b" : "local",
-	}));
+	return arms.map((arm, index) => {
+		// Auto model (6 Nov 2026): the agent's model for this task's difficulty, unless the person set one with /model.
+		const auto = autoModelFor(arm.harness, input.profile.difficulty);
+		return {
+			id: `a${index + 1}`,
+			harness: arm.harness,
+			model: "default",
+			strategy: arm.strategy,
+			budgetUsd: each,
+			// Claude Code and Codex run on the person's own install and login, so on this machine.
+			where: e2b && arm.harness === "relay" ? "e2b" : "local",
+			...(auto ? { auto } : {}),
+		};
+	});
 }
 
 /**
