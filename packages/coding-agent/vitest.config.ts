@@ -13,8 +13,9 @@ export default defineConfig({
 		globals: true,
 		environment: "node",
 		testTimeout: 30000,
-		// Nothing a test runs, CLIs it spawns included, sends telemetry or anonymous counts (D-72).
-		env: { DO_NOT_TRACK: "1", RELAY_COUNTS_URL: "" },
+		// Nothing a test runs, CLIs it spawns included, sends telemetry or anonymous counts (D-72). Sign in first (D-81)
+		// holds every machine that is not signed in, so a test about anything else opts out; its own tests set the switch.
+		env: { DO_NOT_TRACK: "1", RELAY_COUNTS_URL: "", RELAY_SIGN_IN_FIRST: "0" },
 		tags: [
 			{
 				name: "process-stress",

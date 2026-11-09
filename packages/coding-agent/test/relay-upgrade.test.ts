@@ -22,6 +22,11 @@ import { loadRelayAccount, saveRelayAccount } from "../src/core/relay-account/st
 import { RELAY_CODE_REQUEST } from "../src/modes/interactive/relay-sign-in-flow.js";
 import type { ClipboardTarget } from "../src/utils/clipboard.js";
 
+// These pin the words shown while sign in first is on, read as the modules load; vitest.config.ts turns it off.
+vi.hoisted(() => {
+	process.env.RELAY_SIGN_IN_FIRST = "1";
+});
+
 const START_CLOCK = Date.parse("2026-09-19T12:00:00Z");
 
 let agentDir: string;

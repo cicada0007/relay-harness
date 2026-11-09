@@ -16,6 +16,7 @@ import { cachedPlan, type PlanState, relayPlan } from "../../core/relay-account/
 import {
 	SPEND_REMINDER_INTERVAL_MS,
 	type SpendGateState,
+	spendGateHolds,
 	spendGateState,
 	takeCheckInsWaitingNotice,
 	updateSpendLedger,
@@ -61,6 +62,8 @@ export interface SpendGateHost {
 	): RelaySignInDriver;
 	/** Whether a browser can be opened here; the sign-in opens nothing where it cannot. */
 	browserAvailable: boolean;
+	/** Quits Relay: the one way out of a sign-in that cannot be put off. */
+	quit?: () => void;
 	/** Sends a prompt exactly as the editor would have. */
 	send(text: string, images: ImageContent[] | undefined): Promise<void>;
 	/** One line in the chat. */
@@ -85,6 +88,7 @@ export class SpendGateController {
 	private driver: RelaySignInDriver | undefined;
 	private signInReason: DeviceLoginReason | undefined;
 	private offlineSaid = false;
+	private releaseRequired: (() => void) | undefined;
 	private cached: { at: number; state: SpendGateState } | undefined;
 
 	constructor(private readonly host: SpendGateHost) {}
@@ -180,12 +184,24 @@ export class SpendGateController {
 			countGate("REMINDER");
 			this.show({
 				kind: "note",
-				text:
-					state.rule === "first"
-						? `Relay now asks everyone to sign in. You can keep working on this ${this.machine} until ${formatDay(state.graceUntil)}. It's free and takes a minute. Want to do it now?`
-						: `You've done $${wholeDollars(state.totalUsd)} of work with Relay on this ${this.machine}. From ${formatDay(state.graceUntil)} we'll ask you to sign in with GitHub. It's free and takes a minute. Want to do it now?`,
+				text: `You've done $${wholeDollars(state.totalUsd)} of work with Relay on this ${this.machine}. From ${formatDay(state.graceUntil)} we'll ask you to sign in with GitHub. It's free and takes a minute. Want to do it now?`,
 			});
 		}
+	}
+
+	/**
+	 * At start, once first run is over: a machine that is not signed in sees the sign-in and nothing else, and this
+	 * resolves when it is signed in. Offline nothing is held up (the first prompt says so), as for every gate.
+	 */
+	requireSignIn(): Promise<void> {
+		const state = this.state(true);
+		if (state.rule !== "first" || !spendGateHolds(state)) return Promise.resolve();
+		this.signInReason = "first-run";
+		this.show({ kind: "gate", rule: "first" });
+		countGate("ASKED");
+		return new Promise((resolve) => {
+			this.releaseRequired = resolve;
+		});
 	}
 
 	/** At start: what waited for a sign-in while nobody was here. */
@@ -198,8 +214,9 @@ export class SpendGateController {
 	 * then goes out, as the gate promised.
 	 */
 	resumeIfSignedIn(): void {
-		if (!this.saved || !this.state(true).signedIn) return;
+		if ((!this.saved && !this.releaseRequired) || !this.state(true).signedIn) return;
 		this.closePanel();
+		this.release();
 		this.sendSaved();
 	}
 
@@ -238,6 +255,11 @@ export class SpendGateController {
 		this.host.requestRender();
 	}
 
+	private release(): void {
+		this.releaseRequired?.();
+		this.releaseRequired = undefined;
+	}
+
 	private signingIn(): boolean {
 		const kind = this.panel?.getState().kind;
 		return kind === "starting" || kind === "waiting";
@@ -246,7 +268,15 @@ export class SpendGateController {
 	private onAction(action: SpendPanelAction, key: string | undefined): void {
 		switch (action) {
 			case "sign-in":
+				// Signed in another way meanwhile (`relay login` in another terminal): nothing left to ask.
+				if (this.releaseRequired && this.state(true).signedIn) {
+					this.resumeIfSignedIn();
+					return;
+				}
 				this.startSignIn(this.signInReason ?? "spend-gate");
+				return;
+			case "quit":
+				this.host.quit?.();
 				return;
 			case "stop":
 				this.driver?.cancel();
@@ -297,7 +327,8 @@ export class SpendGateController {
 				return;
 			case "idle":
 				// Stopped with q: back to where the person was.
-				if (this.saved && this.state(true).state === "gated") this.show({ kind: "gate", rule: this.state().rule });
+				if ((this.saved || this.releaseRequired) && this.state(true).state === "gated")
+					this.show({ kind: "gate", rule: this.state().rule });
 				else this.closePanel();
 				return;
 			case "linked":
@@ -309,6 +340,7 @@ export class SpendGateController {
 		this.driver = undefined;
 		this.cached = undefined;
 		this.closePanel();
+		this.release();
 		const who = account.githubLogin ? `@${account.githubLogin}` : "this machine";
 		const saved = this.takeSaved();
 		this.host.say(saved ? `You're in, ${who}. Sending your message now.` : `You're in, ${who}.`, "success");
@@ -387,8 +419,6 @@ export class SpendGateController {
  */
 function signInFirstFooter(state: SpendGateState): string | undefined {
 	switch (state.state) {
-		case "grace":
-			return state.graceUntil === undefined ? undefined : `sign in to Relay by ${formatDay(state.graceUntil)}`;
 		case "gated":
 			return state.offline ? "not signed in · we'll ask when you're back online" : "sign in to Relay to keep going";
 		default:

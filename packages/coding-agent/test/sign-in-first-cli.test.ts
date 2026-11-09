@@ -35,21 +35,20 @@ function workspace(settings: Record<string, unknown> = {}): IsolatedCliWorkspace
 	return created;
 }
 
-function ledger(dir: IsolatedCliWorkspace): Record<string, unknown> {
+function _ledger(dir: IsolatedCliWorkspace): Record<string, unknown> {
 	return JSON.parse(readFileSync(join(dir.agentDir, "spend.json"), "utf8")) as Record<string, unknown>;
 }
 
 const print = ["--print", "--model", "faux-default/model", "hello"];
 
 describe("relay -p with sign in first", () => {
-	it("off (RELAY_SIGN_IN_FIRST=0), says nothing about signing in and records nothing", async () => {
+	it("off (RELAY_SIGN_IN_FIRST=0), says nothing about signing in", async () => {
 		process.env.RELAY_SIGN_IN_FIRST = "0";
 		const fresh = workspace();
 		const result = await runIsolatedCli(fresh, print, { daemon: false });
 		expect(result, result.stderr).toMatchObject({ code: 0 });
 		expect(result.stdout).toContain("faux-default answered");
 		expect(result.stderr).not.toContain("not signed in");
-		expect(ledger(fresh).signInFirstSince).toBeUndefined();
 		expect(readLines(fresh.networkLog)).toEqual([]);
 	}, 60_000);
 
@@ -60,9 +59,6 @@ describe("relay -p with sign in first", () => {
 		expect(result, result.stderr).toMatchObject({ code: 0 });
 		expect(result.stdout).toContain("faux-default answered");
 		expect(result.stderr.split("\n").filter((line) => line === WARNING)).toHaveLength(1);
-		const saved = ledger(fresh);
-		expect(saved.signInFirstSince).toEqual(expect.any(String));
-		expect(saved.signInFirstGraceUntil).toBeUndefined();
 		expect(readLines(fresh.networkLog)).toEqual([]);
 	}, 60_000);
 
@@ -72,19 +68,14 @@ describe("relay -p with sign in first", () => {
 		const result = await runIsolatedCli(fresh, print, { daemon: false });
 		expect(result, result.stderr).toMatchObject({ code: 0 });
 		expect(result.stderr.split("\n").filter((line) => line === WARNING)).toHaveLength(1);
-		expect(ledger(fresh).signInFirstSince).toEqual(expect.any(String));
 		expect(readLines(fresh.networkLog)).toEqual([]);
 	}, 60_000);
 
-	it("on, a machine that already used Relay has seven days, and is not warned in them", async () => {
+	it("on, a machine that already used Relay with nobody at the terminal is warned too", async () => {
 		process.env.RELAY_SIGN_IN_FIRST = "1";
 		const used = workspace({ onboardingShown: true });
 		const result = await runIsolatedCli(used, print, { daemon: false });
 		expect(result, result.stderr).toMatchObject({ code: 0 });
-		expect(result.stderr).not.toContain("not signed in");
-		const saved = ledger(used);
-		const days =
-			(Date.parse(String(saved.signInFirstGraceUntil)) - Date.parse(String(saved.signInFirstSince))) / 86_400_000;
-		expect(days).toBe(7);
+		expect(result.stderr.split("\n").filter((line) => line === WARNING)).toHaveLength(1);
 	}, 60_000);
 });

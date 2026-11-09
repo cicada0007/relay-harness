@@ -1889,6 +1889,8 @@ Decided 23 Oct 2026 by the founder, step 2.3 of the build plan: a new person sig
 
 **Amendment, 1 Nov 2026 (D-112, decision 20).** "One word for one thing" is kept the other way round in the chat: `/login` is the one sign-in again (the Relay account, claude's and codex's own logins and the chat's AI, in one list), and `/connect` is the older name that still runs it. `relay login` stays the Relay account in the shell.
 
+
+**Amendment, 9 Nov 2026.** The founder decided Relay is not usable until it is signed in, with no option. A machine that is not signed in is held at once, new or not: the seven days of grace are gone, a grace recorded earlier is ignored, and a machine's place is no longer recorded (`spendGateState`). The chat opens on the sign-in (`SpendGateController.requireSignIn`), after first run if there was one, and startup prompts wait for it; there is no Not now, Esc and typing do nothing, and Ctrl+C quits Relay. Unchanged: work in progress finishes; offline nothing is held up; with nobody at the terminal (pipe, cron, CI, RPC) the run warns once and goes on. `RELAY_SIGN_IN_FIRST=0` still exists for development and is no longer documented. The status line shows the account's GitHub name at its right end, the first thing to go on a short line; a sign-in with no GitHub name shows nothing.
 ### D-82 Typing `relay` opens a Relay window at a desktop
 
 Decided 23 Oct 2026 by the founders, steps 2.4 and 2.6 of the build plan (decision D2: the first run and Home in a window). Built switched off: nothing changes for anyone until the founders turn it on.

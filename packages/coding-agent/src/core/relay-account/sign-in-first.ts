@@ -7,7 +7,7 @@
  *
  * `RELAY_SIGN_IN_FIRST=0` turns it off and `=1` on; unset takes `SIGN_IN_FIRST_DEFAULT`, which is true. Off, D-71
  * ("sign in after $20 of work") is the only rule, exactly as before. What it changes when on is in spend.ts
- * (`noteSignInFirst`, `spendGateState`, where D-71's $20 is retired) and in first run (onboarding-steps.ts).
+ * (`spendGateState`, where D-71's $20 is retired) and in first run (onboarding-steps.ts).
  */
 
 /** What the switch is when RELAY_SIGN_IN_FIRST does not say: on, since 24 Oct 2026 (D-81's amendment). */

@@ -109,8 +109,6 @@ Esc ("not now") puts setup off, and it does not open again: `/connect` connects 
 
 One word for one thing: **Connect AI** is a model provider (`/connect` inside `relay`, or `relay login claude` for a Claude plan); your **Relay account** is `relay login`. `/login` still works as another name for `/connect`.
 
-With `RELAY_SIGN_IN_FIRST=0`, the Relay account is optional and comes after Connect AI, and Relay asks for it once this machine has done $20 of work ([Plans](plans.md#sign-in-after-20-of-work)).
-
 ## First Task
 
 `relay` started outside a git repository lists the repositories Relay already works in, each with where its tasks are: ↵ opens the chat in one, `i` makes the folder you are in a repository. The first `relay` in a repository you have not set up shows how Relay will work there (agents, proof, scope, budget, a snapshot run of its install, test and build) and saves those defaults to `.relay/config.toml`; Esc goes on with them. `relay init` shows the same summary and saves only when you say so.
