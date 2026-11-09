@@ -276,7 +276,6 @@ export const taskCardsPart: ChatSurfacePart = {
 			side: "left",
 			order: 10,
 			focus: true,
-			zeroNeedYou: true,
 			render: () => {
 				const card = cards.all().at(-1);
 				if (!card || !host.isLatestInChat(card)) return undefined;

@@ -28,7 +28,6 @@ import {
 } from "@relay/supervisor";
 import { VERSION } from "../config.js";
 import { probeDeclaredHarness, readDeclaredHarnesses } from "../core/meta/arms/declared.js";
-import { readRecentRepos } from "../modes/interactive/components/not-a-repo.js";
 import {
 	type RepoFirstRunData,
 	renderRepoFirstRun,
@@ -57,7 +56,6 @@ import { motionFromEnv } from "../modes/interactive/onboarding-stepper.js";
 import { initTheme } from "../modes/interactive/theme/theme.js";
 import { isHomeFolder } from "../utils/git.js";
 import { openUrl } from "../utils/open-url.js";
-import { supervisorHome } from "./queue-command.js";
 import { stdinKeys, type TerminalKeys } from "./relay-sign-in-terminal.js";
 
 /* ── drawing inline ─────────────────────────────────────────────────────── */
@@ -177,20 +175,6 @@ export function repoTop(cwd: string): string | undefined {
 function branchOf(path: string): string | undefined {
 	const branch = git(path, ["rev-parse", "--abbrev-ref", "HEAD"]);
 	return branch && branch !== "HEAD" ? branch : undefined;
-}
-
-/**
- * The folder `relay` opens in when it is started outside a repository (6 Nov 2026): from the home folder, the most
- * recently used repo that is still a repository on disk; otherwise, and when there is none, the folder itself.
- */
-export function startFolder(
-	cwd: string,
-	recent: readonly { path: string }[],
-	isRepo: (path: string) => boolean,
-	home?: string,
-): string {
-	if (!isHomeFolder(cwd, home)) return cwd;
-	return recent.find((repo) => existsSync(repo.path) && isRepo(repo.path))?.path ?? cwd;
 }
 
 /* ── T01 ─────────────────────────────────────────────────────────────────── */
@@ -406,22 +390,9 @@ export async function openRepoScreens(options: {
 	const write = (text: string) => process.stdout.write(text);
 	const keys = stdinKeys();
 	const size = () => ({ columns: process.stdout.columns || 80, rows: process.stdout.rows || 24 });
-	let cwd = options.cwd;
-	let top = repoTop(cwd);
-	if (!top) {
-		// 6 Nov 2026 (founder: the repo picker was friction): no screen to get past. From the home folder the chat opens
-		// in the repo used last; in any other folder it opens right there.
-		const opened = startFolder(
-			cwd,
-			readRecentRepos(supervisorHome(), branchOf),
-			(path) => repoTop(path) !== undefined,
-		);
-		if (opened !== cwd) {
-			cwd = opened;
-			process.chdir(cwd);
-			top = repoTop(cwd);
-		}
-	}
+	// 9 Nov 2026 (founder): Relay opens where it was started, always: no picker, and no jump to the repo used last.
+	const cwd = options.cwd;
+	const top = repoTop(cwd);
 	if (top && needsRepoFirstRun(top, options.firstRunSettled)) {
 		const end = await runRepoFirstRun({ top, ports, write, keys, size });
 		if (end === "quit") return "exit";

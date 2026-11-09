@@ -33,7 +33,7 @@ import {
 	latestCodexReading,
 } from "../src/core/plan-usage/codex.js";
 import { KeepAwake, keepAwakeCommand } from "../src/core/plan-usage/keep-awake.js";
-import { cloudSegment, formatPlanMeter, meterRole, meterTier } from "../src/core/plan-usage/status.js";
+import { cloudSegment, formatPlanMeter, meterRole } from "../src/core/plan-usage/status.js";
 import { PlanUsageStore, reportPlanReading, setPlanUsageSink } from "../src/core/plan-usage/store.js";
 import { mergeReading, type PlanReading } from "../src/core/plan-usage/types.js";
 import { readWaiting, TaskWaiting } from "../src/core/plan-usage/waiting.js";
@@ -339,80 +339,53 @@ describe("the plan meter on the status line (D-107, M03)", () => {
 	const claude = reading({ fiveHourPct: 34, weekPct: 52 });
 	const codex: PlanReading = { provider: "codex", fiveHourPct: 18, weekPct: 30, resetsAt: at(19, 40), at: NOW };
 
-	it("draws M03's three widths", () => {
-		expect(meterTier(92)).toBe("full");
-		expect(meterTier(68)).toBe("compact");
-		expect(meterTier(50)).toBe("minimal");
-		// From 100 columns the providers are set apart with "  │  " (T03, T04); M03's 92 columns draw " │ ".
-		expect(formatPlanMeter([claude, codex], { columns: 137, now: NOW })).toBe(
-			"claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%",
-		);
-		expect(formatPlanMeter([claude, codex], { columns: 92, now: NOW })).toBe(
-			"claude 5h 34% · wk 52% │ codex 5h 18% · wk 30%",
-		);
-		expect(formatPlanMeter([claude, codex], { columns: 68, now: NOW })).toBe("claude 34%·52 │ codex 18%·30");
-		// Minimal: providers under 80% go; the ↻ and a week under 80% too.
+	it("draws one number per provider, the higher of its two windows", () => {
+		expect(formatPlanMeter([claude, codex], { columns: 137, now: NOW })).toBe("claude 52% · codex 30%");
+		expect(formatPlanMeter([claude, codex], { columns: 60, now: NOW })).toBe("claude 52% · codex 30%");
+		// Short room: the providers under 80% go, and then the meter.
 		const hot = reading({ fiveHourPct: 86, weekPct: 61 });
-		expect(formatPlanMeter([hot, codex], { columns: 50, now: NOW })).toBe("claude 86%");
-		expect(formatPlanMeter([claude, codex], { columns: 50, now: NOW })).toBe("");
+		expect(formatPlanMeter([hot, codex], { columns: 137, room: 12, now: NOW })).toBe("claude 86%");
+		expect(formatPlanMeter([claude, codex], { columns: 137, room: 12, now: NOW })).toBe("");
+		expect(formatPlanMeter([], { columns: 137, now: NOW })).toBe("");
 	});
 
 	it("adds the cloud segment last, only with cloud time in use, and drops it first (Foundations §5, R03)", () => {
 		const cloud = { availableMinutes: 552, usedMinutes: 48 };
 		expect(formatPlanMeter([claude, codex], { columns: 137, now: NOW, cloud })).toBe(
-			"claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%  │  cloud 9h 12m",
+			"claude 52% · codex 30% · cloud 9h 12m",
 		);
-		// No cloud time used this month, or none on the plan: no segment.
 		expect(formatPlanMeter([claude, codex], { columns: 137, now: NOW, cloud: { ...cloud, usedMinutes: 0 } })).toBe(
-			"claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%",
+			"claude 52% · codex 30%",
 		);
 		expect(cloudSegment({ availableMinutes: 0, usedMinutes: 600 })).toBeUndefined();
-		// Short room: the cloud goes before any provider value narrows.
-		expect(formatPlanMeter([claude, codex], { columns: 137, room: 60, now: NOW, cloud })).toBe(
-			"claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%",
+		expect(formatPlanMeter([claude, codex], { columns: 137, room: 30, now: NOW, cloud })).toBe(
+			"claude 52% · codex 30%",
 		);
-		// Under an hour, "42m"; amber at 80% used, red at 95%.
-		const roles: string[] = [];
-		cloudSegment({ availableMinutes: 42, usedMinutes: 558 }, (role, text) => {
-			roles.push(`${role}:${text}`);
-			return text;
-		});
-		expect(roles).toEqual(["dim:cloud", "warn:42m"]);
-		roles.length = 0;
-		cloudSegment({ availableMinutes: 20, usedMinutes: 580 }, (role, text) => {
-			roles.push(`${role}:${text}`);
-			return text;
-		});
-		expect(roles).toEqual(["dim:cloud", "alert:20m"]);
 	});
 
-	it("shows ↻ once a 5-hour value reaches 50%, and narrows by M03's order when the room is short", () => {
-		const half = reading({ fiveHourPct: 62 });
-		expect(formatPlanMeter([half], { columns: 137, now: NOW })).toBe("claude 5h 62% ↻21:00 · wk 52%");
-		// Step 1: the ↻ goes from values under 80% first.
-		expect(formatPlanMeter([half, codex], { columns: 137, room: 46, now: NOW })).toBe(
-			"claude 5h 62% · wk 52% │ codex 5h 18% · wk 30%",
-		);
-		const full = reading({ fiveHourPct: 100, weekPct: 64 });
-		expect(formatPlanMeter([full, { ...codex, fiveHourPct: 30, weekPct: 33 }], { columns: 137, now: NOW })).toBe(
-			"claude 5h 100% ↻21:00 · wk 64%  │  codex 5h 30% · wk 33%",
+	it("shows ↻ only at 80% or more on the 5-hour window, and it goes first when room is short", () => {
+		expect(formatPlanMeter([reading({ fiveHourPct: 62 })], { columns: 137, now: NOW })).toBe("claude 62%");
+		const hot = reading({ fiveHourPct: 86, weekPct: 61 });
+		expect(formatPlanMeter([hot], { columns: 137, now: NOW })).toBe("claude 86% ↻21:00");
+		expect(formatPlanMeter([hot], { columns: 137, room: 12, now: NOW })).toBe("claude 86%");
+		// The week is what is running out: its 5-hour reset says nothing about that.
+		expect(formatPlanMeter([reading({ fiveHourPct: 30, weekPct: 90 })], { columns: 137, now: NOW })).toBe(
+			"claude 90%",
 		);
 		// A window that has reset since its reading reads 0%.
 		expect(formatPlanMeter([reading({ fiveHourPct: 90, resetsAt: NOW - 1 })], { columns: 137, now: NOW })).toBe(
-			"claude 5h 0% · wk 52%",
+			"claude 52%",
 		);
-		expect(formatPlanMeter([], { columns: 137, now: NOW })).toBe("");
 	});
 
-	it("colours each value on its own: quiet, amber at 80, red at 95", () => {
+	it("colours the number: quiet, amber at 80, red at 95", () => {
 		expect([meterRole(79), meterRole(80), meterRole(94), meterRole(95)]).toEqual(["quiet", "warn", "warn", "alert"]);
 		const drawn = formatPlanMeter([{ ...codex, fiveHourPct: 97, weekPct: 88, resetsAt: at(19, 40) }], {
 			columns: 137,
 			now: NOW,
 			paint: (role, text) => (role === "dim" ? text : `<${role}>${text}</${role}>`),
 		});
-		// The reset time takes its value's colour (M03).
-		expect(drawn).toBe("codex 5h <alert>97%</alert> <alert>↻19:40</alert> · wk <warn>88%</warn>");
+		expect(drawn).toBe("codex <alert>97%</alert> <alert>↻19:40</alert>");
 	});
 
 	it("never names a model or shows dollars", () => {

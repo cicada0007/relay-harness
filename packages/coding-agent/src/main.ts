@@ -1343,8 +1343,7 @@ export async function main(args: string[], options?: MainOptions) {
 			process.exit(1);
 		}
 	}
-	// T01, T02 (30 Oct 2026): `relay` typed alone outside a repository offers the recent ones; in one not set up yet,
-	// its first run. Each returns the folder the chat opens in.
+	// T02 (30 Oct 2026): `relay` typed alone in a repository not set up yet shows its first run.
 	if (appMode === "interactive" && typedArgs.length === 0) {
 		const screenSettings = SettingsManager.create(cwd, getAgentDir());
 		const opened = await openRepoScreens({

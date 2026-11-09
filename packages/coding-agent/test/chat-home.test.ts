@@ -202,47 +202,52 @@ describe("the status line (M03)", () => {
 		return status.render(width).map((each) => stripAnsi(each));
 	}
 
-	test("full: repo, branch and counts on the left, both plans on the right", () => {
-		const [text] = line(137);
-		// The canvas (T04): proven tasks are among those that need you, "running" counts, "? keys" at the end.
-		expect(text).toMatch(/^scriptonia main · 1 running · 1 waiting · 1 queued · {2}3 {2}need you/u);
-		expect(text).toMatch(/claude 5h 34% · wk 52% {2}│ {2}codex 5h 18% · wk 30% {4}\? keys$/u);
-		expect(visibleWidth(text ?? "")).toBeLessThanOrEqual(137);
+	test("the same simple line at every width: repo, branch, what runs, what needs you, one number per plan", () => {
+		for (const width of [137, 80]) {
+			const [text] = line(width);
+			expect(text).toMatch(/^scriptonia · main · 1 running · {2}3 {2}need you +claude 52% · codex 30%$/u);
+			expect(visibleWidth(text ?? "")).toBe(width);
+		}
 	});
 
-	test("compact at 68 columns, and the left side is never cut", () => {
-		// Under 100 columns waiting and queued are not counted (T23).
-		// T23: the meter joins the left side, "?" alone at the right edge.
-		expect(line(80)[0]).toMatch(
-			/^scriptonia main · 1 running · {2}3 {2}need you · claude 34%·52 │ codex 18%·30 +\?$/u,
-		);
-		const [text] = line(76, [issue230, pr231]);
-		expect(text).toMatch(/^scriptonia main · idle · {2}2 {2}need you/u);
-		expect(text).toContain("claude 34%·52 │ codex 18%·30");
+	test("says nothing it does not need to: no queued, waiting, idle or key hint", () => {
+		expect(line(137)[0]).not.toMatch(/queued|waiting|idle|\? keys/u);
+		expect(line(137, [])[0]).toMatch(/^scriptonia · main {2,}claude 52% · codex 30%$/u);
+		expect(line(137, null)[0]).toMatch(/^scriptonia · main {2,}claude 52% · codex 30%$/u);
 	});
 
-	test("minimal under 52 columns drops plans under 80%", () => {
-		const [text] = line(50, [issue230]);
-		expect(text).toBe(`scriptonia main · idle ·  1  needs you${" ".repeat(11)}?`);
-	});
-
-	test("idle with no tasks; just the folder before the first read", () => {
-		expect(line(137, [])[0]).toMatch(/^scriptonia main · idle/u);
-		expect(line(137, null)[0]).toMatch(/^scriptonia main {2,}claude/u);
+	test("too narrow for the plans: the left side stays whole", () => {
+		expect(line(50, [issue230])[0]).toBe("scriptonia · main ·  1  needs you");
 	});
 
 	test("registered segments: left ones join the left, right ones go first when room runs out", () => {
 		const surface = new ChatSurface();
 		surface.addStatusSegment({ id: "mode", side: "left", order: 40, render: () => "auto" });
 		surface.addStatusSegment({ id: "cost", side: "right", order: 10, render: () => "$1.84" });
-		expect(line(137, [issue230], surface)[0]).toMatch(
-			/needs you · auto .*codex 5h 18% · wk 30% {2}\$1\.84 {4}\? keys$/u,
-		);
-		// Narrow, the meter joins the left in its compact form, and a line too narrow for it drops it.
-		const narrow = line(60, [issue230], surface)[0] ?? "";
-		expect(narrow).toMatch(/^scriptonia main · idle · {2}1 {2}needs you · auto/u);
+		expect(line(137, [issue230], surface)[0]).toMatch(/needs you · auto .*codex 30% {2}\$1\.84$/u);
+		const narrow = line(68, [issue230], surface)[0] ?? "";
+		expect(narrow).toMatch(/needs you · auto .*codex 30%$/u);
 		expect(narrow).not.toContain("$1.84");
-		expect(line(48, [issue230], surface)[0]).toBe("scriptonia main · idle ·  1  needs you · auto  ?");
+	});
+
+	test("a card's keys sit on the left, and go last first before the plans would", () => {
+		const surface = new ChatSurface();
+		surface.addStatusSegment({
+			id: "card",
+			side: "keys",
+			order: 0,
+			render: () => "↑↓ choose · enter answer · esc later",
+		});
+		expect(line(137, [], surface)[0]).toMatch(
+			/^scriptonia · main · ↑↓ choose · enter answer · esc later +claude 52% · codex 30%$/u,
+		);
+		expect(line(66, [], surface)[0]).toMatch(/^scriptonia · main · ↑↓ choose +claude 52% · codex 30%$/u);
+	});
+
+	test("the task in focus stands in for the counts, and what needs you follows it", () => {
+		const surface = new ChatSurface();
+		surface.addStatusSegment({ id: "focus", side: "left", order: 0, focus: true, render: () => "#214 stopped" });
+		expect(line(137, BUSY, surface)[0]).toMatch(/^scriptonia · main · #214 stopped · {2}3 {2}need you +claude/u);
 	});
 
 	test("counts by state", () => {

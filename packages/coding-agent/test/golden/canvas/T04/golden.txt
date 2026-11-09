@@ -37,4 +37,4 @@ This week    7 tasks · 5 proven · 2 stopped · Relay used 31% of your Claude w
 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 ›  describe a task, or / for commands · enter send · ctrl+j newline · ctrl+g editor                                                      
 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-scriptonia main · 1 running · 1 queued ·  3  need you                          claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%    ? keys
+scriptonia · main · 1 running ·  3  need you                                                                       claude 52% · codex 30%

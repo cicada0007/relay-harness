@@ -340,7 +340,7 @@
   },
   {
    "row": 39,
-   "text": "scriptonia main · idle                                                           claude 5h 8% · wk 41%  │  codex 5h 0% · wk 22%    ? keys",
+   "text": "scriptonia · main                                                                                                  claude 41% · codex 22%",
    "runs": [
     {
      "col": 0,
@@ -351,7 +351,7 @@
     },
     {
      "col": 11,
-     "text": "main · idle                                                           claude 5h 8% · wk 41%  │  codex 5h 0% · wk 22%    ? keys",
+     "text": "· main                                                                                                  claude 41% · codex 22%",
      "role": "dim",
      "fg": "#8A8A8A",
      "bg": null

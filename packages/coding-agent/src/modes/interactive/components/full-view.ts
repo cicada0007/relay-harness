@@ -60,22 +60,19 @@ export function repoWords(host: Pick<ChatSurfaceHost, "board" | "cwd" | "branch"
 }
 
 /**
- * A view's status line: its own left words, then the plan meter on the right (and `suffix` after it, T09's "? keys"),
- * dropped before the left side is ever cut.
+ * A view's status line: its own left words, then the plan meter on the right, dropped before the left side is ever cut.
  */
 export function statusRow(
 	host: Pick<ChatSurfaceHost, "planMeter">,
 	left: string,
 	width: number,
-	options: { suffix?: string; gap?: number } = {},
+	options: { gap?: number } = {},
 ): string {
-	const suffix = options.suffix ?? "";
-	const room = width - visibleWidth(left) - (options.gap ?? 2) - visibleWidth(suffix);
+	const room = width - visibleWidth(left) - (options.gap ?? 2);
 	const meter = room > 8 ? (host.planMeter?.(width, room) ?? "") : "";
-	const right = `${meter}${suffix}`;
-	if (!right) return left;
-	const pad = Math.max(options.gap ?? 2, width - visibleWidth(left) - visibleWidth(right));
-	return truncateToWidth(`${left}${" ".repeat(pad)}${right}`, width, "");
+	if (!meter) return left;
+	const pad = Math.max(options.gap ?? 2, width - visibleWidth(left) - visibleWidth(meter));
+	return truncateToWidth(`${left}${" ".repeat(pad)}${meter}`, width, "");
 }
 
 /** "key verb", bright key and quiet verb (T00). */

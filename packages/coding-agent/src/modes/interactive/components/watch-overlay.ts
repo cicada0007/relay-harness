@@ -642,7 +642,7 @@ export class WatchOverlay extends FullView {
 			theme.fg("dim", "─".repeat(width)),
 			said,
 			theme.fg("dim", "─".repeat(width)),
-			statusRow(this.host, left, width, { suffix: theme.fg("muted", "    ? keys") }),
+			statusRow(this.host, left, width),
 		];
 	}
 

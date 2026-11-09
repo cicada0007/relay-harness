@@ -401,7 +401,7 @@ export class DiffReviewOverlay extends EscOverlay {
 			.filter(Boolean)
 			.join(" · ");
 		const left = `${theme.fg("text", board?.repo ?? "")} ${theme.fg("muted", where)}${needs ? `${theme.fg("muted", " · ")}${needs}` : ""}`;
-		return statusRow(this.host, left, width, { suffix: theme.fg("muted", "    ? keys") });
+		return statusRow(this.host, left, width);
 	}
 
 	private title(view: TaskView | undefined, width: number): string {

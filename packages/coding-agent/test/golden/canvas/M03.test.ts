@@ -12,10 +12,10 @@
 import { beforeAll, describe, expect, test } from "vitest";
 import { formatNotification } from "../../../src/core/notify/notifier.js";
 import { formatWindowTitle } from "../../../src/core/notify/title.js";
-import { formatPlanMeter, type MeterRole } from "../../../src/core/plan-usage/status.js";
+import { formatPlanMeter } from "../../../src/core/plan-usage/status.js";
 import type { PlanReading } from "../../../src/core/plan-usage/types.js";
 import { awayLine, type RecapData } from "../../../src/modes/interactive/components/away-recap.js";
-import { initTheme, theme } from "../../../src/modes/interactive/theme/theme.js";
+import { initTheme } from "../../../src/modes/interactive/theme/theme.js";
 import { NOW } from "./design-data.js";
 import { forceColour, loadSnippets, roleDifferences, textRows } from "./screen.js";
 
@@ -25,15 +25,6 @@ const snippet = (n: number) => {
 	if (!found) throw new Error(`no snippet ${n}`);
 	return found;
 };
-
-const ROLES: Record<MeterRole, "muted" | "warning" | "error" | "text"> = {
-	quiet: "muted",
-	warn: "warning",
-	alert: "error",
-	dim: "muted",
-	bright: "text",
-};
-const paint = (role: MeterRole, text: string) => theme.fg(ROLES[role], text);
 
 function at(hours: number, minutes: number): number {
 	const date = new Date(NOW);
@@ -53,30 +44,11 @@ beforeAll(() => {
 });
 
 describe("M03 · Status line, title, notifications", () => {
-	test("snippets 1–3: the meter at full (92), compact (68) and minimal (50) widths", () => {
-		const full = formatPlanMeter(BOTH, { columns: 92, now: NOW });
-		expect(snippet(1).rows[0]).toContain(full);
-		expect(full).toBe("claude 5h 34% · wk 52% │ codex 5h 18% · wk 30%");
-		const compact = formatPlanMeter(BOTH, { columns: 68, now: NOW });
-		expect(snippet(2).rows[0]).toContain(compact);
-		// Minimal: under 80% is hidden; once claude reaches 86%, it alone shows.
-		expect(formatPlanMeter(BOTH, { columns: 50, now: NOW })).toBe("");
-		const high = formatPlanMeter([reading("claude", 86, 61), reading("codex", 18, 30)], { columns: 50, now: NOW });
-		expect(snippet(3).rows[1]?.trimEnd().endsWith(high)).toBe(true);
-	});
-
-	test("snippets 4–7: each value escalates on its own, and the reset time appears from 50%", () => {
-		const cases: Array<[number, PlanReading]> = [
-			[4, reading("claude", 34, 52)],
-			[5, reading("claude", 62, 52, at(21, 0))],
-			[6, reading("claude", 86, 61, at(21, 0))],
-			[7, reading("codex", 97, 88, at(19, 40))],
-		];
-		for (const [n, value] of cases) {
-			const line = formatPlanMeter([value], { columns: 137, now: NOW, paint });
-			expect(textRows([line])).toEqual(snippet(n).rows);
-			expect(roleDifferences([line], snippet(n).roles)).toEqual([]);
-		}
+	test("the meter: one number per provider, the higher of its two windows", () => {
+		expect(formatPlanMeter(BOTH, { columns: 92, now: NOW })).toBe("claude 52% · codex 30%");
+		expect(formatPlanMeter(BOTH, { columns: 92, room: 12, now: NOW })).toBe("");
+		const hot = [reading("claude", 86, 61, at(21, 0)), reading("codex", 18, 30)];
+		expect(formatPlanMeter(hot, { columns: 92, room: 12, now: NOW })).toBe("claude 86%");
 	});
 
 	test("snippet 8: the bell and desktop notification name the task and the agent", () => {
