@@ -19,13 +19,9 @@
  *
  * ── SIGN IN FIRST (D-81), ON BY DEFAULT SINCE 24 OCT 2026 ──
  *
- * With RELAY_SIGN_IN_FIRST on (sign-in-first.ts, the default), a machine that is not signed in is asked before any
- * work, not after $20: a new person at once, and one that already used Relay after seven days of grace. Which of the
- * two it is gets recorded once (`noteSignInFirst`). The same gate and the same exceptions (work in progress, offline,
- * nobody there). The $20 rule is retired while it is on: once the machine's place is recorded, sign in first alone
- * decides, so no footer counts towards $20, no heads-up shows at $15, and crossing $20 does not cut the seven days
- * short. Nothing is loosened by it: the record keeps a hold D-71 already had (gated stays gated, and an earlier grace
- * end wins), and until the record is written D-71's hold, if it has one, still decides. Off (RELAY_SIGN_IN_FIRST=0),
+ * With RELAY_SIGN_IN_FIRST on (sign-in-first.ts, the default), a machine that is not signed in is held, new or not, with
+ * no days of grace (founder, 9 Nov 2026: Relay is not usable until you sign in). Work in progress still finishes, and
+ * offline or with nobody at the terminal nothing is held up. The $20 rule is retired while it is on. Off (RELAY_SIGN_IN_FIRST=0),
  * D-71 is the only rule, exactly as before.
  */
 
@@ -260,9 +256,7 @@ function spendRuleState(
 
 /**
  * Where this machine is on the way to signing in, and what that asks of the screens. Off, D-71's $20 decides. With
- * sign in first on (D-81, the default) the $20 is retired: once the machine's place is recorded, sign in first alone
- * decides (its record keeps any hold D-71 had, `noteSignInFirst`), and before that only a hold D-71 already has
- * (grace or gated) counts, never its footer or heads-up.
+ * sign in first on (D-81, the default) a machine that is not signed in is held.
  */
 export function spendGateState(options: SpendOptions = {}): SpendGateState {
 	const agentDir = options.agentDir ?? getAgentDir();
@@ -275,15 +269,9 @@ export function spendGateState(options: SpendOptions = {}): SpendGateState {
 	let graceUntil = spend.graceUntil;
 	let rule: SignInRule = "spend";
 	if (!signedIn && (options.signInFirst ?? signInFirstEnabled())) {
-		const first = signInFirstState(ledger, now);
-		if (first) {
-			state = first.state;
-			graceUntil = first.graceUntil;
-			rule = "first";
-		} else if (state === "footer" || state === "headsUp") {
-			// Not recorded yet: nothing counts towards $20 any more, and only a hold D-71 already has stands.
-			state = "free";
-		}
+		state = "gated";
+		graceUntil = undefined;
+		rule = "first";
 	}
 	return {
 		totalUsd,
@@ -295,53 +283,6 @@ export function spendGateState(options: SpendOptions = {}): SpendGateState {
 		...(ledger?.lastReminderAt ? { lastReminderAt: Date.parse(ledger.lastReminderAt) } : {}),
 		rule,
 	};
-}
-
-/** Sign in first's own answer, once the machine's place under it is recorded: grace while it lasts, gated after. */
-function signInFirstState(
-	ledger: SpendLedger | undefined,
-	now: number,
-): { state: "grace" | "gated"; graceUntil?: number } | undefined {
-	if (!ledger?.signInFirstSince) return undefined;
-	const until = ledger.signInFirstGraceUntil ? Date.parse(ledger.signInFirstGraceUntil) : undefined;
-	if (until !== undefined && now < until) return { state: "grace", graceUntil: until };
-	return { state: "gated", ...(until !== undefined ? { graceUntil: until } : {}) };
-}
-
-export interface NoteSignInFirstOptions extends SpendOptions {
-	/**
-	 * This machine used Relay before this start: first run was settled, the ledger had spend, or the one-time backfill
-	 * found past sessions. Read as the process starts, so this start's own first run cannot change it.
-	 */
-	usedBefore: boolean;
-}
-
-/**
- * Sign in first (D-81): the first time it applies to a machine that is not signed in, the machine's place is recorded,
- * once: when, and for a machine that already used Relay, the seven days it may keep working (D-71's grace). The record
- * keeps a hold D-71 already has, so retiring the $20 loosens nothing: a machine D-71 holds stays held, with no seven
- * days, and of two graces the earlier end is kept. Later calls change nothing. Off, or signed in, nothing is written.
- * Never throws.
- */
-export function noteSignInFirst(options: NoteSignInFirstOptions): void {
-	if (!(options.signInFirst ?? signInFirstEnabled())) return;
-	const agentDir = options.agentDir ?? getAgentDir();
-	if (relaySignedIn(agentDir) || readSpendLedger(agentDir)?.signInFirstSince) return;
-	const now = options.now ?? Date.now();
-	updateSpendLedger(
-		(ledger) => {
-			if (ledger.signInFirstSince) return;
-			ledger.signInFirstSince = new Date(now).toISOString();
-			const held = spendRuleState(ledger, false, now);
-			if (held.state === "gated") return;
-			const ends = [
-				...(options.usedBefore ? [now + SPEND_GRACE_MS] : []),
-				...(held.state === "grace" && held.graceUntil !== undefined ? [held.graceUntil] : []),
-			];
-			if (ends.length > 0) ledger.signInFirstGraceUntil = new Date(Math.min(...ends)).toISOString();
-		},
-		{ agentDir, now },
-	);
 }
 
 /** The gate holds: past $20, past any grace, not signed in, and relayevals.com answering. */

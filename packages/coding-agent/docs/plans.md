@@ -98,24 +98,14 @@ It prints what the machine can read about your team: the header with your role a
 
 ## Sign in first
 
-Relay asks a machine that is not signed in for a free Relay account right after install, before the first task: GitHub, Google, Agent ID or an email sign-in link. It replaces the $20 rule below, which applies only with `RELAY_SIGN_IN_FIRST=0`.
+Relay asks a machine that is not signed in for a free Relay account right after install, before the first task: GitHub, Google, Agent ID or an email sign-in link. Relay does not open without it.
 
 - **A new person** signs in as the first step of first run (`Welcome to Relay. Sign in to start, free:`), then connects AI. The browser opens relayevals.com/device with the code filled in and the way you picked shown first; with no browser, the short code is on screen to type on any device. Esc goes on to Connect AI, and the first new task or prompt waits for the sign-in, saved and sent the moment you are back.
-- **If you already use Relay**, you keep working for seven days, with one reminder a day, and the footer says `sign in to Relay by <day>`. After that, a new prompt waits for the sign-in. Work in progress always finishes. A machine the $20 rule already held stays held.
+- **If you already use Relay** and are not signed in, the next start asks you to sign in first. Work in progress always finishes.
 - **No $20 count.** No footer counts towards $20 and no heads-up shows at $15; the count itself goes on, as the [anonymous counts](settings.md#anonymous-usage-counts) carry it.
 - **Without a chat.** At a terminal, `relay -p` stops with "Sign in to Relay first. It's free and takes a minute." and exit code 5: run `relay login`, then run again. With nobody at the terminal (a pipe, cron, `CI`) and in RPC mode, it says once on stderr how to sign in and runs. It never waits for a sign-in.
 - **Offline**, nothing is held up, and the chat says so once. Nothing new is sent.
 
-## Sign in after $20 of work
-
-With `RELAY_SIGN_IN_FIRST=0`, Relay is free, with a free account once a machine has done $20 of model work through it. Signing in takes a minute with GitHub.
-
-- **Counted on the machine.** Every priced reply adds the list-price cost the footer shows to `~/.relay/agent/spend.json`: chats, subagents, scheduled check-ins and queue attempts, on an API key or a Claude or ChatGPT plan. The total itself stays on the machine: Relay sends only [anonymous counts](settings.md#anonymous-usage-counts), which carry it rounded down to whole dollars and never your code or prompts (see relayevals.com/privacy). It counts the same with telemetry off or `--offline`. The first start of a release that counts adds up past session files once, in the background, for a few seconds at most; a machine it finds already past $20 has seven days to sign in, with one reminder a day.
-- **In a chat.** From $10 the footer says `$<n> of $20 before sign-in`; in the seven days' grace, `$<n> of work · sign in by <day>`. At $15 a note above the editor offers to sign in now, once, after a reply. At $20 a new prompt is kept and a panel asks you to sign in; the message goes out the moment you are back. Esc leaves the chat readable, and `/account`, help, settings and quitting still work.
-- **Work in progress always finishes.** Only a new prompt, a new `relay -p` or a new `relay queue run` is asked. A reply, an agent's follow-up turns and a run already working are never stopped.
-- **Without a chat.** At a terminal, `relay -p` and `relay --mode json` stop with two lines and exit code 5, and so do an editor's ACP prompts and SDK programs: run `relay login` once, then run again. With nobody at the terminal (a pipe, cron, `CI`) and in RPC mode, they say so once on stderr and run. A new `relay queue run` is refused, wherever it starts, until you sign in; adding tasks is not, and the queue waits where you left it. Scheduled check-ins wait too, and the next chat says so.
-- **Offline.** When relayevals.com is not answering (the model catalogue's last hourly attempt failed), nobody is held up: the footer says `$<n> of work · we'll ask when you're back online`, and Relay asks again once it answers. It never makes a request of its own to find out.
-- **Signing in removes it**; signing out brings it back while the total is $20 or more. Right after a sign-in, the chat asks for your plan, which starts the [trial](#the-trial) on an account that has not had it, and says so: "Your 14-day Pro trial is on: Relay keeps working overnight on every repo."
 
 ## Upgrading a machine that is not signed in
 
@@ -142,7 +132,7 @@ The panel's Settings page has the same Upgrade, and signs the machine in first t
 
 ## How the agent knows
 
-A machine that is signed in to Relay asks `relayevals.com` which plan your account is on. A machine that is not signed in runs as Free, and asks nothing; after $20 of work it asks you to sign in ([above](#sign-in-after-20-of-work)).
+A machine that is signed in to Relay asks `relayevals.com` which plan your account is on. A machine that is not signed in runs as Free, and asks nothing.
 
 - **Once an hour.** The answer is kept in `~/.relay/agent/plan.json` and reused for an hour. It is asked for sooner when a trial or paid period it names has ended since.
 - **When it is asked.** By `relay plan`, `relay upgrade` and the queue commands, and by every session — interactive, `relay -p` and the daemon's — when it starts and before each turn, whenever the copy is missing or past its hour. A session asks in the background and never waits: its first turn may run on the copy it had, and the answer applies from the next turn. A new session that started on your default model only because the copy said Free moves to the planning model before its first turn, unless you chose a model.

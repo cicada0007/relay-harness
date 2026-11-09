@@ -30,6 +30,7 @@ function scratch(): string {
 }
 
 afterEach(() => {
+	vi.unstubAllEnvs();
 	stopCounting();
 	vi.restoreAllMocks();
 	while (dirs.length > 0) rmSync(dirs.pop() as string, { recursive: true, force: true });
@@ -85,6 +86,7 @@ describe("the $20 sign-in moments", () => {
 	});
 
 	it("REMINDER when the grace reminder is shown", () => {
+		vi.stubEnv("RELAY_SIGN_IN_FIRST", "0");
 		const agentDir = ledger(scratch(), 25, { graceUntil: new Date(Date.now() + 86_400_000).toISOString() });
 		const counts = countInto(agentDir);
 		gate(agentDir).controller.afterReply();
@@ -92,6 +94,7 @@ describe("the $20 sign-in moments", () => {
 	});
 
 	it("ASKED when a prompt is held at $20, NOT_NOW on Esc", () => {
+		vi.stubEnv("RELAY_SIGN_IN_FIRST", "0");
 		const agentDir = ledger(scratch(), 21);
 		const counts = countInto(agentDir);
 		const ui = gate(agentDir);

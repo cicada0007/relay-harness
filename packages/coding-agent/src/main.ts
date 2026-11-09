@@ -109,12 +109,9 @@ import {
 	trustProjectCode,
 } from "./core/project-trust.js";
 import { cachedPlan, refreshPlanIfStale } from "./core/relay-account/plan.js";
-import { signInFirstEnabled } from "./core/relay-account/sign-in-first.js";
 import {
 	backfillSpendOnce,
-	noteSignInFirst,
 	personPresent,
-	readSpendLedger,
 	SPEND_GATE_EXIT_CODE,
 	spendGateRefusalLines,
 	spendGateWarning,
@@ -1367,26 +1364,11 @@ export async function main(args: string[], options?: MainOptions) {
 	const agentDir = getAgentDir();
 	const startupSettingsManager = SettingsManager.create(cwd, agentDir);
 	const firstRunSettled = startupSettingsManager.getOnboardingShown();
-	// D-81: sign in first, off unless switched on. Whether this machine used Relay before is read before anything this
-	// start does: the ledger as it was, and the backfill's past sessions.
-	const signInFirst = appMode !== "daemon" && signInFirstEnabled();
-	const ledgerAtStart = signInFirst ? readSpendLedger(agentDir) : undefined;
 	// D-71: the one-time count of past sessions, in the background, and the gate for runs that are not a chat. A chat
 	// asks it on each new prompt; ACP asks it on each prompt from the editor.
 	const backfill = appMode !== "daemon" ? backfillSpendOnce({ agentDir }).catch(() => undefined) : undefined;
-	const signInFirstNoted = signInFirst
-		? backfill?.then((past) =>
-				noteSignInFirst({
-					agentDir,
-					usedBefore: firstRunSettled || (ledgerAtStart?.totalUsd ?? 0) > 0 || (past?.addedUsd ?? 0) > 0,
-				}),
-			)
-		: undefined;
 	if (appMode === "daemon") setCountsProcessRole("daemon");
 	if (appMode === "print" || appMode === "json" || appMode === "rpc") {
-		// The first run on a machine settles its place under sign in first before it is asked; the backfill behind it
-		// runs once ever, for a few seconds at most.
-		if (signInFirstNoted) await signInFirstNoted;
 		const verdict = spendRunVerdict(appMode === "rpc" ? false : personPresent(), { agentDir });
 		if (verdict.decision === "refuse") {
 			for (const line of spendGateRefusalLines(verdict.rule)) console.error(line);

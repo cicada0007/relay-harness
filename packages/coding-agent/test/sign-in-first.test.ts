@@ -16,10 +16,7 @@ import {
 } from "../src/core/relay-account/sign-in-first.js";
 import {
 	checkInMayStart,
-	noteSignInFirst,
 	personPresent,
-	readSpendLedger,
-	SPEND_GRACE_MS,
 	spendGateHolds,
 	spendGateNeedsYou,
 	spendGateQueueRefusal,
@@ -100,8 +97,6 @@ describe("off: exactly D-71", () => {
 		process.env[SIGN_IN_FIRST_ENV] = "0";
 		const dir = agentDir();
 		seed(dir, 0);
-		noteSignInFirst({ agentDir: dir, usedBefore: false });
-		expect(readSpendLedger(dir)?.signInFirstSince).toBeUndefined();
 		expect(spendGateState({ agentDir: dir })).toMatchObject({ state: "free", rule: "spend" });
 		expect(spendRunDecision(true, { agentDir: dir })).toBe("allow");
 		expect(checkInMayStart({ agentDir: dir })).toBe(true);
@@ -126,16 +121,10 @@ describe("off: exactly D-71", () => {
 });
 
 describe("on, a fresh machine", () => {
-	it("is asked before any work, once its place is recorded", () => {
+	it("is asked before any work", () => {
 		process.env[SIGN_IN_FIRST_ENV] = "1";
 		const dir = agentDir();
 		seed(dir, 0);
-		// Not recorded yet (the backfill has not settled): D-71 decides, and nothing is held up.
-		expect(spendGateState({ agentDir: dir })).toMatchObject({ state: "free", rule: "spend" });
-		noteSignInFirst({ agentDir: dir, usedBefore: false });
-		const ledger = readSpendLedger(dir);
-		expect(ledger?.signInFirstSince).toBeDefined();
-		expect(ledger?.signInFirstGraceUntil).toBeUndefined();
 		const state = spendGateState({ agentDir: dir });
 		expect(state).toMatchObject({ state: "gated", rule: "first", offline: false, totalUsd: 0 });
 		expect(spendGateHolds(state)).toBe(true);
@@ -145,7 +134,6 @@ describe("on, a fresh machine", () => {
 		process.env[SIGN_IN_FIRST_ENV] = "1";
 		const dir = agentDir();
 		seed(dir, 0);
-		noteSignInFirst({ agentDir: dir, usedBefore: false });
 		expect(spendRunVerdict(true, { agentDir: dir })).toEqual({ decision: "refuse", rule: "first" });
 		expect(spendRunVerdict(false, { agentDir: dir })).toEqual({ decision: "warn", rule: "first" });
 		expect(spendGateRefusalLines("first")).toEqual([
@@ -167,7 +155,6 @@ describe("on, a fresh machine", () => {
 		process.env[SIGN_IN_FIRST_ENV] = "1";
 		const dir = agentDir();
 		seed(dir, 0);
-		noteSignInFirst({ agentDir: dir, usedBefore: false });
 		const present = personPresent({ CI: "true" }, { isTTY: true }, { isTTY: true });
 		expect(present).toBe(false);
 		expect(spendRunDecision(present, { agentDir: dir })).toBe("warn");
@@ -177,7 +164,6 @@ describe("on, a fresh machine", () => {
 		process.env[SIGN_IN_FIRST_ENV] = "1";
 		const dir = agentDir();
 		seed(dir, 0);
-		noteSignInFirst({ agentDir: dir, usedBefore: false });
 		offline(dir);
 		const state = spendGateState({ agentDir: dir });
 		expect(state).toMatchObject({ state: "gated", rule: "first", offline: true });
@@ -190,7 +176,6 @@ describe("on, a fresh machine", () => {
 		process.env[SIGN_IN_FIRST_ENV] = "1";
 		const dir = agentDir();
 		seed(dir, 0);
-		noteSignInFirst({ agentDir: dir, usedBefore: false });
 		signIn(dir);
 		expect(spendGateState({ agentDir: dir })).toMatchObject({ state: "free", signedIn: true });
 		expect(spendRunDecision(true, { agentDir: dir })).toBe("allow");
@@ -198,105 +183,35 @@ describe("on, a fresh machine", () => {
 		expect(spendGateState({ agentDir: dir })).toMatchObject({ state: "gated", rule: "first" });
 	});
 
-	it("records nothing for a machine that is signed in", () => {
-		process.env[SIGN_IN_FIRST_ENV] = "1";
-		const dir = agentDir();
-		seed(dir, 0);
-		signIn(dir);
-		noteSignInFirst({ agentDir: dir, usedBefore: false });
-		expect(readSpendLedger(dir)?.signInFirstSince).toBeUndefined();
-	});
-
 	it("holds scheduled check-ins back until the sign-in", () => {
 		process.env[SIGN_IN_FIRST_ENV] = "1";
 		const dir = agentDir();
 		seed(dir, 0);
-		noteSignInFirst({ agentDir: dir, usedBefore: false });
 		expect(checkInMayStart({ agentDir: dir })).toBe(false);
 	});
 });
 
 describe("on, a machine that already uses Relay", () => {
-	it("keeps working for seven days, then is asked", () => {
-		process.env[SIGN_IN_FIRST_ENV] = "1";
-		const dir = agentDir();
-		seed(dir, 3.5);
-		const now = Date.parse("2026-10-23T12:00:00.000Z");
-		noteSignInFirst({ agentDir: dir, usedBefore: true, now });
-		expect(readSpendLedger(dir)?.signInFirstGraceUntil).toBe(new Date(now + SPEND_GRACE_MS).toISOString());
-		const grace = spendGateState({ agentDir: dir, now: now + 86_400_000 });
-		expect(grace).toMatchObject({ state: "grace", rule: "first", graceUntil: now + SPEND_GRACE_MS });
-		expect(spendGateHolds(grace)).toBe(false);
-		expect(spendRunDecision(true, { agentDir: dir, now: now + 86_400_000 })).toBe("allow");
-		expect(spendGateState({ agentDir: dir, now: now + SPEND_GRACE_MS + 1 })).toMatchObject({
-			state: "gated",
-			rule: "first",
-		});
-		expect(spendRunDecision(true, { agentDir: dir, now: now + SPEND_GRACE_MS + 1 })).toBe("refuse");
-	});
-
-	it("is recorded once: a later start neither restarts the seven days nor changes a new machine's place", () => {
-		process.env[SIGN_IN_FIRST_ENV] = "1";
-		const dir = agentDir();
-		seed(dir, 3.5);
-		const now = Date.parse("2026-10-23T12:00:00.000Z");
-		noteSignInFirst({ agentDir: dir, usedBefore: true, now });
-		noteSignInFirst({ agentDir: dir, usedBefore: true, now: now + 5 * 86_400_000 });
-		expect(readSpendLedger(dir)?.signInFirstGraceUntil).toBe(new Date(now + SPEND_GRACE_MS).toISOString());
-
-		const fresh = agentDir();
-		seed(fresh, 0);
-		noteSignInFirst({ agentDir: fresh, usedBefore: false, now });
-		noteSignInFirst({ agentDir: fresh, usedBefore: true, now: now + 1000 });
-		expect(readSpendLedger(fresh)?.signInFirstGraceUntil).toBeUndefined();
-	});
-
-	it("never loosens D-71: a machine already held at $20 stays held, and the earlier of two graces ends first", () => {
-		process.env[SIGN_IN_FIRST_ENV] = "1";
-		const now = Date.parse("2026-10-23T12:00:00.000Z");
-		const held = agentDir();
-		seed(held, 25);
-		// Before the record, D-71's hold stands.
-		expect(spendGateState({ agentDir: held, now })).toMatchObject({ state: "gated", rule: "spend" });
-		noteSignInFirst({ agentDir: held, usedBefore: true, now });
-		expect(readSpendLedger(held)?.signInFirstGraceUntil).toBeUndefined();
-		expect(spendGateState({ agentDir: held, now })).toMatchObject({ state: "gated", rule: "first" });
-
-		const both = agentDir();
-		seed(both, 25, { graceUntil: new Date(now + 2 * 86_400_000).toISOString() });
-		noteSignInFirst({ agentDir: both, usedBefore: true, now });
-		expect(spendGateState({ agentDir: both, now })).toMatchObject({
-			state: "grace",
-			rule: "first",
-			graceUntil: now + 2 * 86_400_000,
-		});
-	});
-
-	it("retires the $20: no footer or heads-up, and crossing $20 does not cut the seven days short", () => {
+	it("has no days of grace: it is asked now, even with a grace an earlier version recorded", () => {
 		process.env[SIGN_IN_FIRST_ENV] = "1";
 		const now = Date.parse("2026-10-23T12:00:00.000Z");
 		const dir = agentDir();
-		seed(dir, 12);
-		// Not recorded yet: D-71's footer at $12 is gone, and nothing is held.
-		expect(spendGateState({ agentDir: dir, now })).toMatchObject({ state: "free", rule: "spend" });
-		noteSignInFirst({ agentDir: dir, usedBefore: true, now });
-		seed(dir, 40, {
-			signInFirstSince: new Date(now).toISOString(),
-			signInFirstGraceUntil: new Date(now + SPEND_GRACE_MS).toISOString(),
+		seed(dir, 3.5, {
+			signInFirstSince: new Date(now - 86_400_000).toISOString(),
+			signInFirstGraceUntil: new Date(now + 6 * 86_400_000).toISOString(),
 		});
-		expect(spendGateState({ agentDir: dir, now: now + 86_400_000 })).toMatchObject({
-			state: "grace",
-			rule: "first",
-			graceUntil: now + SPEND_GRACE_MS,
-		});
+		const state = spendGateState({ agentDir: dir, now });
+		expect(state).toMatchObject({ state: "gated", rule: "first" });
+		expect(state.graceUntil).toBeUndefined();
+		expect(spendRunDecision(true, { agentDir: dir, now })).toBe("refuse");
 	});
 
-	it("leaves D-71's heads-up out: during the seven days the reminder is sign in first's", () => {
+	it("retires the $20: the rule is sign in first's at any spend", () => {
 		process.env[SIGN_IN_FIRST_ENV] = "1";
-		const dir = agentDir();
-		seed(dir, 16);
-		const now = Date.now();
-		noteSignInFirst({ agentDir: dir, usedBefore: true, now });
-		expect(spendGateState({ agentDir: dir, now })).toMatchObject({ state: "grace", rule: "first" });
+		for (const spent of [0, 12, 16, 40]) {
+			const dir = agentDir();
+			seed(dir, spent);
+			expect(spendGateState({ agentDir: dir })).toMatchObject({ state: "gated", rule: "first" });
+		}
 	});
 });

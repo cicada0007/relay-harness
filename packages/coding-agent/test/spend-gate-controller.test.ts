@@ -82,6 +82,8 @@ function proPlan(source: RelayPlan["source"]): PlanState {
 /** Never answers: the plan service is slow or gone. */
 const NO_ANSWER = (): Promise<PlanState> => new Promise<PlanState>(() => {});
 
+let quitCalls = 0;
+
 function harness(
 	dir: string,
 	now?: () => number,
@@ -109,6 +111,9 @@ function harness(
 		focus: () => {},
 		focusEditor: () => {},
 		typeIntoEditor: (key) => typed.push(key),
+		quit: () => {
+			quitCalls++;
+		},
 		setPlaceholder: (text) => placeholders.push(text),
 		createDriver: (state, linked, reason) => {
 			setState = state;
@@ -467,12 +472,12 @@ describe("sign in first, in a chat", () => {
 		expect(ui.screen()).toBe(
 			plain([
 				"Sign in to Relay",
-				"Relay now asks everyone to sign in. It's still free, and signing in gets you more of it:",
+				"Sign in to use Relay. It's free, and signing in gets you more of it:",
 				"· Pro free for 14 days. Relay keeps working overnight on every repo, even after you close the terminal.",
 				"· Apps in one click. Add Linear, Figma, Sentry and 20 more on relayevals.com, and they're ready here.",
 				`· Every ${machine} in one place. Send keys, apps and secrets to any of your machines from the browser.`,
-				`It takes a minute, with GitHub, Google, Agent ID or an email link. Your message is saved and goes out the moment you're back. We see this ${machine}'s name and what each session cost, never your code, prompts or files.`,
-				"[Enter] Sign in [Esc] Not now, I'm just reading",
+				`It takes a minute, with GitHub, Google, Agent ID or an email link. We see this ${machine}'s name and what each session cost, never your code, prompts or files.`,
+				"[Enter] Sign in [Ctrl+C] Quit",
 				"The two of us who build Relay",
 			]),
 		);
@@ -487,29 +492,42 @@ describe("sign in first, in a chat", () => {
 		expect(ui.gate.footerLabel()).toBeUndefined();
 	});
 
-	it("lets somebody who already used Relay keep working for seven days, with one reminder a day", () => {
-		let now = Date.parse("2026-10-23T12:00:00.000Z");
-		const until = now + 7 * 86_400_000;
-		const dir = placed(4, until);
-		const ui = harness(dir, () => now);
-		expect(ui.gate.footerLabel()).toBe(`sign in to Relay by ${formatDay(until)}`);
-		expect(ui.gate.submitPrompt("keep going", undefined)).toBe(false);
-		ui.gate.afterReply();
-		expect(ui.screen()).toBe(
-			plain([
-				`Relay now asks everyone to sign in. You can keep working on this ${machine} until ${formatDay(until)}. It's free and takes a minute. Want to do it now?`,
-				"[Enter] Sure, sign in [L] Later",
-			]),
-		);
-		ui.press("L");
-		now += 3_600_000;
-		ui.gate.afterReply();
-		expect(ui.screen()).toBe("");
-		now += 24 * 3_600_000;
-		ui.gate.afterReply();
-		expect(ui.screen()).toContain("Relay now asks everyone to sign in.");
+	it("opens on the sign-in and lets nothing past it until signed in", async () => {
+		const ui = harness(agentDir(4));
+		let released = false;
+		void ui.gate.requireSignIn().then(() => {
+			released = true;
+		});
+		expect(ui.screen()).toContain("Sign in to use Relay.");
+		expect(ui.screen()).not.toContain("Not now");
+		// Esc and typing do nothing.
+		ui.press(ESC);
+		ui.press("h");
+		expect(ui.screen()).toContain("Sign in to use Relay.");
+		// Stopping a sign-in comes back here, and a failed one offers no way round.
 		ui.press("\r");
-		expect(ui.reasons).toEqual(["grace"]);
+		ui.press("q");
+		expect(ui.screen()).toContain("Sign in to use Relay.");
+		ui.press("\r");
+		ui.linked(account());
+		await vi.waitFor(() => expect(released).toBe(true));
+		expect(ui.screen()).toBe("");
+	});
+
+	it("quits on Ctrl+C from the required sign-in", () => {
+		const before = quitCalls;
+		const ui = harness(agentDir(0));
+		void ui.gate.requireSignIn();
+		ui.press("\x03");
+		expect(quitCalls).toBe(before + 1);
+	});
+
+	it("does not hold a machine that is signed in, or offline", async () => {
+		const signedIn = agentDir(0);
+		saveRelayAccount(account(), relayAccountPath(signedIn));
+		const ui = harness(signedIn);
+		await ui.gate.requireSignIn();
+		expect(ui.screen()).toBe("");
 	});
 
 	it("asks once the seven days are over, never stopping a reply", () => {
@@ -535,8 +553,7 @@ describe("sign in first, in a chat", () => {
 		expect(ui.said).toEqual([["warning", OFFLINE_LINE]]);
 	});
 
-	it("is not asked of a machine whose place is not recorded yet, nor of one signed in", () => {
-		expect(harness(agentDir(0)).gate.submitPrompt("go", undefined)).toBe(false);
+	it("is not asked of a machine that is signed in", () => {
 		const signedIn = placed(0);
 		saveRelayAccount(account(), relayAccountPath(signedIn));
 		const ui = harness(signedIn);

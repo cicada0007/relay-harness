@@ -7,7 +7,7 @@
  * each screen is shown.
  */
 
-import { type Component, type Focusable, getKeybindings, visibleWidth, wrapTextWithAnsi } from "@relay/tui";
+import { type Component, type Focusable, getKeybindings, matchesKey, visibleWidth, wrapTextWithAnsi } from "@relay/tui";
 import type { SignInRule } from "../../../core/relay-account/spend.js";
 import { theme } from "../theme/theme.js";
 import { renderHairlineBox } from "./hairline-box.js";
@@ -27,7 +27,13 @@ export type SpendPanelState =
 	  }
 	| { kind: "failed"; message: string };
 
-export type SpendPanelAction = "sign-in" | "dismiss" | "stop" | "type";
+export type SpendPanelAction = "sign-in" | "dismiss" | "stop" | "type" | "quit";
+
+/** Whether the panel may not be put off, carried through the sign-in's own states from the gate that opened it. */
+function requiredBy(state: SpendPanelState, before: boolean): boolean {
+	if (state.kind === "gate") return state.rule === "first";
+	return state.kind === "note" ? false : before;
+}
 
 /** "Mac" on macOS, "machine" elsewhere. */
 export type MachineWord = "Mac" | "machine";
@@ -38,12 +44,16 @@ export function machineWord(platform: NodeJS.Platform = process.platform): Machi
 
 export class SpendPanelComponent implements Component, Focusable {
 	focused = false;
+	/** Signing in cannot be put off (sign in first): no "Not now", and no key gets past the panel. Ctrl+C quits Relay. */
+	private required: boolean;
 
 	constructor(
 		private state: SpendPanelState,
 		private readonly machine: MachineWord,
 		private readonly onAction: (action: SpendPanelAction, key?: string) => void,
-	) {}
+	) {
+		this.required = requiredBy(state, false);
+	}
 
 	getState(): SpendPanelState {
 		return this.state;
@@ -51,6 +61,7 @@ export class SpendPanelComponent implements Component, Focusable {
 
 	setState(state: SpendPanelState): void {
 		this.state = state;
+		this.required = requiredBy(state, this.required);
 	}
 
 	invalidate(): void {}
@@ -58,6 +69,10 @@ export class SpendPanelComponent implements Component, Focusable {
 	handleInput(data: string): void {
 		const kb = getKeybindings();
 		const state = this.state;
+		if (this.required && matchesKey(data, "ctrl+c")) {
+			this.onAction("quit");
+			return;
+		}
 		if (state.kind === "starting" || state.kind === "waiting") {
 			if (data === "q" || data === "Q" || kb.matches(data, "tui.select.cancel")) this.onAction("stop");
 			return;
@@ -66,6 +81,7 @@ export class SpendPanelComponent implements Component, Focusable {
 			this.onAction("sign-in");
 			return;
 		}
+		if (this.required) return;
 		if (kb.matches(data, "tui.select.cancel") || (state.kind === "note" && (data === "l" || data === "L"))) {
 			this.onAction("dismiss");
 			return;
@@ -96,7 +112,9 @@ export class SpendPanelComponent implements Component, Focusable {
 					[
 						[theme.bold(theme.fg("text", "Sign in to keep going"))],
 						[theme.fg("warning", this.state.message)],
-						[`${key("Enter")} Try again   ${theme.fg("muted", `${quietKey("Esc")} Not now`)}`],
+						[
+							`${key("Enter")} Try again${this.required ? `   ${theme.fg("muted", `${quietKey("Ctrl+C")} Quit`)}` : `   ${theme.fg("muted", `${quietKey("Esc")} Not now`)}`}`,
+						],
 					],
 					width,
 				);
@@ -122,7 +140,7 @@ export class SpendPanelComponent implements Component, Focusable {
 				theme.fg(
 					"text",
 					first
-						? "Relay now asks everyone to sign in. It's still free, and signing in gets you more of it:"
+						? "Sign in to use Relay. It's free, and signing in gets you more of it:"
 						: `You've done $20 of work with Relay on this ${machine}. Relay is still free, and signing in gets you more of it:`,
 				),
 				point(
@@ -142,12 +160,14 @@ export class SpendPanelComponent implements Component, Focusable {
 				theme.fg(
 					"muted",
 					first
-						? `It takes a minute, with GitHub, Google, Agent ID or an email link. Your message is saved and goes out the moment you're back. We see this ${machine}'s name and what each session cost, never your code, prompts or files.`
+						? `It takes a minute, with GitHub, Google, Agent ID or an email link. We see this ${machine}'s name and what each session cost, never your code, prompts or files.`
 						: `One minute with GitHub. Your message is saved and goes out the moment you're back. We see this ${machine}'s name and what each session cost, never your code, prompts or files.`,
 				),
 			],
 			[
-				`${key("Enter")} ${first ? "Sign in" : "Sign in with GitHub"}   ${theme.fg("muted", `${quietKey("Esc")} Not now, I'm just reading`)}`,
+				first
+					? `${key("Enter")} Sign in   ${theme.fg("muted", `${quietKey("Ctrl+C")} Quit`)}`
+					: `${key("Enter")} Sign in with GitHub   ${theme.fg("muted", `${quietKey("Esc")} Not now, I'm just reading`)}`,
 			],
 			[theme.fg("dim", "The two of us who build Relay")],
 		];

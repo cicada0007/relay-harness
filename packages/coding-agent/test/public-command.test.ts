@@ -87,6 +87,11 @@ import { handlePublicCommand } from "../src/cli/public-command.js";
 import { updateArgsIncludeSelf } from "../src/modes/interactive/interactive-mode.js";
 import { isSelfUpdateSource } from "../src/package-manager-cli.js";
 
+// These pin the words shown while sign in first is on, read as the modules load; vitest.config.ts turns it off.
+vi.hoisted(() => {
+	process.env.RELAY_SIGN_IN_FIRST = "1";
+});
+
 describe("public command routing", () => {
 	beforeEach(() => {
 		mocks.daemonCommands.length = 0;

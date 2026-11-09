@@ -1542,6 +1542,7 @@ export class InteractiveMode {
 			send: (text, images) =>
 				this.agentConnection.prompt(text, { streamingBehavior: "steer", queueIfBusy: true, images }),
 			say: (line, tone) => this.showSpendGateLine(line, tone),
+			quit: () => void this.shutdown(),
 		});
 		this.subagentSummaryLine = new SubagentSummaryLine(
 			() => this.getTrayLocationLabel(),
@@ -1579,6 +1580,16 @@ export class InteractiveMode {
 				if (cost === undefined || cost <= 0) return undefined;
 				const estimate = isClaudePlanModel(this.getCurrentModel()) ? ` (${CLAUDE_PLAN_COST_LABEL})` : "";
 				return theme.fg("muted", `${cost < 10 ? `$${cost.toFixed(2)}` : `$${Math.round(cost)}`}${estimate}`);
+			},
+		});
+		// The person signed in, at the right end of the status line; the first thing to go when the line is short.
+		this.chatSurface.addStatusSegment({
+			id: "account",
+			side: "right",
+			order: 90,
+			render: () => {
+				const login = this.signedInLogin();
+				return login ? theme.fg("text", `@${login}`) : undefined;
 			},
 		});
 		this.startPlanUsage();
@@ -2301,6 +2312,8 @@ export class InteractiveMode {
 		// chat; nothing is sent until it has been shown.
 		const countsNotice = pendingCountsNotice();
 		await this.runStartupOnboarding();
+		// Relay is not usable until it is signed in: anything first run left unsigned stops here.
+		await this.spendGate?.requireSignIn();
 		if (countsNotice && !this.countsNoticeUnderWelcome) {
 			this.showCountsNotice(countsNotice);
 			markCountsNoticeShown();
@@ -2364,6 +2377,17 @@ export class InteractiveMode {
 			return "suppress";
 		}
 		return "show";
+	}
+
+	private signedInName: { at: number; login: string | null } | undefined;
+
+	/** The GitHub name of this machine's Relay account, read again every few seconds: the status line asks on every frame. */
+	private signedInLogin(): string | null {
+		const now = Date.now();
+		if (this.signedInName && now - this.signedInName.at < 5_000) return this.signedInName.login;
+		const login = loadRelayAccount()?.githubLogin ?? null;
+		this.signedInName = { at: now, login };
+		return login;
 	}
 
 	private getOnboardingState(): OnboardingStartupState {
