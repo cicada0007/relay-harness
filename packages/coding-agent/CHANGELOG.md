@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.130] - 2026-11-09
+
+- Relay needs a free account to use. Anyone not signed in now sees the sign-in as soon as Relay opens, new or not. There is no "Not now" and no seven-day grace; Ctrl+C quits. Work already running still finishes, and being offline holds nothing up.
+- The status line shows who is signed in, at its right end (`@yourname`).
+
 ## [0.6.129] - 2026-11-09
 
 - `relay` opens in the folder you start it in, every time. Started in your home folder it no longer jumps to your most recent repo.
