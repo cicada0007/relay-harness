@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.129] - 2026-11-09
+
+- `relay` opens in the folder you start it in, every time. Started in your home folder it no longer jumps to your most recent repo.
+- A simpler status line, the same at every width: the repo and branch, how many tasks are running, how many need you, and one number per plan (`claude 6% · codex 0%`, the higher of its 5-hour and weekly use). The queued, waiting and idle words, the `5h`/`wk` split and the `? keys` label are gone; the `?` key still works.
+
 ## [0.6.128] - 2026-11-06
 
 - Tasks start on their own. The chat's task card still reads your request and shows its requirements, then starts the task without waiting for Enter. The card says it started on its own, how to stop it, and where to change this. To be asked first, set `/settings › ask to start` to `hard` (only hard tasks ask) or `every` (`[tasks] ask_to_start` in `.relay/config.toml`). A request with nothing Relay can test still gets its one question, a folder that is not ready still says what to fix, and a task said in `/chat` still asks.
