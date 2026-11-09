@@ -1,2 +1,0 @@
-- Relay needs a free account to use. Anyone not signed in now sees the sign-in as soon as Relay opens, new or not. There is no "Not now" and no seven-day grace; Ctrl+C quits. Work already running still finishes, and being offline holds nothing up.
-- The status line shows who is signed in, at its right end (`@yourname`).
