@@ -1567,7 +1567,6 @@ export class InteractiveMode {
 			// D-107 / M03: the plan meter on the right.
 			planMeter: (columns, room) => this.renderPlanMeter(columns, room),
 			// T05: while something is typed, the prompt's keys move to the status line.
-			typing: () => this.editor === this.defaultEditor && this.defaultEditor.getText().trim() !== "",
 		});
 		// Decision 4: dollars only when the chat runs on an API key, never on a Claude or ChatGPT plan.
 		this.chatSurface.addStatusSegment({

@@ -238,10 +238,10 @@ export function chatModePart(): ChatSurfacePart {
 					if (!mode.active()) return undefined;
 					const board = context.board;
 					const others = board
-						? countWords(
-								{ ...board, views: board.views.filter((view) => !NEEDS_YOU_STATES.includes(view.state)) },
-								context.columns,
-							)
+						? countWords({
+								...board,
+								views: board.views.filter((view) => !NEEDS_YOU_STATES.includes(view.state)),
+							})
 						: "";
 					return [theme.fg("muted", "chat"), ...(others ? [others] : [])].join(theme.fg("muted", " · "));
 				},

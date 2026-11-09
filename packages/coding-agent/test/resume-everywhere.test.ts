@@ -1,8 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { rmSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
-import { startFolder } from "../src/cli/repo-screens.js";
 import { type PastChat, resumeRows } from "../src/modes/interactive/components/command-set.js";
 
 const made: string[] = [];
@@ -31,20 +30,5 @@ describe("/resume lists every chat (6 Nov 2026)", () => {
 		expect(rows[0]?.line).not.toContain("·");
 		expect(rows[1]?.line).toMatch(/chat b {2}· ~$/u);
 		expect(rows[2]?.line).toMatch(/chat c {2}· ~\/linkly$/u);
-	});
-});
-
-describe("relay started outside a repo (6 Nov 2026)", () => {
-	test("from home it opens the last repo still on disk; elsewhere, or with none, it stays", () => {
-		const home = mkdtempSync(join(tmpdir(), "home-"));
-		made.push(home);
-		const linkly = join(home, "linkly");
-		mkdirSync(linkly);
-		const gone = join(home, "gone");
-		const isRepo = (path: string) => path === linkly;
-		expect(startFolder(home, [{ path: gone }, { path: linkly }], isRepo, home)).toBe(linkly);
-		expect(startFolder(home, [], isRepo, home)).toBe(home);
-		const other = join(home, "notes");
-		expect(startFolder(other, [{ path: linkly }], isRepo, home)).toBe(other);
 	});
 });

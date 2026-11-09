@@ -55,7 +55,8 @@ describe("T09 · watching the task log", () => {
 		const design = golden("T09").rows[39]!;
 		const [left, right] = design.trimEnd().split(/ {4,}(?=claude 5h)/u) as [string, string];
 		const shorter = left.replace(" · 0 need you", "");
-		const status = `${shorter}${" ".repeat(137 - shorter.length - right.length)}${right}`;
+		const meterOnly = right.replace(/ {4}\? keys$/u, "");
+		const status = `${shorter}${" ".repeat(137 - shorter.length - meterOnly.length)}${meterOnly}`;
 		expectSpecRows("T09", rows.slice(35, 40), {
 			at: 35,
 			amend: [{ row: 39, k: "K17", text: status }],

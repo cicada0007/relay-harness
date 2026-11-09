@@ -71,11 +71,11 @@ describe("T20 · /chat, and turning it into a task", () => {
 		expect(roleDiffs(g, 37, 37, [row])).toEqual([]);
 	});
 
-	test("row 39: the status line says chat where the counts start, and esc leave chat before ? keys", async () => {
+	test("row 39: the status line says chat where the counts start, and esc leave chat after the meter", async () => {
 		const { chat } = await screen();
 		const line = textRows(statusLine([streamExports], readings([38, 53], [21, 31]), chat.surface).render(width))[0]!;
-		expect(line.startsWith("scriptonia main · chat · 1 running")).toBe(true);
-		expect(line).toMatch(/claude 5h 38% · wk 53% {2}│ {2}codex 5h 21% · wk 31% {2,}esc leave chat {2,}\? keys$/u);
+		expect(line.startsWith("scriptonia · main · chat · 1 running")).toBe(true);
+		expect(line).toMatch(/claude 53% · codex 31% {2}esc leave chat$/u);
 		// Decision 14 (K17): no "0 need you".
 		expect(line).not.toContain("need you");
 	});

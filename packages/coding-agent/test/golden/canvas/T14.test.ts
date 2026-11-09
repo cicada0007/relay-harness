@@ -122,7 +122,8 @@ describe("T14 · reviewing the diff here", () => {
 		// Row 20 is drawn 140 columns wide on the canvas's 137-column terminal (indented 7), so it cannot be drawn as is:
 		// here it starts under "you on 16" so all of it shows. Its words are the design's; every other row is exact.
 		expectGoldenRows("T14", rows.slice(0, 20), { at: 0 });
-		expectGoldenRows("T14", rows.slice(21), { at: 21 });
+		expectGoldenRows("T14", rows.slice(21, 39), { at: 21 });
+		expect(plain(rows[39]!)).toMatch(/codex 5h 29% · wk 33%$/u);
 		const design = golden("T14").rows[20]!.trim();
 		expect(plain(rows[20]!).trim()).toBe(design);
 		expect(plain(rows[20]!).indexOf("enter")).toBe(40);

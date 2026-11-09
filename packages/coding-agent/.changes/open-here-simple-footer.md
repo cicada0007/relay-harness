@@ -1,0 +1,2 @@
+- `relay` opens in the folder you start it in, every time. Started in your home folder it no longer jumps to your most recent repo.
+- A simpler status line, the same at every width: the repo and branch, how many tasks are running, how many need you, and one number per plan (`claude 6% · codex 0%`, the higher of its 5-hour and weekly use). The queued, waiting and idle words, the `5h`/`wk` split and the `? keys` label are gone; the `?` key still works.

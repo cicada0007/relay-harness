@@ -21,4 +21,4 @@ Queued
 ───────────────────────────────────────────────────────────────────────────────────
 ›  a task, or /                                         enter send · ctrl+j newline
 ───────────────────────────────────────────────────────────────────────────────────
-scriptonia main · 1 running ·  2  need you · claude 34%·52 │ codex 18%·30         ?
+scriptonia · main · 1 running ·  2  need you                 claude 52% · codex 30%

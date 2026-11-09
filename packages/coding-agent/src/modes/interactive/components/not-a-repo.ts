@@ -171,7 +171,7 @@ export function renderNotARepo(data: NotARepoData, state: NotARepoState, width: 
 	const meter = meterLine(data.usage);
 	const foot = [
 		ruleRow(width),
-		splitRow(`${ink.white(data.where)} ${ink.dim("· not a repo")}`, [ink.dim(meter), ink.dim("? keys")], width),
+		splitRow(`${ink.white(data.where)} ${ink.dim("· not a repo")}`, [ink.dim(meter)], width),
 	];
 	return anchorFoot(lines, foot, rows - 2);
 }

@@ -538,7 +538,7 @@
   },
   {
    "row": 39,
-   "text": "scriptonia main · 1 running · 1 queued ·  3  need you                          claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%    ? keys",
+   "text": "scriptonia · main · 1 running ·  3  need you                                                                       claude 52% · codex 30%",
    "runs": [
     {
      "col": 0,
@@ -549,35 +549,35 @@
     },
     {
      "col": 11,
-     "text": "main · 1 running · 1 queued ·",
+     "text": "· main · 1 running · ",
      "role": "dim",
      "fg": "#8A8A8A",
      "bg": null
     },
     {
-     "col": 41,
+     "col": 32,
      "text": " ",
      "role": "text on inverse",
      "fg": "#101010",
      "bg": "#E4E4E4"
     },
     {
-     "col": 42,
+     "col": 33,
      "text": "3",
      "role": "faint on inverse",
      "fg": "#101010",
      "bg": "#E4E4E4"
     },
     {
-     "col": 43,
+     "col": 34,
      "text": "  ",
      "role": "text on inverse",
      "fg": "#101010",
      "bg": "#E4E4E4"
     },
     {
-     "col": 45,
-     "text": "need you                          claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%    ? keys",
+     "col": 36,
+     "text": "need you                                                                       claude 52% · codex 30%",
      "role": "dim",
      "fg": "#8A8A8A",
      "bg": null
