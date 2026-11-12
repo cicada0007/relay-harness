@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.131] - 2026-11-12
+
+- Relay opens with a banner: its capsule logo in violet with the baton inside, a greeting with your name, your agents and the folder you are in. The baton slides in once as Relay opens (not under reduced motion). A terminal under 64 columns or 30 rows keeps the one quiet line.
+- Signing in lists the ways in by name: Continue with GitHub, Google or Agent ID. Pick one with ↑↓ or its number and Enter opens the browser on that way. It is the same on first run and on the sign-in a returning person sees, and the keys under it say what they do (no more "esc back" where there is nothing to go back to).
+
 ## [0.6.130] - 2026-11-09
 
 - Relay needs a free account to use. Anyone not signed in now sees the sign-in as soon as Relay opens, new or not. There is no "Not now" and no seven-day grace; Ctrl+C quits. Work already running still finishes, and being offline holds nothing up.
