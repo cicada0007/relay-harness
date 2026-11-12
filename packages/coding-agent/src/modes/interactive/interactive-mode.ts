@@ -295,7 +295,7 @@ import { BashExecutionComponent } from "./components/bash-execution.js";
 import { BorderedLoader } from "./components/bordered-loader.js";
 import { BranchSummaryMessageComponent } from "./components/branch-summary-message.js";
 import { type FullPaneOverlayOptions, showFullPaneOverlay } from "./components/centered-overlay.js";
-import { ChatHeaderLine, type HeaderAgent, headerText, updateNews, welcomeKind } from "./components/chat-header.js";
+import { ChatBanner, type HeaderAgent, headerText, updateNews, welcomeKind } from "./components/chat-header.js";
 import {
 	type ChatAgentEvent,
 	ChatSurface,
@@ -2003,7 +2003,18 @@ export class InteractiveMode {
 			const headerData = this.chatHeaderData();
 			// On a banner start the Home block draws the banner (its right half is Home's Needs you and Running).
 			const header = new Container();
-			if (!this.welcome) header.addChild(new ChatHeaderLine(headerData));
+			// 12 Nov 2026 ("make it tasteful"): where there is room the top is the banner, the capsule with its baton,
+			// a greeting by name, the agents and the folder; the baton slides in once under full motion.
+			if (!this.welcome) {
+				const login = () => this.signedInLogin();
+				header.addChild(
+					new ChatBanner(headerData, {
+						rows: () => this.ui.terminal.rows,
+						account: () => (login() ? `@${login()}` : undefined),
+						...(motionFromEnv() === "full" ? { slide: { requestRender: () => this.ui.requestRender() } } : {}),
+					}),
+				);
+			}
 			if (verboseInstructions) header.addChild(new Text(verboseInstructions, 1, 0));
 			this.builtInHeader = header;
 			if (this.welcome) this.settingsManager.setLastWelcomeVersion(this.version);

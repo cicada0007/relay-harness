@@ -9,8 +9,10 @@
 
 import { type Component, type Focusable, getKeybindings, matchesKey, visibleWidth, wrapTextWithAnsi } from "@relay/tui";
 import type { SignInRule } from "../../../core/relay-account/spend.js";
+import { brand } from "../onboarding-canvas.js";
 import { theme } from "../theme/theme.js";
 import { renderHairlineBox } from "./hairline-box.js";
+import { SIGN_IN_CHOICES, type SignInWay } from "./relay-sign-in.js";
 
 export type SpendPanelState =
 	| { kind: "note"; text: string }
@@ -26,6 +28,9 @@ export type SpendPanelState =
 			browserOpened: boolean;
 	  }
 	| { kind: "failed"; message: string };
+
+/** The sign-in-first gate's box: a page wide at most, so nothing in it wraps on a wide terminal. */
+const FIRST_GATE_WIDTH = 76;
 
 export type SpendPanelAction = "sign-in" | "dismiss" | "stop" | "type" | "quit";
 
@@ -46,11 +51,13 @@ export class SpendPanelComponent implements Component, Focusable {
 	focused = false;
 	/** Signing in cannot be put off (sign in first): no "Not now", and no key gets past the panel. Ctrl+C quits Relay. */
 	private required: boolean;
+	/** The row of the ways in the cursor is on, and the way a failed sign-in tries again. */
+	private selected = 0;
 
 	constructor(
 		private state: SpendPanelState,
 		private readonly machine: MachineWord,
-		private readonly onAction: (action: SpendPanelAction, key?: string) => void,
+		private readonly onAction: (action: SpendPanelAction, key?: string, provider?: SignInWay["provider"]) => void,
 	) {
 		this.required = requiredBy(state, false);
 	}
@@ -77,11 +84,23 @@ export class SpendPanelComponent implements Component, Focusable {
 			if (data === "q" || data === "Q" || kb.matches(data, "tui.select.cancel")) this.onAction("stop");
 			return;
 		}
+		if (this.required) {
+			// The ways in, by name: ↑↓ or a row's number, then Enter. A failed sign-in tries the same way again.
+			if (state.kind === "gate") {
+				if (kb.matches(data, "tui.select.up")) this.selected = Math.max(0, this.selected - 1);
+				if (kb.matches(data, "tui.select.down"))
+					this.selected = Math.min(SIGN_IN_CHOICES.length - 1, this.selected + 1);
+				const numbered = SIGN_IN_CHOICES.findIndex((choice) => choice.key === data);
+				if (numbered >= 0) this.selected = numbered;
+				if (numbered < 0 && !kb.matches(data, "tui.select.confirm")) return;
+			} else if (!kb.matches(data, "tui.select.confirm")) return;
+			this.onAction("sign-in", undefined, SIGN_IN_CHOICES[this.selected]?.provider);
+			return;
+		}
 		if (kb.matches(data, "tui.select.confirm")) {
 			this.onAction("sign-in");
 			return;
 		}
-		if (this.required) return;
 		if (kb.matches(data, "tui.select.cancel") || (state.kind === "note" && (data === "l" || data === "L"))) {
 			this.onAction("dismiss");
 			return;
@@ -96,7 +115,10 @@ export class SpendPanelComponent implements Component, Focusable {
 			case "note":
 				return this.renderNote(this.state.text, width);
 			case "gate":
-				return this.renderBox(this.gateLines(this.state.rule ?? "spend"), width);
+				return this.renderBox(
+					this.gateLines(this.state.rule ?? "spend"),
+					this.state.rule === "first" ? Math.min(width, FIRST_GATE_WIDTH) : width,
+				);
 			case "starting":
 				return this.renderBox(
 					[
@@ -134,14 +156,34 @@ export class SpendPanelComponent implements Component, Focusable {
 		const point = (lead: string, rest: string) =>
 			`${theme.fg("accent", "·")} ${theme.bold(theme.fg("text", lead))} ${theme.fg("muted", rest)}`;
 		const first = rule === "first";
+		// Sign in first (12 Nov 2026, "make it tasteful"): the ways in come first, by name, then what signing in gets
+		// you, one short line each, in a box no wider than a page.
+		if (first) {
+			return [
+				[`${brand.title("Sign in to Relay")}  ${theme.fg("muted", "free · takes a minute")}`],
+				SIGN_IN_CHOICES.map((choice, index) =>
+					index === this.selected
+						? theme.fg("success", `❯ ${index + 1}. ${choice.label}`)
+						: `  ${theme.fg("text", `${index + 1}. ${choice.label}`)}`,
+				),
+				[
+					point("Pro free for 14 days.", "Relay keeps working overnight, on every repo."),
+					point("Apps in one click.", "Linear, Figma, Sentry and 20 more, ready here."),
+					point(`Every ${machine} in one place.`, "Keys, apps and secrets, from the browser."),
+				],
+				[
+					theme.fg("muted", `We see this ${machine}'s name and what each session cost,`),
+					theme.fg("muted", "never your code, prompts or files."),
+				],
+				[theme.fg("muted", "↑↓ choose · enter continue · ctrl+c quit")],
+			];
+		}
 		return [
-			[theme.bold(theme.fg("text", first ? "Sign in to Relay" : "Sign in to keep going"))],
+			[theme.bold(theme.fg("text", "Sign in to keep going"))],
 			[
 				theme.fg(
 					"text",
-					first
-						? "Sign in to use Relay. It's free, and signing in gets you more of it:"
-						: `You've done $20 of work with Relay on this ${machine}. Relay is still free, and signing in gets you more of it:`,
+					`You've done $20 of work with Relay on this ${machine}. Relay is still free, and signing in gets you more of it:`,
 				),
 				point(
 					"Pro free for 14 days.",
@@ -159,16 +201,10 @@ export class SpendPanelComponent implements Component, Focusable {
 			[
 				theme.fg(
 					"muted",
-					first
-						? `It takes a minute, with GitHub, Google, Agent ID or an email link. We see this ${machine}'s name and what each session cost, never your code, prompts or files.`
-						: `One minute with GitHub. Your message is saved and goes out the moment you're back. We see this ${machine}'s name and what each session cost, never your code, prompts or files.`,
+					`One minute with GitHub. Your message is saved and goes out the moment you're back. We see this ${machine}'s name and what each session cost, never your code, prompts or files.`,
 				),
 			],
-			[
-				first
-					? `${key("Enter")} Sign in   ${theme.fg("muted", `${quietKey("Ctrl+C")} Quit`)}`
-					: `${key("Enter")} Sign in with GitHub   ${theme.fg("muted", `${quietKey("Esc")} Not now, I'm just reading`)}`,
-			],
+			[`${key("Enter")} Sign in with GitHub   ${theme.fg("muted", `${quietKey("Esc")} Not now, I'm just reading`)}`],
 			[theme.fg("dim", "The two of us who build Relay")],
 		];
 	}
@@ -198,7 +234,9 @@ export class SpendPanelComponent implements Component, Focusable {
 	}
 
 	/** Groups of paragraphs, each wrapped, inside a hairline box, with a blank line between groups. */
-	private renderBox(groups: readonly (readonly string[])[], width: number): string[] {
+	private renderBox(groups: readonly (readonly string[])[], full: number): string[] {
+		// A sign-in that cannot be put off keeps its page-wide box through every state.
+		const width = this.required ? Math.min(full, FIRST_GATE_WIDTH) : full;
 		const inner = Math.max(4, width - 4);
 		const body: string[] = [];
 		for (const [index, group] of groups.entries()) {

@@ -12,9 +12,18 @@
 
 import { type Component, type Focusable, getKeybindings } from "@relay/tui";
 import { copyToClipboard } from "../../../utils/clipboard.js";
-import { deviceCodeRows, firstRunKeys, ink, pressEnterRow, signInIntroRows, waitingRow } from "../onboarding-canvas.js";
+import {
+	deviceCodeRows,
+	firstRunKeys,
+	ink,
+	signInChoiceKeys,
+	signInChoiceRows,
+	signInIntroRows,
+	signInWaitingKeys,
+	waitingRow,
+} from "../onboarding-canvas.js";
 import type { RelaySignInAction, RelaySignInState } from "./relay-sign-in.js";
-import { SIGN_IN_WAYS } from "./relay-sign-in.js";
+import { SIGN_IN_CHOICES, SIGN_IN_WAYS } from "./relay-sign-in.js";
 
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
@@ -38,6 +47,8 @@ export class FirstRunSignInBody implements Component, Focusable {
 	private waitingSince: number | undefined;
 	/** The way in last picked by its key, so "enter try again" uses the same one. */
 	private lastWay: (typeof SIGN_IN_WAYS)[number]["provider"] | undefined;
+	/** The row of the ways in the cursor is on. */
+	private selected = 0;
 
 	constructor(private readonly options: FirstRunSignInOptions) {}
 
@@ -59,14 +70,15 @@ export class FirstRunSignInBody implements Component, Focusable {
 
 	/** The keys row as drawn: first run's keys, without "s skip" (decision 9); the wait's own keys are on its lines. */
 	keys(): string {
-		return firstRunKeys(false);
+		if (this.state.phase === "idle") return signInChoiceKeys();
+		return this.state.phase === "waiting" ? signInWaitingKeys() : firstRunKeys(false);
 	}
 
 	render(width: number): string[] {
 		const lines = [...this.options.header.render(width)];
 		const state = this.state;
 		if (state.phase === "idle") {
-			lines.push(pressEnterRow());
+			lines.push(...signInChoiceRows(SIGN_IN_CHOICES, this.selected));
 			return lines;
 		}
 		lines.push(...signInIntroRows(), "");
@@ -74,11 +86,13 @@ export class FirstRunSignInBody implements Component, Focusable {
 			lines.push(`  ${ink.dim("Asking relayevals.com for a code…")}`);
 		} else if (state.phase === "waiting") {
 			const elapsed = Math.max(0, Math.floor((this.now() - (this.waitingSince ?? this.now())) / 1000));
+			const wayName = SIGN_IN_WAYS.find((way) => way.provider === this.lastWay)?.label;
 			lines.push(
 				...deviceCodeRows({
 					page: shortPage(state.verificationUri),
 					code: state.userCode,
 					opened: this.options.openBrowser,
+					...(wayName ? { way: wayName } : {}),
 				}),
 				"",
 				waitingRow(
@@ -102,6 +116,25 @@ export class FirstRunSignInBody implements Component, Focusable {
 	handleInput(data: string): void {
 		const kb = getKeybindings();
 		const state = this.state;
+		if (state.phase === "idle") {
+			if (kb.matches(data, "tui.select.up")) {
+				this.selected = Math.max(0, this.selected - 1);
+				return;
+			}
+			if (kb.matches(data, "tui.select.down")) {
+				this.selected = Math.min(SIGN_IN_CHOICES.length - 1, this.selected + 1);
+				return;
+			}
+			const numbered = SIGN_IN_CHOICES.findIndex((candidate) => candidate.key === data);
+			const picked = numbered >= 0 ? numbered : kb.matches(data, "tui.select.confirm") ? this.selected : -1;
+			const choice = SIGN_IN_CHOICES[picked];
+			if (choice) {
+				this.selected = picked;
+				this.lastWay = choice.provider;
+				this.options.onAction("sign-in", choice.provider);
+				return;
+			}
+		}
 		if (state.phase === "idle" || state.phase === "failed") {
 			const way = SIGN_IN_WAYS.find((candidate) => candidate.key === data);
 			if (way) {

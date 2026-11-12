@@ -106,8 +106,10 @@ describe("the stepper and the banner (O03)", () => {
 			expect(playing).toContain("\x1b[38;2;70;58;138m");
 			// No green (#4ADE80): green is only for Relay's checks (K18).
 			expect(playing).not.toContain("38;2;74;222;128");
+			// Settled, one baton rests inside the capsule, in the capsule's own violets (12 Nov 2026).
 			const settled = welcomeBanner(15, "full").join("\n");
-			expect(settled).not.toContain("→");
+			expect(settled.split("→")).toHaveLength(2);
+			expect(settled).toContain("\x1b[38;2;185;173;255m");
 			expect(welcomeBanner(0, "reduced")).toEqual(welcomeBanner(15, "full"));
 			expect(welcomeRows("0.6.124", false)[0]).toContain("\x1b[38;2;139;124;246m");
 		} finally {

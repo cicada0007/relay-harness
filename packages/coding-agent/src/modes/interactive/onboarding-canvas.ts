@@ -147,6 +147,33 @@ export const brand = {
 	trail: (text: string) => chalk.hex("#463A8A")(text),
 };
 
+/** The capsule's violets, top row to bottom row: lit from above (12 Nov 2026, "make it tasteful"). */
+const CAPSULE_SHADES = ["#B9ADFF", "#A193FB", "#8B7CF6", "#7A66E0", "#6E56CF"];
+
+/** One row of the capsule in its shade. */
+export function capsuleInk(row: number, text: string): string {
+	return chalk.hex(CAPSULE_SHADES[Math.max(0, Math.min(CAPSULE_SHADES.length - 1, row))])(text);
+}
+
+/** Where the baton rests inside the capsule: over the notch. */
+export const BATON_REST = 12;
+
+/**
+ * The logo as Relay shows it at rest: the capsule in its violets with the baton inside ("· · →"), 25 columns by 5
+ * rows. `baton` is the arrow's column (2 to 22); the banner at the top of the chat slides it in once.
+ */
+export function capsuleRows(baton: number = BATON_REST): string[] {
+	return LOGO.map((row, index) => {
+		if (index !== 2) return capsuleInk(index, row);
+		const at = Math.max(2, Math.min(22, baton));
+		const cells = [...row];
+		const paint = cells.map((cell) => (cell === " " ? " " : capsuleInk(index, cell)));
+		for (const column of [at - 4, at - 2]) if (column >= 2) paint[column] = brand.trail("·");
+		paint[at] = ink.white("→");
+		return paint.join("");
+	});
+}
+
 /**
  * The welcome banner (O03): the capsule on a grid of dots, 11 rows. While it plays (15 frames at 10 a second, full
  * motion only) arrows slide two columns a frame, each with the master logo's two-dot trail behind it (O01), and are
@@ -170,7 +197,7 @@ export function welcomeBanner(frame: number, motion: MotionMode): string[] {
 	];
 	const out: string[] = [];
 	for (let r = 0; r < ROWS; r++) {
-		const kind: Array<"" | "dot" | "logo" | "arrow" | "trail"> = Array(W).fill("");
+		const kind: Array<"" | "dot" | "logo" | "arrow" | "trail" | "baton"> = Array(W).fill("");
 		const chars: string[] = Array(W).fill(" ");
 		for (let c = inset[r]; c < W - inset[r]; c++) {
 			const onGrid = c % 4 === (r % 2 ? 2 : 0);
@@ -187,6 +214,17 @@ export function welcomeBanner(frame: number, motion: MotionMode): string[] {
 					chars[L0 + i] = row[i];
 					kind[L0 + i] = "logo";
 				}
+			}
+		}
+		// Settled, the baton rests inside the capsule: the logo as every later start shows it.
+		if (!playing && r === TOP + 2) {
+			for (const [c, ch, k] of [
+				[L0 + BATON_REST - 4, "·", "trail"],
+				[L0 + BATON_REST - 2, "·", "trail"],
+				[L0 + BATON_REST, "→", "baton"],
+			] as const) {
+				chars[c] = ch;
+				kind[c] = k;
 			}
 		}
 		if (playing) {
@@ -215,12 +253,14 @@ export function welcomeBanner(frame: number, motion: MotionMode): string[] {
 				runKind === "dot"
 					? ink.faint(run)
 					: runKind === "logo"
-						? ink.white(run)
-						: runKind === "arrow"
-							? brand.arrow(run)
-							: runKind === "trail"
-								? brand.trail(run)
-								: run;
+						? capsuleInk(r - TOP, run)
+						: runKind === "baton"
+							? ink.white(run)
+							: runKind === "arrow"
+								? brand.arrow(run)
+								: runKind === "trail"
+									? brand.trail(run)
+									: run;
 			run = "";
 		};
 		const last = chars.map((ch) => ch !== " ").lastIndexOf(true);
@@ -241,18 +281,47 @@ export function welcomeBanner(frame: number, motion: MotionMode): string[] {
 /** "Welcome to Relay" and what it does, under the banner (O03). */
 export function welcomeRows(version: string, playing: boolean): string[] {
 	return [
-		`${G2}${brand.title("Welcome to Relay")}`,
-		`${G2}${ink.dim(playing ? "any key skips" : `relay ${version} · first run · this banner won't show again`)}`,
+		`${G2}${brand.title("Welcome to Relay")}  ${ink.dim(playing ? "any key skips" : `v${version}`)}`,
 		"",
-		`${G2}${ink.text("Give it a task.")}`,
-		`${G2}${ink.text("It runs claude and codex in parallel, proves the result with your tests, and opens a PR.")}`,
-		`${G2}${ink.text("You can walk away.")}`,
+		`${G2}${ink.white("Give it a task.")} ${ink.text("It runs claude and codex in parallel,")}`,
+		`${G2}${ink.text("proves the result with your tests, and opens a PR.")}`,
+		`${G2}${ink.dim("You can walk away.")}`,
 	];
 }
 
-/** O03's last line: what Enter does. */
-export function pressEnterRow(): string {
-	return `${G2}${ink.text("Press enter to sign in to Relay.")} ${ink.dim("Your Claude and ChatGPT logins come next and stay with claude and codex.")}`;
+/** One way to sign in, as the first screen lists it. */
+export interface SignInChoiceView {
+	label: string;
+}
+
+/** The list's width: wide enough for the longest way in, narrow enough for 80 columns. */
+const SIGN_IN_BOX = 46;
+
+/**
+ * O03's last block (12 Nov 2026, "make it tasteful"): the ways in, in the terminal, one row each. ↑↓ or the row's
+ * number picks, Enter opens the browser on that way.
+ */
+export function signInChoiceRows(choices: readonly SignInChoiceView[], selected: number): string[] {
+	const rows = choices.map((choice, index) => {
+		const label = `${index + 1}. ${choice.label}`;
+		return index === selected ? ink.green(`❯ ${label}`) : `  ${ink.text(label)}`;
+	});
+	return [
+		`${G2}${ink.white("Sign in to start.")} ${ink.dim("It's free.")}`,
+		...boxRows(SIGN_IN_BOX, rows, ink.green, 2),
+		`${G2}${ink.dim("Opens relayevals.com in your browser. Relay never sees your code,")}`,
+		`${G2}${ink.dim("prompts or files. Your Claude and ChatGPT logins come next and stay yours.")}`,
+	];
+}
+
+/** The keys while the browser has the sign-in: what Enter and Esc do here, in their own words. */
+export function signInWaitingKeys(): string {
+	return "enter open again · c copy link · esc cancel · ctrl+c quit";
+}
+
+/** The keys under the ways in: nothing to go back to, and no skip (decision 9). */
+export function signInChoiceKeys(): string {
+	return "↑↓ choose · enter continue · ctrl+c quit";
 }
 
 /* ── O04 · signing in to Relay ────────────────────────────────────────── */
@@ -275,6 +344,8 @@ export interface DeviceCodeView {
 	opened: boolean;
 	/** Ways in the page offers. */
 	ways?: string;
+	/** The way picked in the terminal ("Google"): the page opens on it. */
+	way?: string;
 }
 
 /** The device code, in its box, and the keys for it (O04). There is no "s skip" (decision 9). */
@@ -288,7 +359,9 @@ export function deviceCodeRows(view: DeviceCodeView): string[] {
 			boxWidth,
 			[
 				`${ink.dim(pad("code", 14))}${ink.white(view.code)}   ${ink.dim("check it matches the page, then approve")}`,
-				`${ink.dim(pad("on the page", 14))}${ink.text(ways)} ${ink.dim("· SSO for teams")}`,
+				view.way
+					? `${ink.dim(pad("with", 14))}${ink.text(view.way)} ${ink.dim("· or pick another way on the page")}`
+					: `${ink.dim(pad("on the page", 14))}${ink.text(ways)} ${ink.dim("· SSO for teams")}`,
 			],
 			ink.faint,
 			2,

@@ -3,6 +3,7 @@
  * panels put them together at run time. Each returns the screen's rows, newest at the bottom, keys row last.
  */
 
+import { SIGN_IN_CHOICES } from "../../../src/modes/interactive/components/relay-sign-in.js";
 import {
 	type AgentRowView,
 	agentDetectedRow,
@@ -30,7 +31,6 @@ import {
 	installAnsweredRow,
 	keysRow,
 	mainVerdictRow,
-	pressEnterRow,
 	promptBoxRows,
 	proofRows,
 	quickCheckHead,
@@ -42,6 +42,8 @@ import {
 	runOnMainRows,
 	savedRow,
 	signedInRows,
+	signInChoiceKeys,
+	signInChoiceRows,
 	signInIntroRows,
 	stepperNote,
 	stepperRow,
@@ -78,9 +80,9 @@ export function o03(): string[] {
 		"",
 		stepperRow(0, stepperNote(0)),
 		"",
-		pressEnterRow(),
+		...signInChoiceRows(SIGN_IN_CHOICES, 0),
 		"",
-		keysRow(KW, firstRunKeys(false), `~ · relay ${VERSION}`),
+		keysRow(KW, signInChoiceKeys(), `~ · relay ${VERSION}`),
 	];
 }
 

@@ -471,14 +471,16 @@ describe("sign in first, in a chat", () => {
 		expect(ui.placeholders.at(-1)).toBe(SAVED_MESSAGE_PLACEHOLDER);
 		expect(ui.screen()).toBe(
 			plain([
-				"Sign in to Relay",
-				"Sign in to use Relay. It's free, and signing in gets you more of it:",
-				"· Pro free for 14 days. Relay keeps working overnight on every repo, even after you close the terminal.",
-				"· Apps in one click. Add Linear, Figma, Sentry and 20 more on relayevals.com, and they're ready here.",
-				`· Every ${machine} in one place. Send keys, apps and secrets to any of your machines from the browser.`,
-				`It takes a minute, with GitHub, Google, Agent ID or an email link. We see this ${machine}'s name and what each session cost, never your code, prompts or files.`,
-				"[Enter] Sign in [Ctrl+C] Quit",
-				"The two of us who build Relay",
+				"Sign in to Relay free · takes a minute",
+				"❯ 1. Continue with GitHub",
+				"2. Continue with Google",
+				"3. Continue with Agent ID",
+				"· Pro free for 14 days. Relay keeps working overnight, on every repo.",
+				"· Apps in one click. Linear, Figma, Sentry and 20 more, ready here.",
+				`· Every ${machine} in one place. Keys, apps and secrets, from the browser.`,
+				`We see this ${machine}'s name and what each session cost,`,
+				"never your code, prompts or files.",
+				"↑↓ choose · enter continue · ctrl+c quit",
 			]),
 		);
 		ui.press("\r");
@@ -492,22 +494,45 @@ describe("sign in first, in a chat", () => {
 		expect(ui.gate.footerLabel()).toBeUndefined();
 	});
 
+	it("lists GitHub, Google and Agent ID, and opens the sign-in on the one picked", () => {
+		const ui = harness(agentDir(0));
+		void ui.gate.requireSignIn();
+		// Enter takes the row the cursor is on: GitHub first.
+		ui.press("\r");
+		expect(ui.driver.start).toHaveBeenLastCalledWith("github");
+		ui.press("q");
+		// ↓ moves the cursor and the screen shows it; Enter takes that row.
+		ui.press("\x1b[B");
+		expect(ui.screen()).toContain("❯ 2. Continue with Google");
+		ui.press("\r");
+		expect(ui.driver.start).toHaveBeenLastCalledWith("google");
+		ui.press("q");
+		// A row's number picks it at once.
+		ui.press("3");
+		expect(ui.driver.start).toHaveBeenLastCalledWith("agentid");
+		// A sign-in that failed tries the same way again.
+		ui.state({ phase: "failed", message: "Could not reach relayevals.com." });
+		ui.press("\r");
+		expect(ui.driver.start).toHaveBeenLastCalledWith("agentid");
+		expect(ui.driver.start).toHaveBeenCalledTimes(4);
+	});
+
 	it("opens on the sign-in and lets nothing past it until signed in", async () => {
 		const ui = harness(agentDir(4));
 		let released = false;
 		void ui.gate.requireSignIn().then(() => {
 			released = true;
 		});
-		expect(ui.screen()).toContain("Sign in to use Relay.");
+		expect(ui.screen()).toContain("1. Continue with GitHub");
 		expect(ui.screen()).not.toContain("Not now");
 		// Esc and typing do nothing.
 		ui.press(ESC);
 		ui.press("h");
-		expect(ui.screen()).toContain("Sign in to use Relay.");
+		expect(ui.screen()).toContain("1. Continue with GitHub");
 		// Stopping a sign-in comes back here, and a failed one offers no way round.
 		ui.press("\r");
 		ui.press("q");
-		expect(ui.screen()).toContain("Sign in to use Relay.");
+		expect(ui.screen()).toContain("1. Continue with GitHub");
 		ui.press("\r");
 		ui.linked(account());
 		await vi.waitFor(() => expect(released).toBe(true));

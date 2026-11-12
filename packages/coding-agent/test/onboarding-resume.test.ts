@@ -351,8 +351,8 @@ describe("first run in the terminal: sign in first, Connect AI, the cap without 
 			expect(menu.getActiveStep()).toBe("relay");
 			const flat = screen(first);
 			expect(flat).toContain("● Sign in ○ Connect agents ○ Pick a repo ○ First task step 1 of 4 · about 2 min");
-			// O03: Enter signs in on relayevals.com, whose page offers the ways in; their keys still pick one here.
-			expect(flat).toContain("Press enter to sign in to Relay.");
+			// O03 (12 Nov 2026): the ways in are listed by name, and Enter takes the one the cursor is on.
+			expect(flat).toContain("Sign in to start. It's free.");
 			expect(flat).not.toContain("Not now");
 			expect(savedStep()).toBe("relay");
 
@@ -400,7 +400,7 @@ describe("first run in the terminal: sign in first, Connect AI, the cap without 
 			menu.handleInput("\r"); // GitHub
 			await vi.waitFor(() => expect(screen(first)).toContain("│ code RLAY-A1B2-C3D4"));
 			menu.handleInput("\x1b"); // stops the wait
-			await vi.waitFor(() => expect(screen(first)).toContain("Press enter to sign in to Relay."));
+			await vi.waitFor(() => expect(screen(first)).toContain("Sign in to start. It's free."));
 			expect(menu.getActiveStep()).toBe("relay");
 			expect(loadRelayAccount()).toBeUndefined();
 			menu.handleInput("\x03");
