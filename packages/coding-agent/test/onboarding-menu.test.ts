@@ -183,7 +183,9 @@ describe("OnboardingMenuComponent", () => {
 			expect(playing).toContain("→");
 			menu.handleInput("g");
 			expect(picked).toEqual([]);
-			expect(flat(menu)).toContain("relay 0.6.122 · first run · this banner won't show again");
+			// Settled, the baton rests in the capsule and the version sits beside the title (12 Nov 2026).
+			expect(flat(menu)).toContain("Welcome to Relay v0.6.122");
+			expect(flat(menu)).toContain("█ · · → █");
 			menu.handleInput("g");
 			expect(picked).toEqual(["sign-in"]);
 			menu.dispose();
@@ -202,10 +204,13 @@ describe("OnboardingMenuComponent", () => {
 			onRelayAction: (action, provider) => picked.push([action, provider]),
 		});
 		const output = stripAnsi(menu.render(120).join("\n"));
-		// O03: Enter signs in on relayevals.com, whose page offers the ways in; their keys still pick one here.
-		expect(output).toContain(
-			"Press enter to sign in to Relay. Your Claude and ChatGPT logins come next and stay with claude and codex.",
-		);
+		// O03 (12 Nov 2026): the ways in are listed by name; Enter takes the one the cursor is on, GitHub first.
+		expect(output).toContain("Sign in to start. It's free.");
+		expect(output).toContain("❯ 1. Continue with GitHub");
+		expect(output).toContain("  2. Continue with Google");
+		expect(output).toContain("  3. Continue with Agent ID");
+		expect(output).toContain("↑↓ choose · enter continue · ctrl+c quit");
+		expect(output).not.toContain("esc back");
 		expect(output).toContain("● Sign in   ○ Connect agents   ○ Pick a repo   ○ First task");
 		expect(output).not.toContain("$20");
 		menu.handleInput("\r");
@@ -213,16 +218,21 @@ describe("OnboardingMenuComponent", () => {
 		menu.handleInput("a");
 		menu.handleInput("e");
 		menu.handleInput("g");
+		menu.handleInput("\x1b[B");
+		menu.handleInput("\r");
+		menu.handleInput("3");
 		expect(picked).toEqual([
-			["sign-in", undefined],
+			["sign-in", "github"],
 			["sign-in", "google"],
 			["sign-in", "agentid"],
 			["sign-in", "email"],
 			["sign-in", "github"],
+			["sign-in", "google"],
+			["sign-in", "agentid"],
 		]);
 		// Required (the founder's rule): Esc does not skip signing in, and there is no "Not now".
 		menu.handleInput("\x1b");
-		expect(picked.at(-1)).toEqual(["sign-in", "github"]);
+		expect(picked.at(-1)).toEqual(["sign-in", "agentid"]);
 		expect(output).not.toContain("Not now");
 		expect(output).not.toContain("not now");
 	});

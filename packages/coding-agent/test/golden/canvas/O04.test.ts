@@ -17,6 +17,10 @@ describe("O04", () => {
 		expectScreen("O04", o04(), {
 			// Decision 9: signing in is required: no s key, and no "Use without an account" row.
 			exceptions: [
+				// 12 Nov 2026 ("make it tasteful"): the welcome's last lines, as first run now words them.
+				{ row: 0, instead: null, decision: 27 },
+				{ row: 1, instead: "  proves the result with your tests, and opens a PR.", decision: 27 },
+				{ row: 2, instead: "  You can walk away.", decision: 27 },
 				{ row: 16, instead: "  c copy link · enter open again", decision: 9 },
 				{ row: 19, instead: null, decision: 9 },
 				{ row: 20, instead: null, decision: 9 },
@@ -40,8 +44,9 @@ describe("O04's keys do what the hint says", () => {
 		});
 		body.handleInput("s");
 		expect(actions).toEqual([]);
+		// Enter takes the way the cursor is on: GitHub, the first (12 Nov 2026).
 		body.handleInput("\r");
-		expect(actions).toEqual(["sign-in"]);
+		expect(actions).toEqual(["sign-in:github"]);
 		body.setState({
 			phase: "waiting",
 			userCode: "KQ7M-4D2P",
@@ -52,7 +57,7 @@ describe("O04's keys do what the hint says", () => {
 		body.handleInput("\r");
 		body.handleInput("c");
 		body.handleInput("\x1b");
-		expect(actions).toEqual(["sign-in", "open-browser", "cancel"]);
+		expect(actions).toEqual(["sign-in:github", "open-browser", "cancel"]);
 		expect(copied).toEqual(["https://relayevals.com/activate?code=KQ7M-4D2P"]);
 		body.setState({ phase: "failed", message: "Could not reach relayevals.com." });
 		body.handleInput("G");

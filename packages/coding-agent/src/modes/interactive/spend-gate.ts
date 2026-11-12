@@ -11,7 +11,7 @@ import type { ImageContent } from "@relay/ai";
 import type { Component, Container, Focusable } from "@relay/tui";
 import { countGate } from "../../core/counts/sender.js";
 import { isModelCatalogOffline } from "../../core/model-catalog-cache.js";
-import type { DeviceLoginReason } from "../../core/relay-account/device-login.js";
+import type { DeviceLoginReason, SignInProvider } from "../../core/relay-account/device-login.js";
 import { cachedPlan, type PlanState, relayPlan } from "../../core/relay-account/plan.js";
 import {
 	SPEND_REMINDER_INTERVAL_MS,
@@ -232,7 +232,9 @@ export class SpendGateController {
 
 	private show(state: SpendPanelState): void {
 		if (!this.panel) {
-			this.panel = new SpendPanelComponent(state, this.machine, (action, key) => this.onAction(action, key));
+			this.panel = new SpendPanelComponent(state, this.machine, (action, key, provider) =>
+				this.onAction(action, key, provider),
+			);
 			this.host.container.addChild(this.panel);
 		} else {
 			this.panel.setState(state);
@@ -265,7 +267,7 @@ export class SpendGateController {
 		return kind === "starting" || kind === "waiting";
 	}
 
-	private onAction(action: SpendPanelAction, key: string | undefined): void {
+	private onAction(action: SpendPanelAction, key: string | undefined, provider?: SignInProvider): void {
 		switch (action) {
 			case "sign-in":
 				// Signed in another way meanwhile (`relay login` in another terminal): nothing left to ask.
@@ -273,7 +275,7 @@ export class SpendGateController {
 					this.resumeIfSignedIn();
 					return;
 				}
-				this.startSignIn(this.signInReason ?? "spend-gate");
+				this.startSignIn(this.signInReason ?? "spend-gate", provider);
 				return;
 			case "quit":
 				this.host.quit?.();
@@ -292,7 +294,7 @@ export class SpendGateController {
 		}
 	}
 
-	private startSignIn(reason: DeviceLoginReason): void {
+	private startSignIn(reason: DeviceLoginReason, provider?: SignInProvider): void {
 		this.driver?.dispose();
 		const driver = this.host.createDriver(
 			(state) => {
@@ -305,7 +307,7 @@ export class SpendGateController {
 		);
 		this.driver = driver;
 		this.show({ kind: "starting" });
-		void driver.start();
+		void driver.start(provider);
 	}
 
 	private onSignInState(state: RelaySignInState): void {

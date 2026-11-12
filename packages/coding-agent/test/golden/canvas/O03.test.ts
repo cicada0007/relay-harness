@@ -1,10 +1,13 @@
-/** O03 against the canvas: first run's own rows with the design's sample data at 139 wide, row for row and by colour. */
+/**
+ * O03, first run's first screen. The canvas drew a white capsule, three lines of welcome and "Press enter to sign in";
+ * since 12 Nov 2026 (decision 27, "make it tasteful") the capsule is in Relay's violets with its baton at rest, the
+ * welcome is tighter, and the ways in are listed by name. The rows below are that design, row for row.
+ */
 
 import chalk from "chalk";
-import { beforeAll, describe, it } from "vitest";
+import stripAnsi from "strip-ansi";
+import { beforeAll, describe, expect, it } from "vitest";
 import { initTheme } from "../../../src/modes/interactive/theme/theme.js";
-import { goldenBlock } from "./canvas-golden.js";
-import { expectScreen, noSkip } from "./first-run-golden.js";
 import { o03 } from "./first-run-screens.js";
 
 beforeAll(() => {
@@ -13,22 +16,46 @@ beforeAll(() => {
 });
 
 describe("O03", () => {
-	it("draws the design's rows and colours", () => {
-		expectScreen("O03", o03(), {
-			// The installer's rows above (O03.installer.test.ts) and the blank row relay starts under.
-			dropHead: 9,
-			// Decision 9: signing in is required, so the keys have no "s skip".
-			exceptions: [
-				{ row: 32, instead: noSkip(goldenBlock("O03")[32]), decision: 9 },
-				// K23: one master logo, the install's capsule (O01), on O03's grid of dots.
-				...[
-					"    ·   ·   ·   ·      ▄▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄      ·   ·   ·   ·",
-					"  ·   ·   ·   ·      ▄▀                   ▀▄  ·   ·   ·   ·",
-					"    ·   ·   ·   ·    █                     █    ·   ·   ·   ·",
-					"  ·   ·   ·   ·      ▀▄        ▄▄▄        ▄▀  ·   ·   ·   ·",
-					"    ·   ·   ·   ·      ▀▀▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▀▀      ·   ·   ·   ·",
-				].map((instead, index) => ({ row: 12 + index, instead, decision: "K23" as const })),
-			],
-		});
+	it("draws the welcome, the stepper and the ways in", () => {
+		expect(o03().map((row) => stripAnsi(row))).toEqual([
+			"          ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·",
+			"    ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·",
+			"  ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·",
+			"    ·   ·   ·   ·      ▄▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄      ·   ·   ·   ·",
+			"  ·   ·   ·   ·      ▄▀                   ▀▄  ·   ·   ·   ·",
+			"    ·   ·   ·   ·    █      · · →          █    ·   ·   ·   ·",
+			"  ·   ·   ·   ·      ▀▄        ▄▄▄        ▄▀  ·   ·   ·   ·",
+			"    ·   ·   ·   ·      ▀▀▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▀▀      ·   ·   ·   ·",
+			"  ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·",
+			"    ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·",
+			"          ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·",
+			"",
+			"  Welcome to Relay  v0.6.122",
+			"",
+			"  Give it a task. It runs claude and codex in parallel,",
+			"  proves the result with your tests, and opens a PR.",
+			"  You can walk away.",
+			"",
+			"  ● Sign in   ○ Connect agents   ○ Pick a repo   ○ First task        step 1 of 4 · about 2 min",
+			"",
+			"  Sign in to start. It's free.",
+			"  ╭────────────────────────────────────────────╮",
+			"  │ ❯ 1. Continue with GitHub                  │",
+			"  │   2. Continue with Google                  │",
+			"  │   3. Continue with Agent ID                │",
+			"  ╰────────────────────────────────────────────╯",
+			"  Opens relayevals.com in your browser. Relay never sees your code,",
+			"  prompts or files. Your Claude and ChatGPT logins come next and stay yours.",
+			"",
+			`↑↓ choose · enter continue · ctrl+c quit${" ".repeat(83)}~ · relay 0.6.122`,
+		]);
+	});
+
+	it("paints the capsule in Relay's violets, lit from above, and the way the cursor is on in green", () => {
+		const rows = o03();
+		expect(rows[3]).toContain("\x1b[38;2;185;173;255m");
+		expect(rows[7]).toContain("\x1b[38;2;110;86;207m");
+		expect(stripAnsi(rows[22])).toContain("❯ 1. Continue with GitHub");
+		expect(rows[22]).not.toBe(stripAnsi(rows[22]));
 	});
 });

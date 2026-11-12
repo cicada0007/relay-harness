@@ -83,6 +83,16 @@ export const SIGN_IN_WAYS: readonly SignInWay[] = [
 	{ provider: "email", label: "email", key: "e" },
 ];
 
+/**
+ * The ways in the terminal lists by name (12 Nov 2026): GitHub, Google and Agent ID, each one Enter away. The email
+ * link stays on its key and on the page.
+ */
+export const SIGN_IN_CHOICES: readonly SignInWay[] = [
+	{ provider: "github", label: "Continue with GitHub", key: "1" },
+	{ provider: "google", label: "Continue with Google", key: "2" },
+	{ provider: "agentid", label: "Continue with Agent ID", key: "3" },
+];
+
 /** The first screen's title when it is the first thing Relay shows (D-81). */
 export const SIGN_IN_FIRST_TITLE = "Welcome to Relay. Sign in to start, free:";
 

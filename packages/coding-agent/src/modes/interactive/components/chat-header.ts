@@ -18,6 +18,7 @@
 
 import { homedir } from "node:os";
 import { truncateToWidth, visibleWidth } from "@relay/tui";
+import { BATON_REST, brand, capsuleRows } from "../onboarding-canvas.js";
 import { theme } from "../theme/theme.js";
 
 export interface HeaderAgent {
@@ -106,6 +107,144 @@ export class ChatHeaderLine {
 			"",
 			theme.fg("muted", headerText(this.data, width)),
 			...(hint ? [theme.fg("dim", truncateToWidth(hint, width, "…"))] : []),
+		];
+	}
+
+	invalidate(): void {}
+}
+
+/* ── the banner (12 Nov 2026, "make it tasteful") ─────────────────────── */
+
+/** The banner needs this much room; a smaller terminal keeps the one line. */
+export const BANNER_MIN_COLUMNS = 64;
+export const BANNER_MIN_ROWS = 30;
+/** The baton's slide when Relay opens: from the capsule's left wall to its rest, one step every 45 ms. */
+export const BATON_STEP_MS = 45;
+const BATON_START = 2;
+
+export function bannerFits(width: number, rows: number): boolean {
+	return width >= BANNER_MIN_COLUMNS && rows >= BANNER_MIN_ROWS;
+}
+
+/** "Good morning", "Good afternoon", "Good evening", by the clock on this machine. */
+export function greeting(now: Date): string {
+	const hour = now.getHours();
+	if (hour >= 5 && hour < 12) return "Good morning";
+	if (hour >= 12 && hour < 17) return "Good afternoon";
+	return "Good evening";
+}
+
+export interface BannerView {
+	now: Date;
+	/** "@sathwik", when the machine is signed in with a name. */
+	account?: string | null | undefined;
+	/** The baton's column inside the capsule; at rest when left out. */
+	baton?: number;
+}
+
+/**
+ * The top of the chat on a terminal with room: the capsule with its baton on the left, and beside it Relay and its
+ * version, a greeting by name, the agents and where Relay is. Five rows, the same on every start.
+ *
+ *        ▄▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄      Relay 0.6.131
+ *      ▄▀                   ▀▄    Good evening, @sathwik
+ *      █      · · →          █
+ *      ▀▄        ▄▄▄        ▄▀    claude ✓ Claude Max   codex ✓ ChatGPT Pro
+ *        ▀▀▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▀▀      ~/code/scriptonia · main
+ */
+export function bannerLines(data: ChatHeaderData, width: number, view: BannerView): string[] {
+	const logo = capsuleRows(view.baton ?? BATON_REST);
+	const gutter = "";
+	const gap = "    ";
+	const room = Math.max(8, width - gutter.length - 25 - gap.length - 1);
+	const agents = data.agents();
+	const agentLine = (withPlan: boolean) =>
+		agents
+			.map((agent) => {
+				const mark = agent.ready ? theme.fg("success", "✓") : theme.fg("warning", "✗");
+				const plan = withPlan && agent.ready && agent.plan ? ` ${theme.fg("muted", agent.plan)}` : "";
+				return `${theme.fg("text", agent.name)} ${mark}${plan}`;
+			})
+			.join("   ");
+	const agentsRow = visibleWidth(agentLine(true)) <= room ? agentLine(true) : agentLine(false);
+	const branch = data.branch();
+	const tail = branch ? ` · ${branch}` : "";
+	const where = `${middleCut(homeRelative(data.cwd()), Math.max(1, room - visibleWidth(tail)))}${tail}`;
+	const who = view.account ? `, ${view.account}` : "";
+	const right = [
+		`${brand.title("Relay")} ${theme.fg("muted", data.version)}`,
+		theme.fg("text", `${greeting(view.now)}${who}`),
+		"",
+		agentsRow,
+		theme.fg("muted", where),
+	];
+	return logo.map((row, index) => {
+		const beside = right[index] ?? "";
+		return beside === "" ? `${gutter}${row}`.trimEnd() : `${gutter}${row}${gap}${truncateToWidth(beside, room, "…")}`;
+	});
+}
+
+export interface ChatBannerOptions {
+	rows: () => number;
+	now?: () => Date;
+	account?: () => string | null | undefined;
+	/** Given, the baton slides in once when Relay opens (full motion only); left out, it is at rest from the start. */
+	slide?: { requestRender: () => void };
+}
+
+/**
+ * The top of the chat: the banner where there is room, the one quiet line where there is not (under 64 columns or 30
+ * rows, T23), and the hint under either.
+ */
+export class ChatBanner {
+	private baton: number;
+	private timer: ReturnType<typeof setInterval> | undefined;
+	private started = false;
+	private readonly line: ChatHeaderLine;
+
+	constructor(
+		private readonly data: ChatHeaderData,
+		private readonly options: ChatBannerOptions,
+	) {
+		this.line = new ChatHeaderLine(data);
+		this.baton = options.slide ? BATON_START : BATON_REST;
+	}
+
+	/** The slide starts with the first frame that shows the banner, so it is seen, not spent while Relay loads. */
+	private startSlide(): void {
+		const slide = this.options.slide;
+		if (!slide || this.started) return;
+		this.started = true;
+		this.timer = setInterval(() => {
+			this.baton = Math.min(BATON_REST, this.baton + 2);
+			if (this.baton >= BATON_REST) this.settle();
+			slide.requestRender();
+		}, BATON_STEP_MS);
+		this.timer.unref?.();
+	}
+
+	private settle(): void {
+		this.baton = BATON_REST;
+		if (this.timer) clearInterval(this.timer);
+		this.timer = undefined;
+	}
+
+	dispose(): void {
+		this.settle();
+	}
+
+	render(width: number): string[] {
+		if (!bannerFits(width, this.options.rows())) return this.line.render(width);
+		this.startSlide();
+		const hint = this.data.hint?.();
+		return [
+			"",
+			...bannerLines(this.data, width, {
+				now: this.options.now?.() ?? new Date(),
+				account: this.options.account?.(),
+				baton: this.baton,
+			}),
+			...(hint ? ["", theme.fg("dim", truncateToWidth(hint, width, "…"))] : []),
 		];
 	}
 
