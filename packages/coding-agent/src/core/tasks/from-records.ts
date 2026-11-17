@@ -478,7 +478,9 @@ function proofCheck(check: VerifierCheck, requirements: readonly TaskRequirement
 			: undefined;
 	return {
 		name: requirement ?? check.name,
-		kind: check.kind,
+		// D-115: the request check is not one of the view's kinds; the run leaves it out of the records the view reads, and
+		// one that reached it anyway is shown with the other model-judged checks.
+		kind: check.kind === "request" ? "review" : check.kind,
 		passed: check.passed,
 		...(check.detail ? { detail: check.detail } : {}),
 		...(requirement ? { requirement } : {}),

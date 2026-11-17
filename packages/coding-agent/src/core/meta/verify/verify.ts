@@ -13,6 +13,8 @@
  *    when there are two or more (`review.ts`).
  * 5. One repair try. When no attempt passes every check but one is close (at most relay.arch's
  *    `verify.repairMaxFailures` failed checks), it is sent back once through the injected `repair`, then checked again.
+ *    Since D-114 (17 Nov 2026) only a check Relay ran itself, or a requirement marked "not met" with its reason, sends
+ *    an attempt back (`repairTriggers`); a reviewer's verdict alone never does, in either round.
  * 6. Pick. Only an attempt that fails none of its project checks and reproducing tests, and is proven or meets every
  *    requirement and review with at least one check passed, may be handed over. Among those: proven first, then complete, then the most checks passed.
  *    Attempts still level are shown to the blind picker (`pick.ts`), which sees only what each did and its result; when
@@ -61,6 +63,11 @@
  * - **What was not verified** (`PickResult.notVerified`): every check that did not run, every requirement nobody could
  *   judge, a bug no failing test was found for, and what the reviewer said the checks cannot show.
  *
+ * Amended 17 Nov 2026 (D-115): **the request check on every attempt** (`request.ts`). The request check (D-75), which
+ * ran only inside Relay's own worker, is asked once of every attempt checked here, whichever agent made it, and again
+ * of an attempt a repair try changed. A detail it finds unmet counts as a requirement not met does: it may send the
+ * attempt back, it does not stop a proven attempt being handed over, and the task is then partly proven, not verified.
+ *
  * Amended 30 Oct 2026 (D-99, E6 of the redesign): **allowed failures.** A project check whose every failed test the
  * blueprint allows to fail (`allowed_failures`, `relay snapshot --allow-failing`) passes, its detail says how many, and
  * the proof's "not verified" lists them; a failed project check names the tests it failed (`VerifierCheck.failing`), so
@@ -103,14 +110,16 @@ import { ask, type CheckMachineInfo, cut, type VerifyContext } from "./context.j
 import {
 	changedLines,
 	diffCommits,
+	diffFiles,
 	diffPath,
 	ensureCommitIn,
 	ignoredPaths,
+	missingAtCommit,
 	overlayCommit,
 	readAtCommit,
 	snapshotCommit,
 } from "./git.js";
-import { integrityCheck } from "./integrity.js";
+import { integrityCheck, isTestPath } from "./integrity.js";
 import { checkEstimateUsd, ending, outputOf, placeOf, runClean, runOf } from "./machine.js";
 import {
 	ATTEMPT_BUDGET_CHARS,
@@ -131,6 +140,7 @@ import {
 	reproducingTestName,
 	verifierReproduction,
 } from "./reproduce.js";
+import { requestCheck } from "./request.js";
 import { checkRequirements, listRequirements, type Requirements } from "./requirements.js";
 import { crossReview, type ReviewerFor, vendorReviewers } from "./review.js";
 import { metaVerifyEnabled, verifyRules } from "./switch.js";
@@ -365,11 +375,18 @@ class VerifyRun implements VerifySession {
 		const checks = early.verified.checks;
 		const standing = standingOf(checks);
 		const requirements = checks.filter((check) => check.kind === "requirement");
-		const met = early.requirements.value.ok && requirements.every((check) => check.passed === true);
+		// D-115: a detail the request check found unmet is no proof either, so the other arms are not stopped for it.
+		const met =
+			early.requirements.value.ok &&
+			requirements.every((check) => check.passed === true) &&
+			!checks.some((check) => check.kind === "request" && check.passed === false);
 		const proven = standing.proven && met;
+		// D-116: the checks Relay ran itself that failed, which start the next arm when they are worked one at a time.
+		const failed = standing.failures.filter(isHard).map((check) => check.name);
 		return {
 			armId: id,
 			proven,
+			...(failed.length > 0 ? { failed } : {}),
 			reason: proven
 				? standingWords(checks)
 				: standing.failures.length > 0
@@ -513,6 +530,8 @@ class VerifyRun implements VerifySession {
 		const reviewing = {
 			bothRan: bothVendorsRan(attempts),
 			reviewerFor: options.reviewerFor ?? vendorReviewers(ctx.call),
+			// D-114: the reviewer is shown what the attempts are held to, as the piece's own job.
+			requirements: requirements.value.ok ? requirements.value.value : [],
 		};
 		await addReviews(ctx, verified, reviewing);
 		findSuspects(verified, reproduction.tests, suspect);
@@ -528,18 +547,19 @@ class VerifyRun implements VerifySession {
 		let repairStoodUsd = 0;
 		let repairTry: PickResult["repairTry"];
 		let repairNote: RepairNote | undefined;
-		// A second round only follows a first that stood and left a reviewer's or a requirement's failure: a named bug often takes two.
+		// A second round only follows a first that stood and left a requirement not met: a named fault often takes two.
+		// D-114: a round starts only for what `repairTriggers` names, in both rounds; never for a reviewer's verdict alone.
 		for (let round = 0; round < MAX_REPAIR_ROUNDS && options.repair; round++) {
 			const close = repairCandidate(verified, rules);
 			if (!close) break;
 			// The second round is for the attempt the first one repaired, never for another arm's.
 			if (round > 0 && close !== repaired) break;
-			// Room is kept for checking the repaired attempt again: its requirement check and its review, and its runs on
-			// the check machine at what one is expected to cost there.
+			// Room is kept for checking the repaired attempt again: its requirement check, its request check (D-115) and its
+			// review, and its runs on the check machine at what one is expected to cost there.
 			const runs =
 				(ctx.machine.onePerRun ? projectGates(profile, ctx.commands).length : 1) + reproduction.tests.length;
 			const recheck =
-				2 * worstCallUsd(ctx.call.model, rules.diffChars + RECHECK_PROMPT_CHARS, RECHECK_MAX_TOKENS, 2) +
+				3 * worstCallUsd(ctx.call.model, rules.diffChars + RECHECK_PROMPT_CHARS, RECHECK_MAX_TOKENS, 2) +
 				runs * checkEstimateUsd(ctx);
 			const refused = budget.refusal(recheck);
 			if (refused) {
@@ -549,7 +569,7 @@ class VerifyRun implements VerifySession {
 				break;
 			}
 			{
-				const failures = standingOf(counted(close)).failures;
+				const failures = repairTriggers(close);
 				const id = close.attempt.arm.id;
 				try {
 					const next = await options.repair(close.attempt, failures, {
@@ -591,8 +611,8 @@ class VerifyRun implements VerifySession {
 						sentence: `${id} ${before}, so it was given the failures and one more try${after}.`,
 					};
 					notes.push(repairNote.sentence);
-					// Sent back again only for what a check cannot settle by itself: a reviewer's or a requirement's words.
-					if (!stands || standingOf(counted(again)).failures.some(isHard)) break;
+					// Sent back again only for what a check cannot settle by itself: a requirement still not met, with why.
+					if (!stands || repairTriggers(again).some(isHard)) break;
 				} catch (error) {
 					signal?.throwIfAborted();
 					notes.push(
@@ -683,7 +703,9 @@ class VerifyRun implements VerifySession {
 			early.requirements === requirements
 				? verified.checks.filter((check) => check.kind === "requirement")
 				: await checkRequirements(ctx, requirements.value, verified.diff, project);
-		return { ...verified, checks: [...reproduce, ...project, ...integrity, ...judged], suspect };
+		// D-115: the request check was asked once as the arm ended, and reads the request, not the list.
+		const request = verified.checks.filter((check) => check.kind === "request");
+		return { ...verified, checks: [...reproduce, ...project, ...integrity, ...judged, ...request], suspect };
 	}
 }
 
@@ -764,9 +786,11 @@ async function checkAttemptFully(
 	const integrity = await integrityOf(ctx, attempt, head);
 	const diff = await diffForModels(ctx, attempt);
 	const judged = await checkRequirements(ctx, requirements, diff, project);
+	// D-115: the request check, once, on every attempt, whichever agent made it.
+	const request = await requestCheck(ctx, diff);
 	return {
 		attempt,
-		checks: [...reproduce, ...project, integrity, ...judged],
+		checks: [...reproduce, ...project, integrity, ...judged, request],
 		diff,
 		lines: changedLines(stripNoise(attempt.diff)),
 		...(head ? { head } : {}),
@@ -791,7 +815,24 @@ async function integrityOf(
 			ctx.signal?.throwIfAborted();
 		}
 	}
-	return integrityCheck(diff, { kind: ctx.profile.kind, request: ctx.task.request });
+	// D-113: what "existing" means is read from git, never guessed. A test file the change edits is read as it was at
+	// the base (so an import over several lines is known as one), and looked for in the commit the run started from: one
+	// that is not there was written by an earlier task of this run, and is the run's own to edit.
+	const edited = diffFiles(diff)
+		.filter((file) => !file.deleted && isTestPath(file.path))
+		.map((file) => file.path);
+	const baseText = new Map<string, string>();
+	const ownTests = new Set<string>();
+	const start = ctx.task.startCommit;
+	for (const path of edited) {
+		const before = await readAtCommit(ctx.task.repoDir, attempt.baseCommit, path, ctx.signal);
+		if (before === undefined) continue;
+		baseText.set(path, before);
+		if (start && start !== attempt.baseCommit && (await missingAtCommit(ctx.task.repoDir, start, path, ctx.signal))) {
+			ownTests.add(path);
+		}
+	}
+	return integrityCheck(diff, { kind: ctx.profile.kind, request: ctx.task.request, ownTests, baseText });
 }
 
 /** Whether a Claude Code arm and a Codex arm both worked the task, so each is reviewed by the other's vendor (E5). */
@@ -958,7 +999,7 @@ async function projectChecks(
 async function addReviews(
 	ctx: VerifyContext,
 	verified: Verified[],
-	options: { bothRan: boolean; reviewerFor: ReviewerFor },
+	options: { bothRan: boolean; reviewerFor: ReviewerFor; requirements?: readonly string[] },
 ): Promise<void> {
 	const reviews = await crossReview(
 		ctx,
@@ -1029,7 +1070,9 @@ function isHard(check: VerifierCheck): boolean {
 
 function standingOf(checks: readonly VerifierCheck[]): Standing {
 	const hard = checks.filter(isHard);
-	const soft = checks.filter((check) => check.kind === "requirement" || check.kind === "review");
+	const soft = checks.filter(
+		(check) => check.kind === "requirement" || check.kind === "review" || check.kind === "request",
+	);
 	return {
 		proven: provenBy(checks),
 		complete: soft.every((check) => check.passed !== false),
@@ -1041,7 +1084,7 @@ function standingOf(checks: readonly VerifierCheck[]): Standing {
 }
 
 /** The checks that count for an attempt: every one but a reproducing test taken to be wrong itself. */
-function counted(entry: Verified): VerifierCheck[] {
+function counted(entry: { checks: readonly VerifierCheck[]; suspect: ReadonlyMap<string, string> }): VerifierCheck[] {
 	return entry.checks.filter((check) => check.kind !== "reproduce" || !entry.suspect.has(check.name));
 }
 
@@ -1066,11 +1109,56 @@ function byEvidence(left: Verified, right: Verified): number {
  * one may, and it is no worse on the evidence and fails no more checks.
  */
 function atLeastAsGood(next: Verified, first: Verified): boolean {
-	if (pickable(next) !== pickable(first)) return pickable(next);
-	return (
-		byEvidence(next, first) <= 0 &&
-		standingOf(counted(next)).failures.length <= standingOf(counted(first)).failures.length
-	);
+	// D-114: the try was sent back with what Relay's own checks found, never the reviewer's verdict, so it is held to
+	// those: a reviewer who reads the second version differently does not undo a repair that fixed what it was sent for.
+	const a = withoutReview(next);
+	const b = withoutReview(first);
+	if (pickable(a) !== pickable(b)) return pickable(a);
+	return byEvidence(a, b) <= 0 && standingOf(counted(a)).failures.length <= standingOf(counted(b)).failures.length;
+}
+
+/** An attempt as its own checks alone leave it: its review left out. */
+function withoutReview(entry: Verified): Verified {
+	return { ...entry, checks: entry.checks.filter((check) => check.kind !== "review") };
+}
+
+/**
+ * What may send an attempt back (D-114, 17 Nov 2026): a check Relay ran itself that failed (a project check, a
+ * reproducing test, test integrity), or a requirement marked "not met" with a specific reason. Never a reviewer's
+ * verdict: in the 12-task benchmark it started 37 of 40 repairs, and in 23 of the 40 the try did no better. Its notes
+ * stay on the attempt's checks, in the pick's reason and in the proof.
+ */
+export function repairTriggers(entry: {
+	checks: readonly VerifierCheck[];
+	suspect: ReadonlyMap<string, string>;
+}): VerifierCheck[] {
+	return standingOf(counted(entry)).failures.filter(triggersRepair);
+}
+
+/**
+ * How many failures an attempt has for relay.arch's `verify.repairMaxFailures` (D-115). The request check and the
+ * requirement checks are two readings of the same thing, the request against the change, and name the same fault more
+ * often than not: a failed request check beside a requirement already marked not met is not counted a second time. Both
+ * are still sent back.
+ */
+function failuresForLimit(triggers: readonly VerifierCheck[]): number {
+	const unmet = triggers.filter((check) => check.kind === "requirement").length;
+	const request = triggers.some((check) => check.kind === "request") ? 1 : 0;
+	return triggers.filter(isHard).length + Math.max(unmet, request);
+}
+
+/** Whether one failed check may send its attempt back. */
+function triggersRepair(check: VerifierCheck): boolean {
+	if (isHard(check)) return true;
+	// D-115: each detail the request check names comes with what the change does instead.
+	if (check.kind === "request") return (check.unmet ?? []).length > 0;
+	return check.kind === "requirement" && hasReason(check.detail);
+}
+
+/** Whether a "not met" verdict says what is wrong: its evidence, in more than a word. */
+function hasReason(detail: string): boolean {
+	const reason = detail.replace(/^not met:?\s*/iu, "").trim();
+	return reason.length > 0 && !/^no evidence given\.?$/iu.test(reason);
 }
 
 /**
@@ -1125,15 +1213,19 @@ function bySize(left: Verified, right: Verified): number {
 }
 
 /**
- * The attempt that gets the one repair try: none when one that may be handed over fails no check, else the best with
- * few failures and at least one check passed.
+ * The attempt that gets a repair try: none when one that may be handed over has nothing that may send it back
+ * (`repairTriggers`, D-114), else the best with few such failures, at least one, and at least one check passed.
  */
 function repairCandidate(verified: readonly Verified[], rules: RelayArchVerify): Verified | undefined {
-	if (verified.some((entry) => pickable(entry) && standingOf(counted(entry)).failures.length === 0)) return undefined;
+	if (verified.some((entry) => pickable(entry) && repairTriggers(entry).length === 0)) return undefined;
 	return verified
 		.filter((entry) => {
-			const standing = standingOf(counted(entry));
-			return standing.failures.length <= rules.repairMaxFailures && standing.passed > 0;
+			const triggers = repairTriggers(entry);
+			return (
+				triggers.length > 0 &&
+				failuresForLimit(triggers) <= rules.repairMaxFailures &&
+				standingOf(counted(entry)).passed > 0
+			);
 		})
 		.sort((left, right) => byEvidence(left, right) || bySize(left, right))[0];
 }
@@ -1323,6 +1415,16 @@ function standingWords(checks: readonly VerifierCheck[]): string {
 					: `it meets ${met} of ${requirements.length} requirements written from the request, and the rest are unsure`,
 		);
 	}
+	const request = checks.find((check) => check.kind === "request");
+	if (request?.passed === false) {
+		const details = request.unmet ?? [];
+		parts.push(
+			`the request check found ${details.length === 1 ? "a detail" : `${details.length} details`} of the request not met (${cut(
+				details.map((entry) => `"${entry.requirement}": ${entry.problem}`).join("; "),
+				300,
+			)})`,
+		);
+	}
 	const review = checks.find((check) => check.kind === "review");
 	if (review?.passed === true) parts.push("and a reviewer who was not told which harness made it would merge it");
 	else if (review?.passed === false)
@@ -1348,6 +1450,13 @@ function failurePhrases(failures: readonly VerifierCheck[]): string {
 					return `does not meet ${checkPhrase(check)}`;
 				case "review":
 					return "would not be merged by the reviewer as it is";
+				case "request": {
+					const unmet = check.unmet ?? [];
+					return `leaves ${unmet.length === 1 ? "a detail" : `${unmet.length} details`} of the request unmet (${cut(
+						unmet.map((entry) => `"${entry.requirement}": ${entry.problem}`).join("; "),
+						300,
+					)})`;
+				}
 				case "integrity":
 					return `weakens the existing tests (${cut(check.detail.replace(/^[^:]*: it /u, ""), 200)})`;
 				default:

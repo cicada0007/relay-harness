@@ -106,6 +106,12 @@ export class TaskWaiting {
 		if (this.arms.delete(armId)) this.changed();
 	}
 
+	/** D-116: one more arm starts, after the ones counted when the task began (arms worked one at a time). */
+	started(): void {
+		this.working++;
+		this.changed();
+	}
+
 	/** An arm ended: it no longer works, and no longer waits. */
 	ended(armId: string): void {
 		this.working = Math.max(0, this.working - 1);

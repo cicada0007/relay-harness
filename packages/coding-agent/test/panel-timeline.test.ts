@@ -96,6 +96,18 @@ const SAMPLES: Record<string, PanelEvent> = {
 		stopReason: "spend_cap",
 		ceiling: "the day's $100 ceiling",
 	}),
+	// D-115: the one check of a planned request's combined result against the whole request.
+	"check.final": at("check.final", {
+		planId: "plan-20261117T090000Z-ab12",
+		request: "Extend the issue tracker.",
+		met: 5,
+		total: 6,
+		unmet: [{ requirement: "cannot migrate issue #N: unknown priority P", problem: "the prefix is missing" }],
+		unsure: 0,
+		setAside: [],
+		checker: "p/strong",
+		costUsd: 0.004,
+	}),
 	"decider.replaced": at("decider.replaced", { from: "p/decider", to: "q/decider", reason: "403: model not allowed" }),
 	"route.assigned": at("route.assigned", {
 		tier: "strong",

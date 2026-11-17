@@ -249,6 +249,12 @@ export interface MetaSettings {
 	/** How many Relay attempts work each queue task at once while the router is a stand-in. Default: 1. */
 	attempts?: number;
 	/**
+	 * Added 17 Nov 2026 (D-116). Whether a hard task's attempts are worked at once (the router's table gives a hard task
+	 * two). Default: false: every task starts one attempt, and the next only after the one before it failed Relay's own
+	 * checks.
+	 */
+	race?: boolean;
+	/**
 	 * The most E2B machines the meta-harness runs at once on this machine, every task together (D-98, amended 25 Oct
 	 * 2026). Read from the global settings only. Default: relay.arch's `limits.e2bMachines`.
 	 */
@@ -1038,6 +1044,15 @@ export class SettingsManager {
 		return typeof attempts === "number" && Number.isInteger(attempts) && attempts >= 1 && attempts <= 5
 			? attempts
 			: undefined;
+	}
+
+	/**
+	 * `meta.race` (D-116, 17 Nov 2026): whether a hard task's attempts are worked at once, as the router's starting table
+	 * plans them (the founder's decision 17). Off unless set to true, here or in the project's settings: a task then
+	 * starts one attempt, and the next one in its plan only after the one before it failed Relay's own checks.
+	 */
+	getMetaRace(): boolean {
+		return (this.projectSettings.meta?.race ?? this.globalSettings.meta?.race) === true;
 	}
 
 	/**

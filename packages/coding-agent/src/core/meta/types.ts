@@ -49,13 +49,38 @@ export interface MetaTask {
 	request: string;
 	/** The commit every arm starts from. */
 	baseCommit: string;
+	/**
+	 * Added 17 Nov 2026 (D-113). Where the run started, when the task builds on earlier tasks whose work is not in the
+	 * queue's base yet: the commit the task's stack grew from (`git merge-base <queue base> <baseCommit>`). A test file in
+	 * `baseCommit` that is not in this commit was written by this run, and test integrity lets a later task edit it.
+	 * Unset when the task starts from the queue's base, or it could not be read: every test in `baseCommit` is existing.
+	 */
+	startCommit?: string;
 	/** The most the whole task may spend, every arm and every check together. */
 	budgetUsd: number;
+	/**
+	 * Added 17 Nov 2026 (D-114). Set when the task is one piece of a larger request (`relay queue plan`, D-47): the
+	 * piece's own text, the whole request it was planned from, and the other pieces. `request` still holds both, as the
+	 * arms are told; the reviewer is shown the piece as its job and the whole request only as background.
+	 */
+	piece?: TaskPiece;
 	/**
 	 * Added by D-109. The repository's lessons the person accepted, which every arm is told (`lessons/arms.ts`). Unset or
 	 * empty while lessons are off or there are none.
 	 */
 	lessons?: readonly string[];
+}
+
+/** Added 17 Nov 2026 (D-114). One piece of a larger request, as the queue planned it. */
+export interface TaskPiece {
+	/** The piece's title, as its task has it. */
+	title: string;
+	/** The piece's own text: its brief and what must hold for it to be done. */
+	text: string;
+	/** The whole request the piece was planned from. Background: its other parts are other pieces' work. */
+	whole: string;
+	/** The other pieces planned from the same request. */
+	others: Array<{ id: string; title: string; doneCriteria?: string[] }>;
 }
 
 /** Whether the repository's own checks run in a clean machine, from its runnable snapshot (D-100). */
@@ -198,6 +223,12 @@ export interface RoutePlan {
 	budgetUsd: number;
 	/** Why these arms, in plain words. */
 	reason: string;
+	/**
+	 * Added 17 Nov 2026 (D-116). The person asked for these arms at once, whatever the task's difficulty: their own
+	 * `meta.attempts` (the stand-in route). Without it, a plan's arms are worked one at a time unless racing is on and
+	 * the task is hard (`MetaTaskRunnerOptions.race`).
+	 */
+	atOnce?: boolean;
 }
 
 /** One action an arm took, as the verifier reads it: the call and what came back. Never the arm's own words. */
@@ -272,9 +303,12 @@ export interface VerifierCheck {
 	name: string;
 	/**
 	 * `integrity` was added by D-99's amendment of 30 Oct 2026 (E5): the deterministic check that no existing test was
-	 * changed, skipped or deleted. Like a project check, an attempt that fails it is not proven.
+	 * changed, skipped or deleted. Like a project check, an attempt that fails it is not proven.	 *
+	 * `request` was added 17 Nov 2026 (D-115): the request check (D-75) run once on the attempt, whichever agent made it.
+	 * It fails when a detail the task's part of the request states is not met, each with what the change does instead
+	 * (`unmet`). Like a requirement, it does not stop a proven attempt being handed over, but makes it partly proven.
 	 */
-	kind: "reproduce" | "project" | "integrity" | "requirement" | "review";
+	kind: "reproduce" | "project" | "integrity" | "requirement" | "review" | "request";
 	/** null when the check could not run. */
 	passed: boolean | null;
 	/** What it ran and what it saw, short. */
@@ -293,6 +327,8 @@ export interface VerifierCheck {
 	allowed?: string[];
 	/** Added 31 Oct 2026 (canvas round 2, C08). For a project check: how many tests passed and failed, as its run said. */
 	tests?: { passed: number; failed: number };
+	/** Added 17 Nov 2026 (D-115). For a failed request check: each stated detail not met, and what the change does. */
+	unmet?: Array<{ requirement: string; problem: string }>;
 }
 
 /** Added by D-99's amendment of 30 Oct 2026 (E5). One existing test an attempt changed, skipped or deleted. */
@@ -306,6 +342,11 @@ export interface TestTouch {
 	lines?: number;
 	/** Allowed by the task itself: a test task, or one whose request names the file. Counted, but it fails nothing. */
 	allowed?: boolean;
+	/**
+	 * Added 17 Nov 2026 (D-113). The run wrote this test file itself: it is not in the commit the run started from
+	 * (`MetaTask.startCommit`), so a later task of the run may edit it. Always with `allowed`.
+	 */
+	own?: boolean;
 }
 
 /** A test that fails on the base commit because of the bug, which the verifier ran on every attempt (D-99). */
@@ -435,6 +476,11 @@ export type RunArms = (
 	profile: TaskProfile,
 	plan: RoutePlan,
 	signal?: AbortSignal,
+	/**
+	 * Added 17 Nov 2026 (D-116). The arms of the plan to work now, by id, when not all of them: the others keep their
+	 * place in the plan (their sandbox letter, their share) and may be started by a later call. Unset: every arm.
+	 */
+	only?: readonly string[],
 ) => Promise<FinishedAttempt[]>;
 export type Verify = ((
 	task: MetaTask,
@@ -471,6 +517,12 @@ export interface EarlyVerdict {
 	proven: boolean;
 	/** Why, in plain words. */
 	reason: string;
+	/**
+	 * Added 17 Nov 2026 (D-116). The checks Relay ran itself on the attempt that failed, by name: a project check, a
+	 * reproducing test, test integrity. With one arm worked at a time, a first attempt that fails one starts the next arm.
+	 * Empty or unset when none failed, and when the attempt could not be checked yet.
+	 */
+	failed?: string[];
 }
 
 /** Added by D-99's round-3 amendment of 25 Oct 2026. A verification started before every arm has ended. */

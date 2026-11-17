@@ -42,8 +42,18 @@ export function describeEvent(event: PanelEvent): string {
 				? `Run started, routing between ${shortModel(text(tiers.strong))} and ${shortModel(text(tiers.fast))} with ${shortModel(text(tiers.decider))} deciding, base ${text(event.base) || DASH}`
 				: `Run started on ${text(event.model) ? shortModel(text(event.model)) : "the default model"}, base ${text(event.base) || DASH}`;
 		}
-		case "run.finished":
-			return `Run finished: ${num(event.verified) ?? 0} verified, ${num(event.parked) ?? 0} parked, ${num(event.retried) ?? 0} retried, ${usd(num(event.costUsd))} (${words(event.stopReason) || "done"})`;
+		case "run.finished": {
+			// D-115: tasks with a requirement marked not met are counted apart, and what was proven is said with the end.
+			const partly = num(event.partlyProven) ?? 0;
+			const proved = provenWords(event.requirements);
+			return `Run finished: ${(num(event.verified) ?? 0) - partly} verified, ${partly > 0 ? `${partly} partly proven, ` : ""}${num(event.parked) ?? 0} parked, ${num(event.retried) ?? 0} retried, ${usd(num(event.costUsd))}${proved ? `, ${proved}` : ""} (${words(event.stopReason) || "ended"})`;
+		}
+		case "check.final": {
+			// D-115: the one check of a planned request's combined result against the whole request.
+			if (text(event.note)) return `Final check of the request could not be used: ${firstLine(text(event.note))}`;
+			const unmet = Array.isArray(event.unmet) ? event.unmet.length : 0;
+			return `Final check of the request: ${num(event.met) ?? 0} of ${num(event.total) ?? 0} stated details met${unmet > 0 ? `, ${unmet} not met` : ""}`;
+		}
 		case "route.assigned":
 			return `Routed to ${text(event.tier) ? `the ${text(event.tier)} tier` : "a tier"}, ${shortModel(text(event.model))}${text(event.row) ? ` (${text(event.row)})` : ""}`;
 		case "attempt.started":
@@ -169,8 +179,11 @@ export function describeEvent(event: PanelEvent): string {
 			return `Sandbox minutes: ${num(event.taskMinutes) ?? 0} of ${num(event.taskLimit) ?? DASH} for the task, ${num(event.dayMinutes) ?? 0} of ${num(event.dayLimit) ?? DASH} today`;
 		case "review.final":
 			return `${event.taskId ? "Task" : "Run"} reviewed by the Decider${text(event.summary) ? `: ${firstLine(text(event.summary), 160)}` : ""}`;
-		case "task.verified":
-			return "Verified";
+		case "task.verified": {
+			// D-115: a requirement Relay's own checks marked not met makes the task partly proven.
+			const proved = provenWords(event.requirements);
+			return event.partlyProven === true ? `Partly proven${proved ? `: ${proved}` : ""}` : "Verified";
+		}
 		case "task.parked":
 			return `Parked${text(event.reason) ? `: ${firstLine(text(event.reason))}` : ""}`;
 		case "task.retry":
@@ -453,6 +466,16 @@ function tokensOf(value: unknown): PanelTokenBuckets | undefined {
 
 function text(value: unknown): string {
 	return typeof value === "string" ? value : "";
+}
+
+/** "4 of 6 requirements proven", from an event's `requirements` (D-115), or nothing when it has none. */
+function provenWords(value: unknown): string {
+	if (typeof value !== "object" || value === null) return "";
+	const { proven, total } = value as { proven?: unknown; total?: unknown };
+	const of = num(total);
+	return of === undefined || num(proven) === undefined
+		? ""
+		: `${num(proven)} of ${of} ${of === 1 ? "requirement" : "requirements"} proven`;
 }
 
 /** A `task.rebased` event's upstreams: one as the event always held it, or several as a list (D-97). */

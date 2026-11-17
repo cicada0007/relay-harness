@@ -541,7 +541,9 @@ export function armsLines(data: ReportData): string[] {
 		const how =
 			arms.rows.length === 1
 				? `${opening} was worked by one attempt, in a copy of the repository of its own`
-				: `${opening} was worked by ${arms.rows.length} attempts at once, each in its own copy of the repository`;
+				: arms.inTurn
+					? `${opening} was worked by ${arms.rows.length} attempts, one after another, each in its own copy of the repository: a later one started only because the one before it failed Relay's own checks`
+					: `${opening} was worked by ${arms.rows.length} attempts at once, each in its own copy of the repository`;
 		return [
 			"",
 			single ? ATTEMPTS_HEADING : `${ATTEMPTS_HEADING}: ${task.id} ${task.title}`,

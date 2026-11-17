@@ -54,6 +54,8 @@ export function checkWord(check: Pick<VerifierCheck, "kind" | "passed" | "detail
 			return check.passed === true ? "would merge" : check.passed === false ? "would not merge" : "not reviewed";
 		case "integrity":
 			return check.passed === true ? "intact" : check.passed === false ? "weakened" : "not read";
+		case "request":
+			return check.passed === true ? "nothing unmet" : check.passed === false ? "details not met" : "not run";
 		default:
 			return check.passed === true ? "passed" : check.passed === false ? "failed" : "not run";
 	}

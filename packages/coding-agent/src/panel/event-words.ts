@@ -48,7 +48,8 @@ function describeBriefly(event: PanelEvent): string | undefined {
 		case "attempt.finished":
 			return `attempt ended: ${String(event.outcome ?? "")}`;
 		case "task.verified":
-			return "verified";
+			// D-115: a requirement Relay's own checks marked not met.
+			return event.partlyProven === true ? "partly proven" : "verified";
 		default:
 			return undefined;
 	}

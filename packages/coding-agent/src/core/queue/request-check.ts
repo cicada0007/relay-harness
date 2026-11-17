@@ -88,13 +88,37 @@ export async function checkRequest(
 
 export function buildRequestCheckRequest(input: RequestCheckInput): string {
 	const { task } = input;
-	const text = taskText(task);
+	return requestCheckText({
+		request: input.request,
+		id: task.id,
+		title: task.title,
+		text: taskText(task),
+		...(input.plannedWith ? { plannedWith: input.plannedWith } : {}),
+		diff: input.diff,
+	});
+}
+
+/**
+ * The request check's question, from plain parts (D-115): the verifier asks it of every attempt of a meta-harness task,
+ * which has the task's text and the other tasks' titles but no queue task of its own.
+ */
+export function requestCheckText(input: {
+	/** The whole request the task came from, or the task's own text. */
+	request: string;
+	id: string;
+	title: string;
+	/** The task's own text; shown only when it is not the whole request. */
+	text: string;
+	plannedWith?: readonly Pick<Task, "id" | "title" | "doneCriteria">[];
+	diff: string;
+}): string {
+	const { text } = input;
 	const others = input.plannedWith ?? [];
 	return [
 		`The request:\n<request>\n${cut(input.request.trim(), MAX_REQUEST_CHARS)}\n</request>`,
 		...(text.trim() === input.request.trim()
 			? []
-			: [`The task, ${task.id} "${task.title}":\n<task>\n${cut(text, MAX_BRIEF_CHARS)}\n</task>`]),
+			: [`The task, ${input.id} "${input.title}":\n<task>\n${cut(text, MAX_BRIEF_CHARS)}\n</task>`]),
 		...(others.length > 0
 			? [
 					`The other tasks planned from this request, which cover the rest of it:\n${cut(

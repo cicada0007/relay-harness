@@ -164,6 +164,7 @@ import { redMainStop, stopOfPick, taskWord } from "./stop.js";
 import type {
 	ArmEnding,
 	ArmSpec,
+	EarlyVerdict,
 	FinishedAttempt,
 	HarnessId,
 	MetaTask,
@@ -175,12 +176,15 @@ import type {
 	VerifySession,
 } from "./types.js";
 import { readUnderstanding } from "./understand/understanding.js";
+import { startCommitOf } from "./verify/git.js";
 import {
 	ACTIONS_NOTE,
 	type CheckMachineInfo,
 	clearProof,
 	proofForPullRequest,
+	provenWords,
 	repairSendBackText,
+	requirementsProofOf,
 	saveProof,
 	verifierMachine,
 } from "./verify/index.js";
@@ -238,6 +242,12 @@ export interface MetaTaskRunnerOptions {
 	worktreesDir: string;
 	/** `meta.attempts`, when a person set it. */
 	attempts?: number;
+	/**
+	 * Added 17 Nov 2026 (D-116). `meta.race`: a hard task's attempts are worked at once, as the router's table plans
+	 * them. Off (the default), every task starts one attempt, and the next one in its plan only after the one before it
+	 * failed Relay's own checks.
+	 */
+	race?: boolean;
 	/** Whether a task must be worked one attempt at a time, whatever `meta.attempts` says (the Claude plan route). */
 	singleArm?: (task: Task) => boolean;
 	/** Whether the queue's tasks work in E2B. */
@@ -405,6 +415,20 @@ export class MetaTaskRunner implements TaskRunner {
 		}
 	}
 
+	/**
+	 * Where the run started, for test integrity (D-113): the commit the task's stack grew from off the queue's base
+	 * branch. Undefined for a task that starts from the base itself, and when the queue or git cannot say.
+	 */
+	private async startCommit(cwd: string, baseCommit: string, signal: AbortSignal): Promise<string | undefined> {
+		try {
+			const { baseBranch } = await new QueueStore(this.options.queueDir).read();
+			return baseBranch ? await startCommitOf(cwd, baseBranch, baseCommit, signal) : undefined;
+		} catch {
+			signal.throwIfAborted();
+			return undefined;
+		}
+	}
+
 	/** Where the arms work: `<queueDir>/meta/arms`. */
 	private get armsDir(): string {
 		return join(this.options.queueDir, "meta", "arms");
@@ -425,14 +449,32 @@ export class MetaTaskRunner implements TaskRunner {
 		const { task: queueTask, cwd, signal } = request;
 		const log = options.log;
 		const baseCommit = await armBaseCommit(cwd);
+		// D-113: where the run started, for a task that builds on earlier tasks: tests they wrote are the run's own.
+		const startCommit = await this.startCommit(cwd, baseCommit, signal);
+		const ownText = taskText(queueTask);
+		const whole = request.planRequest?.trim();
 		const task: MetaTask = {
 			id: queueTask.id,
 			repoDir: options.repo,
 			projectKey: options.projectKey,
-			request: request.planRequest
-				? `${taskText(queueTask)}\n\nFrom the request:\n${request.planRequest}`
-				: taskText(queueTask),
+			request: request.planRequest ? `${ownText}\n\nFrom the request:\n${request.planRequest}` : ownText,
+			// D-114: a piece of a larger request is reviewed as that piece, the whole request only its background.
+			...(whole && whole !== ownText.trim()
+				? {
+						piece: {
+							title: queueTask.title,
+							text: ownText,
+							whole,
+							others: (request.plannedWith ?? []).map((other) => ({
+								id: other.id,
+								title: other.title,
+								...(other.doneCriteria?.length ? { doneCriteria: [...other.doneCriteria] } : {}),
+							})),
+						},
+					}
+				: {}),
 			baseCommit,
+			...(startCommit ? { startCommit } : {}),
 			budgetUsd: queueTask.budgets.usd ?? options.ceilingUsd?.() ?? Number.POSITIVE_INFINITY,
 		};
 		// D-109: the lessons the person accepted here, which every arm is told.
@@ -679,22 +721,32 @@ export class MetaTaskRunner implements TaskRunner {
 			}
 		}
 		worked = { task: budgeted, profile };
+		// D-116 (17 Nov 2026): one attempt by default. A plan's arms are worked at once only when racing is on and the
+		// task is hard (the founder's decision 17), or the person asked for that many at once (`RoutePlan.atOnce`).
+		// Otherwise the first arm starts alone, and each later one only after the one before it failed Relay's checks.
+		const inTurn = plan.arms.length > 1 && !racesAtOnce(plan, profile, options.race === true);
+		const [firstArm, ...laterArms] = plan.arms;
+		const describe = (arms: readonly ArmSpec[]) => arms.map((arm) => `${arm.id} ${describeArm(arm)}`).join("; ");
 		log?.(
-			`${task.id} works ${plan.arms.length === 1 ? "1 attempt" : `${plan.arms.length} attempts at once`}: ${plan.arms.map((arm) => `${arm.id} ${describeArm(arm)}`).join("; ")} (${plan.reason})`,
+			inTurn && firstArm
+				? `${task.id} works 1 attempt first: ${describe([firstArm])}; then, only if it fails Relay's own checks: ${describe(laterArms)} (${plan.reason} ${inTurnWords(profile, options.race === true)})`
+				: `${task.id} works ${plan.arms.length === 1 ? "1 attempt" : `${plan.arms.length} attempts at once`}: ${describe(plan.arms)} (${plan.reason})`,
 		);
 		request.onEvent?.({
 			type: "meta.route",
 			kind: profile.kind,
 			difficulty: profile.difficulty,
-			arms: plan.arms,
-			reason: plan.reason,
+			// Worked one at a time, the route names the arm that starts; the others are named as each one starts.
+			arms: inTurn && firstArm ? [firstArm] : plan.arms,
+			reason: inTurn ? `${plan.reason} ${inTurnWords(profile, options.race === true)}` : plan.reason,
 			profile: profile.reason,
+			...(inTurn ? { later: laterArms } : {}),
 			...(earlier ? { resumed: true } : {}),
 		});
 		const running = new Set(plan.arms.map((arm) => arm.id));
 		if (options.plan) {
 			let wasWaiting = false;
-			waiting.task = new TaskWaiting(options.queueDir, task.id, plan.arms.length, (state) => {
+			waiting.task = new TaskWaiting(options.queueDir, task.id, inTurn ? 1 : plan.arms.length, (state) => {
 				const now = state?.waiting === true;
 				if (now && !wasWaiting && state) {
 					request.onEvent?.({ type: "task.waiting", resetsAt: new Date(state.resetsAt).toISOString() });
@@ -702,6 +754,10 @@ export class MetaTaskRunner implements TaskRunner {
 				wasWaiting = now;
 			});
 		}
+		/** Why each later arm was started, in order (D-116). */
+		const nextArmWhy: string[] = [];
+		/** The arms that have started: all of them at once, or one at a time (D-116). */
+		const startedArms = new Set<string>(inTurn ? [] : plan.arms.map((arm) => arm.id));
 		const session = verify.start?.(budgeted, profile, {
 			armsHeldUsd: () =>
 				plan.arms.filter((arm) => running.has(arm.id)).reduce((sum, arm) => sum + heldForArm(arm), 0),
@@ -709,15 +765,21 @@ export class MetaTaskRunner implements TaskRunner {
 		});
 		if (session) spend.session = session;
 		const early: Promise<void>[] = [];
+		/** What each attempt's check said as its arm ended, by arm (D-116: it decides whether the next arm starts). */
+		const verdicts = new Map<string, EarlyVerdict>();
 		onArmEnded = (attempt) => {
 			running.delete(attempt.arm.id);
 			if (!session) return;
 			early.push(
 				session.check(attempt).then(
 					(verdict) => {
+						verdicts.set(verdict.armId, verdict);
 						if (!verdict.proven || proven.signal.aborted) return;
 						provenBy = verdict.armId;
-						const still = plan.arms.filter((arm) => running.has(arm.id)).map((arm) => arm.id);
+						// D-116: an arm that has not started is not stopped, and is not said to be.
+						const still = plan.arms
+							.filter((arm) => running.has(arm.id) && startedArms.has(arm.id))
+							.map((arm) => arm.id);
 						log?.(
 							`${task.id} ${verdict.armId} is proven as soon as its arm ended (${verdict.reason})${still.length > 0 ? `, so the attempts still working are stopped: ${still.join(", ")}` : ""}`,
 						);
@@ -735,9 +797,57 @@ export class MetaTaskRunner implements TaskRunner {
 				),
 			);
 		};
-		const attempts = await parts.runArms(budgeted, profile, plan, armSignal);
-		// The checks made as each arm ended are done before anything reads them.
-		await Promise.allSettled(early);
+		let attempts: FinishedAttempt[];
+		if (!inTurn) {
+			attempts = await parts.runArms(budgeted, profile, plan, armSignal);
+			// The checks made as each arm ended are done before anything reads them.
+			await Promise.allSettled(early);
+		} else {
+			// D-116: one arm at a time. The next starts only when the one before it failed a check Relay ran itself, or
+			// left nothing to check; an attempt whose checks pass, or could not be made yet, goes to the pick as it is.
+			attempts = [];
+			// Known to the clean-up as they end, should a later arm's start throw.
+			spend.attempts = attempts;
+			for (const [index, arm] of plan.arms.entries()) {
+				if (index > 0) {
+					waiting.task?.started();
+					request.onEvent?.({
+						type: "meta.route",
+						kind: profile.kind,
+						difficulty: profile.difficulty,
+						arms: plan.arms.slice(0, index + 1),
+						reason: `${arm.id} starts, as ${plan.arms[index - 1]?.id} ${nextArmWhy.at(-1) ?? "failed Relay's own checks"}.`,
+						profile: profile.reason,
+						later: plan.arms.slice(index + 1),
+						next: true,
+					});
+				}
+				startedArms.add(arm.id);
+				const ended = await parts.runArms(budgeted, profile, plan, armSignal, [arm.id]);
+				await Promise.allSettled(early);
+				// A run-arms part that knows nothing of `only` works every arm: only the one asked for is taken.
+				const own = ended.find((attempt) => attempt.arm.id === arm.id);
+				if (own) attempts.push(own);
+				const next = plan.arms[index + 1];
+				if (!next) break;
+				const why =
+					own && !armSignal.aborted && !control.stopped() && !queueStop(relay.results)
+						? whyNextArm(own, verdicts.get(arm.id))
+						: undefined;
+				if (!why) {
+					// The arms that never start hold nothing back from the checks any more.
+					for (const later of plan.arms.slice(index + 1)) running.delete(later.id);
+					if (own && !armSignal.aborted) {
+						log?.(
+							`${task.id} starts no second attempt: ${arm.id} ${verdicts.get(arm.id)?.proven ? "is proven" : "failed none of the checks Relay ran itself"}`,
+						);
+					}
+					break;
+				}
+				nextArmWhy.push(why);
+				log?.(`${task.id} starts ${next.id} (${describeArm(next)}), as ${arm.id} ${why}`);
+			}
+		}
 		spend.attempts = attempts;
 		// An arm an earlier run finished was counted in that run's spend, unless that run was killed before it could say.
 		spend.usd += attempts
@@ -806,6 +916,7 @@ export class MetaTaskRunner implements TaskRunner {
 					attempts: final,
 					pick,
 					...(log ? { log } : {}),
+					...(inTurn ? { inTurn: true } : {}),
 				});
 		if (kept) log?.(`${task.id} ${kept.sentence}`);
 		// E6: every attempt with work on its own local branch too, and the structured stop: cause, whose, next, branches.
@@ -827,7 +938,11 @@ export class MetaTaskRunner implements TaskRunner {
 		if (stop)
 			log?.(`${task.id} stopped: ${stop.cause} (${stop.whose}'s side)${stop.next ? `; next: ${stop.next}` : ""}`);
 		// E1: every check the verifier ran on each attempt, for the task's log, before the verdict they decided.
-		if (Object.keys(pick.checks).length > 0) request.onEvent?.({ type: "meta.checks", checks: pick.checks });
+		// D-115: the request check is left out of this event, whose readers know the five kinds before it; its verdict is
+		// in the pick's reason, in the proof, and in the requirements the task's `task.verified` carries.
+		if (Object.keys(pick.checks).length > 0) {
+			request.onEvent?.({ type: "meta.checks", checks: withoutRequestCheck(pick.checks) });
+		}
 		// D-98's amendment: a row for every arm, in words, which the task's report shows as a table (`arms/table.ts`).
 		// E1: and what failed for each attempt not picked, and the requirements the picked one proves, for the task's log.
 		request.onEvent?.({
@@ -836,6 +951,8 @@ export class MetaTaskRunner implements TaskRunner {
 			repaired: pick.repaired,
 			reason: pick.reason,
 			attempts: armRows(shownAttempts(final, pick), pick.picked),
+			// D-116: the attempts were worked one after another, which the task's report says.
+			...(inTurn && final.length > 1 ? { inTurn: true } : {}),
 			...(kept ? { kept: kept.sentence } : {}),
 			...verdictFields(pick),
 			// What the checks did not cover, so a board read after the run says it as the runner's own pick does.
@@ -857,11 +974,18 @@ export class MetaTaskRunner implements TaskRunner {
 				});
 			}
 			const sessionFile = relay.results.get(picked.arm.id)?.sessionFile;
+			// D-115: what Relay's own checks proved of the task's requirements on the attempt handed over. One marked
+			// "not met" makes the task partly proven: the supervisor keeps it on the task and never calls the run done.
+			const requirements = requirementsProofOf(pick.checks[picked.arm.id] ?? []);
+			if (requirements && requirements.unproven.some((entry) => entry.verdict === "not met")) {
+				log?.(`${task.id} is partly proven: ${provenWords(requirements)} on ${picked.arm.id}'s change`);
+			}
 			// Amended 29 Oct 2026: the attempt's turns are the picked arm's, every round of it, so its report counts them.
 			return {
 				...(sessionFile ? { sessionFile } : {}),
 				...(proof ? { proof } : {}),
 				...(picked.turns !== undefined ? { turns: picked.turns } : {}),
+				...(requirements ? { requirements } : {}),
 			};
 		}
 		this.picks.delete(queueTask.id);
@@ -1176,6 +1300,45 @@ export function stoppedBy(attempt: FinishedAttempt, how: "cancelled" | "paused")
 			? "before this arm finished"
 			: `before it was checked (it had ${endingText(attempt.ending, attempt.error)})`;
 	return { ...attempt, ending: how, error: `a person ${how} the task ${before}` };
+}
+
+/**
+ * Whether a plan's arms are worked at once (D-116, the founder's decision 17: "two agents only on hard tasks"): the
+ * person asked for that many at once (`RoutePlan.atOnce`, their `meta.attempts`), or racing is on (`meta.race`) and the
+ * task is hard. Otherwise one attempt at a time.
+ */
+export function racesAtOnce(plan: RoutePlan, profile: Pick<TaskProfile, "difficulty">, race: boolean): boolean {
+	if (plan.arms.length < 2) return false;
+	return plan.atOnce === true || (race && profile.difficulty === "hard");
+}
+
+/** Why a plan with several arms starts one, in a sentence for the route's reason. */
+function inTurnWords(profile: Pick<TaskProfile, "difficulty">, race: boolean): string {
+	return race
+		? `Racing is on for hard tasks only, and this one is ${profile.difficulty}, so one attempt starts, and the next only if it fails Relay's own checks.`
+		: "Racing is off (meta.race), so one attempt starts, and the next only if it fails Relay's own checks.";
+}
+
+/**
+ * Why the next arm of a plan worked one at a time starts (D-116), or undefined when it does not: the attempt before it
+ * failed (its arm gave up), left nothing to check, or failed a check Relay ran itself (a project check, a reproducing
+ * test, test integrity). A requirement not met, or a reviewer's refusal, starts no second attempt: the repair try is for
+ * the first. Nor does an attempt that only reported it was blocked, which another arm would meet too.
+ */
+export function whyNextArm(attempt: FinishedAttempt, verdict: EarlyVerdict | undefined): string | undefined {
+	if (attempt.ending === "failed") return `failed (${attempt.error ?? "it gave no reason"})`;
+	if (attempt.ending !== "finished" && attempt.ending !== "stopped-at-budget") return undefined;
+	if (writesBlockedNote(attempt.diff)) return undefined;
+	if (!attempt.diff.trim()) return "changed nothing";
+	const failed = verdict?.failed ?? [];
+	return failed.length > 0 ? `failed ${failed.slice(0, 3).join(", ")}` : undefined;
+}
+
+/** Every arm's checks without the request check (D-115), for readers that know the kinds before it. */
+function withoutRequestCheck(checks: PickResult["checks"]): PickResult["checks"] {
+	return Object.fromEntries(
+		Object.entries(checks).map(([arm, own]) => [arm, own.filter((check) => check.kind !== "request")]),
+	);
 }
 
 /** The attempts as the verifier last checked them, the repaired one in place of the first. */

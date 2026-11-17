@@ -64,6 +64,7 @@ import { REQUIREMENT_CHECK_SYSTEM_PROMPT, REQUIREMENTS_SYSTEM_PROMPT } from "../
 import { CROSS_REVIEW_SYSTEM_PROMPT } from "../src/core/meta/verify/review.js";
 import { createRealParts } from "../src/core/meta/wire.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
+import { REQUEST_CHECK_SYSTEM_PROMPT } from "../src/core/queue/request-check.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 import { installFakeHarnesses } from "./fixtures/fake-harnesses.js";
 import { archBeforeDecision10 } from "./fixtures/router-table-before-decision-10.js";
@@ -143,6 +144,9 @@ function answer(system: string, user: string, alwaysMet: boolean): unknown {
 				})),
 			};
 		}
+		// D-115: the request check, asked once of every attempt: no stated detail unmet, unless a test says so.
+		case REQUEST_CHECK_SYSTEM_PROMPT:
+			return { details: [] };
 		case CROSS_REVIEW_SYSTEM_PROMPT: {
 			const letters = [...user.matchAll(/^Attempt ([A-H]):/gmu)].map((match) => match[1]);
 			return {
@@ -599,8 +603,16 @@ describe("the meta-harness on the real path, against the end-to-end run's six bu
 			);
 		expect(armsOf(0)).toEqual(["relay:direct"]);
 		expect(armsOf(1)).toEqual(["relay:direct"]);
-		// The explored task keeps its Relay arm, and tries one more beside it.
-		const explored = armsOf(2);
+		// The explored task keeps its Relay arm, and plans one more beside it. Changed 17 Nov 2026 (D-116): on an easy
+		// task the arms are worked one at a time, so the route names the arm that starts, and the explored one as later;
+		// it would start only if the first failed Relay's own checks. Before, both started at once.
+		const explored = [
+			...armsOf(2),
+			...(routes[2]?.later as Array<{ harness: string; strategy: string }>).map(
+				(arm) => `${arm.harness}:${arm.strategy}`,
+			),
+		];
+		expect(armsOf(2)).toEqual(["relay:direct"]);
 		expect(explored).toHaveLength(2);
 		expect(explored).toContain("relay:direct");
 		expect(String(routes[2]?.reason)).toContain("To learn, this task also tries");

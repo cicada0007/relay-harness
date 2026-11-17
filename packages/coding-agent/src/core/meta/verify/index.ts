@@ -48,6 +48,7 @@ export {
 export { clearProof, proofFile, proofForPullRequest, readProof, renderProof, saveProof } from "./proof.js";
 export { repairSendBackText } from "./repair.js";
 export { reproducingTestName } from "./reproduce.js";
+export { provenWords, REQUEST_CHECK_NAME, requestCheck, requirementsProofOf } from "./request.js";
 export { crossReview, type ReviewerFor, type ReviewResult, type Vendor, vendorReviewers } from "./review.js";
 export { META_VERIFY_DEFAULT, META_VERIFY_ENV, metaVerifyEnabled, verifierModel, verifyRules } from "./switch.js";
 export {

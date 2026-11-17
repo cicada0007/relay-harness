@@ -77,33 +77,38 @@ import {
 } from "./setup.js";
 import { commandToFix, type QueueStore, upstreamsOf } from "./store.js";
 import { addTokens, NO_TOKENS, tokensBeyond } from "./tokens.js";
-import type {
-	AttemptOutcome,
-	AttemptRecord,
-	CollectedTests,
-	GateResult,
-	ProviderLimit,
-	PublishContext,
-	PullRequestRef,
-	ReleasePinning,
-	ResumedUsage,
-	RetryBrief,
-	ReviewOutcome,
-	RunResult,
-	RunReviewInput,
-	SetUpChecks,
-	StuckReport,
-	Task,
-	TaskAdaptation,
-	TaskAdapter,
-	TaskEvent,
-	TaskPublisher,
-	TaskRelease,
-	TaskReviewer,
-	TaskRouter,
-	TaskRunner,
-	TaskStop,
-	TokenBuckets,
+import {
+	type AttemptOutcome,
+	type AttemptRecord,
+	type CollectedTests,
+	type FinalChecker,
+	type FinalCheckInput,
+	type GateResult,
+	isPartlyProven,
+	type ProviderLimit,
+	type PublishContext,
+	type PullRequestRef,
+	type ReleasePinning,
+	type RequirementsProof,
+	type ResumedUsage,
+	type RetryBrief,
+	type ReviewOutcome,
+	type RunResult,
+	type RunReviewInput,
+	type SetUpChecks,
+	type StuckReport,
+	type Task,
+	type TaskAdaptation,
+	type TaskAdapter,
+	type TaskEvent,
+	type TaskPublisher,
+	type TaskRelease,
+	type TaskReviewer,
+	type TaskRouter,
+	type TaskRunner,
+	type TaskStop,
+	type TokenBuckets,
+	type UnprovenRequirement,
 } from "./types.js";
 import { branchBaseOf, type TaskBase, taskBase } from "./upstreams.js";
 import { andList, outcomeWord, tryWord } from "./words.js";
@@ -161,6 +166,11 @@ export interface SupervisorOptions {
 	router?: TaskRouter;
 	/** Reviews each verified task, and the run once it ends, with the Decider (D-49). */
 	reviewer?: TaskReviewer;
+	/**
+	 * D-115 (17 Nov 2026): checks the combined result of each planned request this run finished against the whole
+	 * request, once, before the final summary. Without one, the summary has the tasks' own verdicts only.
+	 */
+	finalChecker?: FinalChecker;
 	/** Where verification runs (D-50). Without one, in a clean checkout beside the queue. */
 	checkRunner?: CheckRunner;
 	/** Starts and stops the services of checks run in a clean checkout beside the queue (REPO-08). Tests replace it. */
@@ -257,6 +267,36 @@ export interface SupervisorSummary {
 	providerLimit?: ProviderLimit;
 	/** The spending ceiling that stopped the run, when one did, as `beforeClaim` described it. */
 	ceiling?: string;
+	/**
+	 * D-115 (17 Nov 2026): of `verified`, the tasks with a requirement their own checks marked "not met". Their changes
+	 * are kept; the run does not call them done.
+	 */
+	partlyProven?: number;
+	/**
+	 * D-115: the requirements of every task this run verified, as Relay's own checks left them: how many were proven,
+	 * and each one that was not, with its task and why. Absent when no task's attempt was checked for requirements.
+	 */
+	requirements?: { proven: number; total: number; unproven: Array<UnprovenRequirement & { taskId: string }> };
+	/** D-115: the final check of each planned request's combined result, one entry a request. */
+	finalChecks?: FinalCheckResult[];
+}
+
+/** D-115: one request's final check, as the run's summary keeps it. */
+export interface FinalCheckResult {
+	planId: string;
+	/** The request's first line, to name it. */
+	request: string;
+	/** The details the check judged: how many it found met, and how many there were. */
+	met: number;
+	total: number;
+	/** The details it found not met, with what the combined result does instead. */
+	unmet: Array<{ requirement: string; problem: string }>;
+	/** How many it could not judge either way. */
+	unsure: number;
+	/** The plan's tasks that handed nothing over, so their part of the request is not in the result. */
+	setAside: string[];
+	/** Why the check could not be used, when it could not. */
+	note?: string;
 }
 
 class PreparationFailed extends Error {
@@ -308,6 +348,9 @@ export async function runSupervisor(options: SupervisorOptions): Promise<Supervi
 	const worked: string[] = [];
 	const alone = new SoloLane();
 	await Promise.all(Array.from({ length: concurrency }, () => work(options, summary, log, worked, alone)));
+	// D-115: what the run proved, from its tasks' own verdicts, then one check of each finished request's whole result.
+	await sumRequirements(options, summary, log, worked);
+	await finalCheckRun(options, summary, log, worked);
 	await reviewRun(options, summary, log, worked);
 	if (options.signal?.aborted) {
 		summary.stopReason = "stopped";
@@ -726,6 +769,7 @@ async function runAttempt(
 							changedFiles,
 							verification,
 							...(result.proof ? { proof: result.proof } : {}),
+							...(result.requirements ? { requirements: result.requirements } : {}),
 							passed: record("verified", {
 								detail: `commit ${head}`,
 								gates: verification.gates,
@@ -1141,6 +1185,171 @@ async function reviewTask(
 	}
 }
 
+/** The most of the combined result one final check reads, shared between the request's tasks. */
+const FINAL_CHECK_DIFF_CHARS = 120_000;
+
+/**
+ * WHAT THE RUN PROVED (D-115). The requirements of every task this run verified, as the meta-harness verifier left them
+ * on the task: how many were proven, and each one that was not, with its task and why. A task that was not checked for
+ * requirements adds nothing. Never fails the run.
+ */
+async function sumRequirements(
+	options: SupervisorOptions,
+	summary: SupervisorSummary,
+	log: (line: string) => void,
+	ids: readonly string[],
+): Promise<void> {
+	try {
+		const queue = await options.store.read();
+		const worked = queue.tasks.filter((task) => ids.includes(task.id) && task.status === "verified");
+		const checked = worked.filter((task) => task.requirements !== undefined);
+		if (checked.length === 0) return;
+		summary.requirements = {
+			proven: checked.reduce((sum, task) => sum + (task.requirements?.proven ?? 0), 0),
+			total: checked.reduce((sum, task) => sum + (task.requirements?.total ?? 0), 0),
+			unproven: checked.flatMap((task) =>
+				(task.requirements?.unproven ?? []).map((entry) => ({ ...entry, taskId: task.id })),
+			),
+		};
+	} catch (error) {
+		log(`could not add up what the run proved: ${errorMessage(error)}`);
+	}
+}
+
+/**
+ * THE FINAL CHECK (D-115, 17 Nov 2026). In the 12-task benchmark Relay ended 8 runs with every task verified, and 7 of
+ * them had missed a requirement: nothing looked at the finished, combined result against the whole request. So once
+ * every task of a planned request has ended (verified, set aside or taken off), and this run worked at least one of
+ * them, the request is checked once against what its verified tasks changed, each task's own diff from where it
+ * started. A request with a task still waiting is not checked: the run stopped before it was finished. One call a
+ * request, counted in the run's spend, logged as `check.final`. Never fails the run.
+ */
+async function finalCheckRun(
+	options: SupervisorOptions,
+	summary: SupervisorSummary,
+	log: (line: string) => void,
+	ids: readonly string[],
+): Promise<void> {
+	const { finalChecker, signal } = options;
+	if (!finalChecker || ids.length === 0 || signal?.aborted) return;
+	try {
+		const queue = await options.store.read();
+		const planIds = [
+			...new Set(queue.tasks.flatMap((task) => (ids.includes(task.id) && task.planId ? [task.planId] : []))),
+		];
+		for (const planId of planIds) {
+			if (signal?.aborted) return;
+			const planned = queue.tasks.filter((task) => task.planId === planId && task.status !== "removed");
+			if (planned.some((task) => task.status === "queued" || task.status === "running")) continue;
+			const verified = planned.filter((task) => task.status === "verified");
+			if (verified.length === 0) continue;
+			const plan = await readPlanRecord(options.store.dir, planId);
+			if (!plan?.prompt.trim()) continue;
+			const tasks: FinalCheckInput["tasks"] = [];
+			for (const task of planned) {
+				const diff =
+					task.status === "verified"
+						? await diffBetween(
+								options.repo,
+								branchBaseOf(queue, task),
+								task.branch,
+								Math.floor(FINAL_CHECK_DIFF_CHARS / verified.length),
+								[TASK_REPORTS_DIR],
+							).catch(() => "")
+						: "";
+				tasks.push({ task, diff });
+			}
+			const outcome = await finalChecker.check({ request: plan.prompt, tasks, ...(signal ? { signal } : {}) });
+			summary.costUsd += outcome.costUsd;
+			const details = outcome.details ?? [];
+			const result: FinalCheckResult = {
+				planId,
+				request: firstLine(plan.prompt),
+				met: details.filter((detail) => detail.verdict === "met").length,
+				total: details.length,
+				unmet: details
+					.filter((detail) => detail.verdict === "not met")
+					.map((detail) => ({ requirement: detail.requirement, problem: detail.problem ?? "" })),
+				unsure: details.filter((detail) => detail.verdict === "unsure").length,
+				setAside: planned.filter((task) => task.status === "parked").map((task) => task.id),
+				...(outcome.details === undefined ? { note: outcome.note ?? "no answer" } : {}),
+			};
+			summary.finalChecks = [...(summary.finalChecks ?? []), result];
+			await options.events?.append({
+				type: "check.final",
+				...result,
+				...(outcome.checker ? { checker: outcome.checker } : {}),
+				costUsd: outcome.costUsd,
+				...(outcome.tokens ? { tokens: outcome.tokens } : {}),
+			});
+			log(
+				result.note !== undefined
+					? `the final check of the request could not be used: ${result.note}`
+					: `the final check of the request found ${result.met} of ${result.total} stated details met${result.unmet.length > 0 ? `, ${result.unmet.length} not met` : ""}`,
+			);
+		}
+	} catch (error) {
+		signal?.throwIfAborted();
+		log(`the final check of the request could not run: ${errorMessage(error)}`);
+	}
+}
+
+function firstLine(text: string): string {
+	const line = text.trim().split("\n")[0]?.trim() ?? "";
+	return line.length > 120 ? `${line.slice(0, 117)}...` : line;
+}
+
+/**
+ * THE RUN'S FINAL WORDS ABOUT WHAT IT PROVED (D-115). Never a bare "done": how many requirements Relay's own checks
+ * proved of how many, each one they did not with its task and why, each task set aside, and what the final check of
+ * the combined result found. `done` is true only when the queue was drained, every task was verified, none is partly
+ * proven, every requirement is proven, and no final check found a detail not met or could not be used.
+ */
+export function proofSummary(summary: SupervisorSummary): { done: boolean; lines: string[] } {
+	const lines: string[] = [];
+	const requirements = summary.requirements;
+	const unproven = requirements?.unproven ?? [];
+	const finals = summary.finalChecks ?? [];
+	const unmetFinal = finals.some((check) => check.unmet.length > 0 || check.note !== undefined);
+	const done =
+		summary.stopReason === "drained" &&
+		summary.verified > 0 &&
+		summary.parked === 0 &&
+		(summary.partlyProven ?? 0) === 0 &&
+		requirements !== undefined &&
+		unproven.length === 0 &&
+		!unmetFinal;
+	if (requirements) {
+		lines.push(
+			`${done ? "Done" : "Not done"}: ${requirements.proven} of ${requirements.total} ${requirements.total === 1 ? "requirement" : "requirements"} proven by Relay's own checks.`,
+		);
+		for (const entry of unproven) {
+			lines.push(
+				`  not proven: ${entry.taskId} ${entry.id ? `${entry.id} ` : ""}"${entry.text}" (${entry.verdict}: ${entry.reason})`,
+			);
+		}
+	}
+	if (summary.parked > 0) {
+		lines.push(
+			`  ${summary.parked} ${summary.parked === 1 ? "task was" : "tasks were"} set aside: ${summary.parked === 1 ? "its part" : "their parts"} of the request ${summary.parked === 1 ? "is" : "are"} not proven.`,
+		);
+	}
+	for (const check of finals) {
+		if (check.note !== undefined) {
+			lines.push(`Final check of the whole request ("${check.request}") could not be used: ${check.note}`);
+			continue;
+		}
+		lines.push(
+			`Final check of the combined result against the whole request ("${check.request}"): ${check.met} of ${check.total} stated details met${check.unsure > 0 ? `, ${check.unsure} could not be judged` : ""}.`,
+		);
+		for (const entry of check.unmet) lines.push(`  not met: "${entry.requirement}" (${entry.problem})`);
+		if (check.setAside.length > 0) {
+			lines.push(`  not in the result: ${check.setAside.join(", ")}, set aside with nothing handed over`);
+		}
+	}
+	return { done, lines };
+}
+
 /** The Decider's review of what the run did (D-49), logged as `review.final` for the run report. */
 async function reviewRun(
 	options: SupervisorOptions,
@@ -1376,6 +1585,8 @@ async function finishVerified(
 		passed: AttemptRecord;
 		/** The meta-harness verifier's proof for the pull request (D-99), when its run gave one. */
 		proof?: string;
+		/** D-115: what the verifier proved of the task's requirements on the attempt it picked. */
+		requirements?: RequirementsProof;
 	},
 ): Promise<void> {
 	const { attempt, base, pullRequestBase, head, worktree, changedFiles, verification, passed } = done;
@@ -1415,6 +1626,9 @@ async function finishVerified(
 		current.pullRequest = published.pullRequest;
 		current.publishError = published.error;
 		current.finishedAt = Date.now();
+		// D-115: what its own checks proved of its requirements; an earlier attempt's verdicts are not this one's.
+		if (done.requirements) current.requirements = done.requirements;
+		else delete current.requirements;
 		if (reportPath) {
 			current.reportPath = reportPath;
 		}
@@ -1441,16 +1655,30 @@ async function finishVerified(
 		});
 	}
 	summary.verified++;
+	// D-115: a requirement Relay's own checks marked "not met" makes the task partly proven, never plain verified.
+	const partly = isPartlyProven(saved);
+	if (partly) summary.partlyProven = (summary.partlyProven ?? 0) + 1;
 	await emit(options, log, saved, {
 		type: "task.verified",
 		attempt,
 		commit: head,
 		pullRequest: published.pullRequest?.url,
 		publishError: published.error,
+		...(done.requirements ? { requirements: done.requirements } : {}),
+		...(partly ? { partlyProven: true } : {}),
 	});
-	log(
-		`${task.id} verified: ${published.pullRequest ? published.pullRequest.url : `${task.branch} (${head.slice(0, 10)})`}`,
-	);
+	const where = published.pullRequest ? published.pullRequest.url : `${task.branch} (${head.slice(0, 10)})`;
+	if (partly && done.requirements) {
+		const unmet = done.requirements.unproven.filter((entry) => entry.verdict === "not met");
+		log(
+			`${task.id} partly proven: ${done.requirements.proven} of ${done.requirements.total} requirements proven, ${unmet.length} not met (${unmet
+				.slice(0, 3)
+				.map((entry) => `${entry.id ? `${entry.id} ` : ""}"${entry.text}": ${entry.reason}`)
+				.join("; ")}${unmet.length > 3 ? `; and ${unmet.length - 3} more` : ""}); its change is kept at ${where}`,
+		);
+	} else {
+		log(`${task.id} verified: ${where}`);
+	}
 	if (published.error) {
 		log(`${task.id} is verified and committed, but opening the pull request failed: ${published.error}`);
 	}

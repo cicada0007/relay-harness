@@ -145,6 +145,45 @@ export async function readAtCommit(
 	}
 }
 
+/**
+ * Whether a commit is known to have no file at `path` (D-113). False when it has one, and when the commit cannot be read:
+ * only a file git says is absent counts as absent.
+ */
+export async function missingAtCommit(
+	repo: string,
+	commit: string,
+	path: string,
+	signal?: AbortSignal,
+): Promise<boolean> {
+	try {
+		const out = await git(repo, ["ls-tree", "-z", "--name-only", commit, "--", path], process.env, signal, false);
+		return out.split("\0").filter(Boolean).length === 0;
+	} catch {
+		signal?.throwIfAborted();
+		return false;
+	}
+}
+
+/**
+ * Where a task's stack grew from (D-113): the commit `base` and `commit` both come from, or undefined when it is
+ * `commit` itself (the task starts from the base) or git cannot say.
+ */
+export async function startCommitOf(
+	repo: string,
+	base: string,
+	commit: string,
+	signal?: AbortSignal,
+): Promise<string | undefined> {
+	try {
+		const start = await git(repo, ["merge-base", base, commit], process.env, signal);
+		const own = await git(repo, ["rev-parse", `${commit}^{commit}`], process.env, signal);
+		return start && start !== own ? start : undefined;
+	} catch {
+		signal?.throwIfAborted();
+		return undefined;
+	}
+}
+
 /** Every file a commit tracks. */
 export async function listAtCommit(repo: string, commit: string, signal?: AbortSignal): Promise<string[]> {
 	const out = await git(repo, ["ls-tree", "-r", "-z", "--name-only", commit], process.env, signal, false);

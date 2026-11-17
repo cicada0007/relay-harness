@@ -47,6 +47,7 @@ import {
 	pauseQueueNow,
 	pausingAttempts,
 	priorityFromLabels,
+	proofSummary,
 	pruneQueueHistory,
 	type QueueFile,
 	QueueStore,
@@ -141,6 +142,7 @@ import {
 	stopWhenAsked,
 } from "../core/queue/control.js";
 import { planRequest, readPlanContext } from "../core/queue/decider.js";
+import { QueueFinalCheck } from "../core/queue/final-check.js";
 import { type PlanSetUp, planSetUp, runSetUp, SET_UP_PLAN_NOTE, SET_UP_TASK } from "../core/queue/fresh-setup.js";
 import { readTaskLearning } from "../core/queue/learning.js";
 import { ceilingReached } from "../core/queue/ledger.js";
@@ -2035,6 +2037,8 @@ async function runForeground(
 					...(services.settingsManager.getMetaAttempts() === undefined
 						? {}
 						: { attempts: services.settingsManager.getMetaAttempts() }),
+					// D-116: one attempt by default; a hard task's attempts go at once only when the person turned racing on.
+					...(services.settingsManager.getMetaRace() ? { race: true } : {}),
 					e2b: e2bTasks !== undefined,
 					ceilingUsd: () => policy.maxUsdPerTask?.value,
 					commandEnv,
@@ -2179,6 +2183,19 @@ async function runForeground(
 			router,
 			...(adapter ? { adapter } : {}),
 			...(reviewer ? { reviewer } : {}),
+			// D-115: with the meta-harness's verifier on, each planned request this run finishes is checked once, whole,
+			// against its combined result, by the verifier's model, before the final summary.
+			...(metaEnabled() && metaVerifyEnabled()
+				? {
+						finalChecker: new QueueFinalCheck({
+							call: () => ({
+								model: resolveModel(routing.registry, verifierModel(routing.policy.tiers)),
+								registry: routing.registry,
+							}),
+							log,
+						}),
+					}
+				: {}),
 			...(checkRunner ? { checkRunner } : {}),
 			...(dependencyCache ? { dependencyCache } : {}),
 			// D-89: an E2B task's sandbox comes with `initialize` done, and runs `maintenance` itself.
@@ -2234,9 +2251,13 @@ async function runForeground(
 		}
 		await events.append({ type: "run.finished", ...summary });
 		const why = `${describeStopReason(summary.stopReason, summary.providerLimit)}${summary.ceiling ? `: ${summary.ceiling}` : ""}`;
+		// D-115: a task with a requirement Relay's own checks marked "not met" is partly proven, counted apart; and the
+		// run's last words say what was proven of what, each requirement that was not, and what the final check found.
+		const partly = summary.partlyProven ?? 0;
 		log(
-			`finished (${why}): ${summary.verified} verified, ${summary.parked} set aside, ${summary.retried} retried, ${summary.interrupted} interrupted${summary.paused ? ` (${summary.paused} paused)` : ""}, ${summary.cancelled ?? 0} cancelled, ${formatUsd(summary.costUsd)} spent`,
+			`finished (${why}): ${summary.verified - partly} verified, ${partly > 0 ? `${partly} partly proven, ` : ""}${summary.parked} set aside, ${summary.retried} retried, ${summary.interrupted} interrupted${summary.paused ? ` (${summary.paused} paused)` : ""}, ${summary.cancelled ?? 0} cancelled, ${formatUsd(summary.costUsd)} spent`,
 		);
+		for (const line of proofSummary(summary).lines) log(line);
 		if (contract) {
 			// F6 (REPO-12): the task the person ran from the contract, as its attempt records left it.
 			const task = (await store.read()).tasks.find((each) => each.id === contract.taskId);
