@@ -1,8 +1,0 @@
-- Fixed the test-integrity check throwing away good work: a name added to an `import` line of a test file is no longer counted as changing a test, and a test written earlier in the same run may be edited by a later task. Deleting or loosening assertions in tests that were there when the run started, adding a skip, and deleting a test file still fail.
-- A task that is one piece of a planned request is reviewed as that piece: the reviewer sees the piece and its requirements, and the whole request only as background.
-- A reviewer who would not merge no longer sends a change back by itself. A repair try starts only when a check Relay ran itself failed, a requirement was marked not met with its reason, or the request check found a detail unmet. The reviewer's notes stay in the proof.
-- The request check now runs on every attempt, whichever agent made it, not only on Relay's own.
-- A task whose kept change has a requirement marked not met is "partly proven", not verified: the run's log, the pull request's proof and the queue say so, and the change is still kept.
-- A run that worked a planned request now checks the combined result once against the whole request, and ends by saying how many requirements were proven of how many, naming each one that was not, instead of only counting verified tasks.
-- A task now starts one attempt. A second starts only after the first fails Relay's own checks, one after the other. Set `meta.race` to `true` to have a hard task's attempts work at the same time, as before.
-- Docs: the quickstart and README describe the sign-in that first run shows now (Continue with GitHub, Google or Agent ID; no skip; Ctrl+C quits), and `RELAY_SIGN_IN_FIRST` as on by default.
