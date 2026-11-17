@@ -93,12 +93,12 @@ class AgentsBody implements Component {
 					}),
 				);
 			}
-			if (ready.length < AGENT_NAMES.length) lines.push("", agentsOptionalRow());
+			const missing = AGENT_NAMES.filter((name) => !ready.includes(name));
+			if (missing.length > 0) lines.push("", agentsOptionalRow(missing));
 			if (state.stage === "done") {
-				for (const name of ready) {
-					const row = state.rows[name];
-					if (row.check) lines.push(checkRow(checkView(name, row)));
-				}
+				const checked = ready.filter((name) => state.rows[name].check);
+				if (checked.length > 0) lines.push("");
+				for (const name of checked) lines.push(checkRow(checkView(name, state.rows[name])));
 				if (this.getRows() >= 30) {
 					lines.push("", ...(ready.length > 0 ? howTaskRunsRows(ready) : relayHowTaskRunsRows()));
 				}

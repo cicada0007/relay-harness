@@ -8,8 +8,13 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
+import { Container } from "@relay/tui";
 import chalk from "chalk";
 import { afterEach, describe, expect, it } from "vitest";
+import { startFakeGateway } from "../../ai/test/relay-gateway-fake.js";
+import { saveRelayAccount } from "../src/core/relay-account/store.js";
+import { OnboardingAgentsPanel } from "../src/modes/interactive/components/onboarding-agents-panel.js";
 import {
 	type AgentStatus,
 	defaultAgentsPorts,
@@ -282,6 +287,104 @@ describe("connect your agents (O05, O06)", () => {
 			},
 		};
 		expect(formatCheckLine("codex", row)).toBe("✓ codex  · 5h 7% · answered in 0.9s");
+	});
+});
+
+describe("zero setup on Relay's models (D-119)", () => {
+	it("with neither CLI and Relay's models ready, asks nothing, installs nothing and goes straight to done", async () => {
+		const { ports, calls } = agents(
+			{
+				claude: { name: "claude", installed: false, signedIn: false },
+				codex: { name: "codex", installed: false, signedIn: false },
+			},
+			{ relayModels: async () => true },
+		);
+		const flow = new OnboardingAgentsFlow(ports, { onChange: () => {} });
+		await flow.start();
+		await settled(flow, "done");
+		expect(flow.state.relayReady).toBe(true);
+		expect(flow.state.current).toBeUndefined();
+		expect(flow.state.rows.claude.phase).toEqual({ kind: "optional" });
+		expect(flow.state.rows.codex.phase).toEqual({ kind: "optional" });
+		// No install, no vendor login, no check: nothing to connect.
+		expect(calls).toEqual([]);
+		const panel = new OnboardingAgentsPanel({
+			header: new Container(),
+			flow,
+			getRows: () => 40,
+			onContinue: () => {},
+			onBack: () => {},
+			onSkip: () => {},
+		});
+		const text = panel
+			.render(139)
+			.map((line) => stripVTControlCharacters(line))
+			.join("\n");
+		expect(text).toContain("Relay's models    ✓ ready   · runs on your Relay credits");
+		expect(text).toContain("Nothing to install, nothing to paste.");
+		expect(text).toContain("Add them any time: relay agents");
+		// Plain words: no model names, no keys, no npm on this screen.
+		expect(text).not.toMatch(/GLM|Kimi|MiniMax|DeepSeek|API key|npm i -g|sign in\?/u);
+	});
+
+	it("keeps an agent that is already signed in, checks it, and never asks about the other", async () => {
+		const { ports, calls } = agents(
+			{
+				claude: { name: "claude", installed: true, version: "2.1.3", signedIn: true, plan: "Claude Max" },
+				codex: { name: "codex", installed: true, signedIn: false },
+			},
+			{ relayModels: async () => true },
+		);
+		const flow = new OnboardingAgentsFlow(ports, { onChange: () => {} });
+		await flow.start();
+		await settled(flow, "done");
+		expect(flow.state.rows.claude.phase).toEqual({ kind: "ready", via: "plan" });
+		expect(flow.state.rows.codex.phase).toEqual({ kind: "optional" });
+		expect(calls).toEqual(["check claude"]);
+	});
+
+	it("without Relay's models, the step asks as before", async () => {
+		const { ports } = agents(
+			{
+				claude: { name: "claude", installed: false, signedIn: false },
+				codex: { name: "codex", installed: false, signedIn: false },
+			},
+			{ relayModels: async () => false },
+		);
+		const flow = new OnboardingAgentsFlow(ports, { onChange: () => {} });
+		await flow.start();
+		expect(flow.state.relayReady).toBeUndefined();
+		expect(flow.state.current).toBe("claude");
+	});
+
+	it("the real port asks the site for the roster after sign-in, and says ready only when it lists models", async () => {
+		const agentDir = scratch();
+		const gateway = await startFakeGateway();
+		try {
+			saveRelayAccount(
+				{
+					server: "https://relay.example",
+					producerId: `producer:${"b".repeat(64)}`,
+					token: "t",
+					githubLogin: null,
+					linkedAt: "2026-11-18",
+				},
+				join(agentDir, "relay-account", "account.json"),
+			);
+			const make = () =>
+				defaultAgentsPorts({
+					env: { PATH: "/nowhere", HOME: agentDir, RELAY_MODELS_URL: gateway.base },
+					agentDir,
+					runInTerminal: async () => 0,
+					runOnTerminal: async () => 0,
+				});
+			gateway.roster = { status: 503, body: { error: "models_off" } };
+			expect(await make().relayModels?.()).toBe(false);
+			gateway.roster = { status: 200, body: { models: [{ slug: "glm-4.7", tier: "standard", allowed: true }] } };
+			expect(await make().relayModels?.()).toBe(true);
+		} finally {
+			await gateway.close();
+		}
 	});
 });
 

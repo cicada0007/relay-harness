@@ -4,7 +4,7 @@ import chalk from "chalk";
 import { beforeAll, describe, it } from "vitest";
 import { initTheme } from "../../../src/modes/interactive/theme/theme.js";
 import { expectScreen } from "./first-run-golden.js";
-import { o06 } from "./first-run-screens.js";
+import { o06, o06Relay } from "./first-run-screens.js";
 
 beforeAll(() => {
 	chalk.level = 3;
@@ -45,6 +45,45 @@ describe("O06", () => {
 						"  Only one agent connected? Relay still works: a second attempt of the same agent tries if the first fails. Add the other any time: relay agents",
 					decision: "D-116",
 				},
+			],
+		});
+	});
+
+	it("D-119: claude signed in and Relay's models ready: codex is optional, nothing was asked", () => {
+		const relay = (row: number, instead: string | null) => ({ row, instead, decision: "D-119" as const });
+		const d116 = (row: number, instead: string) => ({ row, instead, decision: "D-116" as const });
+		expectScreen("O06", o06Relay(), {
+			exceptions: [
+				relay(0, null),
+				relay(1, null),
+				relay(2, null),
+				relay(3, "  Ready to work"),
+				relay(4, "  Relay can start on your tasks right away. Nothing to install, nothing to paste."),
+				relay(5, ""),
+				relay(6, "  Relay's models    ✓ ready   · runs on your Relay credits"),
+				relay(7, "  claude   ✓ installed 2.1.3   ✓ signed in · Claude Max  → ready"),
+				relay(9, "  Also works with codex, if you use it. Add it any time: relay agents"),
+				relay(11, "  ✓ claude · opus-5.5 · Claude Max · answered in 1.2s"),
+				relay(12, null),
+				relay(13, null),
+				relay(16, "  Each task starts with one attempt. If it fails Relay's checks, a second tries next."),
+				d116(
+					19,
+					"          │                                 ├─ Relay runs your tests on each ─→ proven ✓ or proof failed ✗",
+				),
+				relay(20, "          └─ claude  works in its own copy ─┘"),
+				d116(
+					22,
+					'  An agent saying "done" counts for nothing until your tests pass. The first proven result becomes the PR;',
+				),
+				d116(
+					23,
+					"  racing both at once is a setting (meta.race). Each agent spends its own plan's limits, never more than your task budget.",
+				),
+				d116(
+					25,
+					"  Only one agent connected? Relay still works: a second attempt of the same agent tries if the first fails. Add the other any time: relay agents",
+				),
 			],
 		});
 	});

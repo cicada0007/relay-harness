@@ -453,9 +453,11 @@ export function relayModelsReadyRow(): string {
 	return `${G2}${ink.text(pad("Relay's models", 18, 2))}${ink.green("✓")} ${ink.text("ready")}   ${ink.dim("· runs on your Relay credits")}`;
 }
 
-/** D-119: claude and codex, when Relay's models are ready: "Also works with claude and codex if you use them …". */
-export function agentsOptionalRow(): string {
-	return `${G2}${ink.dim(`Also works with claude and codex, if you use them. Add them any time: ${APP_NAME} agents`)}`;
+/** D-119: claude or codex not connected, when Relay's models are ready: "Also works with codex, if you use it …". */
+export function agentsOptionalRow(missing: readonly string[] = ["claude", "codex"]): string {
+	const names = missing.join(" and ");
+	const them = missing.length > 1 ? "them" : "it";
+	return `${G2}${ink.dim(`Also works with ${names}, if you use ${them}. Add ${them} any time: ${APP_NAME} agents`)}`;
 }
 
 /** D-119: how a task runs on Relay's models, in plain words. */
