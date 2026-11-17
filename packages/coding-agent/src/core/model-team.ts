@@ -245,7 +245,8 @@ export async function chooseTeamModel(role: TeamRole, options: TeamChoiceOptions
 		if (excluded.has(key) || !executable.has(key) || !registry.hasConfiguredAuth(model)) return undefined;
 		if (health.refusal(modelName(model), now)) return undefined;
 		// D-117: Relay models sat Relay's own exam before they joined the roster, so model watch does not hold them.
-		if (auto && watch && exams && model.provider !== RELAY_MODELS_PROVIDER && watch.held(model, exams)) return undefined;
+		if (auto && watch && exams && model.provider !== RELAY_MODELS_PROVIDER && watch.held(model, exams))
+			return undefined;
 		return model;
 	};
 	const usable = (name: string, auto: boolean): Model<Api> | undefined => {

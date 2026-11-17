@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { streamRelayModels, streamSimpleRelayModels } from "../src/providers/relay-models.js";
 import {
 	configureRelayModels,
 	RELAY_MODELS_API,
@@ -9,6 +8,7 @@ import {
 	relayModelsErrorOf,
 	relaySameTierFallbacks,
 } from "../src/index.js";
+import { streamRelayModels, streamSimpleRelayModels } from "../src/providers/relay-models.js";
 import type { Context, Model } from "../src/types.js";
 import { type FakeGateway, startFakeGateway } from "./relay-gateway-fake.js";
 

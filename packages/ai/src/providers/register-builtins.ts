@@ -1,4 +1,5 @@
 import { clearApiProviders, registerApiProvider } from "../api-registry.js";
+import { RELAY_MODELS_API } from "../relay-models.js";
 import type {
 	Api,
 	AssistantMessage,
@@ -9,7 +10,6 @@ import type {
 	StreamFunction,
 	StreamOptions,
 } from "../types.js";
-import { RELAY_MODELS_API } from "../relay-models.js";
 import { AssistantMessageEventStream } from "../utils/event-stream.js";
 import type { BedrockOptions } from "./amazon-bedrock.js";
 import type { AnthropicOptions } from "./anthropic.js";

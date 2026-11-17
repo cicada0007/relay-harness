@@ -37,6 +37,10 @@
 import { APP_NAME } from "../../../config.js";
 import { relayArch } from "../../arch/arch.js";
 import type { RelayArch, RelayArchRouter, RelayArchRouterRow } from "../../arch/schema.js";
+import { machineOutcomes, relayModelStats } from "../../relay-models/learn.js";
+import type { RelayTaskPicks } from "../../relay-models/picks.js";
+import type { RelayModelsState } from "../../relay-models/roster.js";
+import { type RelayRouteModels, relayAutoFor, relayPlanFor, relayRouteWords } from "../../relay-models/route.js";
 import type { DeclaredHarness } from "../arms/declared.js";
 import type {
 	ArmSpec,
@@ -101,6 +105,12 @@ export interface RouteInput {
 	e2b?: boolean;
 	/** The task is worked one attempt at a time (the Claude plan route, D-103), so it never explores. */
 	oneAtATime?: boolean;
+	/**
+	 * Added 17 Nov 2026 (D-117). Relay's own agent works on Relay models here, because the person has no model of their
+	 * own: each Relay arm runs on the model auto picks for the task, and an easy or medium task gets a second attempt on
+	 * another model, started only if the first fails a check (D-116).
+	 */
+	relayModels?: RelayRouteModels;
 }
 
 /** The plan for one task. Pure: everything it reads is passed in. */
@@ -117,9 +127,11 @@ export function planRoute(input: RouteInput): RoutePlan {
 	const reserve = unlimited ? 0 : cents(total * rules.verifierShare);
 	const armsUsd = unlimited ? total : cents(total - reserve);
 	const named = capital(cellWords(profile.kind, profile.difficulty, "article"));
+	// D-117: who codes, tries again and reviews on Relay models, when Relay's agent works on them here.
+	const relayPicks = input.relayModels ? relayPlanFor(input.relayModels, profile) : undefined;
 	if (total === 0) {
 		return {
-			arms: specs([RELAY_DIRECT], 0, input),
+			arms: specs([RELAY_DIRECT], 0, input, relayPicks),
 			budgetUsd: 0,
 			reason: `${named}: one Relay attempt. The task has no budget to split, so it stops as soon as it would spend anything.`,
 		};
@@ -183,6 +195,18 @@ export function planRoute(input: RouteInput): RoutePlan {
 		}
 		why.push(startingTableWords(cell, input, armsUsd, usable));
 	}
+	// D-117: on Relay models, a task that is not hard gets a second attempt on another model, started only if the
+	// first fails a check (D-116), when the budget leaves each its least.
+	if (
+		relayPicks &&
+		!input.oneAtATime &&
+		profile.difficulty !== "hard" &&
+		arms.length === 1 &&
+		arms[0]?.harness === "relay" &&
+		(unlimited || armsUsd / 2 >= rules.minArmUsd)
+	) {
+		arms = sortArms([...arms, distinctRelay(arms, [])]);
+	}
 	// Amended 25 Oct 2026: a share of tasks also tries a set with too few results here, so the others still learn.
 	const explored = explorationFor({
 		taskId: task.id,
@@ -210,14 +234,27 @@ export function planRoute(input: RouteInput): RoutePlan {
 				? `It may spend up to ${usd(each)}${reserve > 0 ? `, with ${usd(reserve)} kept for checking the result` : ""}.`
 				: `Each may spend up to ${usd(each)}${reserve > 0 ? `, with ${usd(reserve)} kept for checking the results` : ""}.`,
 	);
-	const planned = specs(arms, each, input);
+	const planned = specs(arms, each, input, relayPicks);
 	const picks = [
-		...new Set(planned.flatMap((arm) => (arm.auto ? [autoModelWords(harnessName(arm.harness), arm.auto)] : []))),
+		...new Set(
+			planned.flatMap((arm) =>
+				arm.auto && !(relayPicks && arm.harness === "relay")
+					? [autoModelWords(harnessName(arm.harness), arm.auto)]
+					: [],
+			),
+		),
 	];
 	if (picks.length > 0) {
 		why.push(
 			`For a task this ${profile.difficulty === "easy" ? "small" : profile.difficulty}: ${joinWords(picks)}, unless you set a model with /model.`,
 		);
+	}
+	if (relayPicks && input.relayModels) {
+		const relayArms = planned.filter((arm) => arm.harness === "relay").length;
+		if (relayArms > 0) {
+			const atOnce = profile.difficulty === "hard" && input.relayModels.race === true && !input.oneAtATime;
+			why.push(relayRouteWords(input.relayModels, relayPicks, profile, relayArms, atOnce));
+		}
 	}
 	return { arms: planned, budgetUsd: total, reason: why.join(" ") };
 }
@@ -239,11 +276,16 @@ function distinctRelay(chosen: readonly ArmChoice[], preferred: ReadonlyArray<Ar
 	return { harness: "relay", strategy };
 }
 
-function specs(arms: readonly ArmChoice[], each: number, input: RouteInput): ArmSpec[] {
+function specs(arms: readonly ArmChoice[], each: number, input: RouteInput, relayPicks?: RelayTaskPicks): ArmSpec[] {
 	const e2b = Boolean(input.e2b && input.profile.runnable.ok && input.profile.runnable.snapshotId);
+	let relayIndex = 0;
 	return arms.map((arm, index) => {
 		// Auto model (6 Nov 2026): the agent's model for this task's difficulty, unless the person set one with /model.
-		const auto = autoModelFor(arm.harness, input.profile.difficulty);
+		// D-117: a Relay arm on Relay models runs on auto's pick, the coder first and the second attempt after it.
+		const auto =
+			arm.harness === "relay" && relayPicks
+				? relayAutoFor(relayPicks, relayIndex++)
+				: autoModelFor(arm.harness, input.profile.difficulty);
 		return {
 			id: `a${index + 1}`,
 			harness: arm.harness,
@@ -377,6 +419,11 @@ export interface RouterOptions {
 	/** Added 25 Oct 2026 (round 3). The harnesses the person declared (`arms/declared.ts`). */
 	harnesses?: readonly DeclaredHarness[];
 	now?: () => number;
+	/**
+	 * Added 17 Nov 2026 (D-117). Set when Relay's own agent works this run on Relay models because the person has no
+	 * model of their own: whether they are offered now (read at each task) and whether hard tasks race (`meta.race`).
+	 */
+	relayModels?: { state: () => RelayModelsState; race?: boolean };
 }
 
 /** What the queue tells the router about a task beyond the task itself (amended 25 Oct 2026). */
@@ -429,11 +476,23 @@ export function createRoute(options: RouterOptions): RouteWithOptions {
 					}
 				: {}),
 		});
+		// D-117: on Relay models, auto's picks, learned from what each model did on this machine's tasks.
+		const relayState = options.relayModels?.state();
+		const relayModels =
+			relayState?.on === true
+				? {
+						state: relayState,
+						stats: relayModelStats(machineOutcomes(options.agentDir)),
+						minSamples,
+						...(options.relayModels?.race ? { race: true } : {}),
+					}
+				: undefined;
 		return planRoute({
 			task,
 			profile,
 			rules,
 			minSamples,
+			...(relayModels ? { relayModels } : {}),
 			...(table ? { table } : {}),
 			usability,
 			...(options.e2b ? { e2b: true } : {}),

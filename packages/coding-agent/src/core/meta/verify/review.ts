@@ -20,6 +20,7 @@
  * the whole request is shown the request, as before.
  */
 
+import { isRelayModelName } from "@relay/ai";
 import type { Checked } from "@relay/supervisor";
 import type { ModelRegistry } from "../../model-registry.js";
 import { modelName } from "../../model-team.js";
@@ -133,11 +134,13 @@ export async function crossReview(
 	/** Why an attempt is reviewed by the verifier's model where the other vendor's was meant to, by arm id. */
 	const notes = new Map<string, string>();
 	const own: ReviewItem[] = [];
+	// D-117: a change made on a Relay model is reviewed by a Relay model of another family, one call per reviewer.
+	const pending = ctx.relayReviewer ? relayGroups(ctx, items, groups) : items;
 	if (options.bothRan && options.reviewerFor) {
 		for (const vendor of ["openai", "anthropic"] as const) {
-			const mine = items.filter((item) => otherVendor(item.harness) === vendor);
+			const mine = pending.filter((item) => otherVendor(item.harness) === vendor);
 			if (mine.length === 0) continue;
-			const ranOn = items.find(
+			const ranOn = pending.find(
 				(item) => item.harness === (vendor === "openai" ? "codex" : "claude-code") && item.model,
 			)?.model;
 			const call = options.reviewerFor(vendor, ranOn);
@@ -152,11 +155,11 @@ export async function crossReview(
 				}
 			}
 		}
-		own.push(...items.filter((item) => otherVendor(item.harness) === undefined));
+		own.push(...pending.filter((item) => otherVendor(item.harness) === undefined));
 		// Keep the order the attempts came in.
 		own.sort((left, right) => items.indexOf(left) - items.indexOf(right));
 	} else {
-		own.push(...items);
+		own.push(...pending);
 	}
 	if (own.length > 0) groups.unshift({ call: ctx.call, items: own, key: "" });
 	for (const group of groups) {
@@ -172,6 +175,30 @@ export async function crossReview(
 		for (const [armId, result] of checks) results.set(armId, result);
 	}
 	return results;
+}
+
+/**
+ * D-117: the Relay-model changes, grouped by the reviewer `ctx.relayReviewer` gives each (never of its family); returns
+ * the items left for the other reviewers.
+ */
+function relayGroups(
+	ctx: VerifyContext,
+	items: readonly ReviewItem[],
+	groups: Array<{ call: DeciderCall; items: ReviewItem[]; key: string }>,
+): ReviewItem[] {
+	const rest: ReviewItem[] = [];
+	for (const item of items) {
+		const call = item.model && isRelayModelName(item.model) ? ctx.relayReviewer?.(item.model) : undefined;
+		if (!call) {
+			rest.push(item);
+			continue;
+		}
+		const key = `relay:${modelName(call.model)}`;
+		const group = groups.find((each) => each.key === key);
+		if (group) group.items.push(item);
+		else groups.push({ call, items: [item], key });
+	}
+	return rest;
 }
 
 /** One review call of some attempts, by one reviewer. */

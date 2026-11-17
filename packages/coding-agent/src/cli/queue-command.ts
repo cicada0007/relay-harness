@@ -2009,7 +2009,12 @@ async function runForeground(
 						return new QueueTaskRunner({
 							...runnerOptions,
 							controlSince: since,
-							...(arm.model === "default" ? {} : { model: arm.model }),
+							// D-117: on Relay models, a "default" Relay arm runs on auto's pick for the task.
+							...(arm.model !== "default"
+								? { model: arm.model }
+								: arm.auto?.model
+									? { model: arm.auto.model }
+									: {}),
 							// Round 3: from the repository's runnable snapshot when it is current (D-98, D-100).
 							...(arm.where === "e2b" && e2bTasks
 								? { taskSandbox: (request: RunRequest) => e2bTasks.open(request, start?.snapshotId) }

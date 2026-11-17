@@ -56,12 +56,12 @@ import {
 import { APP_NAME, getAgentDir } from "../../config.js";
 import { InProcessAgentConnection } from "../../modes/agent-connection/index.js";
 import { claudePlanOverheadUsage } from "../claude-plan/overhead.js";
-import { relayModelsLimit } from "../relay-models/errors.js";
 import type { ToolDefinition } from "../extensions/types.js";
 import { MAX_THREAD_GOAL_OBJECTIVE_CHARS } from "../goals.js";
 import { closeInFlightToolCalls } from "../in-flight-tools.js";
 import { relayToolEvents, StallWatch } from "../meta/arms/activity.js";
 import type { ModelRegistry } from "../model-registry.js";
+import { relayModelsLimit } from "../relay-models/errors.js";
 import { usdText } from "../sandbox/e2b-pricing.js";
 import type { QueueTaskSandbox } from "../sandbox/task-sandbox.js";
 import {

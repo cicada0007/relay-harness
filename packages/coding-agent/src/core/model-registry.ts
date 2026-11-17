@@ -47,6 +47,7 @@ import {
 	registerClaudePlanApiProvider,
 } from "./claude-plan/provider.js";
 import { getModelCatalogCachePath, loadModelCatalog } from "./model-catalog-cache.js";
+import { BUILT_IN_PROVIDER_DISPLAY_NAMES } from "./provider-display-names.js";
 import {
 	configureRelayProvider,
 	RELAY_MODELS_PROVIDER_NAME,
@@ -56,7 +57,6 @@ import {
 	relayUnavailableReason,
 } from "./relay-models/registry.js";
 import { type RelayModelsState, relayModelsState } from "./relay-models/roster.js";
-import { BUILT_IN_PROVIDER_DISPLAY_NAMES } from "./provider-display-names.js";
 import {
 	resolveConfigValueOrThrow,
 	resolveConfigValueUncached,

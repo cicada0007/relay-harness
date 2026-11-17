@@ -16,7 +16,6 @@
  * Bedrock id) sends another id, so a live smoke can point the provider straight at Bedrock.
  */
 
-import { relayModelsConfig } from "../relay-models-config.js";
 import {
 	RELAY_MODELS_API,
 	RELAY_MODELS_ERROR_PREFIX,
@@ -29,6 +28,7 @@ import {
 	relaySameTierFallbacks,
 	relaySlugOf,
 } from "../relay-models.js";
+import { relayModelsConfig } from "../relay-models-config.js";
 import type {
 	AssistantMessage,
 	AssistantMessageEvent,
@@ -141,7 +141,11 @@ function forward(
 /** The model as the Bedrock provider takes it: the same request, the slug (or a test's Bedrock id) as its id. */
 function bedrockModel(model: Model<RelayApi>): Model<"bedrock-converse-stream"> {
 	const slug = relaySlugOf(model.id);
-	return { ...model, api: "bedrock-converse-stream", id: testBedrockIds()[slug] ?? slug } as Model<"bedrock-converse-stream">;
+	return {
+		...model,
+		api: "bedrock-converse-stream",
+		id: testBedrockIds()[slug] ?? slug,
+	} as Model<"bedrock-converse-stream">;
 }
 
 function testBedrockIds(): Record<string, string> {
@@ -219,7 +223,7 @@ function failureOf(typed: RelayModelsError): StreamFailureError {
 				: code === "model_unavailable"
 					? "server_error"
 					: // Credits, a plan's tier, a task's limit, models switched off: waiting does not lift any of them.
-							"quota";
+						"quota";
 	return new StreamFailureError(typed.message, {
 		kind,
 		providerErrorType: `${RELAY_MODELS_ERROR_PREFIX}${code}`,

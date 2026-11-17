@@ -47,6 +47,15 @@ export interface VerifyContext {
 	timeoutMs: number;
 	signal?: AbortSignal;
 	log: (line: string) => void;
+	/**
+	 * Added 17 Nov 2026 (D-117). The model the request check asks, when not the verifier's: on Relay models, the helper.
+	 */
+	helperCall?: DeciderCall;
+	/**
+	 * Added 17 Nov 2026 (D-117). The reviewer of a change made on a Relay model (`relay/<slug>`): never of its family.
+	 * Undefined for one it has none for, which the verifier's model then reviews.
+	 */
+	relayReviewer?: (codeModel: string) => DeciderCall | undefined;
 }
 
 /** A model's answer, or why there is none, in plain words. */

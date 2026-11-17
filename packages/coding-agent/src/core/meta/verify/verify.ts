@@ -99,6 +99,7 @@ import type {
 	MetaTask,
 	PickResult,
 	ReproducingTest,
+	TaskDifficulty,
 	TaskProfile,
 	VerifierCheck,
 	Verify,
@@ -188,6 +189,10 @@ export interface VerifyOptions {
 	 * By default, from the models the verifier's registry can ask (`vendorReviewers`).
 	 */
 	reviewerFor?: ReviewerFor;
+	/** Added 17 Nov 2026 (D-117). The request check's model, when not the verifier's: on Relay models, the helper. */
+	helperCall?: DeciderCall;
+	/** Added 17 Nov 2026 (D-117). The reviewer of a change made on a Relay model: never of the code's family. */
+	relayReviewer?: (codeModel: string, difficulty: TaskDifficulty) => DeciderCall | undefined;
 	log?: (line: string) => void;
 }
 
@@ -349,6 +354,15 @@ class VerifyRun implements VerifySession {
 			timeoutMs: options.timeoutMs ?? RELAY_ARCH.checks.gateTimeoutMinutes * 60_000,
 			...(signal ? { signal } : {}),
 			log: (line) => this.log(line),
+			...(options.helperCall ? { helperCall: { ...options.helperCall, ...(signal ? { signal } : {}) } } : {}),
+			...(options.relayReviewer
+				? {
+						relayReviewer: (codeModel: string) => {
+							const call = options.relayReviewer?.(codeModel, this.profile.difficulty);
+							return call ? { ...call, ...(signal ? { signal } : {}) } : undefined;
+						},
+					}
+				: {}),
 		};
 	}
 
@@ -787,7 +801,8 @@ async function checkAttemptFully(
 	const diff = await diffForModels(ctx, attempt);
 	const judged = await checkRequirements(ctx, requirements, diff, project);
 	// D-115: the request check, once, on every attempt, whichever agent made it.
-	const request = await requestCheck(ctx, diff);
+	// D-117: on Relay models, the helper asks it.
+	const request = await requestCheck(ctx.helperCall ? { ...ctx, call: ctx.helperCall } : ctx, diff);
 	return {
 		attempt,
 		checks: [...reproduce, ...project, integrity, ...judged, request],

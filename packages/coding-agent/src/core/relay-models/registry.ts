@@ -25,10 +25,7 @@ export interface RelayTaskContext {
 }
 
 /** The registry's models for an account's roster: every model that is on, at the customer's price. */
-export function relayRegistryModels(
-	state: RelayModelsState,
-	env: NodeJS.ProcessEnv = process.env,
-): Model<Api>[] {
+export function relayRegistryModels(state: RelayModelsState, env: NodeJS.ProcessEnv = process.env): Model<Api>[] {
 	if (!state.on) return [];
 	const baseUrl = relayModelsBaseUrl(env);
 	return state.models.map((offer) => {

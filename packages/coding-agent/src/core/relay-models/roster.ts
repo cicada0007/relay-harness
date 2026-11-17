@@ -130,7 +130,8 @@ export function parseRelayRoster(value: unknown): RelayRosterAnswer | undefined 
 		const model = item as Record<string, unknown>;
 		const slug = typeof model.slug === "string" ? model.slug.trim() : "";
 		if (!slug) continue;
-		const tier = model.tier === "frontier" || model.tier === "standard" || model.tier === "small" ? model.tier : undefined;
+		const tier =
+			model.tier === "frontier" || model.tier === "standard" || model.tier === "small" ? model.tier : undefined;
 		if (model.tier !== undefined && tier === undefined) continue;
 		const price = priceOf(model.price ?? model);
 		models.push({
@@ -263,7 +264,9 @@ export type RelayModelsState =
 	| { on: false; why: string };
 
 /** Reads files only: the account, the plan and the roster as last kept. */
-export function relayModelsState(options: { agentDir?: string; env?: NodeJS.ProcessEnv; now?: number } = {}): RelayModelsState {
+export function relayModelsState(
+	options: { agentDir?: string; env?: NodeJS.ProcessEnv; now?: number } = {},
+): RelayModelsState {
 	const agentDir = options.agentDir ?? getAgentDir();
 	const env = options.env ?? process.env;
 	const now = options.now ?? Date.now();

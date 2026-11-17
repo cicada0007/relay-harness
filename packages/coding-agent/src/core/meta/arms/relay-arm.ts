@@ -77,6 +77,8 @@ export class RelayArmDriver implements ArmDriver {
 	 */
 	modelFor(arm: ArmSpec): string | undefined {
 		if (arm.model !== "default") return arm.model;
+		// D-117: on Relay models, auto's pick for the task (`router/route.ts`).
+		if (arm.auto?.model) return arm.auto.model;
 		return this.options.request.task.route?.model ?? this.options.defaultModel;
 	}
 
@@ -194,6 +196,9 @@ export function armTask(
 	const taught = lessonsWords(lessons);
 	if (taught) copy.brief = `${copy.brief}\n\n${taught}`;
 	if (arm.model !== "default" && copy.route) copy.route = { ...copy.route, model: arm.model };
+	// D-117: a Relay arm on Relay models runs on auto's pick, which the task's route then names.
+	else if (arm.model === "default" && arm.auto?.model && copy.route)
+		copy.route = { ...copy.route, model: arm.auto.model };
 	return copy;
 }
 

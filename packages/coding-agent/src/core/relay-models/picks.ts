@@ -129,7 +129,8 @@ export function relayTaskPicks(
 	const coder = usableInPlace(state, row.coder);
 	if (!coder) return undefined;
 	const retryOffer = usableInPlace(state, row.retry);
-	const retry = retryOffer && retryOffer.slug !== coder.slug ? retryOffer : sameTierOther(state, coder) ?? retryOffer;
+	const retry =
+		retryOffer && retryOffer.slug !== coder.slug ? retryOffer : (sameTierOther(state, coder) ?? retryOffer);
 	const reviewer = otherFamily(state, row.reviewer, new Set([coder.family]));
 	return {
 		coder: relayName(coder.slug),
@@ -160,12 +161,18 @@ export function relayReviewerFor(
 }
 
 /** Who plans a long request into pieces: the table's planners, the first this account may use. */
-export function relayPlanner(state: OnState, table: RelayModelsTable | undefined = relayModelsTable()): string | undefined {
+export function relayPlanner(
+	state: OnState,
+	table: RelayModelsTable | undefined = relayModelsTable(),
+): string | undefined {
 	return firstUsable(state, table?.planner ?? []);
 }
 
 /** The helper for small jobs inside a task (finding files, summaries, titles, commit messages, the request check). */
-export function relayHelper(state: OnState, table: RelayModelsTable | undefined = relayModelsTable()): string | undefined {
+export function relayHelper(
+	state: OnState,
+	table: RelayModelsTable | undefined = relayModelsTable(),
+): string | undefined {
 	return firstUsable(state, table?.helpers ?? []);
 }
 

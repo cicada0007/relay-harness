@@ -24,6 +24,9 @@ export const RELAY_MODELS_API = "relay-models";
 export const RELAY_MODELS_DEFAULT_URL = "https://relayevals.com/api/models";
 export const RELAY_MODELS_URL_ENV = "RELAY_MODELS_URL";
 
+/** The model a session starts on when Relay models are all a person has: the standard coder of auto's table. */
+export const RELAY_MODELS_DEFAULT_SLUG = "qwen3-coder-next";
+
 /** What a customer pays for a Relay model: Bedrock's list price plus 25% (pricing v5, section 1). */
 export const RELAY_MODELS_MARKUP = 1.25;
 
