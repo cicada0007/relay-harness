@@ -233,8 +233,8 @@ export const HARNESS_NAMES: Readonly<Record<BuiltInHarnessId, string>> = {
 
 /** The run-arms part (D-98). */
 export function createRunArms(options: RunArmsOptions): RunArms {
-	return (task, profile, plan, signal) =>
-		runArms(options, task, profile, plan, signal ?? new AbortController().signal);
+	return (task, profile, plan, signal, only) =>
+		runArms(options, task, profile, plan, signal ?? new AbortController().signal, only);
 }
 
 async function runArms(
@@ -243,12 +243,15 @@ async function runArms(
 	profile: TaskProfile,
 	plan: RoutePlan,
 	taskSignal: AbortSignal,
+	/** D-116: the arms to work now; the others keep their place in the plan and are not started by this call. */
+	only?: readonly string[],
 ): Promise<FinishedAttempt[]> {
 	const watch = options.watch;
 	// Round 3: an arm stops with the task, and once another attempt is proven.
 	const signal = watch ? AbortSignal.any([taskSignal, watch.stop]) : taskSignal;
 	// E7: the arms still working, for a question's "let codex finish alone".
-	const working = new Set(plan.arms.map((arm) => arm.id));
+	const now = plan.arms.map((arm, index) => ({ arm, index })).filter(({ arm }) => !only || only.includes(arm.id));
+	const working = new Set(now.map(({ arm }) => arm.id));
 	const others = (self: ArmSpec): string[] => [
 		...new Set(
 			plan.arms
@@ -258,7 +261,7 @@ async function runArms(
 		),
 	];
 	return Promise.all(
-		plan.arms.map(async (arm, index): Promise<FinishedAttempt> => {
+		now.map(async ({ arm, index }): Promise<FinishedAttempt> => {
 			// E1: what the arm does, as it does it, for the task's log; its sandbox letter is its place in the plan.
 			const activity = armActivity(
 				options,

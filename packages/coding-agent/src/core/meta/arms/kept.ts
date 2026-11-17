@@ -80,9 +80,11 @@ export async function keepBestAttempt(input: {
 	attempts: readonly FinishedAttempt[];
 	pick: PickResult;
 	log?: (line: string) => void;
+	/** Added 17 Nov 2026 (D-116). The attempts were worked one after another, not at once. */
+	inTurn?: boolean;
 }): Promise<KeptWork> {
 	const { task, attempts, pick, log } = input;
-	const tried = triedWords(attempts, pick);
+	const tried = triedWords(attempts, pick, input.inTurn === true);
 	const best = bestAttempt(attempts, pick);
 	if (!best) {
 		return {
@@ -176,12 +178,12 @@ export async function keepArmBranches(input: {
 }
 
 /** "Relay made 2 attempts at once (Relay and Claude Code) and gave a1 one more try". */
-function triedWords(attempts: readonly FinishedAttempt[], pick: PickResult): string {
+function triedWords(attempts: readonly FinishedAttempt[], pick: PickResult, inTurn = false): string {
 	const harnesses = [...new Set(attempts.map((attempt) => harnessLabel(attempt.arm.harness)))];
 	const made =
 		attempts.length === 1
 			? `Relay made one attempt${harnesses[0] && harnesses[0] !== "Relay" ? ` with ${harnesses[0]}` : ""}`
-			: `Relay made ${attempts.length} attempts at once (${andList(harnesses)})`;
+			: `Relay made ${attempts.length} attempts${inTurn ? ", one after another" : " at once"} (${andList(harnesses)})`;
 	return pick.repairTry ? `${made} and gave ${pick.repairTry.armId} one more try` : made;
 }
 

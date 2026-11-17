@@ -223,6 +223,12 @@ export interface RoutePlan {
 	budgetUsd: number;
 	/** Why these arms, in plain words. */
 	reason: string;
+	/**
+	 * Added 17 Nov 2026 (D-116). The person asked for these arms at once, whatever the task's difficulty: their own
+	 * `meta.attempts` (the stand-in route). Without it, a plan's arms are worked one at a time unless racing is on and
+	 * the task is hard (`MetaTaskRunnerOptions.race`).
+	 */
+	atOnce?: boolean;
 }
 
 /** One action an arm took, as the verifier reads it: the call and what came back. Never the arm's own words. */
@@ -470,6 +476,11 @@ export type RunArms = (
 	profile: TaskProfile,
 	plan: RoutePlan,
 	signal?: AbortSignal,
+	/**
+	 * Added 17 Nov 2026 (D-116). The arms of the plan to work now, by id, when not all of them: the others keep their
+	 * place in the plan (their sandbox letter, their share) and may be started by a later call. Unset: every arm.
+	 */
+	only?: readonly string[],
 ) => Promise<FinishedAttempt[]>;
 export type Verify = ((
 	task: MetaTask,
@@ -506,6 +517,12 @@ export interface EarlyVerdict {
 	proven: boolean;
 	/** Why, in plain words. */
 	reason: string;
+	/**
+	 * Added 17 Nov 2026 (D-116). The checks Relay ran itself on the attempt that failed, by name: a project check, a
+	 * reproducing test, test integrity. With one arm worked at a time, a first attempt that fails one starts the next arm.
+	 * Empty or unset when none failed, and when the attempt could not be checked yet.
+	 */
+	failed?: string[];
 }
 
 /** Added by D-99's round-3 amendment of 25 Oct 2026. A verification started before every arm has ended. */

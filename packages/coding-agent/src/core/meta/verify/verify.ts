@@ -381,9 +381,12 @@ class VerifyRun implements VerifySession {
 			requirements.every((check) => check.passed === true) &&
 			!checks.some((check) => check.kind === "request" && check.passed === false);
 		const proven = standing.proven && met;
+		// D-116: the checks Relay ran itself that failed, which start the next arm when they are worked one at a time.
+		const failed = standing.failures.filter(isHard).map((check) => check.name);
 		return {
 			armId: id,
 			proven,
+			...(failed.length > 0 ? { failed } : {}),
 			reason: proven
 				? standingWords(checks)
 				: standing.failures.length > 0

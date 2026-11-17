@@ -867,6 +867,9 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 					log: (line) => lines.push(line),
 				}),
 				log: (line) => lines.push(line),
+				// D-116 (17 Nov 2026): these runs are about attempts at once on hard tasks, so racing is on for them, as
+				// `meta.race` turns it on. Before, a hard task's arms always went at once.
+				race: true,
 				...extra,
 			}),
 		});

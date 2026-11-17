@@ -580,7 +580,14 @@ function armsOf(event: LoggedEvent | undefined): ReportArms | undefined {
 		});
 	}
 	const kept = text(event.kept);
-	return rows.length > 0 ? { attempt: number(event.attempt) ?? 1, rows, ...(kept ? { kept } : {}) } : undefined;
+	return rows.length > 0
+		? {
+				attempt: number(event.attempt) ?? 1,
+				rows,
+				...(kept ? { kept } : {}),
+				...(event.inTurn === true ? { inTurn: true } : {}),
+			}
+		: undefined;
 }
 
 function attemptFromRecord(record: AttemptRecord): ReportAttempt {

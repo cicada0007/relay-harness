@@ -2037,6 +2037,8 @@ async function runForeground(
 					...(services.settingsManager.getMetaAttempts() === undefined
 						? {}
 						: { attempts: services.settingsManager.getMetaAttempts() }),
+					// D-116: one attempt by default; a hard task's attempts go at once only when the person turned racing on.
+					...(services.settingsManager.getMetaRace() ? { race: true } : {}),
 					e2b: e2bTasks !== undefined,
 					ceilingUsd: () => policy.maxUsdPerTask?.value,
 					commandEnv,

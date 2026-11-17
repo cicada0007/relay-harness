@@ -162,6 +162,11 @@ export interface ReportArms {
 	 * none was handed over and where the closest attempt's work is kept.
 	 */
 	kept?: string;
+	/**
+	 * Added 17 Nov 2026 (D-116): the attempts were worked one after another, a later one started only because the one
+	 * before it failed Relay's own checks. Unset: at once, or there was one.
+	 */
+	inTurn?: boolean;
 }
 
 export interface ReportArm {

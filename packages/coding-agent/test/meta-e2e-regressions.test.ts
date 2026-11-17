@@ -603,8 +603,16 @@ describe("the meta-harness on the real path, against the end-to-end run's six bu
 			);
 		expect(armsOf(0)).toEqual(["relay:direct"]);
 		expect(armsOf(1)).toEqual(["relay:direct"]);
-		// The explored task keeps its Relay arm, and tries one more beside it.
-		const explored = armsOf(2);
+		// The explored task keeps its Relay arm, and plans one more beside it. Changed 17 Nov 2026 (D-116): on an easy
+		// task the arms are worked one at a time, so the route names the arm that starts, and the explored one as later;
+		// it would start only if the first failed Relay's own checks. Before, both started at once.
+		const explored = [
+			...armsOf(2),
+			...(routes[2]?.later as Array<{ harness: string; strategy: string }>).map(
+				(arm) => `${arm.harness}:${arm.strategy}`,
+			),
+		];
+		expect(armsOf(2)).toEqual(["relay:direct"]);
 		expect(explored).toHaveLength(2);
 		expect(explored).toContain("relay:direct");
 		expect(String(routes[2]?.reason)).toContain("To learn, this task also tries");

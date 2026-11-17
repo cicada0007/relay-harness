@@ -183,6 +183,8 @@ export function standInRoute(context: MetaContext): Route {
 				where,
 			})),
 			budgetUsd: task.budgetUsd,
+			// D-116: the person's own setting asks for this many at once, so they are not worked one at a time.
+			...(count > 1 ? { atOnce: true } : {}),
 			reason:
 				count === 1
 					? "one Relay attempt with the task's budget, as the queue works a task"
@@ -269,6 +271,8 @@ export function standInVerify(context: MetaContext): Verify {
 						: failed
 							? `it did not pass \`${failed.name}\``
 							: "it could not be checked yet",
+					// D-116: a check that ran and failed, which starts the next arm when they go one at a time.
+					...(failed?.passed === false ? { failed: [failed.name] } : {}),
 				};
 			},
 			pick: (attempts, signal) => pick(task, attempts, signal, early),
