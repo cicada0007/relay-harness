@@ -40,20 +40,41 @@ import type {
 } from "../types.js";
 import { AssistantMessageEventStream } from "../utils/event-stream.js";
 import { StreamFailureError } from "../utils/stream-failure.js";
-import { streamBedrock } from "./amazon-bedrock.js";
+import type { BedrockOptions } from "./amazon-bedrock.js";
 import { buildBaseOptions } from "./simple-options.js";
 
 type RelayApi = typeof RELAY_MODELS_API;
 
 export const TEST_BEDROCK_IDS_ENV = "RELAY_MODELS_TEST_BEDROCK_IDS";
 
-export const streamRelayModels: StreamFunction<RelayApi, StreamOptions> = (model, context, options) =>
-	relayStream(model, context, options ?? {});
+/** The Bedrock provider's stream, which the Relay provider points at the gateway. */
+export type BedrockStream = (
+	model: Model<"bedrock-converse-stream">,
+	context: Context,
+	options?: BedrockOptions,
+) => AsyncIterable<AssistantMessageEvent>;
 
-export const streamSimpleRelayModels: StreamFunction<RelayApi, SimpleStreamOptions> = (model, context, options) =>
-	relayStream(model, context, buildBaseOptions(model, options, undefined));
+/**
+ * The Relay provider's two streams, over the Bedrock provider's. Built from it, not importing it, so the Bedrock
+ * module is loaded once and however this build loads it (lazily under Node, registered in the single binary).
+ */
+export function relayModelsStreams(streamBedrock: BedrockStream): {
+	stream: StreamFunction<RelayApi, StreamOptions>;
+	streamSimple: StreamFunction<RelayApi, SimpleStreamOptions>;
+} {
+	return {
+		stream: (model, context, options) => relayStream(streamBedrock, model, context, options ?? {}),
+		streamSimple: (model, context, options) =>
+			relayStream(streamBedrock, model, context, buildBaseOptions(model, options, undefined)),
+	};
+}
 
-function relayStream(model: Model<RelayApi>, context: Context, options: StreamOptions): AssistantMessageEventStream {
+function relayStream(
+	streamBedrock: BedrockStream,
+	model: Model<RelayApi>,
+	context: Context,
+	options: StreamOptions,
+): AssistantMessageEventStream {
 	const outer = new AssistantMessageEventStream();
 	void (async () => {
 		const config = relayModelsConfig();

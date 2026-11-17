@@ -20,6 +20,7 @@ import type { MistralOptions } from "./mistral.js";
 import type { OpenAICodexResponsesOptions } from "./openai-codex-responses.js";
 import type { OpenAICompletionsOptions } from "./openai-completions.js";
 import type { OpenAIResponsesOptions } from "./openai-responses.js";
+import { relayModelsStreams } from "./relay-models.js";
 
 interface LazyProviderModule<
 	TApi extends Api,
@@ -338,24 +339,17 @@ export const streamSimpleOpenAICompletions = createLazySimpleStream(loadOpenAICo
 export const streamOpenAIResponses = createLazyStream(loadOpenAIResponsesProviderModule);
 export const streamSimpleOpenAIResponses = createLazySimpleStream(loadOpenAIResponsesProviderModule);
 const streamBedrockLazy = createLazyStream(loadBedrockProviderModule);
-// D-117: Relay models, through Relay's gateway, which speaks Bedrock's Converse stream. Node only, as Bedrock is.
+// D-117: Relay models, through Relay's gateway, which speaks Bedrock's Converse stream: built over the Bedrock
+// module, however this build loads it (lazily under Node, registered in the single binary).
 let relayModelsProviderModulePromise:
 	| Promise<LazyProviderModule<typeof RELAY_MODELS_API, StreamOptions, SimpleStreamOptions>>
 	| undefined;
 function loadRelayModelsProviderModule(): Promise<
 	LazyProviderModule<typeof RELAY_MODELS_API, StreamOptions, SimpleStreamOptions>
 > {
-	relayModelsProviderModulePromise ||= importNodeOnlyProvider("./relay-models.js").then((module) => {
-		const provider = module as {
-			streamRelayModels: LazyProviderModule<typeof RELAY_MODELS_API, StreamOptions, SimpleStreamOptions>["stream"];
-			streamSimpleRelayModels: LazyProviderModule<
-				typeof RELAY_MODELS_API,
-				StreamOptions,
-				SimpleStreamOptions
-			>["streamSimple"];
-		};
-		return { stream: provider.streamRelayModels, streamSimple: provider.streamSimpleRelayModels };
-	});
+	relayModelsProviderModulePromise ||= loadBedrockProviderModule().then((bedrock) =>
+		relayModelsStreams(bedrock.stream),
+	);
 	return relayModelsProviderModulePromise;
 }
 const streamRelayModelsLazy = createLazyStream(loadRelayModelsProviderModule);

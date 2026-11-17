@@ -8,9 +8,12 @@ import {
 	relayModelsErrorOf,
 	relaySameTierFallbacks,
 } from "../src/index.js";
-import { streamRelayModels, streamSimpleRelayModels } from "../src/providers/relay-models.js";
+import { streamBedrock } from "../src/providers/amazon-bedrock.js";
+import { relayModelsStreams } from "../src/providers/relay-models.js";
 import type { Context, Model } from "../src/types.js";
 import { type FakeGateway, startFakeGateway } from "./relay-gateway-fake.js";
+
+const { stream: streamRelayModels, streamSimple: streamSimpleRelayModels } = relayModelsStreams(streamBedrock);
 
 const context: Context = { messages: [{ role: "user", content: "hello", timestamp: Date.now() }] };
 
