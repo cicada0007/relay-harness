@@ -273,12 +273,18 @@ export const CODEX: CliHarness = {
 			"--json",
 			"--cd",
 			run.cwd,
-			"--sandbox",
-			"workspace-write",
-			"-c",
-			// E8: no network unless the person's own setting says so, and then no web search either.
-			`sandbox_workspace_write.network_access=${run.network === true}`,
-			...(run.network === true ? [] : ["-c", 'web_search="disabled"']),
+			// A machine that is already a sandbox says so: on some Linux hosts Codex's own sandbox refuses a program starting
+			// another (spawn EPERM), so a repository's tests cannot run inside it. Codex's flag is for exactly this.
+			...(process.env.RELAY_EXTERNAL_SANDBOX === "1"
+				? ["--dangerously-bypass-approvals-and-sandbox"]
+				: [
+						"--sandbox",
+						"workspace-write",
+						"-c",
+						// E8: no network unless the person's own setting says so, and then no web search either.
+						`sandbox_workspace_write.network_access=${run.network === true}`,
+						...(run.network === true ? [] : ["-c", 'web_search="disabled"']),
+					]),
 			// D-107: an arm on the person's plan keeps its session file, which says the plan's windows.
 			...(run.keepSession ? [] : ["--ephemeral"]),
 			...(run.model ? ["-m", run.model] : []),

@@ -752,6 +752,80 @@ describe("verify and pick (D-99)", () => {
 		);
 	});
 
+	it("sends a change back a second time when the reviewer still refuses it, and hands over what the reviewer accepts", async () => {
+		const machine = new FakeMachine(repo);
+		script({ merge: (diff) => !diff.includes("UGLY") });
+		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": `${FIXED}// UGLY ONE\n` });
+		const sent: string[] = [];
+		const repair: RepairAttempt = async (before) => {
+			sent.push(before.arm.id);
+			const copy = join(root, `wt-a1-round${sent.length}`);
+			git(repo, "worktree", "add", "-q", "--detach", copy, base);
+			writeFileSync(join(copy, "src", "expiry.js"), sent.length === 1 ? `${FIXED}// UGLY TWO\n` : FIXED);
+			return {
+				...before,
+				worktree: copy,
+				diff: await describeTaskDiff(copy, base, Number.MAX_SAFE_INTEGER),
+				costUsd: before.costUsd + 0.1,
+			};
+		};
+
+		const pick = await verifier(machine, { repair })(task(), { ...PROFILE, kind: "feature" }, [a1]);
+
+		expect(sent).toEqual(["a1", "a1"]);
+		expect(pick.picked).toBe("a1");
+		expect(pick.repaired).toBe(true);
+		expect((pick.checks.a1 ?? []).find((check) => check.kind === "review")?.passed).toBe(true);
+	});
+
+	it("keeps the first repair, and reports it, when the second try does no better", async () => {
+		const machine = new FakeMachine(repo);
+		script({ merge: (diff) => !diff.includes("UGLY") });
+		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": `${FIXED}// UGLY ONE\n` });
+		const copies: string[] = [];
+		const repair: RepairAttempt = async (before) => {
+			const copy = join(root, `wt-a1-worse${copies.length + 1}`);
+			copies.push(copy);
+			git(repo, "worktree", "add", "-q", "--detach", copy, base);
+			writeFileSync(join(copy, "src", "expiry.js"), copies.length === 1 ? `${FIXED}// UGLY TWO\n` : BROKEN);
+			return {
+				...before,
+				worktree: copy,
+				diff: await describeTaskDiff(copy, base, Number.MAX_SAFE_INTEGER),
+				costUsd: before.costUsd + 0.1,
+			};
+		};
+
+		const pick = await verifier(machine, { repair })(task(), { ...PROFILE, kind: "feature" }, [a1]);
+
+		expect(copies).toHaveLength(2);
+		// The first repair is what stands and what is reported; the second try is only part of what checking cost.
+		expect(pick.repairTry).toMatchObject({ armId: "a1", stands: true, attempt: { worktree: copies[0] } });
+		expect(pick.repairTry?.costUsd).toBeCloseTo(0.1, 9);
+		expect(pick.reason).toContain("a1 was then given a second try, which did no better, so its first repair stands.");
+		expect(pick.checks.a1?.find((check) => check.name === "`npm test`")?.passed).toBe(true);
+		// Handed over, the first repair's cost is in its attempt; the second try's is in what checking cost.
+		expect(pick.picked).toBe("a1");
+		expect(pick.repaired).toBe(true);
+		expect(pick.repairedAttempt?.worktree).toBe(copies[0]);
+		expect(pick.costUsd).toBeCloseTo(0.1 + calls.length * CALL_USD, 6);
+	});
+
+	it("does not send a change back again once a check it cannot pass is failing", async () => {
+		const machine = new FakeMachine(repo);
+		script({ merge: () => true });
+		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": BROKEN });
+		const sent: string[] = [];
+		const repair: RepairAttempt = async (before) => {
+			sent.push(before.arm.id);
+			return before;
+		};
+
+		await verifier(machine, { repair })(task(), { ...PROFILE, kind: "feature" }, [a1]);
+
+		expect(sent).toEqual(["a1"]);
+	});
+
 	it("gives no repair try to an attempt with more than one failed check (decision 7: one repair)", async () => {
 		// Fails `npm test` and the review: two failed checks, more than relay.arch's repairMaxFailures of 1.
 		expect(RELAY_ARCH.verify?.repairMaxFailures).toBe(1);
