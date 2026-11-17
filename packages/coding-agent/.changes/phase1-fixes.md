@@ -1,0 +1,8 @@
+- Fixed a billing quota on a Chat Completions provider being retried like a rate limit: it is now read as a quota, as on the Responses API.
+- Fixed verified work being parked by a BLOCKED.md that says the checks cannot run when those checks just passed on a clean copy: that note is left out of the change. A note about anything else still parks the task.
+- A change a reviewer or a requirement still refuses after one repair is sent back a second time; a failing check still ends the repairs.
+- On a machine that is already a sandbox (`RELAY_EXTERNAL_SANDBOX=1`), Codex runs without its own sandbox, so a repository's tests can start other programs.
+- A planning or review prompt the provider flags by mistake is sent again, unchanged, after 3 s and then 10 s; a third flag ends the call with the provider's words.
+- The sign-in wait screen names the ways in on the page as GitHub, Google and Agent ID.
+- `relay upgrade` on a machine that is not signed in says "Sign in to Relay first, so the plan reaches this machine."
+- Docs: plans and the panel page say sign-in is required, with no skip.

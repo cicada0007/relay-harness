@@ -361,7 +361,7 @@ export async function runUpgradeCommand(args: string[], options: UpgradeCommandO
 			);
 			return 1;
 		}
-		log("Sign in to your Relay account first, so the plan reaches this machine.");
+		log("Sign in to Relay first, so the plan reaches this machine.");
 		const outcome = await (options.signIn ?? (() => signInHere(env)))();
 		if (outcome.kind !== "linked") {
 			// What went wrong is already on screen, from the sign-in itself.

@@ -284,7 +284,7 @@ describe("relay upgrade", () => {
 
 		expect(await runUpgradeCommand(["team", "--yearly"], run.options)).toBe(0);
 
-		expect(run.logs[0]).toBe("Sign in to your Relay account first, so the plan reaches this machine.");
+		expect(run.logs[0]).toBe("Sign in to Relay first, so the plan reaches this machine.");
 		expect(run.logs).toContain("Starting Team:");
 		expect(run.opened).toEqual(["https://relayevals.com/upgrade?plan=team&interval=year"]);
 	});

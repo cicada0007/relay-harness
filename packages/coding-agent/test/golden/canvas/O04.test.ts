@@ -21,6 +21,12 @@ describe("O04", () => {
 				{ row: 0, instead: null, decision: 27 },
 				{ row: 1, instead: "  proves the result with your tests, and opens a PR.", decision: 27 },
 				{ row: 2, instead: "  You can walk away.", decision: 27 },
+				// 12 Nov 2026: the ways in are GitHub, Google and Agent ID, as the sign-in list names them.
+				{
+					row: 14,
+					instead: "  │ on the page   GitHub · Google · Agent ID · SSO for teams          │",
+					decision: 27,
+				},
 				{ row: 16, instead: "  c copy link · enter open again", decision: 9 },
 				{ row: 19, instead: null, decision: 9 },
 				{ row: 20, instead: null, decision: 9 },
