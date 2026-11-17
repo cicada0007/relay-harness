@@ -608,6 +608,68 @@ describe("relay queue routing (D-46, D-47)", () => {
 		expect(busyCalls).toHaveLength(1);
 	});
 
+	it("sends a prompt the provider flagged again, unchanged, at most twice, and never asks for a replacement", async () => {
+		const flag =
+			"Provider rejected the request (invalid_request_error): Invalid prompt: your prompt was flagged as potentially violating our usage policy.";
+		const planned = {
+			key: "a",
+			title: "Add repeat",
+			brief: "Add repeat to src/strings.js.",
+			files: ["src/strings.js"],
+			...ASSESSMENT,
+		};
+		let asked = false;
+		const call = {
+			model: resolveModel(registry, name("decider")),
+			registry,
+			flaggedPromptWaitsMs: [0, 0],
+			onRefused: async () => {
+				asked = true;
+				return undefined;
+			},
+		};
+
+		// Flagged twice, then answered: the plan comes from the third send of the same question.
+		const calls = script(
+			fauxAssistantMessage("", { stopReason: "error", errorMessage: flag }),
+			fauxAssistantMessage("", { stopReason: "error", errorMessage: flag }),
+			priced(JSON.stringify({ tasks: [{ ...planned, depends_on: null }] }), 0.03),
+		);
+		const answer = await planRequest(call, "Add a repeat helper.", { files: ["src/strings.js"], fileCount: 1 });
+		expect(answer.error).toBeUndefined();
+		expect(answer.value?.map((task) => task.key)).toEqual(["a"]);
+		expect(answer.calls).toBe(3);
+		expect(calls).toHaveLength(3);
+		expect(calls[1]?.messages).toEqual(calls[0]?.messages);
+		expect(calls[2]?.messages).toEqual(calls[0]?.messages);
+		expect(asked).toBe(false);
+
+		// A flag on the round that follows a failed check resends that round, with its note once.
+		const checkCalls = script(
+			priced(JSON.stringify({ tasks: [] }), 0.01),
+			fauxAssistantMessage("", { stopReason: "error", errorMessage: flag }),
+			priced(JSON.stringify({ tasks: [{ ...planned, depends_on: null }] }), 0.03),
+		);
+		const checked = await planRequest(call, "Add a repeat helper.", { files: ["src/strings.js"], fileCount: 1 });
+		expect(checked.value?.map((task) => task.key)).toEqual(["a"]);
+		// The note is written again for the resend, so only its time differs.
+		const untimed = (messages: unknown[] | undefined) =>
+			messages?.map((message) => ({ ...(message as object), timestamp: undefined }));
+		expect(untimed(checkCalls[2]?.messages)).toEqual(untimed(checkCalls[1]?.messages));
+		expect(checkCalls[2]?.messages).toHaveLength(3);
+
+		// A third flag ends the call with the provider's words.
+		const stuck = script(
+			fauxAssistantMessage("", { stopReason: "error", errorMessage: flag }),
+			fauxAssistantMessage("", { stopReason: "error", errorMessage: flag }),
+			fauxAssistantMessage("", { stopReason: "error", errorMessage: flag }),
+		);
+		const refused = await planRequest(call, "Add a repeat helper.", { files: [], fileCount: 0 });
+		expect(refused).toMatchObject({ error: `${name("decider")} failed: ${flag}`, calls: 3 });
+		expect(stuck).toHaveLength(3);
+		expect(asked).toBe(false);
+	});
+
 	it("moves a refused Decider the team chose to the next candidate for the rest of the run, and keeps one set in settings (D-61)", async () => {
 		const auth = AuthStorage.inMemory();
 		auth.setRuntimeApiKey("anthropic", "anthropic-key");
