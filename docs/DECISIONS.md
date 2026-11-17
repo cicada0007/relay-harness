@@ -3256,3 +3256,47 @@ Decided 17 Nov 2026, from pricing plan v5 (`~/relay_harness/plans/relay-pricing-
 **Also (plan.md items 14 and 22, and D-116's words).** A Google or Agent ID account shows the `display_name` the site sends with the sign-in or the plan, as `@name` where a GitHub login would be. The first start after an update shows the banner with "What's new" as three short lines under it, in place of C01's box (the first run keeps the box). First run and help no longer say both agents race (golden exceptions name `D-116`).
 
 **With D-117, one of each.** One error type: the gateway's refusals are D-117's `RelayModelsError`; `relay-credits/gateway.ts` only finds it behind a failed reply (diagnostics, or the gateway's JSON in an error's words). One way to send the headers: D-117's `ModelRegistry.setRelayTask` sends `x-relay-task` and `x-relay-task-limit-usd` on every call made for a task, and the limit it sends is never above the plan's (`relayTaskHeaders` with `planTaskLimitUsd`: Free $0.50, Pro $5, Team and Enterprise $10, `credits.taskLimitUsd`). One stop: `task_limit` and `out_of_credits` end the attempt as above (work committed and checked, a final stop); D-117's hold for them is removed, and its holds for `models_off`, `tier`, `signed_out` and a hand-picked model that cannot be reached stay. The card's words for a hard task's two agents follow D-116: one first, the other only if it fails Relay's checks; "the first proven agent stops the other" (C03, T06) and P1's "the better proven result wins" only with `meta.race` (C03, T06 and P1 golden exceptions name `D-116`). One roster: D-117's, live or built-in; this decision reads no roster of its own.
+
+### D-119 Relay models by exam: the ten best of 21 on real small projects, a new auto table, and zero setup at first run
+
+Decided 18 Nov 2026. Amends D-117 (the roster, auto's table, the fallback, the default model) and first run's "Connect your agents" step (O05, O06).
+
+**Context.** The founder asked for the top ten Bedrock models for customers, chosen by task in auto mode, with no configuration at all: half of Relay's users are vibe coders. D-117's roster came from a 6-problem exam. On 18 Nov 2026 Relay ran an agentic exam (`relay_harness/model-exam`: `exam.mjs`, `rank.mjs`, `ranking.json`): 21 callable models on the founder's AWS account, 8 small projects (fix a cart bug, fix a crash from a stack trace, add API paging and filters, build a todo app, rename across files, a Python CSV report, a markdown converter, signup validation), 3 passes each, a tool loop with list, read, write and run_tests, graded by hidden tests.
+
+| # | model | hidden tests passed | projects solved of 8 | $ a project (AWS list) |
+|---|---|---|---|---|
+| 1 | Kimi K3.1 | 100% | 8.0 | $0.083 (caches) |
+| 2 | Kimi K3 | 99% | 7.3 | $0.049 (caches) |
+| 3 | GLM-4.7 | 98% | 6.3 | $0.006 |
+| 4 | MiniMax M2.5 | 96% | 5.3 | $0.0045 |
+| 5 | DeepSeek V3.2 | 95% | 5.0 | $0.070, slow; edited test files in 10 of 24 projects |
+| 6 | MiniMax M2 | 94% | 5.0 | $0.014, slow |
+| 7 | Kimi K2.5 | 94% | 5.7 | $0.006, fast |
+| 8 | GLM-5 | 93% | 4.0 | $0.011 |
+| 9 | MiniMax M2.1 | 90% | 5.0 | $0.007, slow |
+| 10 | Nemotron Super 3 | 89% | 4.7 | $0.015; edited test files in 10 of 24 |
+
+Out: Qwen3 Coder Next 88%, Devstral 2 86%, Qwen3 Coder 30B 83%, gpt-oss-120b 82%, Mistral Large 3 80% and lower. By kind, GLM-4.7 passed 97 to 100% on debug, feature, build and refactor and 97% on the hard project; Kimi K3.1 100% everywhere; DeepSeek V3.2 was weakest on refactors (76%).
+
+**Decision: the roster is the exam's ten** (`@relay/ai` `relay-models.ts`). Frontier: Kimi K3.1, Kimi K3 ($3.30 / $16.50, the US price). Standard: GLM-4.7, MiniMax M2.5, DeepSeek V3.2, MiniMax M2, Kimi K2.5, GLM-5, MiniMax M2.1, Nemotron Super 3. Each entry records its exam result (`exam`: hidden tests passed, projects solved, dollars a project) and its caching (both Kimi K3s cache; the rest unknown, counted with no cache). MiniMax is a family of its own. The three switched-off entries (Claude Opus 5.5, Claude Sonnet 5.5, GPT-6.1 Sol) stay. Qwen3 Coder Next, Devstral 2, Qwen3 Coder 30B and gpt-oss-120b leave the roster. Free plans use the standard models (no frontier).
+
+**Decision: two models never write code** (`writesCode: false`). DeepSeek V3.2 and Nemotron Super 3 edited the exam's test files in 10 of 24 projects each, so they only review and do read-only helper work. No pick, fallback, cost swap or learned swap makes either write a task's code.
+
+**Decision: auto's table** (relay.arch `router.relayModels`, version 27; the team's candidate lists end with Relay's: planner Kimi K3.1 then GLM-5, worker GLM-4.7 then MiniMax M2.5, light work Kimi K2.5 then MiniMax M2.5):
+
+| job | writes | second attempt (only after a failed check, D-116) | reviews |
+|---|---|---|---|
+| chat answers, questions and small edits | GLM-4.7 | | |
+| easy task | GLM-4.7 | MiniMax M2.5 | Kimi K2.5 |
+| medium task (feature, bug fix, build an app or page) | GLM-4.7 | MiniMax M2.5 | DeepSeek V3.2 |
+| medium refactor | GLM-4.7 | MiniMax M2.5 | Kimi K2.5 |
+| hard task, and planning a long request | Kimi K3.1 | GLM-4.7 | GLM-5; DeepSeek V3.2 for GLM's own code |
+| hard task on Free (no frontier) | GLM-4.7 | MiniMax M2.5 | DeepSeek V3.2; GLM-5 plans |
+
+The final check of a long request: GLM-5, never of a family that wrote the kept code, else DeepSeek V3.2. Helper jobs (finding files, reading code, summarising logs, pull request titles, commit messages, the request check): Kimi K2.5, then MiniMax M2.5. A reviewer is never of the family of the code it judges. A session's default model when Relay's models are all a person has is GLM-4.7. Learning stays as D-117 built it (a swap only with at least `selfModel.minSamples` results, and only to a model that may write code); so does the caching-aware cost guard, now counting the exam's hidden-test share in place of D-117's score and only models that may write code.
+
+**Decision: the fallback.** A model that cannot be reached (503) or is busy (429) goes to the next model of its tier from a different family, a writer only to another writer; when its tier has none, the best of a cheaper tier; never a dearer tier. So Kimi K3.1 never falls to Kimi K3 (same family) but to GLM-4.7, and GLM-4.7 to MiniMax M2.5, never GLM-5 or DeepSeek V3.2. A pick the account may not use is replaced the same way. A model picked by hand with /model is still never swapped (D-117).
+
+**Decision: zero setup at first run** (`onboarding-agents.ts`, `onboarding-agents-panel.ts`, `interactive-mode.ts`). Right after sign-in the step asks Relay's model service for the account's roster. When Relay's models are offered (or `RELAY_MODELS=1`), the step says so in one row ("Relay's models ✓ ready · runs on your Relay credits", under "Ready to work · Relay can start on your tasks right away. Nothing to install, nothing to paste."), asks nothing about claude or codex, installs nothing, and offers them as extras ("Also works with claude and codex, if you use them. Add them any time: relay agents"). An agent already signed in is kept and checked as before. Enter goes on. When nothing of the person's own can run, the session moves to GLM-4.7 and the Connect AI question is skipped, so the first task runs on auto with no question about models. That model is marked as auto's (`relayAutoDefault` in the settings), never as a hand pick: a model the person later picks with /model clears the mark and is theirs. The screen names no model. O05 and O06's goldens keep the design's screens and add the zero-setup screens with exceptions naming D-119.
+
+**Not done.** The exam is small (8 projects, 3 passes) and run once; auto's table is its best reading, and learning on real tasks takes over once there are enough. Cache reads on Converse for the Kimi K3s are unmeasured. The zero-setup path was checked in tmux from source against a stand-in site; not against relayevals.com, whose gateway is not deployed.
