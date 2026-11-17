@@ -53,6 +53,8 @@ export interface RelayRosterAnswer {
 		tier?: RelayModelTier;
 		allowed?: boolean;
 		price?: { input: number; output: number };
+		/** Whether auto may let it write code (D-119). */
+		writesCode?: boolean;
 	}>;
 	/** Credits left, in dollars, when the gateway said. */
 	balance?: number;
@@ -139,6 +141,11 @@ export function parseRelayRoster(value: unknown): RelayRosterAnswer | undefined 
 			...(typeof model.label === "string" && model.label.trim() ? { label: model.label.trim() } : {}),
 			...(tier ? { tier } : {}),
 			...(typeof model.allowed === "boolean" ? { allowed: model.allowed } : {}),
+			...(typeof model.writesCode === "boolean"
+				? { writesCode: model.writesCode }
+				: typeof model.writes_code === "boolean"
+					? { writesCode: model.writes_code }
+					: {}),
 			...(price ? { price } : {}),
 		});
 	}
@@ -331,6 +338,8 @@ export function mergeRoster(live: RelayRosterAnswer | undefined, plan: RelayPlan
 			maxTokens: known?.maxTokens ?? 16_384,
 			on: true,
 			allowed: model.allowed ?? planAllows(plan, tier),
+			// A model this version's roster does not know reviews and helps until the roster says it may write.
+			writesCode: model.writesCode ?? known?.writesCode ?? false,
 		});
 	}
 	// Best first within each tier, as the built-in roster orders them; models it does not know go last.

@@ -101,6 +101,7 @@ import type {
 	PickResult,
 	ReproducingTest,
 	TaskDifficulty,
+	TaskKind,
 	TaskProfile,
 	VerifierCheck,
 	Verify,
@@ -193,7 +194,7 @@ export interface VerifyOptions {
 	/** Added 17 Nov 2026 (D-117). The request check's model, when not the verifier's: on Relay models, the helper. */
 	helperCall?: DeciderCall;
 	/** Added 17 Nov 2026 (D-117). The reviewer of a change made on a Relay model: never of the code's family. */
-	relayReviewer?: (codeModel: string, difficulty: TaskDifficulty) => DeciderCall | undefined;
+	relayReviewer?: (codeModel: string, difficulty: TaskDifficulty, kind?: TaskKind) => DeciderCall | undefined;
 	log?: (line: string) => void;
 }
 
@@ -367,7 +368,7 @@ class VerifyRun implements VerifySession {
 			...(options.relayReviewer
 				? {
 						relayReviewer: (codeModel: string) => {
-							const call = options.relayReviewer?.(codeModel, this.profile.difficulty);
+							const call = options.relayReviewer?.(codeModel, this.profile.difficulty, this.profile.kind);
 							return call ? { ...call, ...(signal ? { signal } : {}), relayTask: this.relayTask() } : undefined;
 						},
 					}

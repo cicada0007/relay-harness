@@ -22,9 +22,11 @@ export interface RelayRouteModels {
 
 /** The task's picks: the table's, with the coder swapped where this machine's results say another does better. */
 export function relayPlanFor(models: RelayRouteModels, profile: TaskProfile): RelayTaskPicks | undefined {
-	const picks = relayTaskPicks(models.state, profile.difficulty);
+	const picks = relayTaskPicks(models.state, profile.difficulty, undefined, profile.kind);
 	if (!picks || !models.stats) return picks;
-	const allowed = new Set(models.state.models.filter((offer) => offer.allowed).map((offer) => `relay/${offer.slug}`));
+	const allowed = new Set(
+		models.state.models.filter((offer) => offer.allowed && offer.writesCode).map((offer) => `relay/${offer.slug}`),
+	);
 	const swap = learnedSwap({
 		stats: models.stats,
 		kind: profile.kind,
@@ -39,7 +41,7 @@ export function relayPlanFor(models: RelayRouteModels, profile: TaskProfile): Re
 	const family = familyOf(models.state, coder);
 	const reviewer =
 		family && familyOf(models.state, picks.reviewer) === family
-			? (relayReviewerFor(models.state, profile.difficulty, coder) ?? picks.reviewer)
+			? (relayReviewerFor(models.state, profile.difficulty, coder, undefined, profile.kind) ?? picks.reviewer)
 			: picks.reviewer;
 	const retry = picks.retry === coder ? picks.coder : picks.retry;
 	return { coder, retry, reviewer, learned: swap.why };
@@ -61,7 +63,7 @@ export function relayRouteWords(
 	const coder = relayModelLabel(picks.coder);
 	const retry = relayModelLabel(picks.retry);
 	const reviewOf = (model: string) => {
-		const name = relayReviewerFor(models.state, profile.difficulty, model) ?? picks.reviewer;
+		const name = relayReviewerFor(models.state, profile.difficulty, model, undefined, profile.kind) ?? picks.reviewer;
 		return relayModelLabel(name);
 	};
 	const parts: string[] = [];

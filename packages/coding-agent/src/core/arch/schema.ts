@@ -121,6 +121,13 @@ const RelayModelsRow = Type.Object(
 			minItems: 1,
 			description: "In order: the first this account may use whose family is not the family of the code it reviews.",
 		}),
+
+		reviewerByKind: Type.Optional(
+			Type.Record(Type.String(), Type.Array(RelaySlug, { minItems: 1 }), {
+				description:
+					"A kind of task's own reviewers, in the same order rule, where it differs (a refactor's, D-119).",
+			}),
+		),
 	},
 	{ additionalProperties: false },
 );
@@ -599,6 +606,12 @@ export const RelayArchSchema = Type.Object(
 									description:
 										"Who checks the combined result against the whole request (D-115): the first of a family none of the pieces was written in.",
 								}),
+								chat: Type.Optional(
+									Type.Array(RelaySlug, {
+										minItems: 1,
+										description: "Who answers in the chat: questions, explanations and small edits (D-119).",
+									}),
+								),
 								helpers: Type.Array(RelaySlug, {
 									minItems: 1,
 									description:
