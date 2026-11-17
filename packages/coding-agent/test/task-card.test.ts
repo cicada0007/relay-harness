@@ -595,7 +595,9 @@ describe("the card in the chat", () => {
 		expect(text).toContain("up to 25% of a 5-hour window each, then it pauses · the second only if the first fails");
 		expect(text).toContain("? Start 2 agents with these requirements?");
 		const handoff = plain(card.render(139)).join("\n");
-		expect(handoff).toContain("2 agents try it separately · about 9 minutes · the better proven result wins");
+		expect(handoff).toContain(
+			"2 agents, one at a time · about 9 minutes · the second only if the first fails Relay's checks",
+		);
 		card.handleInput(ENTER);
 		await flush();
 		await flush();

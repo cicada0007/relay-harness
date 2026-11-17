@@ -5,6 +5,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { relayRosterEntry, relayTaskEstimateUsd } from "@relay/ai";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	atZeroLines,
@@ -27,9 +28,9 @@ import {
 	takeRunningLow,
 	takeWelcomeBonus,
 } from "../src/core/relay-credits/credits.js";
-import { estimateTask, taskLimitUsd } from "../src/core/relay-credits/limits.js";
-import { FALLBACK_PRICES } from "../src/core/relay-credits/models.js";
+import { estimateRange, taskLimitUsd } from "../src/core/relay-credits/limits.js";
 import { saveWaitingTask, waitForCredits } from "../src/core/relay-credits/topup.js";
+import { mergeRoster, type RelayModelsState } from "../src/core/relay-models/roster.js";
 import type { TaskDraft } from "../src/core/tasks/draft.js";
 import { newsLines } from "../src/modes/interactive/components/chat-header.js";
 import { creditsGateFor } from "../src/modes/interactive/components/credits-card.js";
@@ -166,38 +167,33 @@ describe("the screens' words", () => {
 	});
 
 	it("4 · how the task runs: the model, the estimate and the limit", () => {
-		const estimate = estimateTask({ difficulty: "easy", requirements: 1 }, FALLBACK_PRICES.small);
-		expect(estimate.usd).toBeCloseTo(0.47, 2);
+		const estimate = estimateRange(0.26);
 		expect(
-			taskRunRows({ model: "Relay small", estimate, limit: 0.5, plan: "free", asks: false, askOver: 1 }).map(words),
+			taskRunRows({ model: "Qwen3 Coder Next", estimate, limit: 0.5, plan: "free", asks: false, askOver: 1 }).map(
+				words,
+			),
 		).toEqual([
-			"    Model   Relay small                 about $0.47",
+			"    Model   Qwen3 Coder Next            about $0.26",
 			"    Limit   stops at $0.50 a task on Free · your work is kept",
 			"    Started on its own. Tasks expected over $1 ask first.",
 		]);
-		const big = estimateTask({ difficulty: "hard", requirements: 4 }, FALLBACK_PRICES.standard);
-		expect(big.usd).toBeGreaterThan(1);
-		expect(
-			words(
-				taskRunRows({ model: "Relay standard", estimate: big, limit: 5, plan: "pro", asks: true, askOver: 1 })[0]!,
-			),
-		).toMatch(/^ {4}Model {3}Relay standard {14}about \$\d+\.\d\d–\$\d+\.\d\d$/u);
+		// D-117's estimate of a hard task on Qwen3 Coder Next, which does not cache: about $5.09.
+		const qwen = relayRosterEntry("qwen3-coder-next");
+		const big = estimateRange(relayTaskEstimateUsd(qwen!, "hard"));
+		expect(big).toEqual({ usd: 5.09, lowUsd: 2.55, highUsd: 7.64 });
+		const rows = taskRunRows({
+			model: "Qwen3 Coder Next",
+			estimate: big,
+			limit: 5,
+			plan: "pro",
+			asks: true,
+			askOver: 1,
+		});
+		expect(words(rows[0]!)).toBe("    Model   Qwen3 Coder Next            about $2.55–$7.64");
 		// Past the limit: said before it starts, with the way out.
-		expect(
-			words(
-				taskRunRows({ model: "Relay standard", estimate: big, limit: 5, plan: "pro", asks: true, askOver: 1 })[3]!,
-			),
-		).toBe(
+		expect(words(rows[3]!)).toBe(
 			"    Likely more than its $5.00 limit: it stops there with its work kept. Your own Claude or ChatGPT plan runs it for nothing.",
 		);
-	});
-
-	it("the estimate reads what each call sends, not what it writes", () => {
-		const easy = estimateTask({ difficulty: "easy", requirements: 1 }, { inputPerM: 1, outputPerM: 0 });
-		expect(easy.tokens.input).toBe(300_000);
-		const hard = estimateTask({ difficulty: "hard", requirements: 1 }, { inputPerM: 0.5, outputPerM: 1.2 });
-		// A long task on a $0.50/$1.20 model: about $1.70, so a Free task's $0.50 is reached well before the end.
-		expect(hard.usd).toBeCloseTo(1.68, 2);
 	});
 
 	it("the limits: Free $0.50, Pro $5, Team $10, a paid plan's own setting", () => {
@@ -256,6 +252,13 @@ describe("the screens' words", () => {
 });
 
 describe("the task card's gate", () => {
+	const roster = (plan: "free" | "pro", live?: Parameters<typeof mergeRoster>[0]): RelayModelsState => ({
+		on: true,
+		models: mergeRoster(live, plan),
+		plan,
+		source: live ? "live" : "built-in",
+	});
+
 	const draft = (difficulty: "easy" | "hard", agents = ["relay"]): TaskDraft =>
 		({
 			request: "add rate limiting to uploads",
@@ -276,10 +279,58 @@ describe("the task card's gate", () => {
 	});
 
 	it("starts an easy task on its own with its rows, and asks before a costly one", () => {
-		const easy = creditsGateFor(draft("easy"), { model: "relay/auto", balance: 9.52, plan: "free", cloud: true });
+		const easy = creditsGateFor(draft("easy"), {
+			model: "relay/auto",
+			balance: 9.52,
+			plan: "free",
+			cloud: true,
+			state: roster("free"),
+		});
 		expect(easy).toMatchObject({ kind: "run", limitUsd: 0.5, asks: false });
-		const hard = creditsGateFor(draft("hard"), { model: "relay/auto", balance: 9.52, plan: "pro", cloud: true });
+		const hard = creditsGateFor(draft("hard"), {
+			model: "relay/auto",
+			balance: 9.52,
+			plan: "pro",
+			cloud: true,
+			state: roster("pro"),
+		});
 		expect(hard).toMatchObject({ kind: "run", limitUsd: 5, asks: true });
+	});
+
+	it("estimates with D-117's estimate, at the live roster's price when the site answered", () => {
+		const live = {
+			models: [{ slug: "qwen3-coder-next", tier: "standard" as const, price: { input: 2, output: 2 } }],
+		};
+		const gate = creditsGateFor(draft("easy"), {
+			model: "relay/qwen3-coder-next",
+			balance: 9.52,
+			plan: "free",
+			cloud: true,
+			state: roster("free", live),
+		});
+		// 10 calls × (40,000 × $2 + 800 × $2) a million = $0.82.
+		expect(gate?.kind === "run" && words(gate.rows[0]!)).toBe("    Model   Qwen3 Coder Next            about $0.82");
+		// The built-in roster's price until it has: $0.26.
+		const builtIn = creditsGateFor(draft("easy"), {
+			model: "relay/qwen3-coder-next",
+			balance: 9.52,
+			plan: "free",
+			cloud: true,
+			state: roster("free"),
+		});
+		expect(builtIn?.kind === "run" && words(builtIn.rows[0]!)).toBe(
+			"    Model   Qwen3 Coder Next            about $0.26",
+		);
+		// Off, nothing is said: the queue could not run it on Relay's models.
+		expect(
+			creditsGateFor(draft("easy"), {
+				model: "relay/auto",
+				balance: 9.52,
+				plan: "free",
+				cloud: true,
+				state: { on: false, why: "off" },
+			}),
+		).toBeUndefined();
 	});
 
 	it("at zero, saves the task and offers the person's own plan first", () => {

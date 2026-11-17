@@ -16,14 +16,17 @@
  * Every other task (the person's own plan or key) gets none of this: nothing about credits is said where none are spent.
  */
 
+import { relaySlugOf, relayTaskEstimateUsd } from "@relay/ai";
 import { atZeroLines, taskRunRows } from "../../../cli/plan-screens/credits-sheet.js";
 import type { Line } from "../../../cli/plan-screens/paint.js";
 import { getAgentDir } from "../../../config.js";
+import type { TaskDifficulty } from "../../../core/meta/types.js";
 import { cachedPlan, type RelayPlanName } from "../../../core/relay-account/plan.js";
 import { cachedCredits } from "../../../core/relay-credits/credits.js";
 import { isRelayModelProvider } from "../../../core/relay-credits/gateway.js";
-import { askOverUsd, asksFirst, autoTier, estimateTask, taskLimitUsd } from "../../../core/relay-credits/limits.js";
-import { cachedModels, FALLBACK_PRICES, relayModelFor, TIER_NAMES } from "../../../core/relay-credits/models.js";
+import { askOverUsd, asksFirst, estimateRange, taskLimitUsd } from "../../../core/relay-credits/limits.js";
+import { relayTaskPicks } from "../../../core/relay-models/picks.js";
+import { type RelayModelOffer, type RelayModelsState, relayModelsState } from "../../../core/relay-models/roster.js";
 import { SettingsManager } from "../../../core/settings-manager.js";
 import type { TaskDraft } from "../../../core/tasks/draft.js";
 
@@ -59,6 +62,24 @@ export interface CreditsGateInput {
 	askOverSetting?: number;
 	/** The agents of the person's own that are signed in: "claude" → "Claude". */
 	ownPlans?: readonly { agent: string; name: string }[];
+	/** Relay's models as this machine knows them (D-117's roster, live prices when the site answered). */
+	state?: RelayModelsState;
+}
+
+/**
+ * The Relay model a task will run on: the one picked with /model, else auto's coder for a task this hard (D-117's
+ * picks), else the first this account may use.
+ */
+export function relayOfferFor(
+	id: string,
+	difficulty: TaskDifficulty,
+	state: Extract<RelayModelsState, { on: true }>,
+): RelayModelOffer | undefined {
+	const allowed = state.models.filter((offer) => offer.allowed);
+	const find = (name: string | undefined) =>
+		name ? allowed.find((offer) => offer.slug === relaySlugOf(name)) : undefined;
+	if (id && id !== "auto") return find(id) ?? allowed[0];
+	return find(relayTaskPicks(state, difficulty)?.coder) ?? allowed[0];
 }
 
 const PLAN_NAMES: Readonly<Record<string, string>> = { claude: "Claude", codex: "ChatGPT" };
@@ -84,28 +105,17 @@ export function creditsGateFor(draft: TaskDraft, input: CreditsGateInput): Credi
 			...(own ? { ownAgent: own.agent } : {}),
 		};
 	}
-	const roster = cachedModels();
-	const auto = !id || id === "auto";
-	const tier = auto ? autoTier(draft.profile.difficulty, input.plan) : undefined;
-	const model = tier
-		? (roster?.find((each) => each.tier === tier && each.allowed) ?? {
-				id: tier,
-				name: TIER_NAMES[tier],
-				tier,
-				...FALLBACK_PRICES[tier],
-				allowed: true,
-			})
-		: relayModelFor(id, roster);
-	const estimate = estimateTask(
-		{ difficulty: draft.profile.difficulty, requirements: draft.requirements.length },
-		model,
-	);
+	// D-117's one estimate, on the model the task will run on, at the live roster's price (the built-in one's until
+	// the site has answered).
+	const offer = input.state?.on ? relayOfferFor(id, draft.profile.difficulty, input.state) : undefined;
+	if (!offer) return undefined;
+	const estimate = estimateRange(relayTaskEstimateUsd(offer, draft.profile.difficulty));
 	const limitUsd = taskLimitUsd(input.plan, input.taskLimitSetting);
 	const asks = asksFirst(estimate, input.askOverSetting);
 	return {
 		kind: "run",
 		rows: taskRunRows({
-			model: model.name,
+			model: offer.label,
 			estimate,
 			limit: limitUsd,
 			plan: input.plan,
@@ -129,6 +139,7 @@ export async function creditsGate(draft: TaskDraft, cwd: string): Promise<Credit
 	const model = provider ? `${provider}/${id ?? ""}` : undefined;
 	if (!isRelayModelProvider(provider)) return undefined;
 	const credits = cachedCredits(agentDir);
+	const state = relayModelsState({ agentDir });
 	const plan = cachedPlan(agentDir).plan;
 	const input: CreditsGateInput = {
 		model,
@@ -136,6 +147,7 @@ export async function creditsGate(draft: TaskDraft, cwd: string): Promise<Credit
 		...(credits?.credits.refillsOn ? { refillsOn: credits.credits.refillsOn } : {}),
 		plan: plan.plan,
 		cloud: plan.sandbox !== null,
+		state,
 		...(settings.getCreditsTaskLimitUsd() !== undefined
 			? { taskLimitSetting: settings.getCreditsTaskLimitUsd() }
 			: {}),

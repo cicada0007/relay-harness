@@ -8,8 +8,9 @@
  *   "❯ 1. Yes, start both", "2. Edit the requirements first", "3. Just codex", "4. Queue it and keep chatting".
  * - **T06, the fields** (`fieldsView`): "Understood in 6s · Read …", the same facts as labelled rows, and the one-line
  *   question with spelled keys "Y yes   n no   e edit requirements   r change route   q queue it".
- * - **P1, the hand-off** (`handoffView`): "● Done means all four pass …", R1–Rn, "2 agents try it separately · … the
- *   better proven result wins", each agent's 5-hour and weekly bars with this task's share and its reset, the rules in
+ * - **P1, the hand-off** (`handoffView`): "● Done means all four pass …", R1–Rn, "2 agents, one at a time · … the
+ *   second only if the first fails Relay's checks" (D-116; the canvas's "try it separately · … the better proven result
+ *   wins" with `meta.race`), each agent's 5-hour and weekly bars with this task's share and its reset, the rules in
  *   two lines, and "❯ 1. Go — I'll be away" / "2. Change what "done" means" in a green box.
  * - **T07, editing the requirements** (`editingView`): the card folds to one line, the answered question, the list with
  *   the selected line taking typing, "+ add a requirement", what changed and that the changed line is still testable,
@@ -468,7 +469,10 @@ export function handoffView(draft: TaskDraft, width: number, selected: number, n
 	const minutes = Math.max(draft.minutes, ...agents.map((row) => row.minutes ?? 0));
 	const who =
 		agents.length > 1
-			? `${agents.length} agents try it separately · about ${minutes} minutes · the better proven result wins`
+			? draft.race
+				? `${agents.length} agents try it separately · about ${minutes} minutes · the better proven result wins`
+				: // D-116: one attempt first; the second only if it fails Relay's checks.
+					`${agents.length} agents, one at a time · about ${minutes} minutes · the second only if the first fails Relay's checks`
 			: agents.length === 1
 				? `${agents[0]?.agent} tries it · about ${minutes} minutes · only a proven result counts`
 				: `Relay's own agent tries it · about ${minutes} minutes · only a proven result counts`;

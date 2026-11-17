@@ -30,7 +30,7 @@ import {
 	takeRunningLow,
 	takeWelcomeBonus,
 } from "../../../core/relay-credits/credits.js";
-import { refreshModels } from "../../../core/relay-credits/models.js";
+import { refreshRelayRosterIfStale } from "../../../core/relay-models/roster.js";
 import { theme } from "../theme/theme.js";
 import type { ChatSurfacePart } from "./chat-surface.js";
 
@@ -125,10 +125,11 @@ export function creditsPart(options: CreditsPartOptions = {}): ChatSurfacePart {
 				host.requestRender();
 			};
 			// When the chat opens: ask, then say the bonus if the site gave one since this machine last looked; and read
-			// Relay's models and their prices for the card's estimate (at most once an hour).
+			// Relay's models and their prices for the card's estimate.
 			refresh(true, (state) => {
 				sayWhatIsNew(state);
-				if (state && !options.credits) void refreshModels({ agentDir }).catch(() => undefined);
+				// D-117's roster (GET /api/models): the live prices the card's estimate reads.
+				if (state && !options.credits) refreshRelayRosterIfStale({ agentDir });
 			});
 			const onSignIn = () => refresh(true, sayWhatIsNew);
 			signInListeners.add(onSignIn);
