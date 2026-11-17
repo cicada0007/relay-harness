@@ -1,7 +1,7 @@
 {
 	"name": "relay-extension-sandbox",
 	"private": true,
-	"version": "0.6.131",
+	"version": "0.6.132",
 	"type": "module",
 	"scripts": {
 		"clean": "echo 'nothing to clean'",

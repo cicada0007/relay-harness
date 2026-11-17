@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.6.132] - 2026-11-17
+
+- Relay no longer says "done" when it is not. A run that worked a planned request checks the combined result against the whole request and ends with "Done" or "Not done: 5 of 6 requirements proven", naming each requirement not proven. A task whose change still has a requirement marked not met is "partly proven" in its log, the queue and the pull request's proof, and the change is kept.
+- The request check runs on every attempt, whichever agent made it.
+- A task starts one attempt. A second starts only when the first fails Relay's own checks. Set `meta.race` to `true` to have a hard task's attempts work at the same time, as before.
+- A reviewer who would not merge no longer sends a change back by itself. A repair starts when a check Relay ran failed, a requirement was marked not met, or the request check found something missing; the reviewer's notes stay in the proof. A change still refused after one repair is sent back once more, and a failing check still ends the repairs.
+- A task that is one piece of a planned request is reviewed as that piece, with the whole request only as background.
+- Fixed the test-integrity check throwing away good work: a name added to a test's `import` line, or a later task editing a test written earlier in the same run, no longer counts as changing a test. Deleting or loosening an assertion in a test that was there when the run started, adding a skip, or deleting a test file still fails.
+- Fixed a billing quota on a Chat Completions provider being retried like a rate limit.
+- Fixed verified work being parked by a BLOCKED.md that says the checks cannot run when those checks just passed on a clean copy.
+- A planning or review prompt a provider flags by mistake is sent again, unchanged, after 3 s and then 10 s.
+- On a machine that is already a sandbox (`RELAY_EXTERNAL_SANDBOX=1`), Codex runs without its own sandbox, so a repository's tests can start other programs.
+- The sign-in wait screen names GitHub, Google and Agent ID, and `relay upgrade` on a machine that is not signed in says "Sign in to Relay first, so the plan reaches this machine."
+
 ## [0.6.131] - 2026-11-12
 
 - Relay opens with a banner: its capsule logo in violet with the baton inside, a greeting with your name, your agents and the folder you are in. The baton slides in once as Relay opens (not under reduced motion). A terminal under 64 columns or 30 rows keeps the one quiet line.
