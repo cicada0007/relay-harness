@@ -76,6 +76,11 @@ export interface TaskDraft {
 	readShare?: { provider: PlanProvider; pct: number };
 	/** The person's plans as last read (P1's bars), Claude first. */
 	usage?: PlanUsage[];
+	/**
+	 * Added 17 Nov 2026 (D-117). When Relay's own agent works it on Relay models: who writes it, who tries again and who
+	 * reviews, in one sentence.
+	 */
+	relayModels?: string;
 }
 
 /**
@@ -127,6 +132,19 @@ export function autoModelLabel(agent: PlanProvider, difficulty: TaskDifficulty):
 	return pick?.model ?? (pick?.effort ? `${pick.effort} effort` : "its own");
 }
 
+/** Auto's Relay models for one task, by label (D-117). */
+export interface RelayDraftPicks {
+	coder: string;
+	retry?: string;
+	reviewer: string;
+}
+
+/** The card's sentence for Relay models: who writes it, who tries again, who reviews, and who pays. */
+export function relayDraftWords(picks: RelayDraftPicks): string {
+	const again = picks.retry ? `, ${picks.retry} tries again only if a check fails,` : "";
+	return `Relay's own agent works it on Relay models, paid from your Relay credits: ${picks.coder} writes it${again} and ${picks.reviewer} reviews.`;
+}
+
 /** What understanding a request reads. Tests give their own; the chat gives git, the queue and the fast tier. */
 export interface DraftPorts {
 	/** The repository at its commit, as Understand reads it. Unset outside a repository. */
@@ -144,6 +162,11 @@ export interface DraftPorts {
 	agents?: () => Promise<DraftAgent[]>;
 	/** Whether the queue works tasks with the meta-harness (`RELAY_META`). */
 	meta: boolean;
+	/**
+	 * Added 17 Nov 2026 (D-117). Auto's Relay models for a task this hard, by label, when Relay's own agent would work it
+	 * on them (no model of the person's own); undefined otherwise.
+	 */
+	relayModels?: (difficulty: TaskDifficulty) => Promise<RelayDraftPicks | undefined>;
 	/** How an agent did on tasks of a kind here (the router's outcome store). */
 	record?: (agent: PlanProvider, kind: TaskKind) => { proven: number; of: number } | undefined;
 	/** The commands Relay runs as the proof (the blueprint's gates). */
@@ -200,16 +223,27 @@ export async function understandRequest(request: string, ports: DraftPorts): Pro
 	}
 	const agents = (await ports.agents?.().catch(() => [])) ?? [];
 	const title = titleOf(text);
-	const route = draftRoute(difficulty, agents, ports.meta).map((row) => {
+	let route = draftRoute(difficulty, agents, ports.meta).map((row) => {
 		const record = row.agent === "relay" ? undefined : ports.record?.(row.agent as PlanProvider, kind);
 		return record && record.of > 0 ? { ...row, record } : row;
 	});
+	// D-117: Relay's own agent on Relay models: the model that writes it, and the one that tries again if a check fails.
+	const relayPicks = route.every((row) => row.agent === "relay")
+		? await ports.relayModels?.(difficulty).catch(() => undefined)
+		: undefined;
+	if (relayPicks) {
+		route = [
+			{ agent: "relay", model: relayPicks.coder },
+			...(relayPicks.retry ? [{ agent: "relay", model: relayPicks.retry }] : []),
+		];
+	}
 	const proof = (await ports.proof?.().catch(() => [])) ?? [];
 	const snapshot = await ports.snapshot?.().catch(() => undefined);
 	const usage = ports.usage?.() ?? [];
 	const folder = area?.folders[0]?.path.split("/").filter(Boolean).at(-1);
 	return {
 		request: text,
+		...(relayPicks ? { relayModels: relayDraftWords(relayPicks) } : {}),
 		title,
 		name: slugify(title) || "task",
 		profile: { kind, difficulty },
