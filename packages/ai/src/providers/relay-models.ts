@@ -92,7 +92,9 @@ function relayStream(
 				// The session waits and asks again, and a model that cannot answer goes to the next of its tier: the SDK
 				// asking the same model again would only delay both.
 				maxRetries: 0,
-				...(options.apiKey ? { bearerToken: options.apiKey } : {}),
+				// The account's token, except in a test pointed straight at Bedrock (`RELAY_MODELS_TEST_BEDROCK_IDS`), where
+				// the Bedrock provider's own AWS_BEARER_TOKEN_BEDROCK is used.
+				...(options.apiKey && !testBedrockBearer() ? { bearerToken: options.apiKey } : {}),
 				...(options.headers ? { extraHeaders: options.headers } : {}),
 				mapError: (error) => toRelayFailure(error, slug),
 				// Converse cache points only where AWS says Converse takes them for this model (the roster's `caching`).
@@ -170,6 +172,15 @@ function bedrockModel(model: Model<RelayApi>): Model<"bedrock-converse-stream"> 
 		api: "bedrock-converse-stream",
 		id: testBedrockIds()[slug] ?? slug,
 	} as Model<"bedrock-converse-stream">;
+}
+
+/** A test pointed straight at Bedrock, with its key in the environment: the account's token is not sent. */
+function testBedrockBearer(): boolean {
+	return (
+		typeof process !== "undefined" &&
+		Boolean(process.env[TEST_BEDROCK_IDS_ENV]) &&
+		Boolean(process.env.AWS_BEARER_TOKEN_BEDROCK)
+	);
 }
 
 function testBedrockIds(): Record<string, string> {
