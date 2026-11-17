@@ -175,6 +175,7 @@ import type {
 	VerifySession,
 } from "./types.js";
 import { readUnderstanding } from "./understand/understanding.js";
+import { startCommitOf } from "./verify/git.js";
 import {
 	ACTIONS_NOTE,
 	type CheckMachineInfo,
@@ -405,6 +406,20 @@ export class MetaTaskRunner implements TaskRunner {
 		}
 	}
 
+	/**
+	 * Where the run started, for test integrity (D-113): the commit the task's stack grew from off the queue's base
+	 * branch. Undefined for a task that starts from the base itself, and when the queue or git cannot say.
+	 */
+	private async startCommit(cwd: string, baseCommit: string, signal: AbortSignal): Promise<string | undefined> {
+		try {
+			const { baseBranch } = await new QueueStore(this.options.queueDir).read();
+			return baseBranch ? await startCommitOf(cwd, baseBranch, baseCommit, signal) : undefined;
+		} catch {
+			signal.throwIfAborted();
+			return undefined;
+		}
+	}
+
 	/** Where the arms work: `<queueDir>/meta/arms`. */
 	private get armsDir(): string {
 		return join(this.options.queueDir, "meta", "arms");
@@ -425,6 +440,8 @@ export class MetaTaskRunner implements TaskRunner {
 		const { task: queueTask, cwd, signal } = request;
 		const log = options.log;
 		const baseCommit = await armBaseCommit(cwd);
+		// D-113: where the run started, for a task that builds on earlier tasks: tests they wrote are the run's own.
+		const startCommit = await this.startCommit(cwd, baseCommit, signal);
 		const task: MetaTask = {
 			id: queueTask.id,
 			repoDir: options.repo,
@@ -433,6 +450,7 @@ export class MetaTaskRunner implements TaskRunner {
 				? `${taskText(queueTask)}\n\nFrom the request:\n${request.planRequest}`
 				: taskText(queueTask),
 			baseCommit,
+			...(startCommit ? { startCommit } : {}),
 			budgetUsd: queueTask.budgets.usd ?? options.ceilingUsd?.() ?? Number.POSITIVE_INFINITY,
 		};
 		// D-109: the lessons the person accepted here, which every arm is told.

@@ -103,14 +103,16 @@ import { ask, type CheckMachineInfo, cut, type VerifyContext } from "./context.j
 import {
 	changedLines,
 	diffCommits,
+	diffFiles,
 	diffPath,
 	ensureCommitIn,
 	ignoredPaths,
+	missingAtCommit,
 	overlayCommit,
 	readAtCommit,
 	snapshotCommit,
 } from "./git.js";
-import { integrityCheck } from "./integrity.js";
+import { integrityCheck, isTestPath } from "./integrity.js";
 import { checkEstimateUsd, ending, outputOf, placeOf, runClean, runOf } from "./machine.js";
 import {
 	ATTEMPT_BUDGET_CHARS,
@@ -791,7 +793,24 @@ async function integrityOf(
 			ctx.signal?.throwIfAborted();
 		}
 	}
-	return integrityCheck(diff, { kind: ctx.profile.kind, request: ctx.task.request });
+	// D-113: what "existing" means is read from git, never guessed. A test file the change edits is read as it was at
+	// the base (so an import over several lines is known as one), and looked for in the commit the run started from: one
+	// that is not there was written by an earlier task of this run, and is the run's own to edit.
+	const edited = diffFiles(diff)
+		.filter((file) => !file.deleted && isTestPath(file.path))
+		.map((file) => file.path);
+	const baseText = new Map<string, string>();
+	const ownTests = new Set<string>();
+	const start = ctx.task.startCommit;
+	for (const path of edited) {
+		const before = await readAtCommit(ctx.task.repoDir, attempt.baseCommit, path, ctx.signal);
+		if (before === undefined) continue;
+		baseText.set(path, before);
+		if (start && start !== attempt.baseCommit && (await missingAtCommit(ctx.task.repoDir, start, path, ctx.signal))) {
+			ownTests.add(path);
+		}
+	}
+	return integrityCheck(diff, { kind: ctx.profile.kind, request: ctx.task.request, ownTests, baseText });
 }
 
 /** Whether a Claude Code arm and a Codex arm both worked the task, so each is reviewed by the other's vendor (E5). */

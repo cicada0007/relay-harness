@@ -49,6 +49,13 @@ export interface MetaTask {
 	request: string;
 	/** The commit every arm starts from. */
 	baseCommit: string;
+	/**
+	 * Added 17 Nov 2026 (D-113). Where the run started, when the task builds on earlier tasks whose work is not in the
+	 * queue's base yet: the commit the task's stack grew from (`git merge-base <queue base> <baseCommit>`). A test file in
+	 * `baseCommit` that is not in this commit was written by this run, and test integrity lets a later task edit it.
+	 * Unset when the task starts from the queue's base, or it could not be read: every test in `baseCommit` is existing.
+	 */
+	startCommit?: string;
 	/** The most the whole task may spend, every arm and every check together. */
 	budgetUsd: number;
 	/**
@@ -306,6 +313,11 @@ export interface TestTouch {
 	lines?: number;
 	/** Allowed by the task itself: a test task, or one whose request names the file. Counted, but it fails nothing. */
 	allowed?: boolean;
+	/**
+	 * Added 17 Nov 2026 (D-113). The run wrote this test file itself: it is not in the commit the run started from
+	 * (`MetaTask.startCommit`), so a later task of the run may edit it. Always with `allowed`.
+	 */
+	own?: boolean;
 }
 
 /** A test that fails on the base commit because of the bug, which the verifier ran on every attempt (D-99). */
