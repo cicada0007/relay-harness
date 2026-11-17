@@ -53,7 +53,7 @@ import {
 import { REQUIREMENT_CHECK_SYSTEM_PROMPT, REQUIREMENTS_SYSTEM_PROMPT } from "../src/core/meta/verify/requirements.js";
 import { CROSS_REVIEW_SYSTEM_PROMPT } from "../src/core/meta/verify/review.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
-import { describeTaskDiff } from "../src/core/queue/request-check.js";
+import { describeTaskDiff, REQUEST_CHECK_SYSTEM_PROMPT } from "../src/core/queue/request-check.js";
 
 const PROVIDER = "faux-verify";
 const CALL_USD = 0.01;
@@ -144,6 +144,9 @@ function answer(script: Script, system: string, user: string): unknown {
 				})),
 			};
 		}
+		// D-115: the request check, asked once of every attempt: no stated detail unmet, unless a test says so.
+		case REQUEST_CHECK_SYSTEM_PROMPT:
+			return { details: [] };
 		case CROSS_REVIEW_SYSTEM_PROMPT: {
 			const merge = script.merge ?? ((diff) => diff.includes(">=") && !diff.includes("BROKEN"));
 			return {
@@ -565,6 +568,8 @@ describe("verify and pick (D-99)", () => {
 			["integrity", "Test integrity", true],
 			["requirement", "`expired(0, 60)` is true", false],
 			["requirement", "`expired(at, now)` keeps its signature", true],
+			// D-115 (17 Nov 2026): the request check, asked once of every attempt.
+			["request", "Request check", true],
 			["review", "review", false],
 		]);
 		expect(outcome("a2").every(([, , passed]) => passed === true)).toBe(true);
@@ -955,7 +960,8 @@ describe("verify and pick (D-99)", () => {
 		expect(pick.reproducingTests).toHaveLength(1);
 		expect(
 			(pick.checks.a1 ?? []).filter((check) => check.kind !== "requirement").map((check) => check.passed),
-		).toEqual([true, true, true, true, true]);
+			// D-115 (17 Nov 2026): one more, the request check.
+		).toEqual([true, true, true, true, true, true]);
 	});
 
 	it("starts the blueprint's services for a reproducing test as for the project's tests, and says where commands run", async () => {
@@ -1522,6 +1528,8 @@ describe("verify and pick (D-99)", () => {
 			["integrity", "Test integrity", true],
 			["requirement", "`expired(0, 60)` is true", false],
 			["requirement", "`expired(at, now)` keeps its signature", true],
+			// D-115 (17 Nov 2026): the request check, asked once of every attempt.
+			["request", "Request check", true],
 			["review", "review", false],
 		]);
 		// As many clean copies as checking both at the end takes: nothing ran twice.

@@ -59,6 +59,7 @@ import {
 	SETUP_PROPOSALS_SYSTEM_PROMPT,
 	TASK_REVIEW_SYSTEM_PROMPT,
 } from "../queue/decider.js";
+import { FINAL_CHECK_SYSTEM_PROMPT } from "../queue/final-check.js";
 import { releaseCeilings } from "../queue/release-ceilings.js";
 import { REQUEST_CHECK_SYSTEM_PROMPT } from "../queue/request-check.js";
 import { buildAttemptPrompt, buildHandoffPrompt, checkedPlanText, DEFAULT_QUEUE_LIMITS } from "../queue/task-runner.js";
@@ -412,10 +413,17 @@ function observePrompts(source: (file: string) => string, root: string): RelayAr
 		},
 		{
 			id: "queue.requestCheck",
-			words: "The check of a claim of done against the request (D-75).",
+			words: "The check of a claim of done against the request (D-75), which the verifier also asks of every attempt (D-115).",
 			file: `${CA}/queue/request-check.ts`,
 			symbol: "REQUEST_CHECK_SYSTEM_PROMPT",
 			text: () => REQUEST_CHECK_SYSTEM_PROMPT,
+		},
+		{
+			id: "queue.finalCheck",
+			words: "The one check of a planned request's combined result against the whole request, before a run's final summary (D-115).",
+			file: `${CA}/queue/final-check.ts`,
+			symbol: "FINAL_CHECK_SYSTEM_PROMPT",
+			text: () => FINAL_CHECK_SYSTEM_PROMPT,
 		},
 		{
 			id: "setup.proposals",

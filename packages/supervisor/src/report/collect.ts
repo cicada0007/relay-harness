@@ -946,7 +946,9 @@ function describeEvent(event: LoggedEvent): string {
 		case "run.finished": {
 			const cancelled = number(event.cancelled) ?? 0;
 			const paused = number(event.paused) ?? 0;
-			return `run finished: ${number(event.verified) ?? 0} verified, ${number(event.parked) ?? 0} parked, ${number(event.retried) ?? 0} retried${cancelled > 0 ? `, ${cancelled} cancelled` : ""}${paused > 0 ? `, ${paused} paused` : ""}, ${formatUsd(number(event.costUsd) ?? 0)} spent`;
+			// D-115: tasks with a requirement marked not met are counted apart.
+			const partly = number(event.partlyProven) ?? 0;
+			return `run finished: ${(number(event.verified) ?? 0) - partly} verified, ${partly > 0 ? `${partly} partly proven, ` : ""}${number(event.parked) ?? 0} parked, ${number(event.retried) ?? 0} retried${cancelled > 0 ? `, ${cancelled} cancelled` : ""}${paused > 0 ? `, ${paused} paused` : ""}, ${formatUsd(number(event.costUsd) ?? 0)} spent`;
 		}
 		case "consult.request":
 			return `${task} consulted the Decider: ${text(event.reason) ?? "no reason"}${text(event.skipped) ? ", not asked" : ""}`;
@@ -1001,7 +1003,14 @@ function describeEvent(event: LoggedEvent): string {
 					: `${task} ${command} still fails on ${branch}`;
 		}
 		case "task.verified":
-			return `${task} verified${text(event.pullRequest) ? `: ${text(event.pullRequest)}` : ""}`;
+			// D-115: a requirement Relay's own checks marked not met makes the task partly proven.
+			return `${task} ${event.partlyProven === true ? "partly proven" : "verified"}${text(event.pullRequest) ? `: ${text(event.pullRequest)}` : ""}`;
+		case "check.final": {
+			const unmet = Array.isArray(event.unmet) ? event.unmet.length : 0;
+			return text(event.note)
+				? `final check of the request could not be used: ${text(event.note)}`
+				: `final check of the request: ${number(event.met) ?? 0} of ${number(event.total) ?? 0} stated details met${unmet > 0 ? `, ${unmet} not met` : ""}`;
+		}
 		case "task.parked":
 			return `${task} parked: ${text(event.reason) ?? "no reason recorded"}`;
 		case "task.retry":

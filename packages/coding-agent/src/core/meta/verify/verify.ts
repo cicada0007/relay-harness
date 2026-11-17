@@ -63,6 +63,11 @@
  * - **What was not verified** (`PickResult.notVerified`): every check that did not run, every requirement nobody could
  *   judge, a bug no failing test was found for, and what the reviewer said the checks cannot show.
  *
+ * Amended 17 Nov 2026 (D-115): **the request check on every attempt** (`request.ts`). The request check (D-75), which
+ * ran only inside Relay's own worker, is asked once of every attempt checked here, whichever agent made it, and again
+ * of an attempt a repair try changed. A detail it finds unmet counts as a requirement not met does: it may send the
+ * attempt back, it does not stop a proven attempt being handed over, and the task is then partly proven, not verified.
+ *
  * Amended 30 Oct 2026 (D-99, E6 of the redesign): **allowed failures.** A project check whose every failed test the
  * blueprint allows to fail (`allowed_failures`, `relay snapshot --allow-failing`) passes, its detail says how many, and
  * the proof's "not verified" lists them; a failed project check names the tests it failed (`VerifierCheck.failing`), so
@@ -135,6 +140,7 @@ import {
 	reproducingTestName,
 	verifierReproduction,
 } from "./reproduce.js";
+import { requestCheck } from "./request.js";
 import { checkRequirements, listRequirements, type Requirements } from "./requirements.js";
 import { crossReview, type ReviewerFor, vendorReviewers } from "./review.js";
 import { metaVerifyEnabled, verifyRules } from "./switch.js";
@@ -369,7 +375,11 @@ class VerifyRun implements VerifySession {
 		const checks = early.verified.checks;
 		const standing = standingOf(checks);
 		const requirements = checks.filter((check) => check.kind === "requirement");
-		const met = early.requirements.value.ok && requirements.every((check) => check.passed === true);
+		// D-115: a detail the request check found unmet is no proof either, so the other arms are not stopped for it.
+		const met =
+			early.requirements.value.ok &&
+			requirements.every((check) => check.passed === true) &&
+			!checks.some((check) => check.kind === "request" && check.passed === false);
 		const proven = standing.proven && met;
 		return {
 			armId: id,
@@ -541,12 +551,12 @@ class VerifyRun implements VerifySession {
 			if (!close) break;
 			// The second round is for the attempt the first one repaired, never for another arm's.
 			if (round > 0 && close !== repaired) break;
-			// Room is kept for checking the repaired attempt again: its requirement check and its review, and its runs on
-			// the check machine at what one is expected to cost there.
+			// Room is kept for checking the repaired attempt again: its requirement check, its request check (D-115) and its
+			// review, and its runs on the check machine at what one is expected to cost there.
 			const runs =
 				(ctx.machine.onePerRun ? projectGates(profile, ctx.commands).length : 1) + reproduction.tests.length;
 			const recheck =
-				2 * worstCallUsd(ctx.call.model, rules.diffChars + RECHECK_PROMPT_CHARS, RECHECK_MAX_TOKENS, 2) +
+				3 * worstCallUsd(ctx.call.model, rules.diffChars + RECHECK_PROMPT_CHARS, RECHECK_MAX_TOKENS, 2) +
 				runs * checkEstimateUsd(ctx);
 			const refused = budget.refusal(recheck);
 			if (refused) {
@@ -690,7 +700,9 @@ class VerifyRun implements VerifySession {
 			early.requirements === requirements
 				? verified.checks.filter((check) => check.kind === "requirement")
 				: await checkRequirements(ctx, requirements.value, verified.diff, project);
-		return { ...verified, checks: [...reproduce, ...project, ...integrity, ...judged], suspect };
+		// D-115: the request check was asked once as the arm ended, and reads the request, not the list.
+		const request = verified.checks.filter((check) => check.kind === "request");
+		return { ...verified, checks: [...reproduce, ...project, ...integrity, ...judged, ...request], suspect };
 	}
 }
 
@@ -771,9 +783,11 @@ async function checkAttemptFully(
 	const integrity = await integrityOf(ctx, attempt, head);
 	const diff = await diffForModels(ctx, attempt);
 	const judged = await checkRequirements(ctx, requirements, diff, project);
+	// D-115: the request check, once, on every attempt, whichever agent made it.
+	const request = await requestCheck(ctx, diff);
 	return {
 		attempt,
-		checks: [...reproduce, ...project, integrity, ...judged],
+		checks: [...reproduce, ...project, integrity, ...judged, request],
 		diff,
 		lines: changedLines(stripNoise(attempt.diff)),
 		...(head ? { head } : {}),
@@ -1053,7 +1067,9 @@ function isHard(check: VerifierCheck): boolean {
 
 function standingOf(checks: readonly VerifierCheck[]): Standing {
 	const hard = checks.filter(isHard);
-	const soft = checks.filter((check) => check.kind === "requirement" || check.kind === "review");
+	const soft = checks.filter(
+		(check) => check.kind === "requirement" || check.kind === "review" || check.kind === "request",
+	);
 	return {
 		proven: provenBy(checks),
 		complete: soft.every((check) => check.passed !== false),
@@ -1116,9 +1132,23 @@ export function repairTriggers(entry: {
 	return standingOf(counted(entry)).failures.filter(triggersRepair);
 }
 
+/**
+ * How many failures an attempt has for relay.arch's `verify.repairMaxFailures` (D-115). The request check and the
+ * requirement checks are two readings of the same thing, the request against the change, and name the same fault more
+ * often than not: a failed request check beside a requirement already marked not met is not counted a second time. Both
+ * are still sent back.
+ */
+function failuresForLimit(triggers: readonly VerifierCheck[]): number {
+	const unmet = triggers.filter((check) => check.kind === "requirement").length;
+	const request = triggers.some((check) => check.kind === "request") ? 1 : 0;
+	return triggers.filter(isHard).length + Math.max(unmet, request);
+}
+
 /** Whether one failed check may send its attempt back. */
 function triggersRepair(check: VerifierCheck): boolean {
 	if (isHard(check)) return true;
+	// D-115: each detail the request check names comes with what the change does instead.
+	if (check.kind === "request") return (check.unmet ?? []).length > 0;
 	return check.kind === "requirement" && hasReason(check.detail);
 }
 
@@ -1187,8 +1217,12 @@ function repairCandidate(verified: readonly Verified[], rules: RelayArchVerify):
 	if (verified.some((entry) => pickable(entry) && repairTriggers(entry).length === 0)) return undefined;
 	return verified
 		.filter((entry) => {
-			const triggers = repairTriggers(entry).length;
-			return triggers > 0 && triggers <= rules.repairMaxFailures && standingOf(counted(entry)).passed > 0;
+			const triggers = repairTriggers(entry);
+			return (
+				triggers.length > 0 &&
+				failuresForLimit(triggers) <= rules.repairMaxFailures &&
+				standingOf(counted(entry)).passed > 0
+			);
 		})
 		.sort((left, right) => byEvidence(left, right) || bySize(left, right))[0];
 }
@@ -1378,6 +1412,16 @@ function standingWords(checks: readonly VerifierCheck[]): string {
 					: `it meets ${met} of ${requirements.length} requirements written from the request, and the rest are unsure`,
 		);
 	}
+	const request = checks.find((check) => check.kind === "request");
+	if (request?.passed === false) {
+		const details = request.unmet ?? [];
+		parts.push(
+			`the request check found ${details.length === 1 ? "a detail" : `${details.length} details`} of the request not met (${cut(
+				details.map((entry) => `"${entry.requirement}": ${entry.problem}`).join("; "),
+				300,
+			)})`,
+		);
+	}
 	const review = checks.find((check) => check.kind === "review");
 	if (review?.passed === true) parts.push("and a reviewer who was not told which harness made it would merge it");
 	else if (review?.passed === false)
@@ -1403,6 +1447,13 @@ function failurePhrases(failures: readonly VerifierCheck[]): string {
 					return `does not meet ${checkPhrase(check)}`;
 				case "review":
 					return "would not be merged by the reviewer as it is";
+				case "request": {
+					const unmet = check.unmet ?? [];
+					return `leaves ${unmet.length === 1 ? "a detail" : `${unmet.length} details`} of the request unmet (${cut(
+						unmet.map((entry) => `"${entry.requirement}": ${entry.problem}`).join("; "),
+						300,
+					)})`;
+				}
 				case "integrity":
 					return `weakens the existing tests (${cut(check.detail.replace(/^[^:]*: it /u, ""), 200)})`;
 				default:

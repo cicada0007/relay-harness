@@ -62,7 +62,7 @@ import {
 import { REQUIREMENT_CHECK_SYSTEM_PROMPT, REQUIREMENTS_SYSTEM_PROMPT } from "../src/core/meta/verify/requirements.js";
 import { CROSS_REVIEW_SYSTEM_PROMPT } from "../src/core/meta/verify/review.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
-import { describeTaskDiff } from "../src/core/queue/request-check.js";
+import { describeTaskDiff, REQUEST_CHECK_SYSTEM_PROMPT } from "../src/core/queue/request-check.js";
 import { taskViewFromRecords } from "../src/core/tasks/from-records.js";
 
 function git(cwd: string, ...args: string[]): string {
@@ -450,6 +450,9 @@ describe("E4 and E5 in verify: one list, test integrity, the other vendor's revi
 					})),
 				};
 			}
+			// D-115: the request check, asked once of every attempt: no stated detail unmet, unless a test says so.
+			case REQUEST_CHECK_SYSTEM_PROMPT:
+				return { details: [] };
 			case CROSS_REVIEW_SYSTEM_PROMPT: {
 				const letters = [...user.matchAll(/^Attempt ([A-H]):/gmu)].map((match) => match[1]);
 				return {

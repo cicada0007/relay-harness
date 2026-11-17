@@ -23,6 +23,8 @@ import { createVerify, type VerifyOptions } from "../src/core/meta/verify/index.
 import { REQUIREMENT_CHECK_SYSTEM_PROMPT, REQUIREMENTS_SYSTEM_PROMPT } from "../src/core/meta/verify/requirements.js";
 import { CROSS_REVIEW_SYSTEM_PROMPT } from "../src/core/meta/verify/review.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
+import type { DeciderCall } from "../src/core/queue/decider.js";
+import { FINAL_CHECK_SYSTEM_PROMPT } from "../src/core/queue/final-check.js";
 import { describeTaskDiff, REQUEST_CHECK_SYSTEM_PROMPT } from "../src/core/queue/request-check.js";
 
 export function git(cwd: string, ...args: string[]): string {
@@ -64,6 +66,8 @@ export interface KitAnswers {
 	reviews: (user: string, letters: string[]) => Array<{ verdict: "merge" | "do not merge"; problems: string[] }>;
 	/** The request check's details for one attempt (D-115). */
 	details: (user: string) => Array<{ requirement: string; verdict: "met" | "not met" | "unsure"; problem?: string }>;
+	/** The final check's details for a whole request (D-115). */
+	final: (user: string) => Array<{ requirement: string; verdict: "met" | "not met" | "unsure"; problem?: string }>;
 }
 
 /** A check machine that passes every command, unless the test says a commit's command fails. */
@@ -123,6 +127,8 @@ export interface Kit {
 		options?: { from?: string; name?: string },
 	): Promise<FinishedAttempt>;
 	verifier(extra?: Partial<VerifyOptions>): ReturnType<typeof createVerify>;
+	/** The scripted model, as any of Relay's own checks asks it. */
+	call(): DeciderCall;
 	dispose(): void;
 }
 
@@ -174,6 +180,7 @@ export function makeKit(): Kit {
 			Array.from({ length: count }, () => ({ verdict: "met" as const, evidence: "src/index.js does it" })),
 		reviews: (_user, letters) => letters.map(() => ({ verdict: "merge" as const, problems: [] })),
 		details: () => [{ requirement: "tern.lock is format 2 JSON", verdict: "met" }],
+		final: () => [{ requirement: "tern.lock is format 2 JSON", verdict: "met" }],
 	};
 	const answerFor = (system: string, user: string): unknown => {
 		switch (system) {
@@ -198,6 +205,8 @@ export function makeKit(): Kit {
 			}
 			case REQUEST_CHECK_SYSTEM_PROMPT:
 				return { details: answers.details(user) };
+			case FINAL_CHECK_SYSTEM_PROMPT:
+				return { details: answers.final(user) };
 			default:
 				return { pick: "A", confidence: 0.8, reason: "it is smaller" };
 		}
@@ -295,6 +304,11 @@ export function makeKit(): Kit {
 				commands: { initialize: [], maintenance: [], gates: ["npm test"] },
 				...extra,
 			});
+		},
+		call: () => {
+			const model = registry.find(PROVIDER, "strong");
+			if (!model) throw new Error("no faux model");
+			return { model, registry };
 		},
 		dispose: () => {
 			faux.unregister();

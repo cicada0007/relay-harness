@@ -297,9 +297,12 @@ export interface VerifierCheck {
 	name: string;
 	/**
 	 * `integrity` was added by D-99's amendment of 30 Oct 2026 (E5): the deterministic check that no existing test was
-	 * changed, skipped or deleted. Like a project check, an attempt that fails it is not proven.
+	 * changed, skipped or deleted. Like a project check, an attempt that fails it is not proven.	 *
+	 * `request` was added 17 Nov 2026 (D-115): the request check (D-75) run once on the attempt, whichever agent made it.
+	 * It fails when a detail the task's part of the request states is not met, each with what the change does instead
+	 * (`unmet`). Like a requirement, it does not stop a proven attempt being handed over, but makes it partly proven.
 	 */
-	kind: "reproduce" | "project" | "integrity" | "requirement" | "review";
+	kind: "reproduce" | "project" | "integrity" | "requirement" | "review" | "request";
 	/** null when the check could not run. */
 	passed: boolean | null;
 	/** What it ran and what it saw, short. */
@@ -318,6 +321,8 @@ export interface VerifierCheck {
 	allowed?: string[];
 	/** Added 31 Oct 2026 (canvas round 2, C08). For a project check: how many tests passed and failed, as its run said. */
 	tests?: { passed: number; failed: number };
+	/** Added 17 Nov 2026 (D-115). For a failed request check: each stated detail not met, and what the change does. */
+	unmet?: Array<{ requirement: string; problem: string }>;
 }
 
 /** Added by D-99's amendment of 30 Oct 2026 (E5). One existing test an attempt changed, skipped or deleted. */

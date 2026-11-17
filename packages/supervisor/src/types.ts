@@ -248,6 +248,13 @@ export interface Task {
 	 * other task, and from queue files written before it existed: `parkedReason` still says why in one sentence.
 	 */
 	stop?: TaskStop;
+	/**
+	 * D-115 (17 Nov 2026): how many of the task's requirements Relay's own checks proved on the change it kept, and each
+	 * one they did not, with why (`RunResult.requirements`). A verified task with one marked "not met" is partly proven
+	 * (`isPartlyProven`): its change is kept and later tasks build on it, but the run does not call it done. Absent from
+	 * a task no meta-harness verifier checked, and from queue files written before it existed.
+	 */
+	requirements?: RequirementsProof;
 	createdAt: number;
 	updatedAt: number;
 	startedAt?: number;
@@ -885,6 +892,35 @@ export interface RunResult {
 	 * parked now rather than tried again.
 	 */
 	stopNow?: boolean;
+	/**
+	 * D-115 (17 Nov 2026): what the meta-harness verifier proved of the task's requirements on the attempt it picked.
+	 * Kept on the task when it is verified; one marked "not met" makes the task partly proven.
+	 */
+	requirements?: RequirementsProof;
+}
+
+/** D-115: one requirement Relay's own checks did not prove on the change a task kept. */
+export interface UnprovenRequirement {
+	/** The requirement's id on the task's card, "R3", when it has one. */
+	id?: string;
+	/** The requirement, in the request's words. */
+	text: string;
+	/** "not met": a check said the change does something else. "not checked": nobody could judge it. */
+	verdict: "not met" | "not checked";
+	/** Why, as the check said it. */
+	reason: string;
+}
+
+/** D-115: what Relay's own checks proved of a task's requirements on the change it kept. */
+export interface RequirementsProof {
+	proven: number;
+	total: number;
+	unproven: UnprovenRequirement[];
+}
+
+/** D-115: a verified task with a requirement its own checks marked "not met": partly proven, not done. */
+export function isPartlyProven(task: Pick<Task, "requirements">): boolean {
+	return task.requirements?.unproven.some((entry) => entry.verdict === "not met") === true;
 }
 
 export interface TaskRunner {
@@ -946,6 +982,45 @@ export interface ReviewOutcome<T> {
 	/** Why the Decider was not asked, or its answer not used. */
 	skipped?: DeciderSkip;
 	note?: string;
+}
+
+/** D-115: what the final check is shown: one whole request, and what each of its tasks handed over. */
+export interface FinalCheckInput {
+	/** The whole request the tasks were planned from. */
+	request: string;
+	tasks: Array<{
+		task: Task;
+		/** The task's own change, cut to a size the check can read. Empty for a task that handed nothing over. */
+		diff: string;
+	}>;
+	signal?: AbortSignal;
+}
+
+/** D-115: one detail the request states, as the final check found it in the combined result. */
+export interface FinalCheckDetail {
+	requirement: string;
+	verdict: "met" | "not met" | "unsure";
+	/** For "not met": what the combined result does instead. */
+	problem?: string;
+}
+
+export interface FinalCheckOutcome {
+	/** Every detail the check judged. Absent when the check could not be used. */
+	details?: FinalCheckDetail[];
+	/** `provider/id` of the model that was asked. */
+	checker?: string;
+	costUsd: number;
+	tokens?: TokenBuckets;
+	/** Why there are no details, when there are none. */
+	note?: string;
+}
+
+/**
+ * D-115 (17 Nov 2026): checks the combined result of a planned request against the whole request, once, before the
+ * run's final summary. Never throws for a failed call.
+ */
+export interface FinalChecker {
+	check(input: FinalCheckInput): Promise<FinalCheckOutcome>;
 }
 
 /** Reviews verified tasks and finished runs with the Decider (D-49). Never throws for a failed call. */

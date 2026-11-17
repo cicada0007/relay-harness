@@ -546,6 +546,8 @@ export {
 export {
 	BLOCKED_NOTE,
 	DECIDER_BLOCKED_NOTE_OPENING,
+	type FinalCheckResult,
+	proofSummary,
 	type QueueCommands,
 	runSupervisor,
 	type StopReason,
@@ -554,7 +556,14 @@ export {
 } from "./supervisor.js";
 export { addTokens, NO_TOKENS, TOKEN_BUCKETS, tokenBucketsOf, tokensBeyond } from "./tokens.js";
 export type * from "./types.js";
-export { AUTONOMY_LEVELS, ENFORCED_AUTONOMY, GATE_FIELDS, TASK_LOG_HUNK_LINES, TASK_LOG_TEXT_MAX } from "./types.js";
+export {
+	AUTONOMY_LEVELS,
+	ENFORCED_AUTONOMY,
+	GATE_FIELDS,
+	isPartlyProven,
+	TASK_LOG_HUNK_LINES,
+	TASK_LOG_TEXT_MAX,
+} from "./types.js";
 // D-97: where a task's branch starts, when it builds on nothing, one task or several.
 export { branchBaseOf, type TaskBase, taskBase } from "./upstreams.js";
 export { andList, outcomeWord, statusWord, tryWord } from "./words.js";

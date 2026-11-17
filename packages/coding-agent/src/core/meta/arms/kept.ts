@@ -200,6 +200,9 @@ function whyNotHandedOver(id: string, checks: readonly VerifierCheck[]): string 
 	if (checks.some((check) => check.kind === "requirement" && check.passed === false)) {
 		return "does not meet every requirement written from the request";
 	}
+	if (checks.some((check) => check.kind === "request" && check.passed === false)) {
+		return "leaves a detail the request states unmet";
+	}
 	if (checks.some((check) => check.kind === "review" && check.passed === false)) {
 		return "would not be merged by a reviewer as it is";
 	}

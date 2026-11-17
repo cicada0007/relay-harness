@@ -78,6 +78,7 @@ import { CROSS_REVIEW_SYSTEM_PROMPT } from "../src/core/meta/verify/review.js";
 import { META_VERIFY_ENV, metaVerifyEnabled } from "../src/core/meta/verify/switch.js";
 import { createRealParts } from "../src/core/meta/wire.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
+import { REQUEST_CHECK_SYSTEM_PROMPT } from "../src/core/queue/request-check.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 import { installFakeHarnesses } from "./fixtures/fake-harnesses.js";
 import { archBeforeDecision10 } from "./fixtures/router-table-before-decision-10.js";
@@ -608,6 +609,9 @@ function answer(script: Script, system: string, user: string): unknown {
 				})),
 			};
 		}
+		// D-115: the request check, asked once of every attempt: no stated detail unmet, unless a test says so.
+		case REQUEST_CHECK_SYSTEM_PROMPT:
+			return { details: [] };
 		case CROSS_REVIEW_SYSTEM_PROMPT: {
 			const merge = script.merge ?? ((diff) => diff.includes(">=") && !diff.includes("BROKEN"));
 			const diffs = [...user.matchAll(/^Attempt ([A-H]):\n<diff>\n([\s\S]*?)\n<\/diff>/gmu)];

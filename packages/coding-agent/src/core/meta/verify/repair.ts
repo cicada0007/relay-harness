@@ -15,11 +15,13 @@ export function repairSendBackText(failures: readonly VerifierCheck[]): string {
 				const what =
 					check.kind === "requirement"
 						? `The requirement ${checkPhrase(check)} is not met`
-						: check.kind === "review"
-							? "A reviewer would not merge it as it is"
-							: check.kind === "integrity"
-								? "You changed, skipped or deleted existing tests. Put them back as they were and make the code pass them"
-								: `${checkPhrase(check)} failed`;
+						: check.kind === "request"
+							? "A check of your change against the request found details it does not meet. For each, read that part of the request again and match it exactly"
+							: check.kind === "review"
+								? "A reviewer would not merge it as it is"
+								: check.kind === "integrity"
+									? "You changed, skipped or deleted existing tests. Put them back as they were and make the code pass them"
+									: `${checkPhrase(check)} failed`;
 				return `- ${what}: ${check.detail.replace(/\n/gu, "\n  ")}`;
 			})
 			.join("\n"),

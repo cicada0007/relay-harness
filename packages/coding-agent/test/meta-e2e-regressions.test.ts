@@ -64,6 +64,7 @@ import { REQUIREMENT_CHECK_SYSTEM_PROMPT, REQUIREMENTS_SYSTEM_PROMPT } from "../
 import { CROSS_REVIEW_SYSTEM_PROMPT } from "../src/core/meta/verify/review.js";
 import { createRealParts } from "../src/core/meta/wire.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
+import { REQUEST_CHECK_SYSTEM_PROMPT } from "../src/core/queue/request-check.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 import { installFakeHarnesses } from "./fixtures/fake-harnesses.js";
 import { archBeforeDecision10 } from "./fixtures/router-table-before-decision-10.js";
@@ -143,6 +144,9 @@ function answer(system: string, user: string, alwaysMet: boolean): unknown {
 				})),
 			};
 		}
+		// D-115: the request check, asked once of every attempt: no stated detail unmet, unless a test says so.
+		case REQUEST_CHECK_SYSTEM_PROMPT:
+			return { details: [] };
 		case CROSS_REVIEW_SYSTEM_PROMPT: {
 			const letters = [...user.matchAll(/^Attempt ([A-H]):/gmu)].map((match) => match[1]);
 			return {

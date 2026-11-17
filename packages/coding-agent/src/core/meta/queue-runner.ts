@@ -181,7 +181,9 @@ import {
 	type CheckMachineInfo,
 	clearProof,
 	proofForPullRequest,
+	provenWords,
 	repairSendBackText,
+	requirementsProofOf,
 	saveProof,
 	verifierMachine,
 } from "./verify/index.js";
@@ -860,7 +862,11 @@ export class MetaTaskRunner implements TaskRunner {
 		if (stop)
 			log?.(`${task.id} stopped: ${stop.cause} (${stop.whose}'s side)${stop.next ? `; next: ${stop.next}` : ""}`);
 		// E1: every check the verifier ran on each attempt, for the task's log, before the verdict they decided.
-		if (Object.keys(pick.checks).length > 0) request.onEvent?.({ type: "meta.checks", checks: pick.checks });
+		// D-115: the request check is left out of this event, whose readers know the five kinds before it; its verdict is
+		// in the pick's reason, in the proof, and in the requirements the task's `task.verified` carries.
+		if (Object.keys(pick.checks).length > 0) {
+			request.onEvent?.({ type: "meta.checks", checks: withoutRequestCheck(pick.checks) });
+		}
 		// D-98's amendment: a row for every arm, in words, which the task's report shows as a table (`arms/table.ts`).
 		// E1: and what failed for each attempt not picked, and the requirements the picked one proves, for the task's log.
 		request.onEvent?.({
@@ -890,11 +896,18 @@ export class MetaTaskRunner implements TaskRunner {
 				});
 			}
 			const sessionFile = relay.results.get(picked.arm.id)?.sessionFile;
+			// D-115: what Relay's own checks proved of the task's requirements on the attempt handed over. One marked
+			// "not met" makes the task partly proven: the supervisor keeps it on the task and never calls the run done.
+			const requirements = requirementsProofOf(pick.checks[picked.arm.id] ?? []);
+			if (requirements && requirements.unproven.some((entry) => entry.verdict === "not met")) {
+				log?.(`${task.id} is partly proven: ${provenWords(requirements)} on ${picked.arm.id}'s change`);
+			}
 			// Amended 29 Oct 2026: the attempt's turns are the picked arm's, every round of it, so its report counts them.
 			return {
 				...(sessionFile ? { sessionFile } : {}),
 				...(proof ? { proof } : {}),
 				...(picked.turns !== undefined ? { turns: picked.turns } : {}),
+				...(requirements ? { requirements } : {}),
 			};
 		}
 		this.picks.delete(queueTask.id);
@@ -1209,6 +1222,13 @@ export function stoppedBy(attempt: FinishedAttempt, how: "cancelled" | "paused")
 			? "before this arm finished"
 			: `before it was checked (it had ${endingText(attempt.ending, attempt.error)})`;
 	return { ...attempt, ending: how, error: `a person ${how} the task ${before}` };
+}
+
+/** Every arm's checks without the request check (D-115), for readers that know the kinds before it. */
+function withoutRequestCheck(checks: PickResult["checks"]): PickResult["checks"] {
+	return Object.fromEntries(
+		Object.entries(checks).map(([arm, own]) => [arm, own.filter((check) => check.kind !== "request")]),
+	);
 }
 
 /** The attempts as the verifier last checked them, the repaired one in place of the first. */

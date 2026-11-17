@@ -22,6 +22,7 @@ import { usdText } from "../../sandbox/e2b-pricing.js";
 import { armRows, armTable } from "../arms/table.js";
 import type { FinishedAttempt, PickResult, ReproducingTest, VerifierCheck } from "../types.js";
 import { reproducingTestName } from "./reproduce.js";
+import { provenWords, requirementsProofOf } from "./request.js";
 import { metaVerifyEnabled } from "./switch.js";
 import { provenBy } from "./verify.js";
 import { checkWord, harnessName } from "./words.js";
@@ -102,6 +103,17 @@ function levelLine(pick: PickResult): string[] {
 		(check) => check.kind !== "reproduce" || !suspect.has(check.name),
 	);
 	if (!provenBy(counted)) return [];
+	// D-115: a requirement Relay's own checks marked "not met" is said first, in place of "proven".
+	const requirements = requirementsProofOf(counted);
+	const unmet = requirements?.unproven.filter((entry) => entry.verdict === "not met") ?? [];
+	if (requirements && unmet.length > 0) {
+		return [
+			`**Partly proven: ${provenWords(requirements)}.** The project's checks pass on a clean copy of the change, but Relay's own checks marked ${unmet.length === 1 ? "this requirement" : "these requirements"} not met:`,
+			"",
+			...unmet.map((entry) => `- ${entry.id ? `${entry.id} ` : ""}"${entry.text}": ${entry.reason}`),
+			"",
+		];
+	}
 	return [
 		"**Proven L1 of 3**: Relay ran every check itself on a clean copy of the change. L2 when your CI passes on this pull request; L3 is your approval.",
 		"",
@@ -123,6 +135,8 @@ function rowLabel(check: VerifierCheck, pick: PickResult): string {
 			return "Test integrity: no existing test changed, skipped or deleted";
 		case "review":
 			return "Review, not told which harness made it";
+		case "request":
+			return "Request check: every detail this task's part of the request states";
 		case "reproduce": {
 			const suspect = (pick.reproducingTests ?? []).some(
 				(test) => test.suspect && reproducingTestName(test) === check.name,
