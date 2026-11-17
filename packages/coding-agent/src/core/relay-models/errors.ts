@@ -6,7 +6,7 @@
  * and asks again as it does for any provider.
  */
 
-import { type RelayModelsErrorCode, relayModelsErrorOf } from "@relay/ai";
+import { type RelayModelsErrorCode, relayModelLabel, relayModelsErrorOf } from "@relay/ai";
 import type { ProviderLimit } from "@relay/supervisor";
 import { APP_NAME } from "../../config.js";
 
@@ -37,6 +37,15 @@ const HOLDS: Partial<Record<RelayModelsErrorCode, { what: string; nextStep: stri
 export function relayModelsLimit(details: unknown, message: string): ProviderLimit | undefined {
 	const typed = relayModelsErrorOf(details);
 	if (!typed) return undefined;
+	// A model the person picked by hand is never swapped for another: when it cannot answer, the task stops.
+	if (typed.details.handPicked && (typed.code === "model_unavailable" || typed.code === "rate_limited")) {
+		const model = typed.details.model ? relayModelLabel(typed.details.model) : "the Relay model you picked";
+		return {
+			message,
+			what: `${model}, the model you picked, ${typed.code === "rate_limited" ? "is busy" : "cannot be reached"} right now`,
+			nextStep: `Pick another with /model, then run \`${APP_NAME} queue run\` again`,
+		};
+	}
 	const hold = HOLDS[typed.code];
 	return hold ? { message, what: hold.what, nextStep: hold.nextStep } : undefined;
 }

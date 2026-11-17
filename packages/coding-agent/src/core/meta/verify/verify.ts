@@ -93,6 +93,7 @@ import { RELAY_ARCH } from "../../arch/relay-arch.generated.js";
 import type { RelayArchVerify } from "../../arch/schema.js";
 import type { DeciderCall } from "../../queue/decider.js";
 import { describeTaskDiff } from "../../queue/request-check.js";
+import type { RelayTaskContext } from "../../relay-models/registry.js";
 import type {
 	EarlyVerdict,
 	FinishedAttempt,
@@ -332,6 +333,12 @@ class VerifyRun implements VerifySession {
 		(this.options.log ?? (() => {}))(line);
 	}
 
+	/** D-117: the task every check's model call is made for, which Relay's gateway counts it against. */
+	private relayTask(): RelayTaskContext {
+		const budget = this.task.budgetUsd;
+		return { id: this.task.id, limitUsd: () => (Number.isFinite(budget) && budget > 0 ? budget : undefined) };
+	}
+
 	/** What every check works with, on this signal. */
 	private async context(signal: AbortSignal | undefined): Promise<VerifyContext> {
 		const { options } = this;
@@ -345,7 +352,7 @@ class VerifyRun implements VerifySession {
 		return {
 			task: this.task,
 			profile: this.profile,
-			call: { ...options.call, ...(signal ? { signal } : {}) },
+			call: { ...options.call, ...(signal ? { signal } : {}), relayTask: this.relayTask() },
 			runner,
 			machine: options.machine ?? {},
 			commands: options.commands ?? EMPTY_COMMANDS,
@@ -354,12 +361,14 @@ class VerifyRun implements VerifySession {
 			timeoutMs: options.timeoutMs ?? RELAY_ARCH.checks.gateTimeoutMinutes * 60_000,
 			...(signal ? { signal } : {}),
 			log: (line) => this.log(line),
-			...(options.helperCall ? { helperCall: { ...options.helperCall, ...(signal ? { signal } : {}) } } : {}),
+			...(options.helperCall
+				? { helperCall: { ...options.helperCall, ...(signal ? { signal } : {}), relayTask: this.relayTask() } }
+				: {}),
 			...(options.relayReviewer
 				? {
 						relayReviewer: (codeModel: string) => {
 							const call = options.relayReviewer?.(codeModel, this.profile.difficulty);
-							return call ? { ...call, ...(signal ? { signal } : {}) } : undefined;
+							return call ? { ...call, ...(signal ? { signal } : {}), relayTask: this.relayTask() } : undefined;
 						},
 					}
 				: {}),

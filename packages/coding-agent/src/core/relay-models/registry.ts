@@ -77,13 +77,20 @@ export function relayRequestAuth(
 	if (!account?.server) {
 		return { ok: false, error: `Relay models need you signed in to Relay. Run ${APP_NAME} login.` };
 	}
-	const headers: Record<string, string> = { "x-relay-machine": account.producerId };
-	if (task) {
-		headers["x-relay-task"] = task.id;
-		const limit = task.limitUsd?.();
-		if (limit !== undefined && Number.isFinite(limit)) headers["x-relay-task-limit-usd"] = limit.toFixed(2);
-	}
+	const headers: Record<string, string> = { "x-relay-machine": account.producerId, ...relayTaskHeaders(task) };
 	return { ok: true, apiKey: account.token, headers };
+}
+
+/**
+ * The task a call is made for, as Relay's gateway reads it: its id (a queue task's, or the run's for a call about the
+ * whole request) and its spend limit, so the gateway counts the call against that limit.
+ */
+export function relayTaskHeaders(task: RelayTaskContext | undefined): Record<string, string> {
+	if (!task) return {};
+	const headers: Record<string, string> = { "x-relay-task": task.id };
+	const limit = task.limitUsd?.();
+	if (limit !== undefined && Number.isFinite(limit)) headers["x-relay-task-limit-usd"] = limit.toFixed(2);
+	return headers;
 }
 
 /** The offers of a tier this account may use, best first. */

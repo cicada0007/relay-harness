@@ -115,6 +115,8 @@ export class TaskConsults {
 			{
 				model: resolveModel(registry, access.model),
 				registry,
+				// D-117: counted against the task on Relay models.
+				relayTask: { id: task.id, limitUsd: () => task.budgets.usd },
 				...(access.onRefused ? { onRefused: access.onRefused } : {}),
 				...(signal ? { signal } : {}),
 			},

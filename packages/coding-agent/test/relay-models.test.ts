@@ -32,6 +32,7 @@ import { crossReview } from "../src/core/meta/verify/review.js";
 import { verifyRules } from "../src/core/meta/verify/switch.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
 import { findInitialModel } from "../src/core/model-resolver.js";
+import { askForJson } from "../src/core/queue/decider.js";
 import { lastModelFailure } from "../src/core/queue/task-runner.js";
 import { parsePlan, writePlanCache } from "../src/core/relay-account/plan.js";
 import { saveRelayAccount } from "../src/core/relay-account/store.js";
@@ -44,6 +45,7 @@ import {
 	relayReviewerFor,
 	relayTaskPicks,
 } from "../src/core/relay-models/picks.js";
+import { relayTaskHeaders } from "../src/core/relay-models/registry.js";
 import {
 	mergeRoster,
 	parseRelayRoster,
@@ -697,5 +699,94 @@ describe("auto weighs what a task costs (D-117)", () => {
 			),
 		};
 		expect(relayTaskPicks(cachedNemotron, "medium")?.coder).toBe("relay/qwen3-coder-next");
+	});
+});
+
+describe("every call made for a task tells the gateway which task (D-117)", () => {
+	it("a planner, review, consult or check call carries the task's id and limit; the run's id for the whole request", async () => {
+		signIn();
+		const gateway = await startFakeGateway();
+		process.env.RELAY_MODELS_URL = gateway.base;
+		process.env.AWS_BEDROCK_FORCE_HTTP1 = "1";
+		setBedrockProviderModule(bedrockProviderModule);
+		try {
+			gateway.answer = () => ({ kind: "text", text: '{"ok": true}' });
+			const models = registry();
+			const model = models.find("relay", "kimi-k3.1")!;
+			const check = (value: unknown) => ({ ok: true as const, value });
+			const task = await askForJson(
+				{ model, registry: models, relayTask: { id: "t0042", limitUsd: () => 2 } },
+				"system",
+				"request",
+				100,
+				check,
+				1,
+			);
+			expect(task.value).toEqual({ ok: true });
+			const whole = await askForJson(
+				{ model, registry: models, relayTask: { id: "run-7" } },
+				"system",
+				"request",
+				100,
+				check,
+				1,
+			);
+			expect(whole.value).toEqual({ ok: true });
+			expect(
+				gateway.requests.map((each) => [each.headers["x-relay-task"], each.headers["x-relay-task-limit-usd"]]),
+			).toEqual([
+				["t0042", "2.00"],
+				["run-7", undefined],
+			]);
+			expect(gateway.requests.every((each) => each.headers["x-relay-machine"] === PRODUCER)).toBe(true);
+			expect(relayTaskHeaders(undefined)).toEqual({});
+		} finally {
+			await gateway.close();
+		}
+	});
+});
+
+describe("a model the person picked by hand is never swapped (D-117)", () => {
+	it("stops with one line naming the model and how to pick another; auto's picks still fall back", async () => {
+		signIn();
+		const gateway = await startFakeGateway();
+		process.env.RELAY_MODELS_URL = gateway.base;
+		process.env.AWS_BEDROCK_FORCE_HTTP1 = "1";
+		setBedrockProviderModule(bedrockProviderModule);
+		try {
+			gateway.answer = (slug) =>
+				slug === "qwen3-coder-next"
+					? { kind: "error", status: 503, body: { error: "model_unavailable" } }
+					: { kind: "text", text: "ok" };
+			const models = registry();
+			const model = models.find("relay", "qwen3-coder-next")!;
+			const ask = async () => {
+				const auth = await models.getApiKeyAndHeaders(model);
+				if (!auth.ok) throw new Error(auth.error);
+				return streamSimple(
+					model,
+					{ messages: [{ role: "user", content: "hi", timestamp: 1 }] },
+					{ apiKey: auth.apiKey, ...(auth.headers ? { headers: auth.headers } : {}) },
+				).result();
+			};
+			// Auto's pick: the next of its tier answers.
+			const auto = await ask();
+			expect(auto.responseModel).toBe("devstral-2");
+			// Picked with /model: never swapped.
+			models.setRelayHandPicked(() => "relay/qwen3-coder-next");
+			gateway.requests.length = 0;
+			const picked = await ask();
+			expect(gateway.requests.map((each) => each.slug)).toEqual(["qwen3-coder-next"]);
+			expect(picked.stopReason).toBe("error");
+			expect(picked.errorMessage).toBe(
+				"Qwen3 Coder Next, the model you picked, cannot be reached right now. Pick another with /model.",
+			);
+			// A queue task on it stops, saying so.
+			const limit = lastModelFailure([picked])?.providerLimit;
+			expect(limit?.what).toBe("Qwen3 Coder Next, the model you picked, cannot be reached right now");
+			expect(limit?.nextStep).toMatch(/^Pick another with \/model/u);
+		} finally {
+			await gateway.close();
+		}
 	});
 });

@@ -338,7 +338,16 @@ export interface RelayModelsErrorDetails {
 	limit?: number;
 	/** The model the request was for (a slug). */
 	model?: string;
+	/** The person picked this model by hand (/model): it is never swapped for another, so the task stops instead. */
+	handPicked?: boolean;
 }
+
+/**
+ * The request header that says a model was picked by hand: the provider then never moves it to another model of its
+ * tier. Sent by the coding agent's model registry.
+ */
+export const RELAY_HAND_PICKED_HEADER = "x-relay-fallback";
+export const RELAY_HAND_PICKED_VALUE = "none";
 
 /** The prefix every Relay models error's provider type carries in a session's diagnostics: `relay:out_of_credits`. */
 export const RELAY_MODELS_ERROR_PREFIX = "relay:";
@@ -428,9 +437,13 @@ export function relayModelsErrorLine(details: RelayModelsErrorDetails): string {
 				? `This task reached its spend limit: ${usd(details.spent)} of ${usd(details.limit)}. Raise the limit to go on.`
 				: "This task reached its spend limit. Raise the limit to go on.";
 		case "rate_limited":
-			return `${model} is busy right now (too many requests). Relay tries again shortly.`;
+			return details.handPicked
+				? `${model}, the model you picked, is busy right now (too many requests). Pick another with /model, or try again shortly.`
+				: `${model} is busy right now (too many requests). Relay tries again shortly.`;
 		case "model_unavailable":
-			return `${model} cannot be reached right now.`;
+			return details.handPicked
+				? `${model}, the model you picked, cannot be reached right now. Pick another with /model.`
+				: `${model} cannot be reached right now.`;
 		default:
 			return `Relay's model service answered with an error${details.status ? ` (HTTP ${details.status})` : ""}.`;
 	}

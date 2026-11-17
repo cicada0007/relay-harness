@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { ThinkingLevel } from "@relay/agent-core";
-import { getLogger, type Model, type ServiceTier } from "@relay/ai";
+import { getLogger, type Model, RELAY_MODELS_PROVIDER, type ServiceTier } from "@relay/ai";
 import { getAgentDir } from "../config.js";
 import type { AgentSessionMessageController } from "./agent-messages.js";
 import type { AgentObserveController } from "./agent-observe.js";
@@ -183,6 +183,12 @@ export async function createAgentSessionServices(
 	const modelRegistry =
 		options.modelRegistry ??
 		ModelRegistry.create(authStorage, join(agentDir, "models.json"), getModelCatalogCachePath(agentDir));
+	// D-117: a Relay model the person picked with /model is never swapped for another of its tier.
+	modelRegistry.setRelayHandPicked(() =>
+		settingsManager.getDefaultProvider() === RELAY_MODELS_PROVIDER && settingsManager.getDefaultModel()
+			? `${RELAY_MODELS_PROVIDER}/${settingsManager.getDefaultModel()}`
+			: undefined,
+	);
 
 	// MCP integrations: registers OAuth providers and gates the built-in
 	// integration skills by whether the user is logged in (enable-by-login).

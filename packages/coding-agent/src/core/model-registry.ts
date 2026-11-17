@@ -16,6 +16,8 @@ import {
 	type OAuthProviderInterface,
 	type OpenAICompletionsCompat,
 	type OpenAIResponsesCompat,
+	RELAY_HAND_PICKED_HEADER,
+	RELAY_HAND_PICKED_VALUE,
 	RELAY_MODELS_PROVIDER,
 	registerApiProvider,
 	resetApiProviders,
@@ -482,6 +484,8 @@ export class ModelRegistry {
 	private relayState: RelayModelsState = { on: false, why: "not read yet" };
 	/** D-117: the task this registry's sessions work, sent to Relay's gateway with each call. */
 	private relayTask: RelayTaskContext | undefined;
+	/** D-117: the Relay model the person picked by hand (`relay/<slug>`), which is never swapped for another. */
+	private relayHandPicked: () => string | undefined = () => undefined;
 
 	/** Re-register dynamic OAuth providers (e.g. user MCP servers) after refresh() resets the registry. */
 	private onOAuthProvidersReset?: () => void;
@@ -615,6 +619,11 @@ export class ModelRegistry {
 	/** D-117: the task this registry's sessions work, sent to Relay's gateway with each call (unset: none). */
 	setRelayTask(task: RelayTaskContext | undefined): void {
 		this.relayTask = task;
+	}
+
+	/** D-117: how to read the Relay model the person picked by hand with /model (`relay/<slug>`), read at each call. */
+	setRelayHandPicked(read: () => string | undefined): void {
+		this.relayHandPicked = read;
 	}
 
 	/** With the Claude plan route on, its api is registered and the anthropic catalogue is listed again under it. */
@@ -1267,7 +1276,11 @@ export class ModelRegistry {
 			if (!agentDir || !this.relayState.on) {
 				return { ok: false, error: this.relayState.on ? "Relay models are not offered here" : this.relayState.why };
 			}
-			return relayRequestAuth(agentDir, this.relayTask);
+			const auth = relayRequestAuth(agentDir, this.relayTask);
+			if (auth.ok && this.relayHandPicked() === `${RELAY_MODELS_PROVIDER}/${model.id}`) {
+				auth.headers[RELAY_HAND_PICKED_HEADER] = RELAY_HAND_PICKED_VALUE;
+			}
+			return auth;
 		}
 		try {
 			const providerConfig = this.providerRequestConfigs.get(model.provider);

@@ -17,10 +17,12 @@
  */
 
 import {
+	RELAY_HAND_PICKED_HEADER,
+	RELAY_HAND_PICKED_VALUE,
 	RELAY_MODELS_API,
 	RELAY_MODELS_ERROR_PREFIX,
 	RELAY_ROSTER,
-	type RelayModelsError,
+	RelayModelsError,
 	relayEntryCacheReadPrice,
 	relayEntryPrice,
 	relayModelsErrorFrom,
@@ -81,7 +83,9 @@ function relayStream(
 		const config = relayModelsConfig();
 		const roster = config.roster ?? RELAY_ROSTER;
 		const asked = relaySlugOf(model.id);
-		const fallbacks = relaySameTierFallbacks(asked, roster, config.allowed);
+		// A model the person picked by hand is never swapped: the task stops with why, and how to pick another.
+		const handPicked = options.headers?.[RELAY_HAND_PICKED_HEADER] === RELAY_HAND_PICKED_VALUE;
+		const fallbacks = handPicked ? [] : relaySameTierFallbacks(asked, roster, config.allowed);
 		const tried = new Set<string>();
 		let current = model;
 		for (;;) {
@@ -96,7 +100,7 @@ function relayStream(
 				// the Bedrock provider's own AWS_BEARER_TOKEN_BEDROCK is used.
 				...(options.apiKey && !testBedrockBearer() ? { bearerToken: options.apiKey } : {}),
 				...(options.headers ? { extraHeaders: options.headers } : {}),
-				mapError: (error) => toRelayFailure(error, slug),
+				mapError: (error) => toRelayFailure(error, slug, handPicked),
 				// Converse cache points only where AWS says Converse takes them for this model (the roster's `caching`).
 				promptCaching: relayRosterEntry(slug, roster)?.caching.cachePoint ?? false,
 			});
@@ -223,7 +227,7 @@ function fallbackModel(
  * The gateway's answer as a typed failure. The SDK reads the gateway's JSON as an unknown service error: the HTTP status
  * is on `$metadata`, and the body's fields are copied onto the error itself.
  */
-export function toRelayFailure(error: unknown, slug: string): unknown {
+export function toRelayFailure(error: unknown, slug: string, handPicked = false): unknown {
 	if (!(error instanceof Error)) return error;
 	const raw = error as Error & {
 		$metadata?: { httpStatusCode?: unknown };
@@ -243,7 +247,8 @@ export function toRelayFailure(error: unknown, slug: string): unknown {
 		(value): value is string => typeof value === "string" && value !== "Error" && value !== "UnknownError",
 	);
 	if (status === undefined && said === undefined) return error;
-	const typed = relayModelsErrorFrom(status, { ...fields, ...(said ? { code: said } : {}) }, slug);
+	const read = relayModelsErrorFrom(status, { ...fields, ...(said ? { code: said } : {}) }, slug);
+	const typed = handPicked ? new RelayModelsError({ ...read.details, handPicked: true }) : read;
 	// Anything else (a request the model refused, a malformed reply) keeps the SDK's own words.
 	if (typed.code === "unknown") return error;
 	return failureOf(typed);

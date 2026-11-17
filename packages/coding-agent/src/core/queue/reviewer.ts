@@ -11,6 +11,7 @@ import type {
 	TaskReviewer,
 	TaskReviewInput,
 } from "@relay/supervisor";
+import type { RelayTaskContext } from "../relay-models/registry.js";
 import { type DeciderAnswer, type DeciderCall, reviewRunWithDecider, reviewTaskWithDecider } from "./decider.js";
 import { resolveModel } from "./models.js";
 import type { DeciderBudget, Routing } from "./router.js";
@@ -19,22 +20,32 @@ export interface QueueReviewerOptions {
 	routing: Routing;
 	budget: DeciderBudget;
 	log?: (line: string) => void;
+	/** Added 17 Nov 2026 (D-117). The run's id, for the run's review on Relay models. */
+	runId?: string;
 }
 
 export class QueueReviewer implements TaskReviewer {
 	constructor(private readonly options: QueueReviewerOptions) {}
 
 	reviewTask(input: TaskReviewInput): Promise<ReviewOutcome<TaskReview>> {
-		return this.review((call) => reviewTaskWithDecider(call, input), input.signal);
+		return this.review((call) => reviewTaskWithDecider(call, input), input.signal, {
+			id: input.task.id,
+			limitUsd: () => input.task.budgets.usd,
+		});
 	}
 
 	reviewRun(input: RunReviewInput): Promise<ReviewOutcome<RunReview>> {
-		return this.review((call) => reviewRunWithDecider(call, input), input.signal);
+		return this.review(
+			(call) => reviewRunWithDecider(call, input),
+			input.signal,
+			this.options.runId ? { id: this.options.runId } : undefined,
+		);
 	}
 
 	private async review<T>(
 		ask: (call: DeciderCall) => Promise<DeciderAnswer<T>>,
 		signal: AbortSignal | undefined,
+		relayTask?: RelayTaskContext,
 	): Promise<ReviewOutcome<T>> {
 		const { routing, budget } = this.options;
 		if (routing.oneModel) {
@@ -48,6 +59,7 @@ export class QueueReviewer implements TaskReviewer {
 			registry: routing.registry,
 			onRefused: (model, refusal) => routing.replaceDecider(model, refusal),
 			...(signal ? { signal } : {}),
+			...(relayTask ? { relayTask } : {}),
 		});
 		budget.record(answer.costUsd, answer.calls);
 		const decider = answer.model;

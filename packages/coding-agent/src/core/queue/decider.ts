@@ -20,6 +20,7 @@ import {
 	type Model,
 	type ModelThinkingLevel,
 	parseJsonWithRepair,
+	RELAY_MODELS_PROVIDER,
 } from "@relay/ai";
 import {
 	BLUEPRINT_PATH,
@@ -54,6 +55,7 @@ import { claudePlanOverheadUsage } from "../claude-plan/overhead.js";
 import { followedOf } from "../client/block.js";
 import type { ModelRegistry } from "../model-registry.js";
 import { type ModelRefusal, modelName, modelRefusal } from "../model-team.js";
+import { type RelayTaskContext, relayTaskHeaders } from "../relay-models/registry.js";
 import { taskText } from "./task-text.js";
 
 const execFileAsync = promisify(execFile);
@@ -119,6 +121,12 @@ export interface DeciderCall {
 	onResponse?: (response: AssistantMessage) => void;
 	/** How long to wait before sending a flagged prompt again, one wait per resend. Tests set it to [0, 0]. */
 	flaggedPromptWaitsMs?: readonly number[];
+	/**
+	 * Added 17 Nov 2026 (D-117). The task the call is made for (the run's id for a call about the whole request): on a
+	 * Relay model it goes to Relay's gateway, which counts the call against that task's spend limit. Never sent to
+	 * another provider.
+	 */
+	relayTask?: RelayTaskContext;
 }
 
 /**
@@ -588,7 +596,10 @@ export async function askForJson<T>(
 				{
 					maxTokens,
 					apiKey: auth.apiKey,
-					headers: auth.headers,
+					headers:
+						call.relayTask && model.provider === RELAY_MODELS_PROVIDER
+							? { ...auth.headers, ...relayTaskHeaders(call.relayTask) }
+							: auth.headers,
 					...(call.reasoning ? { reasoning: call.reasoning } : {}),
 					...(signal ? { signal } : {}),
 				},

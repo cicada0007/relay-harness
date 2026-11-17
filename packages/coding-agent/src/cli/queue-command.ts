@@ -833,6 +833,8 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 			model: resolveModel(routing.registry, routing.policy.tiers.decider),
 			registry: routing.registry,
 			onRefused: (model, refusal) => routing.replaceDecider(model, refusal),
+			// D-117: planning a whole request, before any task exists: counted under the request's own id.
+			relayTask: { id: `request-${createHash("sha256").update(request).digest("hex").slice(0, 12)}` },
 		},
 		request,
 		{ ...(await readPlanContext(identity.path)), ...(setUp ? { note: SET_UP_PLAN_NOTE } : {}) },
@@ -1996,7 +1998,7 @@ async function runForeground(
 					source: tildePath(join(dir, "queue.json")),
 				})
 			: undefined;
-		const reviewer = decider ? new QueueReviewer({ routing, budget, log }) : undefined;
+		const reviewer = decider ? new QueueReviewer({ routing, budget, log, runId }) : undefined;
 		const draft = policy.autonomy.value === "propose";
 		// D-64, C13: the version of the team policy whose ceilings this run started under.
 		const teamPolicyVersion = cachedTeamPolicy()?.version;
@@ -2236,13 +2238,19 @@ async function runForeground(
 										? relayFinalCheck(state, relayCombination.codeModels())
 										: undefined;
 								const call = relay ? relayCall(relay) : undefined;
+								// D-117: the whole request's check, counted under the run's id and its spend cap.
+								const relayTask = {
+									id: runId,
+									...(spendCapUsd !== undefined ? { limitUsd: () => spendCapUsd } : {}),
+								};
 								if (call && relay) {
 									relayCombination?.recordFinalCheck(relay);
-									return call;
+									return { ...call, relayTask };
 								}
 								return {
 									model: resolveModel(routing.registry, verifierModel(routing.policy.tiers)),
 									registry: routing.registry,
+									relayTask,
 								};
 							},
 							log,
