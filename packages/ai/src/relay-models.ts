@@ -83,6 +83,8 @@ export interface RelayRosterEntry {
 	 * tokens of context on every call, so this decides what a long task costs more than the list price does.
 	 */
 	caching: RelayCaching;
+	/** Relay's exam of 17 Nov 2026: of 7 (6 coding problems with hidden tests and a tool-use check), how many it solved. */
+	exam?: number;
 	/** Whether the gateway can call it today. Off entries are kept so turning one on is a one-line change. */
 	on: boolean;
 }
@@ -103,7 +105,8 @@ const IMPLICIT_KIMI_K31: RelayCaching = {
 const IMPLICIT_KIMI_K3: RelayCaching = {
 	mode: "implicit",
 	cachePoint: false,
-	source: "Kimi K3's model card: implicit caching by default, no explicit caching on Converse; no cache-read price found",
+	source:
+		"Kimi K3's model card: implicit caching by default, no explicit caching on Converse; no cache-read price found",
 };
 const MEASURED_NONE: RelayCaching = {
 	mode: "none",
@@ -126,20 +129,44 @@ const EXPLICIT_LISTED: RelayCaching = {
  * limits are the providers' published figures as of 17 Nov 2026; the live roster may correct them.
  */
 export const RELAY_ROSTER: readonly RelayRosterEntry[] = [
-	entry("kimi-k3.1", "Kimi K3.1", "frontier", "Kimi", 4.4, 22, 256_000, 32_768, IMPLICIT_KIMI_K31),
-	entry("kimi-k3", "Kimi K3", "frontier", "Kimi", 3, 15, 256_000, 32_768, IMPLICIT_KIMI_K3),
-	entry("glm-5", "GLM-5", "standard", "GLM", 1, 3.2, 200_000, 32_768, UNKNOWN),
-	entry("qwen3-coder-next", "Qwen3 Coder Next", "standard", "Qwen", 0.5, 1.2, 256_000, 32_768, MEASURED_NONE),
-	entry("devstral-2", "Devstral 2", "standard", "Mistral", 0.4, 2, 256_000, 32_768, UNKNOWN),
-	entry("deepseek-v3.2", "DeepSeek V3.2", "standard", "DeepSeek", 0.62, 1.85, 163_840, 32_768, UNKNOWN),
-	entry("glm-4.7", "GLM-4.7", "standard", "GLM", 0.6, 2.2, 200_000, 32_768, UNKNOWN),
-	entry("gpt-oss-120b", "gpt-oss-120b", "small", "OpenAI", 0.15, 0.6, 128_000, 32_768, UNKNOWN),
-	entry("nemotron-super-3", "Nemotron Super 3", "small", "NVIDIA", 0.15, 0.65, 128_000, 32_768, UNKNOWN),
-	entry("qwen3-coder-30b", "Qwen3 Coder 30B", "small", "Qwen", 0.15, 0.6, 256_000, 32_768, UNKNOWN),
+	entry("kimi-k3.1", "Kimi K3.1", "frontier", "Kimi", 4.4, 22, 256_000, 32_768, IMPLICIT_KIMI_K31, 7),
+	entry("kimi-k3", "Kimi K3", "frontier", "Kimi", 3, 15, 256_000, 32_768, IMPLICIT_KIMI_K3, 7),
+	entry("glm-5", "GLM-5", "standard", "GLM", 1, 3.2, 200_000, 32_768, UNKNOWN, 7),
+	entry("qwen3-coder-next", "Qwen3 Coder Next", "standard", "Qwen", 0.5, 1.2, 256_000, 32_768, MEASURED_NONE, 7),
+	entry("devstral-2", "Devstral 2", "standard", "Mistral", 0.4, 2, 256_000, 32_768, UNKNOWN, 6),
+	entry("deepseek-v3.2", "DeepSeek V3.2", "standard", "DeepSeek", 0.62, 1.85, 163_840, 32_768, UNKNOWN, 6),
+	entry("glm-4.7", "GLM-4.7", "standard", "GLM", 0.6, 2.2, 200_000, 32_768, UNKNOWN, 6),
+	entry("gpt-oss-120b", "gpt-oss-120b", "small", "OpenAI", 0.15, 0.6, 128_000, 32_768, UNKNOWN, 7),
+	entry("nemotron-super-3", "Nemotron Super 3", "small", "NVIDIA", 0.15, 0.65, 128_000, 32_768, UNKNOWN, 6),
+	entry("qwen3-coder-30b", "Qwen3 Coder 30B", "small", "Qwen", 0.15, 0.6, 256_000, 32_768, UNKNOWN, 5),
 	// Kept off until AWS allows them on Relay's account. Bedrock's caching page lists all three for Converse cache points.
-	entry("claude-opus-5-5", "Claude Opus 5.5", "frontier", "Anthropic", 5, 25, 200_000, 64_000, EXPLICIT_LISTED, false),
-	entry("claude-sonnet-5-5", "Claude Sonnet 5.5", "frontier", "Anthropic", 3, 15, 200_000, 64_000, EXPLICIT_LISTED, false),
-	entry("gpt-6.1-sol", "GPT-6.1 Sol", "frontier", "OpenAI", 2, 10, 272_000, 64_000, EXPLICIT_LISTED, false),
+	entry(
+		"claude-opus-5-5",
+		"Claude Opus 5.5",
+		"frontier",
+		"Anthropic",
+		5,
+		25,
+		200_000,
+		64_000,
+		EXPLICIT_LISTED,
+		undefined,
+		false,
+	),
+	entry(
+		"claude-sonnet-5-5",
+		"Claude Sonnet 5.5",
+		"frontier",
+		"Anthropic",
+		3,
+		15,
+		200_000,
+		64_000,
+		EXPLICIT_LISTED,
+		undefined,
+		false,
+	),
+	entry("gpt-6.1-sol", "GPT-6.1 Sol", "frontier", "OpenAI", 2, 10, 272_000, 64_000, EXPLICIT_LISTED, undefined, false),
 ];
 
 function entry(
@@ -152,9 +179,21 @@ function entry(
 	contextWindow: number,
 	maxTokens: number,
 	caching: RelayCaching,
+	exam?: number,
 	on = true,
 ): RelayRosterEntry {
-	return { slug, label, tier, family, listPrice: { input, output }, contextWindow, maxTokens, caching, on };
+	return {
+		slug,
+		label,
+		tier,
+		family,
+		listPrice: { input, output },
+		contextWindow,
+		maxTokens,
+		caching,
+		...(exam !== undefined ? { exam } : {}),
+		on,
+	};
 }
 
 /** The gateway's base URL: `RELAY_MODELS_URL` when set, else relayevals.com's. Never ends in a slash. */
@@ -179,7 +218,8 @@ export function relayEntryPrice(entry: RelayRosterEntry): { input: number; outpu
 /** What a customer pays per million cached input tokens, when the model caches and the price is known. */
 export function relayEntryCacheReadPrice(entry: RelayRosterEntry): number | undefined {
 	const { caching } = entry;
-	if ((caching.mode !== "implicit" && caching.mode !== "explicit") || caching.cacheRead === undefined) return undefined;
+	if ((caching.mode !== "implicit" && caching.mode !== "explicit") || caching.cacheRead === undefined)
+		return undefined;
 	return Math.round(caching.cacheRead * RELAY_MODELS_MARKUP * 1000) / 1000;
 }
 

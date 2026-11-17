@@ -663,3 +663,39 @@ describe("the reviewer of a change made on a Relay model", () => {
 		expect(calls.every((each) => each.attempts === 1)).toBe(true);
 	});
 });
+
+describe("auto weighs what a task costs (D-117)", () => {
+	it("keeps the table's picks with today's prices: no cached model is cheaper per task", () => {
+		for (const difficulty of ["easy", "medium", "hard"] as const) {
+			expect(relayTaskPicks(onState("pro"), difficulty)?.learned).toBeUndefined();
+		}
+	});
+
+	it("takes a caching model of the same tier or above that solved as much, when it costs less per task", () => {
+		const pro = onState("pro");
+		// Suppose GLM-5 cached at $0.10 a million: a long task on it would cost less than on Qwen3 Coder Next.
+		const cachedGlm: On = {
+			...pro,
+			models: pro.models.map((model) =>
+				model.slug === "glm-5"
+					? { ...model, caching: { mode: "implicit", cachePoint: false, cacheRead: 0.1, source: "test" } }
+					: model,
+			),
+		};
+		const picks = relayTaskPicks(cachedGlm, "medium");
+		expect(picks?.coder).toBe("relay/glm-5");
+		expect(picks?.learned).toMatch(/GLM-5 caches the context/u);
+		// Its reviewer is still of another family than GLM.
+		expect(picks?.reviewer).toBe("relay/deepseek-v3.2");
+		// A model that solved less of the exam never replaces the pick.
+		const cachedNemotron: On = {
+			...pro,
+			models: pro.models.map((model) =>
+				model.slug === "devstral-2"
+					? { ...model, caching: { mode: "implicit", cachePoint: false, cacheRead: 0.01, source: "test" } }
+					: model,
+			),
+		};
+		expect(relayTaskPicks(cachedNemotron, "medium")?.coder).toBe("relay/qwen3-coder-next");
+	});
+});

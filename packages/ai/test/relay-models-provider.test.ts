@@ -7,6 +7,7 @@ import {
 	relayModelsErrorFrom,
 	relayModelsErrorOf,
 	relaySameTierFallbacks,
+	relayTaskEstimateUsd,
 } from "../src/index.js";
 import { streamBedrock } from "../src/providers/amazon-bedrock.js";
 import { relayModelsStreams } from "../src/providers/relay-models.js";
@@ -187,5 +188,40 @@ describe("the roster", () => {
 		});
 		expect(relayModelsErrorFrom(429, {}).code).toBe("rate_limited");
 		expect(relayModelsErrorFrom(500, "oops").code).toBe("unknown");
+	});
+});
+
+describe("prompt caching (D-117)", () => {
+	it("records caching per model, and sends Converse cache points for none of the ten", () => {
+		const on = RELAY_ROSTER.filter((each) => each.on);
+		expect(on.every((each) => each.caching.cachePoint === false)).toBe(true);
+		const mode = (slug: string) => RELAY_ROSTER.find((each) => each.slug === slug)?.caching;
+		expect(mode("kimi-k3.1")).toMatchObject({ mode: "implicit", cacheRead: 0.22 });
+		expect(mode("kimi-k3")?.mode).toBe("implicit");
+		expect(mode("qwen3-coder-next")?.mode).toBe("none");
+		expect(mode("glm-5")?.mode).toBe("unknown");
+		// The models kept off are on Bedrock's list for explicit cache points.
+		expect(RELAY_ROSTER.filter((each) => !each.on).every((each) => each.caching.cachePoint)).toBe(true);
+	});
+
+	it("estimates a task's cost with the cache only where the model caches", () => {
+		const of = (slug: string) => RELAY_ROSTER.find((each) => each.slug === slug)!;
+		// 120 calls of 65k context and 1.2k out, at $0.625 in and $1.50 out: nothing cached.
+		expect(relayTaskEstimateUsd(of("qwen3-coder-next"), "hard")).toBeCloseTo(5.09, 2);
+		// Kimi K3.1: 90% of the context at $0.275 cached, the rest at $5.50, and $27.50 out.
+		expect(relayTaskEstimateUsd(of("kimi-k3.1"), "hard")).toBeCloseTo(10.18, 2);
+	});
+
+	it("sends cache points only for a model whose roster entry says Converse takes them", async () => {
+		const plain = await streamRelayModels(model(gateway.base), context, { apiKey: "t" }).result();
+		expect(plain.stopReason).toBe("stop");
+		expect(JSON.stringify(gateway.requests[0]?.body)).not.toContain("cachePoint");
+		configureRelayModels({
+			roster: RELAY_ROSTER.map((each) =>
+				each.slug === "qwen3-coder-next" ? { ...each, caching: { ...each.caching, cachePoint: true } } : each,
+			),
+		});
+		await streamRelayModels(model(gateway.base), { ...context, systemPrompt: "You code." }, { apiKey: "t" }).result();
+		expect(JSON.stringify(gateway.requests[1]?.body)).toContain("cachePoint");
 	});
 });

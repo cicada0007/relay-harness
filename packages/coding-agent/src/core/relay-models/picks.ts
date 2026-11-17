@@ -31,8 +31,9 @@ import {
 	RELAY_MODEL_TIERS,
 	RELAY_MODELS_PROVIDER,
 	type RelayModelFamily,
-	relayEntryPrice,
+	relayEntryCacheReadPrice,
 	relaySlugOf,
+	relayTaskEstimateUsd,
 } from "@relay/ai";
 import { relayArch } from "../arch/arch.js";
 import type { RelayArch } from "../arch/schema.js";
@@ -97,8 +98,9 @@ export function otherFamily(
 	}
 	// None of the table's: the cheapest standard model, then any, of another family.
 	const others = state.models.filter((offer) => offer.allowed && !families.has(offer.family));
+	// Cheapest by what a task costs, cache counted only where the model caches (D-117), not by the list price alone.
 	const byPrice = (left: RelayModelOffer, right: RelayModelOffer) =>
-		relayEntryPrice(left).output - relayEntryPrice(right).output;
+		relayTaskEstimateUsd(left, "medium") - relayTaskEstimateUsd(right, "medium");
 	return (
 		others.filter((offer) => offer.tier === "standard").sort(byPrice)[0] ?? [...others].sort(byPrice)[0] ?? undefined
 	);
@@ -126,8 +128,10 @@ export function relayTaskPicks(
 ): RelayTaskPicks | undefined {
 	if (!table) return undefined;
 	const row = rowFor(table, difficulty, state.plan);
-	const coder = usableInPlace(state, row.coder);
-	if (!coder) return undefined;
+	const tableCoder = usableInPlace(state, row.coder);
+	if (!tableCoder) return undefined;
+	const cheaper = cachedCheaper(state, tableCoder, difficulty);
+	const coder = cheaper ?? tableCoder;
 	const retryOffer = usableInPlace(state, row.retry);
 	const retry =
 		retryOffer && retryOffer.slug !== coder.slug ? retryOffer : (sameTierOther(state, coder) ?? retryOffer);
@@ -136,7 +140,42 @@ export function relayTaskPicks(
 		coder: relayName(coder.slug),
 		retry: relayName((retry ?? coder).slug),
 		reviewer: relayName((reviewer ?? coder).slug),
+		...(cheaper
+			? {
+					learned: `${cheaper.label} caches the context an agent resends each call, so a task this hard costs about ${usd(relayTaskEstimateUsd(cheaper, difficulty))} on it against ${usd(relayTaskEstimateUsd(tableCoder, difficulty))} on ${tableCoder.label}.`,
+				}
+			: {}),
 	};
+}
+
+const usd = (value: number) => `$${value.toFixed(2)}`;
+
+/**
+ * The cost guard for long agent loops (D-117): an agent resends 60k to 70k tokens of context on every call, so a model
+ * that caches them can cost less per task than a cheaper one that does not. When a model this account may use, of the
+ * same tier as the table's coder or above, solved at least as much of Relay's exam, caches with a published cache price,
+ * and costs less for a task this hard by `relayTaskEstimateUsd`, it codes instead. Only a caching model ever replaces the
+ * table's pick this way; a model whose caching is unknown is counted at its full input price.
+ */
+export function cachedCheaper(
+	state: OnState,
+	pick: RelayModelOffer,
+	difficulty: TaskDifficulty,
+): RelayModelOffer | undefined {
+	const rank = (offer: RelayModelOffer) => RELAY_MODEL_TIERS.indexOf(offer.tier);
+	const own = relayTaskEstimateUsd(pick, difficulty);
+	const candidates = state.models.filter(
+		(offer) =>
+			offer.allowed &&
+			offer.slug !== pick.slug &&
+			rank(offer) <= rank(pick) &&
+			(offer.exam ?? 0) >= (pick.exam ?? 0) &&
+			relayEntryCacheReadPrice(offer) !== undefined &&
+			relayTaskEstimateUsd(offer, difficulty) < own,
+	);
+	return candidates.sort(
+		(left, right) => relayTaskEstimateUsd(left, difficulty) - relayTaskEstimateUsd(right, difficulty),
+	)[0];
 }
 
 function sameTierOther(state: OnState, offer: RelayModelOffer): RelayModelOffer | undefined {

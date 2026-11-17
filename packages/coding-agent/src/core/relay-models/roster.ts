@@ -326,6 +326,7 @@ export function mergeRoster(live: RelayRosterAnswer | undefined, plan: RelayPlan
 				cachePoint: false,
 				source: "not in this version's roster, so counted with no cache",
 			},
+			...(known?.exam !== undefined ? { exam: known.exam } : {}),
 			contextWindow: known?.contextWindow ?? 128_000,
 			maxTokens: known?.maxTokens ?? 16_384,
 			on: true,

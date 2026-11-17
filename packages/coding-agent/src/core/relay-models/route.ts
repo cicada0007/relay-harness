@@ -4,7 +4,7 @@
  * models because the person has no model of their own; Claude Code, Codex and a model set with /model are untouched.
  */
 
-import { relayModelLabel } from "@relay/ai";
+import { relayModelLabel, relayTaskEstimateUsd } from "@relay/ai";
 import type { AutoModel, TaskProfile } from "../meta/types.js";
 import { learnedSwap, type RelayModelStats } from "./learn.js";
 import { familyOf, type RelayTaskPicks, relayReviewerFor, relayTaskPicks } from "./picks.js";
@@ -77,7 +77,12 @@ export function relayRouteWords(
 	} else {
 		parts.push(`${firstReviewer} reviews`);
 	}
-	const sentence = `On Relay models: ${joinWords(parts)}.`;
+	// D-117: what the task is likely to cost from Relay credits, cache counted only where the model caches.
+	const offer = models.state.models.find((each) => `relay/${each.slug}` === picks.coder);
+	const estimate = offer
+		? ` About $${relayTaskEstimateUsd(offer, profile.difficulty).toFixed(2)} a task from your Relay credits on ${coder}, by Relay's estimate for a task this hard.`
+		: "";
+	const sentence = `On Relay models: ${joinWords(parts)}.${estimate}`;
 	return picks.learned ? `${sentence} ${picks.learned}` : sentence;
 }
 
