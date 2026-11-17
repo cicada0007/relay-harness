@@ -17,9 +17,11 @@ import { dirname, join } from "node:path";
 import {
 	type Api,
 	type AssistantMessage,
+	isRelayModelName,
 	type Model,
 	RELAY_MODELS_ERROR_PREFIX,
 	RELAY_MODELS_PROVIDER,
+	relayModelLabel,
 } from "@relay/ai";
 import { getAgentDir } from "../config.js";
 import { RELAY_ARCH } from "./arch/relay-arch.generated.js";
@@ -332,6 +334,8 @@ export function modelRefusal(
 
 /** A short name for a model: "Fable 5.1", "GPT-5.6 Sol". */
 export function shortModelName(name: string): string {
+	// D-117: a Relay model by its roster label, "Kimi K3.1".
+	if (isRelayModelName(name)) return relayModelLabel(name);
 	const id = name.slice(name.indexOf("/") + 1);
 	const claude = /^claude-([a-z]+)-(\d+)(?:-(\d+))?$/.exec(id);
 	if (claude) {

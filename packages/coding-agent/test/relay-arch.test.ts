@@ -326,7 +326,7 @@ describe("relay.arch in plain words (D-91)", () => {
 		const lines = describeArch(RELAY_ARCH, "relay.arch.json, compiled into Relay 0.0.0");
 		expect(lines[0]).toBe(`Relay's architecture, version ${RELAY_ARCH.version} (${RELAY_ARCH.hash.slice(0, 12)})`);
 		expect(lines).toContain(
-			"  The Decider plans and decides: Fable 5.1, then Fable 5, Opus 5.5, GPT-6 Astra, Opus 5, GPT-5.5.",
+			"  The Decider plans and decides: Fable 5.1, then Fable 5, Opus 5.5, GPT-6 Astra, Opus 5, GPT-5.5, Kimi K3.1, GLM-5.",
 		);
 		expect(lines).toContain("    4. small-low-risk: size S or M, low risk, one language, with tests goes to fast");
 		expect(lines).toContain("  The Decider may spend 15% of a run's spend cap.");

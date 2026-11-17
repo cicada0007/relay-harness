@@ -2,23 +2,23 @@
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
 	"version": 26,
-	"hash": "d714a2accc298db50e3cbe0d4e6e506f911f4797be66436e1115dab6ae5c601a",
+	"hash": "b5785e22e77d506149810c55994e8930ca0c0082ffefb99104cdeb00b880f3a2",
 	"prompts": [
 		{
 			"id": "session.base",
 			"words": "The system prompt of a top-level session, with the shipped skills installed.",
 			"file": "packages/coding-agent/src/core/prompts/rlm.ts",
 			"symbol": "buildRlmPrompt",
-			"chars": 11795,
-			"sha256": "31f111a3879d391c735a17b82a85a7ddc905704df3fb49c5677dd11aa1d0a452"
+			"chars": 11873,
+			"sha256": "fcb2b8d93af2395599574a8a5b5470f8ff6e9fd8cc060a9bb65fa6c7c8cd08e9"
 		},
 		{
 			"id": "session.child",
 			"words": "The system prompt of a child agent one level down.",
 			"file": "packages/coding-agent/src/core/prompts/rlm.ts",
 			"symbol": "buildRlmPrompt",
-			"chars": 11486,
-			"sha256": "52b5e3435b40a4e8ec4dbf9797b73d2eb3e3ddccbe52ad99dd47eddac3e25f5e"
+			"chars": 11564,
+			"sha256": "2e63af5594c3fbe9d6b1f8ce8474e17bf3263d54c0df4ee43e19b0aeca64f2e7"
 		},
 		{
 			"id": "session.delegation",

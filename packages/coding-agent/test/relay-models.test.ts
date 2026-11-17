@@ -7,7 +7,16 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AssistantMessage, relayModelsErrorFrom, setBedrockProviderModule, streamSimple } from "@relay/ai";
+import {
+	type AssistantMessage,
+	type FauxProviderRegistration,
+	type FauxResponseFactory,
+	fauxAssistantMessage,
+	registerFauxProvider,
+	relayModelsErrorFrom,
+	setBedrockProviderModule,
+	streamSimple,
+} from "@relay/ai";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { bedrockProviderModule } from "../../ai/src/bedrock-provider.js";
 import { startFakeGateway } from "../../ai/test/relay-gateway-fake.js";
@@ -17,6 +26,10 @@ import type { Usability } from "../src/core/meta/router/harnesses.js";
 import { planRoute } from "../src/core/meta/router/route.js";
 import { routerRules } from "../src/core/meta/router/table.js";
 import type { ArmOutcome, HarnessId, MetaTask, TaskDifficulty, TaskKind, TaskProfile } from "../src/core/meta/types.js";
+import { VerifyBudget } from "../src/core/meta/verify/budget.js";
+import type { VerifyContext } from "../src/core/meta/verify/context.js";
+import { crossReview } from "../src/core/meta/verify/review.js";
+import { verifyRules } from "../src/core/meta/verify/switch.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
 import { findInitialModel } from "../src/core/model-resolver.js";
 import { lastModelFailure } from "../src/core/queue/task-runner.js";
@@ -541,5 +554,112 @@ describe("a gateway error on a queue task", () => {
 
 	it("an unreachable model is the session's to wait out, not a stop", () => {
 		expect(lastModelFailure([failed(503, { error: "model_unavailable" })])?.providerLimit).toBeUndefined();
+	});
+});
+
+describe("the reviewer of a change made on a Relay model", () => {
+	const PROVIDER = "faux-relay-review";
+	let faux: FauxProviderRegistration;
+	let models: ModelRegistry;
+	let calls: { model: string; attempts: number }[];
+
+	beforeEach(() => {
+		faux = registerFauxProvider({
+			provider: PROVIDER,
+			models: [
+				{ id: "verifier", cost: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
+				{ id: "deepseek", cost: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
+				{ id: "gptoss", cost: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
+			],
+		});
+		const auth = AuthStorage.inMemory();
+		auth.setRuntimeApiKey(PROVIDER, "faux-key");
+		models = ModelRegistry.inMemory(auth);
+		models.registerProvider(PROVIDER, {
+			baseUrl: faux.getModel().baseUrl,
+			apiKey: "faux-key",
+			api: faux.api,
+			models: faux.models.map((model) => ({
+				id: model.id,
+				name: model.name,
+				api: model.api,
+				reasoning: model.reasoning,
+				input: model.input,
+				cost: model.cost,
+				contextWindow: model.contextWindow,
+				maxTokens: model.maxTokens,
+				baseUrl: model.baseUrl,
+			})),
+		});
+		calls = [];
+		faux.setResponses(
+			Array.from(
+				{ length: 10 },
+				(): FauxResponseFactory => (context, _options, _state, model) => {
+					const user = context.messages
+						.map((message) =>
+							typeof message.content === "string"
+								? message.content
+								: message.content.map((part) => (part.type === "text" ? part.text : "")).join("\n"),
+						)
+						.join("\n");
+					const letters = [...user.matchAll(/^Attempt ([A-H]):/gmu)].map((match) => match[1]);
+					calls.push({ model: model.id, attempts: letters.length });
+					return fauxAssistantMessage(
+						JSON.stringify({
+							reviews: letters.map((attempt) => ({
+								attempt,
+								verdict: "merge",
+								problems: [],
+								compared: "",
+								unverified: [],
+							})),
+						}),
+					);
+				},
+			),
+		);
+	});
+
+	afterEach(() => faux.unregister());
+
+	it("is a Relay model of another family, one call per reviewer; other changes keep the verifier's", async () => {
+		const call = (id: string) => ({ model: models.find(PROVIDER, id)!, registry: models });
+		const ctx = {
+			task: {
+				id: "t0001",
+				repoDir: "/work/app",
+				projectKey: "acme/app",
+				request: "Add a flag",
+				baseCommit: "a".repeat(40),
+				budgetUsd: 5,
+			},
+			profile: { kind: "feature", difficulty: "easy", runnable: { ok: true, checks: [] }, reason: "" },
+			call: call("verifier"),
+			runner: undefined,
+			machine: {},
+			commands: { initialize: [], maintenance: [], gates: [] },
+			rules: verifyRules(),
+			budget: new VerifyBudget(10),
+			timeoutMs: 1000,
+			log: () => {},
+			relayReviewer: (codeModel: string) =>
+				codeModel === "relay/qwen3-coder-next"
+					? call("deepseek")
+					: codeModel === "relay/devstral-2"
+						? call("gptoss")
+						: undefined,
+		} as unknown as VerifyContext;
+		const reviews = await crossReview(ctx, [
+			{ armId: "a1", diff: "diff a1", harness: "relay", model: "relay/qwen3-coder-next" },
+			{ armId: "a2", diff: "diff a2", harness: "relay", model: "relay/devstral-2" },
+			{ armId: "a3", diff: "diff a3", harness: "relay", model: "anthropic/claude-sonnet-5-5" },
+		]);
+		expect(reviews.get("a1")?.check.by).toBe(`${PROVIDER}/deepseek`);
+		expect(reviews.get("a2")?.check.by).toBe(`${PROVIDER}/gptoss`);
+		expect(reviews.get("a3")?.check.by).toBe(`${PROVIDER}/verifier`);
+		expect(reviews.get("a1")?.check.passed).toBe(true);
+		expect(calls.map((each) => each.model).sort()).toEqual(["deepseek", "gptoss", "verifier"]);
+		expect(calls.every((each) => each.attempts === 1)).toBe(true);
 	});
 });
