@@ -92,6 +92,11 @@ export interface BedrockOptions extends StreamOptions {
 	 * JSON shape, which the SDK reads as an unknown error.
 	 */
 	mapError?: (error: unknown) => unknown;
+	/**
+	 * Whether to send Converse `cachePoint` blocks, when the caller knows (Relay's roster says which of its models
+	 * cache). Unset: decided from the model id, as before (Claude 3.5 Haiku, 3.7 Sonnet and 4.x and later).
+	 */
+	promptCaching?: boolean;
 }
 
 type Block = (TextContent | ThinkingContent | ToolCall) & { index?: number; partialJson?: string };
@@ -221,8 +226,8 @@ export const streamBedrock: StreamFunction<"bedrock-converse-stream", BedrockOpt
 			const cacheRetention = resolveCacheRetention(options.cacheRetention);
 			let commandInput = {
 				modelId: model.id,
-				messages: convertMessages(context, model, cacheRetention),
-				system: buildSystemPrompt(context.systemPrompt, model, cacheRetention),
+				messages: convertMessages(context, model, cacheRetention, options.promptCaching),
+				system: buildSystemPrompt(context.systemPrompt, model, cacheRetention, options.promptCaching),
 				inferenceConfig: {
 					...(options.maxTokens !== undefined && { maxTokens: options.maxTokens }),
 					...(options.temperature !== undefined &&
@@ -647,12 +652,13 @@ function buildSystemPrompt(
 	systemPrompt: string | undefined,
 	model: Model<"bedrock-converse-stream">,
 	cacheRetention: CacheRetention,
+	promptCaching?: boolean,
 ): SystemContentBlock[] | undefined {
 	if (!systemPrompt) return undefined;
 
 	const blocks: SystemContentBlock[] = [{ text: sanitizeSurrogates(systemPrompt) }];
 
-	if (cacheRetention !== "none" && supportsPromptCaching(model)) {
+	if (cacheRetention !== "none" && (promptCaching ?? supportsPromptCaching(model))) {
 		blocks.push({
 			cachePoint: { type: CachePointType.DEFAULT, ...(cacheRetention === "long" ? { ttl: CacheTTL.ONE_HOUR } : {}) },
 		});
@@ -670,6 +676,7 @@ function convertMessages(
 	context: Context,
 	model: Model<"bedrock-converse-stream">,
 	cacheRetention: CacheRetention,
+	promptCaching?: boolean,
 ): Message[] {
 	const result: Message[] = [];
 	const transformedMessages = transformMessages(context.messages, model, normalizeToolCallId);
@@ -804,7 +811,7 @@ function convertMessages(
 	}
 
 	// Add cache point to the last user message for supported Claude models when caching is enabled
-	if (cacheRetention !== "none" && supportsPromptCaching(model) && result.length > 0) {
+	if (cacheRetention !== "none" && (promptCaching ?? supportsPromptCaching(model)) && result.length > 0) {
 		const lastMessage = result[result.length - 1];
 		if (lastMessage.role === ConversationRole.USER && lastMessage.content) {
 			(lastMessage.content as ContentBlock[]).push({

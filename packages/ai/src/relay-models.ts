@@ -53,6 +53,20 @@ export type RelayModelFamily =
 	| "Anthropic"
 	| (string & {});
 
+export interface RelayCaching {
+	/**
+	 * `implicit`: Bedrock caches repeated prefixes by itself. `explicit`: it caches at the request's cache points.
+	 * `none`: measured not to cache. `unknown`: no card or run says either way, so Relay counts no cache.
+	 */
+	mode: "implicit" | "explicit" | "none" | "unknown";
+	/** Whether Relay sends Converse `cachePoint` blocks: only where AWS says Converse takes them for this model. */
+	cachePoint: boolean;
+	/** AWS list price of a cached input token, per million, when it is published. */
+	cacheRead?: number;
+	/** Where this comes from. */
+	source: string;
+}
+
 export interface RelayRosterEntry {
 	slug: string;
 	label: string;
@@ -64,29 +78,68 @@ export interface RelayRosterEntry {
 	price?: { input: number; output: number };
 	contextWindow: number;
 	maxTokens: number;
+	/**
+	 * Prompt caching on Bedrock, from AWS's model cards and Relay's own runs (17 Nov 2026). An agent resends 60k to 70k
+	 * tokens of context on every call, so this decides what a long task costs more than the list price does.
+	 */
+	caching: RelayCaching;
 	/** Whether the gateway can call it today. Off entries are kept so turning one on is a one-line change. */
 	on: boolean;
 }
+
+/*
+ * Caching, read 17 Nov 2026. Bedrock's prompt caching page lists no model of the ten for explicit (cachePoint) caching
+ * on Converse. Kimi K3's model card: implicit caching by default; explicit caching on Responses, Chat Completions and
+ * InvokeModel, and "Converse doesn't support explicit caching for this model". Kimi K3.1 lists a cache-read price of
+ * $0.22 per million. A real agent run on Qwen3 Coder Next (bedrock-mantle) cached 0 of 11.9 million prompt tokens.
+ * Nothing else was found, so the rest are "unknown" and counted with no cache.
+ */
+const IMPLICIT_KIMI_K31: RelayCaching = {
+	mode: "implicit",
+	cachePoint: false,
+	cacheRead: 0.22,
+	source: "Bedrock lists a cache-read price of $0.22/M; Converse takes no cache points for Kimi (Kimi K3's card)",
+};
+const IMPLICIT_KIMI_K3: RelayCaching = {
+	mode: "implicit",
+	cachePoint: false,
+	source: "Kimi K3's model card: implicit caching by default, no explicit caching on Converse; no cache-read price found",
+};
+const MEASURED_NONE: RelayCaching = {
+	mode: "none",
+	cachePoint: false,
+	source: "a real agent run cached 0 of 11.9M prompt tokens (bedrock-mantle, 17 Nov 2026)",
+};
+const UNKNOWN: RelayCaching = {
+	mode: "unknown",
+	cachePoint: false,
+	source: "not on Bedrock's prompt caching list, and no model card or run says either way",
+};
+const EXPLICIT_LISTED: RelayCaching = {
+	mode: "explicit",
+	cachePoint: true,
+	source: "on Bedrock's prompt caching list for explicit cache points",
+};
 
 /**
  * THE BUILT-IN ROSTER, best first within each tier (the order a same-tier fallback walks). Context windows and output
  * limits are the providers' published figures as of 17 Nov 2026; the live roster may correct them.
  */
 export const RELAY_ROSTER: readonly RelayRosterEntry[] = [
-	entry("kimi-k3.1", "Kimi K3.1", "frontier", "Kimi", 4.4, 22, 256_000, 32_768),
-	entry("kimi-k3", "Kimi K3", "frontier", "Kimi", 3, 15, 256_000, 32_768),
-	entry("glm-5", "GLM-5", "standard", "GLM", 1, 3.2, 200_000, 32_768),
-	entry("qwen3-coder-next", "Qwen3 Coder Next", "standard", "Qwen", 0.5, 1.2, 256_000, 32_768),
-	entry("devstral-2", "Devstral 2", "standard", "Mistral", 0.4, 2, 256_000, 32_768),
-	entry("deepseek-v3.2", "DeepSeek V3.2", "standard", "DeepSeek", 0.62, 1.85, 163_840, 32_768),
-	entry("glm-4.7", "GLM-4.7", "standard", "GLM", 0.6, 2.2, 200_000, 32_768),
-	entry("gpt-oss-120b", "gpt-oss-120b", "small", "OpenAI", 0.15, 0.6, 128_000, 32_768),
-	entry("nemotron-super-3", "Nemotron Super 3", "small", "NVIDIA", 0.15, 0.65, 128_000, 32_768),
-	entry("qwen3-coder-30b", "Qwen3 Coder 30B", "small", "Qwen", 0.15, 0.6, 256_000, 32_768),
-	// Kept off until AWS allows them on Relay's account.
-	entry("claude-opus-5-5", "Claude Opus 5.5", "frontier", "Anthropic", 5, 25, 200_000, 64_000, false),
-	entry("claude-sonnet-5-5", "Claude Sonnet 5.5", "frontier", "Anthropic", 3, 15, 200_000, 64_000, false),
-	entry("gpt-6.1-sol", "GPT-6.1 Sol", "frontier", "OpenAI", 2, 10, 272_000, 64_000, false),
+	entry("kimi-k3.1", "Kimi K3.1", "frontier", "Kimi", 4.4, 22, 256_000, 32_768, IMPLICIT_KIMI_K31),
+	entry("kimi-k3", "Kimi K3", "frontier", "Kimi", 3, 15, 256_000, 32_768, IMPLICIT_KIMI_K3),
+	entry("glm-5", "GLM-5", "standard", "GLM", 1, 3.2, 200_000, 32_768, UNKNOWN),
+	entry("qwen3-coder-next", "Qwen3 Coder Next", "standard", "Qwen", 0.5, 1.2, 256_000, 32_768, MEASURED_NONE),
+	entry("devstral-2", "Devstral 2", "standard", "Mistral", 0.4, 2, 256_000, 32_768, UNKNOWN),
+	entry("deepseek-v3.2", "DeepSeek V3.2", "standard", "DeepSeek", 0.62, 1.85, 163_840, 32_768, UNKNOWN),
+	entry("glm-4.7", "GLM-4.7", "standard", "GLM", 0.6, 2.2, 200_000, 32_768, UNKNOWN),
+	entry("gpt-oss-120b", "gpt-oss-120b", "small", "OpenAI", 0.15, 0.6, 128_000, 32_768, UNKNOWN),
+	entry("nemotron-super-3", "Nemotron Super 3", "small", "NVIDIA", 0.15, 0.65, 128_000, 32_768, UNKNOWN),
+	entry("qwen3-coder-30b", "Qwen3 Coder 30B", "small", "Qwen", 0.15, 0.6, 256_000, 32_768, UNKNOWN),
+	// Kept off until AWS allows them on Relay's account. Bedrock's caching page lists all three for Converse cache points.
+	entry("claude-opus-5-5", "Claude Opus 5.5", "frontier", "Anthropic", 5, 25, 200_000, 64_000, EXPLICIT_LISTED, false),
+	entry("claude-sonnet-5-5", "Claude Sonnet 5.5", "frontier", "Anthropic", 3, 15, 200_000, 64_000, EXPLICIT_LISTED, false),
+	entry("gpt-6.1-sol", "GPT-6.1 Sol", "frontier", "OpenAI", 2, 10, 272_000, 64_000, EXPLICIT_LISTED, false),
 ];
 
 function entry(
@@ -98,9 +151,10 @@ function entry(
 	output: number,
 	contextWindow: number,
 	maxTokens: number,
+	caching: RelayCaching,
 	on = true,
 ): RelayRosterEntry {
-	return { slug, label, tier, family, listPrice: { input, output }, contextWindow, maxTokens, on };
+	return { slug, label, tier, family, listPrice: { input, output }, contextWindow, maxTokens, caching, on };
 }
 
 /** The gateway's base URL: `RELAY_MODELS_URL` when set, else relayevals.com's. Never ends in a slash. */
@@ -120,6 +174,43 @@ export function relayCustomerPrice(listPrice: { input: number; output: number })
 /** What a customer pays per million tokens for a roster entry: the live roster's price, else list plus 25%. */
 export function relayEntryPrice(entry: RelayRosterEntry): { input: number; output: number } {
 	return entry.price ?? relayCustomerPrice(entry.listPrice);
+}
+
+/** What a customer pays per million cached input tokens, when the model caches and the price is known. */
+export function relayEntryCacheReadPrice(entry: RelayRosterEntry): number | undefined {
+	const { caching } = entry;
+	if ((caching.mode !== "implicit" && caching.mode !== "explicit") || caching.cacheRead === undefined) return undefined;
+	return Math.round(caching.cacheRead * RELAY_MODELS_MARKUP * 1000) / 1000;
+}
+
+/**
+ * The shape of an agent's task, by difficulty: model calls, the context each resends, and what each writes. Starting
+ * estimates from 17 Nov 2026 (a long task resent 60k to 70k tokens a call, 11.9M in all); measured costs replace them
+ * once auto has results here (D-117).
+ */
+export const RELAY_TASK_SHAPES: Readonly<
+	Record<"easy" | "medium" | "hard", { calls: number; contextTokens: number; outputTokens: number }>
+> = {
+	easy: { calls: 10, contextTokens: 40_000, outputTokens: 800 },
+	medium: { calls: 30, contextTokens: 60_000, outputTokens: 1_000 },
+	hard: { calls: 120, contextTokens: 65_000, outputTokens: 1_200 },
+};
+
+/** The share of a call's context a caching model reads from its cache: all but what the last turn added. */
+export const RELAY_CACHED_SHARE = 0.9;
+
+/**
+ * What a task this hard is likely to cost a customer on a model, counting the cache only where the model caches and its
+ * cache price is known; every other model pays the full input price for every resent token.
+ */
+export function relayTaskEstimateUsd(entry: RelayRosterEntry, difficulty: "easy" | "medium" | "hard"): number {
+	const shape = RELAY_TASK_SHAPES[difficulty];
+	const price = relayEntryPrice(entry);
+	const cacheRead = relayEntryCacheReadPrice(entry);
+	const inputPerToken =
+		cacheRead === undefined ? price.input : RELAY_CACHED_SHARE * cacheRead + (1 - RELAY_CACHED_SHARE) * price.input;
+	const perCall = (shape.contextTokens * inputPerToken + shape.outputTokens * price.output) / 1_000_000;
+	return Math.round(shape.calls * perCall * 100) / 100;
 }
 
 /** A model's family from its slug, for a model the built-in roster does not know. */

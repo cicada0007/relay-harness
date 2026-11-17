@@ -21,6 +21,7 @@ import {
 	RELAY_MODELS_ERROR_PREFIX,
 	RELAY_ROSTER,
 	type RelayModelsError,
+	relayEntryCacheReadPrice,
 	relayEntryPrice,
 	relayModelsErrorFrom,
 	relayModelsErrorOf,
@@ -94,6 +95,8 @@ function relayStream(
 				...(options.apiKey ? { bearerToken: options.apiKey } : {}),
 				...(options.headers ? { extraHeaders: options.headers } : {}),
 				mapError: (error) => toRelayFailure(error, slug),
+				// Converse cache points only where AWS says Converse takes them for this model (the roster's `caching`).
+				promptCaching: relayRosterEntry(slug, roster)?.caching.cachePoint ?? false,
 			});
 			const iterator = inner[Symbol.asyncIterator]();
 			const first = await iterator.next();
@@ -194,13 +197,14 @@ function fallbackModel(
 	const entry = relayRosterEntry(slug, roster);
 	if (!entry) return undefined;
 	const price = relayEntryPrice(entry);
+	const cacheRead = relayEntryCacheReadPrice(entry) ?? price.input;
 	return {
 		...asked,
 		id: entry.slug,
 		name: entry.label,
 		contextWindow: entry.contextWindow,
 		maxTokens: Math.min(asked.maxTokens, entry.maxTokens),
-		cost: { input: price.input, output: price.output, cacheRead: price.input, cacheWrite: price.input },
+		cost: { input: price.input, output: price.output, cacheRead, cacheWrite: price.input },
 	};
 }
 

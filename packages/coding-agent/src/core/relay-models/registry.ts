@@ -9,6 +9,7 @@ import {
 	type Model,
 	RELAY_MODELS_API,
 	RELAY_MODELS_PROVIDER,
+	relayEntryCacheReadPrice,
 	relayEntryPrice,
 	relayModelsBaseUrl,
 } from "@relay/ai";
@@ -30,6 +31,8 @@ export function relayRegistryModels(state: RelayModelsState, env: NodeJS.Process
 	const baseUrl = relayModelsBaseUrl(env);
 	return state.models.map((offer) => {
 		const price = relayEntryPrice(offer);
+		// A cached token at its published cache price where the model caches; else at the input price, an upper bound.
+		const cacheRead = relayEntryCacheReadPrice(offer) ?? price.input;
 		return {
 			id: offer.slug,
 			name: offer.label,
@@ -38,8 +41,7 @@ export function relayRegistryModels(state: RelayModelsState, env: NodeJS.Process
 			baseUrl,
 			reasoning: false,
 			input: ["text"],
-			// Bedrock lists no cached price for these models, so a cached token is counted at the input price.
-			cost: { input: price.input, output: price.output, cacheRead: price.input, cacheWrite: price.input },
+			cost: { input: price.input, output: price.output, cacheRead, cacheWrite: price.input },
 			contextWindow: offer.contextWindow,
 			maxTokens: offer.maxTokens,
 		} as Model<Api>;

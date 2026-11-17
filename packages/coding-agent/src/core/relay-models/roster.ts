@@ -321,6 +321,11 @@ export function mergeRoster(live: RelayRosterAnswer | undefined, plan: RelayPlan
 			family: known?.family ?? relayFamilyOf(model.slug),
 			listPrice: known?.listPrice ?? model.price ?? { input: 0, output: 0 },
 			...(model.price ? { price: model.price } : {}),
+			caching: known?.caching ?? {
+				mode: "unknown",
+				cachePoint: false,
+				source: "not in this version's roster, so counted with no cache",
+			},
 			contextWindow: known?.contextWindow ?? 128_000,
 			maxTokens: known?.maxTokens ?? 16_384,
 			on: true,
