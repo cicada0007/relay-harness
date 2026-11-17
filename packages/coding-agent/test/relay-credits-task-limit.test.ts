@@ -154,7 +154,7 @@ describe("a Free task on Relay's models", () => {
 		return new QueueTaskRunner({
 			agentDir,
 			sessionDir: join(stateDir, "sessions"),
-			model: "relay/qwen3-coder-next",
+			model: "relay/glm-4.7",
 			limits: { gateRetries: 1 },
 			detectStuck: false,
 			customTools: [writeFile],
@@ -162,15 +162,15 @@ describe("a Free task on Relay's models", () => {
 	}
 
 	/**
-	 * A turn that writes `path`, sending 60,000 prompt tokens and writing 2,500, as a long task's calls do through Bedrock
-	 * with no caching: about $0.041 on Qwen3 Coder Next ($0.625 and $1.50 a million), so the 13th call passes $0.50.
+	 * A turn that writes `path`, sending 48,000 prompt tokens and writing 1,900, as a long task's calls do through Bedrock
+	 * with no caching: about $0.041 on GLM-4.7 ($0.75 and $2.75 a million), so the 13th call passes $0.50.
 	 */
 	const writes = (path: string): FakeAnswer => ({
 		kind: "tool",
 		name: "write_file",
 		args: { path },
-		input: 60_000,
-		output: 2_500,
+		input: 48_000,
+		output: 1_900,
 	});
 
 	const limitHeaders = () =>

@@ -169,27 +169,25 @@ describe("the screens' words", () => {
 	it("4 · how the task runs: the model, the estimate and the limit", () => {
 		const estimate = estimateRange(0.26);
 		expect(
-			taskRunRows({ model: "Qwen3 Coder Next", estimate, limit: 0.5, plan: "free", asks: false, askOver: 1 }).map(
-				words,
-			),
+			taskRunRows({ model: "GLM-4.7", estimate, limit: 0.5, plan: "free", asks: false, askOver: 1 }).map(words),
 		).toEqual([
-			"    Model   Qwen3 Coder Next            about $0.26",
+			"    Model   GLM-4.7                     about $0.26",
 			"    Limit   stops at $0.50 a task on Free · your work is kept",
 			"    Started on its own. Tasks expected over $1 ask first.",
 		]);
-		// D-117's estimate of a hard task on Qwen3 Coder Next, which does not cache: about $5.09.
-		const qwen = relayRosterEntry("qwen3-coder-next");
+		// D-117's estimate of a hard task on GLM-4.7, whose caching is unknown so counted as none: about $6.25.
+		const qwen = relayRosterEntry("glm-4.7");
 		const big = estimateRange(relayTaskEstimateUsd(qwen!, "hard"));
-		expect(big).toEqual({ usd: 5.09, lowUsd: 2.55, highUsd: 7.64 });
+		expect(big).toEqual({ usd: 6.25, lowUsd: 3.13, highUsd: 9.38 });
 		const rows = taskRunRows({
-			model: "Qwen3 Coder Next",
+			model: "GLM-4.7",
 			estimate: big,
 			limit: 5,
 			plan: "pro",
 			asks: true,
 			askOver: 1,
 		});
-		expect(words(rows[0]!)).toBe("    Model   Qwen3 Coder Next            about $2.55–$7.64");
+		expect(words(rows[0]!)).toBe("    Model   GLM-4.7                     about $3.13–$9.38");
 		// Past the limit: said before it starts, with the way out.
 		expect(words(rows[3]!)).toBe(
 			"    Likely more than its $5.00 limit: it stops there with its work kept. Your own Claude or ChatGPT plan runs it for nothing.",
@@ -299,27 +297,27 @@ describe("the task card's gate", () => {
 
 	it("estimates with D-117's estimate, at the live roster's price when the site answered", () => {
 		const live = {
-			models: [{ slug: "qwen3-coder-next", tier: "standard" as const, price: { input: 2, output: 2 } }],
+			models: [{ slug: "glm-4.7", tier: "standard" as const, price: { input: 2, output: 2 } }],
 		};
 		const gate = creditsGateFor(draft("easy"), {
-			model: "relay/qwen3-coder-next",
+			model: "relay/glm-4.7",
 			balance: 9.52,
 			plan: "free",
 			cloud: true,
 			state: roster("free", live),
 		});
 		// 10 calls × (40,000 × $2 + 800 × $2) a million = $0.82.
-		expect(gate?.kind === "run" && words(gate.rows[0]!)).toBe("    Model   Qwen3 Coder Next            about $0.82");
-		// The built-in roster's price until it has: $0.26.
+		expect(gate?.kind === "run" && words(gate.rows[0]!)).toBe("    Model   GLM-4.7                     about $0.82");
+		// The built-in roster's price until it has: $0.32.
 		const builtIn = creditsGateFor(draft("easy"), {
-			model: "relay/qwen3-coder-next",
+			model: "relay/glm-4.7",
 			balance: 9.52,
 			plan: "free",
 			cloud: true,
 			state: roster("free"),
 		});
 		expect(builtIn?.kind === "run" && words(builtIn.rows[0]!)).toBe(
-			"    Model   Qwen3 Coder Next            about $0.26",
+			"    Model   GLM-4.7                     about $0.32",
 		);
 		// Off, nothing is said: the queue could not run it on Relay's models.
 		expect(

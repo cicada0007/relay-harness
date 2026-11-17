@@ -364,7 +364,7 @@ export function isRelayModelName(name: string | undefined): boolean {
 	return typeof name === "string" && name.startsWith(`${RELAY_MODELS_PROVIDER}/`);
 }
 
-/** "Qwen3 Coder Next" for `relay/qwen3-coder-next`; the slug itself for one the roster does not know. */
+/** "GLM-4.7" for `relay/glm-4.7`; the slug itself for one the roster does not know. */
 export function relayModelLabel(name: string, roster: readonly RelayRosterEntry[] = RELAY_ROSTER): string {
 	return relayRosterEntry(name, roster)?.label ?? relaySlugOf(name);
 }

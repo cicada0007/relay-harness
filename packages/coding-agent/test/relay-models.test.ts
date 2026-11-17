@@ -39,8 +39,11 @@ import { saveRelayAccount } from "../src/core/relay-account/store.js";
 import { RelayCombination } from "../src/core/relay-models/combination.js";
 import { learnedSwap, relayModelStats } from "../src/core/relay-models/learn.js";
 import {
+	familyOf,
+	relayChatModel,
 	relayFinalCheck,
 	relayHelper,
+	relayModelsTable,
 	relayPlanner,
 	relayReviewerFor,
 	relayTaskPicks,
@@ -187,14 +190,14 @@ describe("Relay models in the model registry", () => {
 	it("are listed under relay at the customer's price, signed in with the account's token and Relay's headers", async () => {
 		signIn();
 		const models = registry();
-		const qwen = models.find("relay", "qwen3-coder-next");
+		const qwen = models.find("relay", "glm-4.7");
 		expect(qwen).toMatchObject({
 			api: "relay-models",
-			name: "Qwen3 Coder Next",
+			name: "GLM-4.7",
 			baseUrl: "https://relayevals.com/api/models",
 		});
-		expect(qwen?.cost.input).toBeCloseTo(0.625, 6);
-		expect(qwen?.cost.output).toBeCloseTo(1.5, 6);
+		expect(qwen?.cost.input).toBeCloseTo(0.75, 6);
+		expect(qwen?.cost.output).toBeCloseTo(2.75, 6);
 		expect(models.getProviderDisplayName("relay")).toBe("Relay models");
 		models.setRelayTask({ id: "t0007", limitUsd: () => 0.5 });
 		const auth = await models.getApiKeyAndHeaders(qwen!);
@@ -223,11 +226,11 @@ describe("Relay models in the model registry", () => {
 		).toBe(false);
 	});
 
-	it("are what a session starts on only when nothing of the person's own can run: Qwen3 Coder Next", async () => {
+	it("are what a session starts on only when nothing of the person's own can run: GLM-4.7", async () => {
 		signIn();
 		const models = registry();
 		const nothingElse = await findInitialModel({ scopedModels: [], isContinuing: false, modelRegistry: models });
-		expect(`${nothingElse.model?.provider}/${nothingElse.model?.id}`).toBe("relay/qwen3-coder-next");
+		expect(`${nothingElse.model?.provider}/${nothingElse.model?.id}`).toBe("relay/glm-4.7");
 		const auth = AuthStorage.inMemory();
 		auth.setRuntimeApiKey("anthropic", "own-key");
 		const own = ModelRegistry.create(auth, join(agentDir, "models.json"), join(agentDir, "catalog.json"));
@@ -245,7 +248,7 @@ describe("Relay models in the model registry", () => {
 		try {
 			const models = registry();
 			models.setRelayTask({ id: "t0003", limitUsd: () => 5 });
-			const model = models.find("relay", "qwen3-coder-next")!;
+			const model = models.find("relay", "glm-4.7")!;
 			const auth = await models.getApiKeyAndHeaders(model);
 			if (!auth.ok) throw new Error(auth.error);
 			const reply = await streamSimple(
@@ -256,7 +259,7 @@ describe("Relay models in the model registry", () => {
 			expect(reply.errorMessage).toBeUndefined();
 			expect(reply.stopReason).toBe("stop");
 			const [call] = gateway.requests;
-			expect(call?.path).toBe("/api/models/model/qwen3-coder-next/converse-stream");
+			expect(call?.path).toBe("/api/models/model/glm-4.7/converse-stream");
 			expect(call?.headers).toMatchObject({
 				authorization: "Bearer account-token",
 				"x-relay-task": "t0003",
@@ -269,77 +272,116 @@ describe("Relay models in the model registry", () => {
 	});
 });
 
-describe("auto's picks on Relay models", () => {
+describe("auto's picks on Relay models (D-119)", () => {
 	it("follows the table for each difficulty, with a reviewer of another family", () => {
 		const pro = onState("pro");
 		expect(relayTaskPicks(pro, "easy")).toEqual({
-			coder: "relay/qwen3-coder-next",
-			retry: "relay/devstral-2",
-			reviewer: "relay/gpt-oss-120b",
+			coder: "relay/glm-4.7",
+			retry: "relay/minimax-m2.5",
+			reviewer: "relay/kimi-k2.5",
 		});
-		expect(relayTaskPicks(pro, "medium")).toEqual({
-			coder: "relay/qwen3-coder-next",
-			retry: "relay/devstral-2",
+		expect(relayTaskPicks(pro, "medium", undefined, "feature")).toEqual({
+			coder: "relay/glm-4.7",
+			retry: "relay/minimax-m2.5",
 			reviewer: "relay/deepseek-v3.2",
 		});
+		expect(relayTaskPicks(pro, "medium", undefined, "bug")?.reviewer).toBe("relay/deepseek-v3.2");
+		// A refactor is reviewed by Kimi K2.5: DeepSeek V3.2 was weakest on refactors (76%).
+		expect(relayTaskPicks(pro, "medium", undefined, "refactor")?.reviewer).toBe("relay/kimi-k2.5");
 		expect(relayTaskPicks(pro, "hard")).toEqual({
 			coder: "relay/kimi-k3.1",
-			retry: "relay/glm-5",
+			retry: "relay/glm-4.7",
 			reviewer: "relay/glm-5",
 		});
+		expect(relayPlanner(pro)).toBe("relay/kimi-k3.1");
+		expect(relayChatModel(pro)).toBe("relay/glm-4.7");
 	});
 
-	it("on Free, no frontier: GLM-5 codes and plans a hard task, DeepSeek V3.2 tries again and reviews", () => {
+	it("on Free, no frontier: GLM-4.7 writes a hard task, MiniMax M2.5 tries again, DeepSeek V3.2 reviews, GLM-5 plans", () => {
 		const free = onState("free");
 		expect(relayTaskPicks(free, "hard")).toEqual({
-			coder: "relay/glm-5",
-			retry: "relay/deepseek-v3.2",
+			coder: "relay/glm-4.7",
+			retry: "relay/minimax-m2.5",
 			reviewer: "relay/deepseek-v3.2",
 		});
 		expect(relayPlanner(free)).toBe("relay/glm-5");
-		expect(relayPlanner(onState("pro"))).toBe("relay/kimi-k3.1");
+	});
+
+	it("DeepSeek V3.2 and Nemotron Super 3 never write code, whatever the table or the plan says", () => {
+		for (const plan of ["free", "pro"] as const) {
+			for (const difficulty of ["easy", "medium", "hard"] as const) {
+				for (const kind of ["feature", "bug", "refactor", "test"] as const) {
+					const picks = relayTaskPicks(onState(plan), difficulty, undefined, kind);
+					for (const writer of [picks?.coder, picks?.retry]) {
+						expect(writer, `${plan} ${difficulty} ${kind}`).not.toMatch(/deepseek|nemotron/u);
+					}
+				}
+			}
+		}
+		// Even when nothing else of the tier is left: a table naming a reviewer as coder gets a writer instead.
+		const table = { ...relayModelsTable()!, picks: { ...relayModelsTable()!.picks } };
+		table.picks.easy = { coder: "deepseek-v3.2", retry: "nemotron-super-3", reviewer: ["kimi-k2.5"] };
+		const picks = relayTaskPicks(onState("pro"), "easy", table);
+		expect(picks?.coder).not.toMatch(/deepseek|nemotron/u);
+		expect(picks?.retry).not.toMatch(/deepseek|nemotron/u);
 	});
 
 	it("never reviews code with its own family", () => {
 		const pro = onState("pro");
-		// GLM-5's second attempt on a hard task: not GLM-5, but DeepSeek V3.2.
-		expect(relayReviewerFor(pro, "hard", "relay/glm-5")).toBe("relay/deepseek-v3.2");
-		// Free: DeepSeek's own retry is reviewed by gpt-oss-120b.
-		expect(relayReviewerFor(onState("free"), "hard", "relay/deepseek-v3.2")).toBe("relay/gpt-oss-120b");
-		// Easy: gpt-oss-120b reviews Qwen's and Mistral's code.
-		expect(relayReviewerFor(pro, "easy", "relay/devstral-2")).toBe("relay/gpt-oss-120b");
+		// GLM-4.7's second attempt on a hard task: not GLM-5, but DeepSeek V3.2.
+		expect(relayReviewerFor(pro, "hard", "relay/glm-4.7")).toBe("relay/deepseek-v3.2");
+		expect(relayReviewerFor(pro, "hard", "relay/kimi-k3.1")).toBe("relay/glm-5");
+		// Easy: Kimi K2.5 reviews GLM's and MiniMax's code, and Kimi code goes to DeepSeek V3.2.
+		expect(relayReviewerFor(pro, "easy", "relay/minimax-m2.5")).toBe("relay/kimi-k2.5");
+		expect(relayReviewerFor(pro, "easy", "relay/kimi-k3")).toBe("relay/deepseek-v3.2");
+		// A refactor written by Kimi: not Kimi K2.5, DeepSeek V3.2.
+		expect(relayReviewerFor(pro, "medium", "relay/kimi-k2.5", undefined, "refactor")).toBe("relay/deepseek-v3.2");
+		for (const plan of ["free", "pro"] as const) {
+			for (const difficulty of ["easy", "medium", "hard"] as const) {
+				for (const kind of ["feature", "refactor"] as const) {
+					const state = onState(plan);
+					const picks = relayTaskPicks(state, difficulty, undefined, kind)!;
+					for (const code of [picks.coder, picks.retry]) {
+						const reviewer = relayReviewerFor(state, difficulty, code, undefined, kind)!;
+						expect(familyOf(state, reviewer), `${plan} ${difficulty} ${kind} ${code}`).not.toBe(
+							familyOf(state, code),
+						);
+					}
+				}
+			}
+		}
 	});
 
-	it("the final check is of a family none of the pieces was written in", () => {
+	it("the final check is GLM-5, never of a family that wrote the kept code, else DeepSeek V3.2", () => {
 		const pro = onState("pro");
-		expect(relayFinalCheck(pro, ["relay/qwen3-coder-next", "relay/kimi-k3.1"])).toBe("relay/glm-5");
-		expect(relayFinalCheck(pro, ["relay/qwen3-coder-next", "relay/glm-5"])).toBe("relay/deepseek-v3.2");
-		expect(relayFinalCheck(pro, ["relay/glm-5", "relay/deepseek-v3.2"])).toBe("relay/gpt-oss-120b");
+		expect(relayFinalCheck(pro, ["relay/kimi-k3.1", "relay/minimax-m2.5"])).toBe("relay/glm-5");
+		expect(relayFinalCheck(pro, ["relay/glm-4.7", "relay/kimi-k3.1"])).toBe("relay/deepseek-v3.2");
 	});
 
-	it("helpers are Nemotron Super 3, then Qwen3 Coder 30B", () => {
+	it("helpers are Kimi K2.5, then MiniMax M2.5", () => {
 		const pro = onState("pro");
-		expect(relayHelper(pro)).toBe("relay/nemotron-super-3");
-		const noNemotron: On = {
+		expect(relayHelper(pro)).toBe("relay/kimi-k2.5");
+		const noK25: On = {
 			...pro,
-			models: pro.models.map((model) => (model.slug === "nemotron-super-3" ? { ...model, allowed: false } : model)),
+			models: pro.models.map((model) => (model.slug === "kimi-k2.5" ? { ...model, allowed: false } : model)),
 		};
-		expect(relayHelper(noNemotron)).toBe("relay/qwen3-coder-30b");
+		expect(relayHelper(noK25)).toBe("relay/minimax-m2.5");
 	});
 
-	it("a pick this account may not use goes to the same tier, never a dearer one", () => {
+	it("a pick this account may not use goes to another family of the same tier, never a dearer one", () => {
 		const pro = onState("pro");
-		const noQwen: On = {
+		const noGlm47: On = {
 			...pro,
-			models: pro.models.map((model) => (model.slug === "qwen3-coder-next" ? { ...model, allowed: false } : model)),
+			models: pro.models.map((model) => (model.slug === "glm-4.7" ? { ...model, allowed: false } : model)),
 		};
-		expect(relayTaskPicks(noQwen, "easy")?.coder).toBe("relay/glm-5");
-		const smallOnly: On = {
+		// Not GLM-5 (same family), not DeepSeek V3.2 (never writes): MiniMax M2.5.
+		expect(relayTaskPicks(noGlm47, "easy")?.coder).toBe("relay/minimax-m2.5");
+		const noKimi31: On = {
 			...pro,
-			models: pro.models.map((model) => ({ ...model, allowed: model.tier === "small" })),
+			models: pro.models.map((model) => (model.slug === "kimi-k3.1" ? { ...model, allowed: false } : model)),
 		};
-		// Standard is gone: a cheaper tier, not a dearer one.
-		expect(relayTaskPicks(smallOnly, "medium")?.coder).toBe("relay/gpt-oss-120b");
+		// Kimi K3 is the only frontier left, and the same family: a cheaper tier's writer of another family.
+		expect(relayTaskPicks(noKimi31, "hard")?.coder).toBe("relay/glm-4.7");
 	});
 });
 
@@ -365,29 +407,27 @@ describe("what auto learns", () => {
 			stats: relayModelStats(outcomes),
 			kind: "feature",
 			difficulty: "medium",
-			pick: "relay/qwen3-coder-next",
+			pick: "relay/glm-4.7",
 			minSamples: 5,
 			may: () => true,
 		});
 
 	it("never from fewer than the minimum samples, for either model", () => {
-		expect(swap([...many("relay/qwen3-coder-next", 1, 5), ...many("relay/glm-5", 4, 4)])).toBeUndefined();
-		expect(swap([...many("relay/qwen3-coder-next", 1, 4), ...many("relay/glm-5", 5, 5)])).toBeUndefined();
+		expect(swap([...many("relay/glm-4.7", 1, 5), ...many("relay/glm-5", 4, 4)])).toBeUndefined();
+		expect(swap([...many("relay/glm-4.7", 1, 4), ...many("relay/glm-5", 5, 5)])).toBeUndefined();
 	});
 
 	it("swaps for the model proven more often here", () => {
-		const learned = swap([...many("relay/qwen3-coder-next", 2, 5), ...many("relay/glm-5", 5, 6)]);
+		const learned = swap([...many("relay/glm-4.7", 2, 5), ...many("relay/glm-5", 5, 6)]);
 		expect(learned?.model).toBe("relay/glm-5");
 		expect(learned?.why).toMatch(/GLM-5 was proven 5 of 6 times/u);
 	});
 
 	it("between two proven as often, takes the cheaper", () => {
-		expect(swap([...many("relay/qwen3-coder-next", 4, 5, 0.2), ...many("relay/devstral-2", 4, 5, 0.1)])?.model).toBe(
-			"relay/devstral-2",
+		expect(swap([...many("relay/glm-4.7", 4, 5, 0.2), ...many("relay/minimax-m2.5", 4, 5, 0.1)])?.model).toBe(
+			"relay/minimax-m2.5",
 		);
-		expect(
-			swap([...many("relay/qwen3-coder-next", 4, 5, 0.1), ...many("relay/devstral-2", 4, 5, 0.2)]),
-		).toBeUndefined();
+		expect(swap([...many("relay/glm-4.7", 4, 5, 0.1), ...many("relay/minimax-m2.5", 4, 5, 0.2)])).toBeUndefined();
 	});
 });
 
@@ -406,47 +446,59 @@ describe("the router on Relay models", () => {
 		baseCommit: "a".repeat(40),
 		budgetUsd: 5,
 	};
-	const profile = (difficulty: TaskDifficulty): TaskProfile => ({
-		kind: "feature",
+	const profile = (difficulty: TaskDifficulty, kind: TaskKind = "feature"): TaskProfile => ({
+		kind,
 		difficulty,
 		runnable: { ok: true, checks: ["npm test"] },
 		reason: "made up",
 	});
-	const plan = (difficulty: TaskDifficulty, state: On = onState("pro"), extra: { race?: boolean } = {}) =>
+	const plan = (
+		difficulty: TaskDifficulty,
+		state: On = onState("pro"),
+		extra: { race?: boolean } = {},
+		kind: TaskKind = "feature",
+	) =>
 		planRoute({
 			task,
-			profile: profile(difficulty),
+			profile: profile(difficulty, kind),
 			rules: RULES,
 			minSamples: 5,
 			usability: NO_AGENTS,
 			relayModels: { state, minSamples: 5, ...extra },
 		});
 
-	it("an easy task: Qwen3 Coder Next first, Devstral 2 only if a check fails, gpt-oss-120b reviews", () => {
+	it("an easy task: GLM-4.7 first, MiniMax M2.5 only if a check fails, Kimi K2.5 reviews", () => {
 		const route = plan("easy");
 		expect(route.arms.map((arm) => [arm.harness, arm.auto?.model])).toEqual([
-			["relay", "relay/qwen3-coder-next"],
-			["relay", "relay/devstral-2"],
+			["relay", "relay/glm-4.7"],
+			["relay", "relay/minimax-m2.5"],
 		]);
 		expect(route.reason).toContain(
-			"On Relay models: Qwen3 Coder Next writes it, Devstral 2 tries again only if a check fails and gpt-oss-120b reviews.",
+			"On Relay models: GLM-4.7 writes it, MiniMax M2.5 tries again only if a check fails and Kimi K2.5 reviews.",
 		);
 	});
 
-	it("a hard task: Kimi K3.1 and GLM-5, racing only with meta.race", () => {
-		expect(plan("hard").arms.map((arm) => arm.auto?.model)).toEqual(["relay/kimi-k3.1", "relay/glm-5"]);
+	it("a medium task: DeepSeek V3.2 reviews a feature, Kimi K2.5 a refactor", () => {
+		expect(plan("medium").reason).toContain(
+			"GLM-4.7 writes it, MiniMax M2.5 tries again only if a check fails and DeepSeek V3.2 reviews.",
+		);
+		expect(plan("medium", onState("pro"), {}, "refactor").reason).toContain("and Kimi K2.5 reviews.");
+	});
+
+	it("a hard task: Kimi K3.1 and GLM-4.7, racing only with meta.race", () => {
+		expect(plan("hard").arms.map((arm) => arm.auto?.model)).toEqual(["relay/kimi-k3.1", "relay/glm-4.7"]);
 		expect(plan("hard").reason).toContain(
-			"Kimi K3.1 writes it, GLM-5 tries again only if a check fails and GLM-5 reviews Kimi K3.1's work and DeepSeek V3.2 reviews GLM-5's.",
+			"Kimi K3.1 writes it, GLM-4.7 tries again only if a check fails and GLM-5 reviews Kimi K3.1's work and DeepSeek V3.2 reviews GLM-4.7's.",
 		);
 		expect(plan("hard", onState("pro"), { race: true }).reason).toContain(
-			"Kimi K3.1 and GLM-5 work it at once, and the first proven stops the other",
+			"Kimi K3.1 and GLM-4.7 work it at once, and the first proven stops the other",
 		);
 	});
 
-	it("a hard task on Free: GLM-5, then DeepSeek V3.2", () => {
+	it("a hard task on Free: GLM-4.7, then MiniMax M2.5", () => {
 		expect(plan("hard", onState("free")).arms.map((arm) => arm.auto?.model)).toEqual([
-			"relay/glm-5",
-			"relay/deepseek-v3.2",
+			"relay/glm-4.7",
+			"relay/minimax-m2.5",
 		]);
 	});
 
@@ -487,10 +539,10 @@ describe("the run's combination line", () => {
 		const combination = new RelayCombination();
 		combination.setPlanner("relay/kimi-k3.1");
 		for (const [task, model] of [
-			["t1", "relay/qwen3-coder-next"],
-			["t2", "relay/qwen3-coder-next"],
+			["t1", "relay/glm-4.7"],
+			["t2", "relay/glm-4.7"],
 			["t3", "relay/kimi-k3.1"],
-			["t4", "relay/qwen3-coder-next"],
+			["t4", "relay/glm-4.7"],
 		] as const) {
 			combination.recordPiece(task, model);
 		}
@@ -498,22 +550,22 @@ describe("the run's combination line", () => {
 		combination.recordReviewer("relay/glm-5");
 		combination.recordReviewer("relay/glm-5");
 		expect(combination.words()).toBe(
-			"planned by Kimi K3.1 · 4 pieces: 3 on Qwen3 Coder Next, 1 on Kimi K3.1 · reviewed by DeepSeek V3.2 and GLM-5",
+			"planned by Kimi K3.1 · 4 pieces: 3 on GLM-4.7, 1 on Kimi K3.1 · reviewed by DeepSeek V3.2 and GLM-5",
 		);
-		expect(combination.codeModels().sort()).toEqual(["relay/kimi-k3.1", "relay/qwen3-coder-next"]);
+		expect(combination.codeModels().sort()).toEqual(["relay/glm-4.7", "relay/kimi-k3.1"]);
 		expect(new RelayCombination().words()).toBeUndefined();
 	});
 });
 
 describe("a gateway error on a queue task", () => {
 	const failed = (status: number, body: unknown): AssistantMessage => {
-		const typed = relayModelsErrorFrom(status, body, "qwen3-coder-next");
+		const typed = relayModelsErrorFrom(status, body, "glm-4.7");
 		return {
 			role: "assistant",
 			content: [],
 			api: "relay-models",
 			provider: "relay",
-			model: "qwen3-coder-next",
+			model: "glm-4.7",
 			usage: {
 				input: 0,
 				output: 0,
@@ -649,15 +701,15 @@ describe("the reviewer of a change made on a Relay model", () => {
 			timeoutMs: 1000,
 			log: () => {},
 			relayReviewer: (codeModel: string) =>
-				codeModel === "relay/qwen3-coder-next"
+				codeModel === "relay/glm-4.7"
 					? call("deepseek")
-					: codeModel === "relay/devstral-2"
+					: codeModel === "relay/minimax-m2.5"
 						? call("gptoss")
 						: undefined,
 		} as unknown as VerifyContext;
 		const reviews = await crossReview(ctx, [
-			{ armId: "a1", diff: "diff a1", harness: "relay", model: "relay/qwen3-coder-next" },
-			{ armId: "a2", diff: "diff a2", harness: "relay", model: "relay/devstral-2" },
+			{ armId: "a1", diff: "diff a1", harness: "relay", model: "relay/glm-4.7" },
+			{ armId: "a2", diff: "diff a2", harness: "relay", model: "relay/minimax-m2.5" },
 			{ armId: "a3", diff: "diff a3", harness: "relay", model: "anthropic/claude-sonnet-5-5" },
 		]);
 		expect(reviews.get("a1")?.check.by).toBe(`${PROVIDER}/deepseek`);
@@ -676,32 +728,24 @@ describe("auto weighs what a task costs (D-117)", () => {
 		}
 	});
 
-	it("takes a caching model of the same tier or above that solved as much, when it costs less per task", () => {
+	it("takes a caching writer of the same tier or above that passed as much of the exam, when it costs less per task", () => {
 		const pro = onState("pro");
-		// Suppose GLM-5 cached at $0.10 a million: a long task on it would cost less than on Qwen3 Coder Next.
-		const cachedGlm: On = {
+		const cached = (slug: string, cacheRead: number): On => ({
 			...pro,
 			models: pro.models.map((model) =>
-				model.slug === "glm-5"
-					? { ...model, caching: { mode: "implicit", cachePoint: false, cacheRead: 0.1, source: "test" } }
+				model.slug === slug
+					? { ...model, caching: { mode: "implicit", cachePoint: false, cacheRead, source: "test" } }
 					: model,
 			),
-		};
-		const picks = relayTaskPicks(cachedGlm, "medium");
-		expect(picks?.coder).toBe("relay/glm-5");
-		expect(picks?.learned).toMatch(/GLM-5 caches the context/u);
-		// Its reviewer is still of another family than GLM.
+		});
+		// Suppose Kimi K3 published a cache price of $0.01 a million: a medium task would cost less on it than on GLM-4.7.
+		const picks = relayTaskPicks(cached("kimi-k3", 0.01), "medium");
+		expect(picks?.coder).toBe("relay/kimi-k3");
+		expect(picks?.learned).toMatch(/Kimi K3 caches the context/u);
 		expect(picks?.reviewer).toBe("relay/deepseek-v3.2");
-		// A model that solved less of the exam never replaces the pick.
-		const cachedNemotron: On = {
-			...pro,
-			models: pro.models.map((model) =>
-				model.slug === "devstral-2"
-					? { ...model, caching: { mode: "implicit", cachePoint: false, cacheRead: 0.01, source: "test" } }
-					: model,
-			),
-		};
-		expect(relayTaskPicks(cachedNemotron, "medium")?.coder).toBe("relay/qwen3-coder-next");
+		// A model that passed less of the exam never replaces the pick, nor one that never writes code.
+		expect(relayTaskPicks(cached("minimax-m2.5", 0.001), "medium")?.coder).toBe("relay/glm-4.7");
+		expect(relayTaskPicks(cached("deepseek-v3.2", 0.001), "medium")?.coder).toBe("relay/glm-4.7");
 	});
 });
 
@@ -758,11 +802,11 @@ describe("a model the person picked by hand is never swapped (D-117)", () => {
 		setBedrockProviderModule(bedrockProviderModule);
 		try {
 			gateway.answer = (slug) =>
-				slug === "qwen3-coder-next"
+				slug === "glm-4.7"
 					? { kind: "error", status: 503, body: { error: "model_unavailable" } }
 					: { kind: "text", text: "ok" };
 			const models = registry();
-			const model = models.find("relay", "qwen3-coder-next")!;
+			const model = models.find("relay", "glm-4.7")!;
 			const ask = async () => {
 				const auth = await models.getApiKeyAndHeaders(model);
 				if (!auth.ok) throw new Error(auth.error);
@@ -774,19 +818,19 @@ describe("a model the person picked by hand is never swapped (D-117)", () => {
 			};
 			// Auto's pick: the next of its tier answers.
 			const auto = await ask();
-			expect(auto.responseModel).toBe("devstral-2");
+			expect(auto.responseModel).toBe("minimax-m2.5");
 			// Picked with /model: never swapped.
-			models.setRelayHandPicked(() => "relay/qwen3-coder-next");
+			models.setRelayHandPicked(() => "relay/glm-4.7");
 			gateway.requests.length = 0;
 			const picked = await ask();
-			expect(gateway.requests.map((each) => each.slug)).toEqual(["qwen3-coder-next"]);
+			expect(gateway.requests.map((each) => each.slug)).toEqual(["glm-4.7"]);
 			expect(picked.stopReason).toBe("error");
 			expect(picked.errorMessage).toBe(
-				"Qwen3 Coder Next, the model you picked, cannot be reached right now. Pick another with /model.",
+				"GLM-4.7, the model you picked, cannot be reached right now. Pick another with /model.",
 			);
 			// A queue task on it stops, saying so.
 			const limit = lastModelFailure([picked])?.providerLimit;
-			expect(limit?.what).toBe("Qwen3 Coder Next, the model you picked, cannot be reached right now");
+			expect(limit?.what).toBe("GLM-4.7, the model you picked, cannot be reached right now");
 			expect(limit?.nextStep).toMatch(/^Pick another with \/model/u);
 		} finally {
 			await gateway.close();

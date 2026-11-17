@@ -18,7 +18,7 @@ const { stream: streamRelayModels, streamSimple: streamSimpleRelayModels } = rel
 
 const context: Context = { messages: [{ role: "user", content: "hello", timestamp: Date.now() }] };
 
-function model(base: string, slug = "qwen3-coder-next"): Model<typeof RELAY_MODELS_API> {
+function model(base: string, slug = "glm-4.7"): Model<typeof RELAY_MODELS_API> {
 	const entry = RELAY_ROSTER.find((each) => each.slug === slug)!;
 	const price = relayCustomerPrice(entry.listPrice);
 	return {
@@ -65,17 +65,17 @@ describe("the Relay provider", () => {
 		expect(reply.content).toEqual([{ type: "text", text: "hi there" }]);
 		expect(reply.api).toBe(RELAY_MODELS_API);
 		expect(reply.provider).toBe("relay");
-		expect(reply.model).toBe("qwen3-coder-next");
-		// Customer price: $0.50 and $1.20 list, plus 25%.
-		expect(reply.usage.cost.total).toBeCloseTo(0.625 + 1.5, 5);
+		expect(reply.model).toBe("glm-4.7");
+		// Customer price: $0.60 and $2.20 list, plus 25%.
+		expect(reply.usage.cost.total).toBeCloseTo(0.75 + 2.75, 5);
 		const [call] = gateway.requests;
-		expect(call?.path).toBe("/api/models/model/qwen3-coder-next/converse-stream");
+		expect(call?.path).toBe("/api/models/model/glm-4.7/converse-stream");
 		expect(call?.headers.authorization).toBe("Bearer account-token");
 		expect(call?.headers["x-relay-task"]).toBe("t0001");
 		expect(call?.headers["x-relay-task-limit-usd"]).toBe("0.50");
 		expect(call?.headers["x-relay-machine"]).toBe("producer:abc");
 		// A slug, never a Bedrock id, and no AWS signature.
-		expect(JSON.stringify(call?.body)).not.toContain("qwen.");
+		expect(JSON.stringify(call?.body)).not.toContain("zai.");
 		expect(call?.headers["x-amz-content-sha256"]).toBeUndefined();
 	});
 
@@ -116,60 +116,86 @@ describe("the Relay provider", () => {
 
 	it("falls back to the next model of the same tier on model_unavailable, and says which answered", async () => {
 		gateway.answer = (slug) =>
-			slug === "qwen3-coder-next"
+			slug === "glm-4.7"
 				? { kind: "error", status: 503, body: { error: "model_unavailable" } }
 				: { kind: "text", text: `from ${slug}`, input: 1_000_000, output: 0 };
 		const reply = await streamRelayModels(model(gateway.base), context, { apiKey: "t" }).result();
 		expect(reply.stopReason).toBe("stop");
-		expect(reply.model).toBe("qwen3-coder-next");
-		expect(reply.responseModel).toBe("devstral-2");
-		// Priced at the model that answered: Devstral 2's $0.40 list input, plus 25%.
-		expect(reply.usage.cost.input).toBeCloseTo(0.5, 5);
-		expect(gateway.requests.map((each) => each.slug)).toEqual(["qwen3-coder-next", "devstral-2"]);
+		expect(reply.model).toBe("glm-4.7");
+		// The next of the tier from another family that may write code: never GLM-5, never DeepSeek V3.2 (D-119).
+		expect(reply.responseModel).toBe("minimax-m2.5");
+		// Priced at the model that answered: MiniMax M2.5's $0.30 list input, plus 25%.
+		expect(reply.usage.cost.input).toBeCloseTo(0.375, 5);
+		expect(gateway.requests.map((each) => each.slug)).toEqual(["glm-4.7", "minimax-m2.5"]);
 	});
 
 	it("falls back on 429 too, and never to a dearer tier", async () => {
 		gateway.answer = () => ({ kind: "error", status: 429, body: { error: "rate_limited" } });
-		const reply = await streamRelayModels(model(gateway.base, "gpt-oss-120b"), context, { apiKey: "t" }).result();
+		const reply = await streamRelayModels(model(gateway.base, "glm-4.7"), context, { apiKey: "t" }).result();
 		expect(reply.stopReason).toBe("error");
 		expect(relayModelsErrorOf(reply)?.code).toBe("rate_limited");
 		const tried = gateway.requests.map((each) => each.slug);
-		expect(tried).toEqual(["gpt-oss-120b", "nemotron-super-3", "qwen3-coder-30b"]);
+		expect(tried).toEqual(["glm-4.7", "minimax-m2.5", "minimax-m2", "kimi-k2.5", "minimax-m2.1"]);
 	});
 
 	it("skips models this account may not use when it falls back", async () => {
-		configureRelayModels({ allowed: (entry) => entry.slug !== "kimi-k3" });
+		configureRelayModels({ allowed: (entry) => entry.tier === "frontier" });
 		gateway.answer = () => ({ kind: "error", status: 503, body: { error: "model_unavailable" } });
 		await streamRelayModels(model(gateway.base, "kimi-k3.1"), context, { apiKey: "t" }).result();
+		// Kimi K3 is the same family, and no cheaper model is allowed here: nothing else is asked.
 		expect(gateway.requests.map((each) => each.slug)).toEqual(["kimi-k3.1"]);
 	});
 
+	it("a frontier model with no other family in its tier goes to a cheaper tier's writer, never Kimi K3", async () => {
+		gateway.answer = (slug) =>
+			slug === "kimi-k3.1"
+				? { kind: "error", status: 503, body: { error: "model_unavailable" } }
+				: { kind: "text", text: "ok" };
+		const reply = await streamRelayModels(model(gateway.base, "kimi-k3.1"), context, { apiKey: "t" }).result();
+		expect(reply.responseModel).toBe("glm-4.7");
+		expect(gateway.requests.map((each) => each.slug)).toEqual(["kimi-k3.1", "glm-4.7"]);
+	});
+
 	it("sends a test's Bedrock id in place of the slug only when the test mapping names one", async () => {
-		process.env.RELAY_MODELS_TEST_BEDROCK_IDS = JSON.stringify({ "qwen3-coder-next": "qwen.qwen3-coder-next" });
+		process.env.RELAY_MODELS_TEST_BEDROCK_IDS = JSON.stringify({ "glm-4.7": "zai.glm-4.7" });
 		await streamRelayModels(model(gateway.base), context, { apiKey: "t" }).result();
-		expect(gateway.requests[0]?.path).toBe("/api/models/model/qwen.qwen3-coder-next/converse-stream");
+		expect(gateway.requests[0]?.path).toBe("/api/models/model/zai.glm-4.7/converse-stream");
 	});
 });
 
 describe("the roster", () => {
-	it("has the ten models on and three kept off", () => {
+	it("has the exam's ten models on and three kept off, with two that never write code", () => {
 		expect(RELAY_ROSTER.filter((each) => each.on).map((each) => each.slug)).toEqual([
 			"kimi-k3.1",
 			"kimi-k3",
-			"glm-5",
-			"qwen3-coder-next",
-			"devstral-2",
-			"deepseek-v3.2",
 			"glm-4.7",
-			"gpt-oss-120b",
+			"minimax-m2.5",
+			"deepseek-v3.2",
+			"minimax-m2",
+			"kimi-k2.5",
+			"glm-5",
+			"minimax-m2.1",
 			"nemotron-super-3",
-			"qwen3-coder-30b",
 		]);
 		expect(RELAY_ROSTER.filter((each) => !each.on).map((each) => each.slug)).toEqual([
 			"claude-opus-5-5",
 			"claude-sonnet-5-5",
 			"gpt-6.1-sol",
 		]);
+		expect(RELAY_ROSTER.filter((each) => each.on && !each.writesCode).map((each) => each.slug)).toEqual([
+			"deepseek-v3.2",
+			"nemotron-super-3",
+		]);
+		expect(RELAY_ROSTER.filter((each) => each.tier === "frontier" && each.on).map((each) => each.slug)).toEqual([
+			"kimi-k3.1",
+			"kimi-k3",
+		]);
+		expect(RELAY_ROSTER.find((each) => each.slug === "glm-4.7")?.exam).toEqual({
+			tests: 0.98,
+			solved: 6.3,
+			usdPerProject: 0.006,
+		});
+		expect(RELAY_ROSTER.find((each) => each.slug === "minimax-m2.5")?.family).toBe("MiniMax");
 	});
 
 	it("prices list times 1.25", () => {
@@ -177,8 +203,26 @@ describe("the roster", () => {
 	});
 
 	it("falls back within a tier only, to models that are on", () => {
-		expect(relaySameTierFallbacks("kimi-k3.1")).toEqual(["kimi-k3"]);
-		expect(relaySameTierFallbacks("glm-4.7")).toEqual(["glm-5", "qwen3-coder-next", "devstral-2", "deepseek-v3.2"]);
+		// Kimi K3 is the same family: the cheaper tier's writers of another family.
+		expect(relaySameTierFallbacks("kimi-k3.1")).toEqual([
+			"glm-4.7",
+			"minimax-m2.5",
+			"minimax-m2",
+			"glm-5",
+			"minimax-m2.1",
+		]);
+		// A writer goes only to writers of another family.
+		expect(relaySameTierFallbacks("glm-4.7")).toEqual(["minimax-m2.5", "minimax-m2", "kimi-k2.5", "minimax-m2.1"]);
+		// A reviewer may go to any other family.
+		expect(relaySameTierFallbacks("deepseek-v3.2")).toEqual([
+			"minimax-m2",
+			"kimi-k2.5",
+			"glm-5",
+			"minimax-m2.1",
+			"nemotron-super-3",
+			"glm-4.7",
+			"minimax-m2.5",
+		]);
 	});
 
 	it("reads an error body in either shape", () => {
@@ -198,7 +242,7 @@ describe("prompt caching (D-117)", () => {
 		const mode = (slug: string) => RELAY_ROSTER.find((each) => each.slug === slug)?.caching;
 		expect(mode("kimi-k3.1")).toMatchObject({ mode: "implicit", cacheRead: 0.22 });
 		expect(mode("kimi-k3")?.mode).toBe("implicit");
-		expect(mode("qwen3-coder-next")?.mode).toBe("none");
+		expect(mode("minimax-m2.5")?.mode).toBe("unknown");
 		expect(mode("glm-5")?.mode).toBe("unknown");
 		// The models kept off are on Bedrock's list for explicit cache points.
 		expect(RELAY_ROSTER.filter((each) => !each.on).every((each) => each.caching.cachePoint)).toBe(true);
@@ -206,8 +250,8 @@ describe("prompt caching (D-117)", () => {
 
 	it("estimates a task's cost with the cache only where the model caches", () => {
 		const of = (slug: string) => RELAY_ROSTER.find((each) => each.slug === slug)!;
-		// 120 calls of 65k context and 1.2k out, at $0.625 in and $1.50 out: nothing cached.
-		expect(relayTaskEstimateUsd(of("qwen3-coder-next"), "hard")).toBeCloseTo(5.09, 2);
+		// 120 calls of 65k context and 1.2k out, at $0.75 in and $2.75 out: nothing cached.
+		expect(relayTaskEstimateUsd(of("glm-4.7"), "hard")).toBeCloseTo(6.25, 2);
 		// Kimi K3.1: 90% of the context at $0.275 cached, the rest at $5.50, and $27.50 out.
 		expect(relayTaskEstimateUsd(of("kimi-k3.1"), "hard")).toBeCloseTo(10.18, 2);
 	});
@@ -218,7 +262,7 @@ describe("prompt caching (D-117)", () => {
 		expect(JSON.stringify(gateway.requests[0]?.body)).not.toContain("cachePoint");
 		configureRelayModels({
 			roster: RELAY_ROSTER.map((each) =>
-				each.slug === "qwen3-coder-next" ? { ...each, caching: { ...each.caching, cachePoint: true } } : each,
+				each.slug === "glm-4.7" ? { ...each, caching: { ...each.caching, cachePoint: true } } : each,
 			),
 		});
 		await streamRelayModels(model(gateway.base), { ...context, systemPrompt: "You code." }, { apiKey: "t" }).result();
