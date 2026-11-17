@@ -21,6 +21,7 @@ import chalk from "chalk";
 import { APP_NAME } from "../../config.js";
 import { ink } from "./components/repo-screen-parts.js";
 import { BANNER_FRAMES, FIRST_RUN_STAGES, type FirstRunStage, type MotionMode } from "./onboarding-stepper.js";
+import { relayWelcomeOn } from "./relay-welcome.js";
 import { theme } from "./theme/theme.js";
 
 export { ink };
@@ -279,16 +280,25 @@ export function welcomeBanner(frame: number, motion: MotionMode): string[] {
 }
 
 /**
- * "Welcome to Relay" and what it does, under the banner (O03). Amended 18 Nov 2026 (D-119): Relay works on its own
- * models with nothing to set up, and uses Claude Code or Codex too when the person has them; neither is required.
+ * "Welcome to Relay" and what it does, under the banner (O03). Amended 18 Nov 2026 (D-119): while Relay's models are
+ * known to be on, Relay works on them with nothing to set up, and uses Claude Code or Codex too when the person has
+ * them; otherwise the words are as before.
  */
-export function welcomeRows(version: string, playing: boolean): string[] {
+export function welcomeRows(version: string, playing: boolean, relayOn = relayWelcomeOn()): string[] {
 	return [
 		`${G2}${brand.title("Welcome to Relay")}  ${ink.dim(playing ? "any key skips" : `v${version}`)}`,
 		"",
-		`${G2}${ink.white("Give it a task.")} ${ink.text("It does the work with Relay's own models,")}`,
-		`${G2}${ink.text("proves the result with your tests, and opens a PR.")}`,
-		`${G2}${ink.dim("Nothing to set up. It uses Claude Code or Codex too, if you have them.")}`,
+		...(relayOn
+			? [
+					`${G2}${ink.white("Give it a task.")} ${ink.text("It does the work with Relay's own models,")}`,
+					`${G2}${ink.text("proves the result with your tests, and opens a PR.")}`,
+					`${G2}${ink.dim("Nothing to set up. It uses Claude Code or Codex too, if you have them.")}`,
+				]
+			: [
+					`${G2}${ink.white("Give it a task.")} ${ink.text("It runs claude or codex on it,")}`,
+					`${G2}${ink.text("proves the result with your tests, and opens a PR.")}`,
+					`${G2}${ink.dim("You can walk away.")}`,
+				]),
 	];
 }
 
@@ -304,7 +314,11 @@ const SIGN_IN_BOX = 46;
  * O03's last block (12 Nov 2026, "make it tasteful"): the ways in, in the terminal, one row each. ↑↓ or the row's
  * number picks, Enter opens the browser on that way.
  */
-export function signInChoiceRows(choices: readonly SignInChoiceView[], selected: number): string[] {
+export function signInChoiceRows(
+	choices: readonly SignInChoiceView[],
+	selected: number,
+	relayOn = relayWelcomeOn(),
+): string[] {
 	const rows = choices.map((choice, index) => {
 		const label = `${index + 1}. ${choice.label}`;
 		return index === selected ? ink.green(`❯ ${label}`) : `  ${ink.text(label)}`;
@@ -313,7 +327,8 @@ export function signInChoiceRows(choices: readonly SignInChoiceView[], selected:
 		`${G2}${ink.white("Sign in to start.")} ${ink.dim("It's free.")}`,
 		...boxRows(SIGN_IN_BOX, rows, ink.green, 2),
 		`${G2}${ink.dim("Opens relayevals.com in your browser. Relay never sees your code,")}`,
-		`${G2}${ink.dim("prompts or files.")}`,
+		// D-119: no Claude or ChatGPT login comes next on Relay's models, unless the person has them.
+		`${G2}${ink.dim(relayOn ? "prompts or files." : "prompts or files. Your Claude and ChatGPT logins come next and stay yours.")}`,
 	];
 }
 

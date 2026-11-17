@@ -54,6 +54,7 @@ import {
 	parseRelayRoster,
 	type RelayModelsState,
 	refreshRelayRoster,
+	relayModelsKnownOn,
 	relayModelsState,
 	relayRosterCachePath,
 } from "../src/core/relay-models/roster.js";
@@ -835,5 +836,65 @@ describe("a model the person picked by hand is never swapped (D-117)", () => {
 		} finally {
 			await gateway.close();
 		}
+	});
+});
+
+describe("whether Relay's models are known to be on, before sign-in (D-119)", () => {
+	const status = (handler: (request: { url: string }) => Promise<Response>) =>
+		(async (input: string | URL | Request) => handler({ url: String(input) })) as typeof fetch;
+	const json = (body: unknown, code = 200) =>
+		new Response(JSON.stringify(body), { status: code, headers: { "content-type": "application/json" } });
+
+	it("RELAY_MODELS decides first: 1 on, 0 off, asking nothing", async () => {
+		const never = status(async () => {
+			throw new Error("asked");
+		});
+		expect(await relayModelsKnownOn({ agentDir, env: { RELAY_MODELS: "1" }, fetch: never })).toBe(true);
+		expect(await relayModelsKnownOn({ agentDir, env: { RELAY_MODELS: "0" }, fetch: never })).toBe(false);
+	});
+
+	it("asks the site's public status, and reads only { on: true } as on", async () => {
+		const asked: string[] = [];
+		const site = (body: unknown, code = 200) =>
+			status(async ({ url }) => {
+				asked.push(url);
+				return json(body, code);
+			});
+		const env = { RELAY_SERVER: "https://relay.example" };
+		expect(await relayModelsKnownOn({ agentDir, env, fetch: site({ on: true }) })).toBe(true);
+		expect(asked).toEqual(["https://relay.example/api/models/status"]);
+		expect(await relayModelsKnownOn({ agentDir, env, fetch: site({ on: false }) })).toBe(false);
+		expect(await relayModelsKnownOn({ agentDir, env, fetch: site({ on: "yes" }) })).toBe(false);
+		expect(await relayModelsKnownOn({ agentDir, env, fetch: site({ on: true }, 404) })).toBe(false);
+		const down = status(async () => {
+			throw new Error("ECONNREFUSED");
+		});
+		expect(await relayModelsKnownOn({ agentDir, env, fetch: down })).toBe(false);
+	});
+
+	it("gives up after about 1.5 s, as off", async () => {
+		// A request that never answers: the check stops waiting at its own 1.5 s timeout.
+		const honours = (async (_input: string | URL | Request, init?: RequestInit) =>
+			new Promise<Response>((_, reject) => {
+				init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+			})) as typeof fetch;
+		const started = Date.now();
+		expect(await relayModelsKnownOn({ agentDir, env: {}, fetch: honours })).toBe(false);
+		expect(Date.now() - started).toBeLessThan(2_500);
+	});
+
+	it("this machine's last answer from Relay's model service counts, without asking", async () => {
+		signIn();
+		const gateway = await startFakeGateway();
+		try {
+			gateway.roster = { status: 200, body: { models: [{ slug: "glm-4.7", tier: "standard", allowed: true }] } };
+			await refreshRelayRoster({ agentDir, env: { RELAY_MODELS_URL: gateway.base } });
+		} finally {
+			await gateway.close();
+		}
+		const never = status(async () => {
+			throw new Error("asked");
+		});
+		expect(await relayModelsKnownOn({ agentDir, env: {}, fetch: never })).toBe(true);
 	});
 });

@@ -202,6 +202,7 @@ import {
 } from "../../core/relay-account/summary.js";
 import { askOverUsd } from "../../core/relay-credits/limits.js";
 import { planTaskLimitUsd } from "../../core/relay-credits/task-limit.js";
+import { relayModelsKnownOn } from "../../core/relay-models/roster.js";
 import { ChatScreen, type ChatScreenFlags } from "../../core/screen/chat-screen.js";
 import { formatMissingSessionCwdPrompt, MissingSessionCwdError } from "../../core/session-cwd.js";
 import { SessionImportFileNotFoundError } from "../../core/session-import-errors.js";
@@ -470,6 +471,7 @@ import type { ClientPromptStashStore, PromptStash, PromptStashState } from "./pr
 import { PythonWarmup } from "./python-ready.js";
 import { QueueSelection, type QueueSelectionItem } from "./queue-selection.js";
 import { RelaySignInDriver } from "./relay-sign-in-flow.js";
+import { setRelayWelcome } from "./relay-welcome.js";
 import { SpendGateController } from "./spend-gate.js";
 import { resolveDisplayOptions } from "./theme/display.js";
 import {
@@ -2849,6 +2851,16 @@ export class InteractiveMode {
 		let outcome: TelemetryOnboardingOutcome = "aborted";
 		let flow: OnboardingFlowOutcome | undefined;
 		try {
+			// D-119: the welcome says "Relay's own models, nothing to set up" only when they are known to be on. Asked
+			// beside the first screen, never before it (1.5 s at most, while the banner plays): any failure is off.
+			setRelayWelcome(false);
+			void relayModelsKnownOn({ agentDir: getAgentDir() })
+				.then((on) => {
+					if (!on) return;
+					setRelayWelcome(true);
+					this.ui.requestRender();
+				})
+				.catch(() => undefined);
 			flow = await this.runOnboardingFlow();
 			// Finished or put off on purpose settles first run. Left part-way (the interrupt key) keeps the step it was
 			// on, as a terminal closed mid-way does, and the next start opens there (PLAN §8).

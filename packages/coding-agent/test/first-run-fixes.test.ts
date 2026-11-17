@@ -475,15 +475,24 @@ describe("12 · the plan names the proof first run found, instead of looking aga
 });
 
 describe("13 · the welcome says what the setting in force does", () => {
-	it("says Relay works on its own models with nothing to set up, and claude and codex are extras (D-119)", () => {
-		// D-116: a task starts one attempt, so the welcome never says "in parallel".
+	it("names claude and codex only with RELAY_META on, and Relay's models only when they are known to be on", () => {
+		// D-116: a task starts one attempt, so the welcome no longer says "in parallel".
+		expect(welcomeLines(true, false)[1]).toContain("claude or codex");
+		expect(welcomeLines(true, false)[1]).not.toContain("parallel");
+		expect(welcomeLines(false, false)[1]).not.toContain("parallel");
+		expect(welcomeLines(false, false)[1]).toBe(
+			"It works in its own copy of your repo, proves the result with your tests, and opens a PR.",
+		);
+		expect(shortWelcomeLine(false, false)).not.toContain("codex");
+		// D-119: while Relay's models are known to be on, nothing to set up; claude and codex are extras.
 		for (const meta of [true, false]) {
-			expect(welcomeLines(meta)[1]).toBe(
+			expect(welcomeLines(meta, true)[1]).toBe(
 				"It does the work with Relay's own models, proves the result with your tests, and opens a PR.",
 			);
-			expect(welcomeLines(meta)[2]).toBe("Nothing to set up. It uses Claude Code or Codex too, if you have them.");
-			expect(welcomeLines(meta).join(" ")).not.toContain("parallel");
-			expect(shortWelcomeLine(meta)).not.toContain("codex");
+			expect(welcomeLines(meta, true)[2]).toBe(
+				"Nothing to set up. It uses Claude Code or Codex too, if you have them.",
+			);
+			expect(shortWelcomeLine(meta, true)).not.toContain("codex");
 		}
 		expect(howATaskRuns(false).lead).not.toContain("race");
 	});

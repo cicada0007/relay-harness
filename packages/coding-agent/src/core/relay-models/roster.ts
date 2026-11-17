@@ -31,6 +31,7 @@ import {
 	relayRosterEntry,
 } from "@relay/ai";
 import { getAgentDir, VERSION } from "../../config.js";
+import { relayServerOrigin } from "../relay-account/constants.js";
 import { cachedPlan, type RelayPlanName } from "../relay-account/plan.js";
 import { loadRelayAccount, type RelayAccount, relayAccountPath } from "../relay-account/store.js";
 
@@ -348,4 +349,38 @@ export function mergeRoster(live: RelayRosterAnswer | undefined, plan: RelayPlan
 		return at < 0 ? RELAY_ROSTER.length : at;
 	};
 	return offers.sort((left, right) => order(left.slug) - order(right.slug));
+}
+
+/** The site's public switch for Relay models (relayevals#148): `GET {site}/api/models/status` answers `{ "on": true }`. */
+export const RELAY_MODELS_STATUS_PATH = "/api/models/status";
+const STATUS_TIMEOUT_MS = 1_500;
+
+/**
+ * Whether Relay's models are known to be on, before anyone signs in (D-119), for the welcome's words: `RELAY_MODELS=1`;
+ * or this machine's last answer from Relay's model service listed models; or the site's public status says on. The
+ * status is asked once, for at most 1.5 s, and any failure reads as off. `RELAY_MODELS=0` is off.
+ */
+export async function relayModelsKnownOn(
+	options: { agentDir?: string; env?: NodeJS.ProcessEnv; fetch?: typeof globalThis.fetch } = {},
+): Promise<boolean> {
+	const env = options.env ?? process.env;
+	const flag = env[RELAY_MODELS_ENV]?.trim();
+	if (flag === "0") return false;
+	if (flag === "1") return true;
+	const kept = readCache(relayRosterCachePath(options.agentDir ?? getAgentDir()));
+	if (kept && !kept.off && (kept.answer?.models.length ?? 0) > 0) return true;
+	const timeout = AbortSignal.timeout(STATUS_TIMEOUT_MS);
+	try {
+		const fetcher = options.fetch ?? globalThis.fetch.bind(globalThis);
+		const response = await fetcher(`${relayServerOrigin(env)}${RELAY_MODELS_STATUS_PATH}`, {
+			method: "GET",
+			headers: { "x-relay-version": VERSION },
+			signal: timeout,
+		});
+		if (!response.ok) return false;
+		const body: unknown = await response.json();
+		return typeof body === "object" && body !== null && (body as { on?: unknown }).on === true;
+	} catch {
+		return false;
+	}
 }
