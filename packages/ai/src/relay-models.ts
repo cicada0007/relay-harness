@@ -39,7 +39,16 @@ export const RELAY_MODEL_TIERS: readonly RelayModelTier[] = ["frontier", "standa
  * Model families. A reviewer and the final check are never of the family of the code they judge, since a model is
  * more likely to accept its own family's mistakes.
  */
-export type RelayModelFamily = "Kimi" | "GLM" | "Qwen" | "Mistral" | "DeepSeek" | "OpenAI" | "NVIDIA" | "Anthropic";
+export type RelayModelFamily =
+	| "Kimi"
+	| "GLM"
+	| "Qwen"
+	| "Mistral"
+	| "DeepSeek"
+	| "OpenAI"
+	| "NVIDIA"
+	| "Anthropic"
+	| (string & {});
 
 export interface RelayRosterEntry {
 	slug: string;
@@ -48,6 +57,8 @@ export interface RelayRosterEntry {
 	family: RelayModelFamily;
 	/** AWS list price, US dollars per million tokens. The customer pays this times `RELAY_MODELS_MARKUP`. */
 	listPrice: { input: number; output: number };
+	/** What the customer pays per million tokens, when the live roster said it; list times 1.25 otherwise. */
+	price?: { input: number; output: number };
 	contextWindow: number;
 	maxTokens: number;
 	/** Whether the gateway can call it today. Off entries are kept so turning one on is a one-line change. */
@@ -101,6 +112,25 @@ export function relayModelsBaseUrl(
 export function relayCustomerPrice(listPrice: { input: number; output: number }): { input: number; output: number } {
 	const round = (value: number) => Math.round(value * RELAY_MODELS_MARKUP * 1000) / 1000;
 	return { input: round(listPrice.input), output: round(listPrice.output) };
+}
+
+/** What a customer pays per million tokens for a roster entry: the live roster's price, else list plus 25%. */
+export function relayEntryPrice(entry: RelayRosterEntry): { input: number; output: number } {
+	return entry.price ?? relayCustomerPrice(entry.listPrice);
+}
+
+/** A model's family from its slug, for a model the built-in roster does not know. */
+export function relayFamilyOf(slug: string): RelayModelFamily {
+	const bare = relaySlugOf(slug).toLowerCase();
+	if (bare.startsWith("kimi")) return "Kimi";
+	if (bare.startsWith("glm")) return "GLM";
+	if (bare.startsWith("qwen")) return "Qwen";
+	if (bare.startsWith("devstral") || bare.startsWith("mistral") || bare.startsWith("codestral")) return "Mistral";
+	if (bare.startsWith("deepseek")) return "DeepSeek";
+	if (bare.startsWith("gpt") || bare.startsWith("o3") || bare.startsWith("o4")) return "OpenAI";
+	if (bare.startsWith("nemotron")) return "NVIDIA";
+	if (bare.startsWith("claude")) return "Anthropic";
+	return bare.split(/[-.]/u)[0] ?? bare;
 }
 
 /** The built-in entry for a slug (a `relay/` prefix is allowed), on or off. */

@@ -109,6 +109,27 @@ const BlindSpot = Type.Object(
 	{ additionalProperties: false },
 );
 
+/** A Relay model, by its roster slug (D-117). */
+const RelaySlug = Type.String({ minLength: 1, pattern: "^[a-z0-9][a-z0-9.-]*$" });
+
+/** Who codes, tries again and reviews a task of one difficulty on Relay models (D-117). */
+const RelayModelsRow = Type.Object(
+	{
+		coder: RelaySlug,
+		retry: RelaySlug,
+		reviewer: Type.Array(RelaySlug, {
+			minItems: 1,
+			description: "In order: the first this account may use whose family is not the family of the code it reviews.",
+		}),
+	},
+	{ additionalProperties: false },
+);
+
+const RelayModelsRows = Type.Object(
+	{ easy: RelayModelsRow, medium: RelayModelsRow, hard: RelayModelsRow },
+	{ additionalProperties: false },
+);
+
 /** The meta-harness's shapes (core/meta/types.ts), as the router's table names them (D-101). */
 const Harness = Type.Union([Type.Literal("relay"), Type.Literal("claude-code"), Type.Literal("codex")]);
 const ArmStrategy = Type.Union([Type.Literal("direct"), Type.Literal("reproduce-first"), Type.Literal("plan-first")]);
@@ -560,6 +581,36 @@ export const RelayArchSchema = Type.Object(
 					learnSchedule: Type.String({
 						description: `${SET_HERE} When the background service rebuilds each repository's router table and writes the week's note, as relay schedule reads a cron (D-101).`,
 					}),
+					relayModels: Type.Optional(
+						Type.Object(
+							{
+								picks: RelayModelsRows,
+								free: Type.Optional(
+									Type.Partial(RelayModelsRows, {
+										description: "Free plans' own rows, where they differ: Free plans use no frontier model.",
+									}),
+								),
+								planner: Type.Array(RelaySlug, {
+									minItems: 1,
+									description: "Who plans a long request into pieces: the first this account may use.",
+								}),
+								finalCheck: Type.Array(RelaySlug, {
+									minItems: 1,
+									description:
+										"Who checks the combined result against the whole request (D-115): the first of a family none of the pieces was written in.",
+								}),
+								helpers: Type.Array(RelaySlug, {
+									minItems: 1,
+									description:
+										"Who does the small jobs inside a task (finding files, reading code, summaries, titles, commit messages, the request check).",
+								}),
+							},
+							{
+								additionalProperties: false,
+								description: `${SET_HERE} Which Relay model does each job of a task, when Relay's own agent works on Relay models because the person has no model of their own (D-117). Every relay.arch from the version that added it has it; an older one, read by relay arch diff, does not. ${ROUTING_LANE}`,
+							},
+						),
+					),
 				},
 				{
 					additionalProperties: false,

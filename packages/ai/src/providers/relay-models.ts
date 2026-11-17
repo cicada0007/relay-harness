@@ -22,7 +22,7 @@ import {
 	RELAY_MODELS_ERROR_PREFIX,
 	RELAY_ROSTER,
 	type RelayModelsError,
-	relayCustomerPrice,
+	relayEntryPrice,
 	relayModelsErrorFrom,
 	relayModelsErrorOf,
 	relayRosterEntry,
@@ -168,7 +168,7 @@ function fallbackModel(
 ): Model<RelayApi> | undefined {
 	const entry = relayRosterEntry(slug, roster);
 	if (!entry) return undefined;
-	const price = relayCustomerPrice(entry.listPrice);
+	const price = relayEntryPrice(entry);
 	return {
 		...asked,
 		id: entry.slug,

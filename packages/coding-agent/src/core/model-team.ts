@@ -14,7 +14,13 @@
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { Api, AssistantMessage, Model } from "@relay/ai";
+import {
+	type Api,
+	type AssistantMessage,
+	type Model,
+	RELAY_MODELS_ERROR_PREFIX,
+	RELAY_MODELS_PROVIDER,
+} from "@relay/ai";
 import { getAgentDir } from "../config.js";
 import { RELAY_ARCH } from "./arch/relay-arch.generated.js";
 import { CLAUDE_PLAN_PROVIDER, claudePlanClaudeCodeVersion } from "./claude-plan/provider.js";
@@ -238,7 +244,8 @@ export async function chooseTeamModel(role: TeamRole, options: TeamChoiceOptions
 		const key = modelName(model).toLowerCase();
 		if (excluded.has(key) || !executable.has(key) || !registry.hasConfiguredAuth(model)) return undefined;
 		if (health.refusal(modelName(model), now)) return undefined;
-		if (auto && watch && exams && watch.held(model, exams)) return undefined;
+		// D-117: Relay models sat Relay's own exam before they joined the roster, so model watch does not hold them.
+		if (auto && watch && exams && model.provider !== RELAY_MODELS_PROVIDER && watch.held(model, exams)) return undefined;
 		return model;
 	};
 	const usable = (name: string, auto: boolean): Model<Api> | undefined => {
@@ -301,6 +308,9 @@ export function modelRefusal(
 	const type = typeof details.providerErrorType === "string" ? details.providerErrorType : "";
 	// Another Relay process holds the session (claude-plan lock): nothing is wrong with the model.
 	if (type === "claude_plan_session_locked") return undefined;
+	// D-117: a Relay models error is about the account (credits, plan, the task's limit) or is already handled by the
+	// provider moving to the next model of the tier. Holding the model for hours would outlast a top-up.
+	if (type.startsWith(RELAY_MODELS_ERROR_PREFIX)) return undefined;
 	if (message.provider === CLAUDE_PLAN_PROVIDER && type === "claude_code_version_too_old") {
 		// Anthropic refuses this model from this Claude Code; a newer binary (a Relay update or claude.executable) may run it.
 		return { until: now + CLAUDE_CODE_VERSION_HOLD_MS, reason, claudeCodeVersion: claudeCodeVersion() };

@@ -16,6 +16,7 @@ import {
 	type OAuthProviderInterface,
 	type OpenAICompletionsCompat,
 	type OpenAIResponsesCompat,
+	RELAY_MODELS_PROVIDER,
 	registerApiProvider,
 	resetApiProviders,
 	type SimpleStreamOptions,
@@ -23,7 +24,7 @@ import {
 import { registerBuiltinMcpOAuthProviders } from "@relay/ai/mcp";
 import { registerOAuthProvider, resetOAuthProviders } from "@relay/ai/oauth";
 import { existsSync, readFileSync } from "fs";
-import { join } from "path";
+import { dirname, join } from "path";
 import { type Static, type TProperties, Type } from "typebox";
 import type { Validator } from "typebox/compile";
 import type { TLocalizedValidationError } from "typebox/error";
@@ -46,6 +47,15 @@ import {
 	registerClaudePlanApiProvider,
 } from "./claude-plan/provider.js";
 import { getModelCatalogCachePath, loadModelCatalog } from "./model-catalog-cache.js";
+import {
+	configureRelayProvider,
+	RELAY_MODELS_PROVIDER_NAME,
+	type RelayTaskContext,
+	relayRegistryModels,
+	relayRequestAuth,
+	relayUnavailableReason,
+} from "./relay-models/registry.js";
+import { type RelayModelsState, relayModelsState } from "./relay-models/roster.js";
 import { BUILT_IN_PROVIDER_DISPLAY_NAMES } from "./provider-display-names.js";
 import {
 	resolveConfigValueOrThrow,
@@ -468,6 +478,10 @@ export class ModelRegistry {
 	private openAICodexModelsCache: { authFingerprint: string; modelIds: Set<string>; refreshedAt: number } | undefined;
 	private loadError: string | undefined = undefined;
 	private unavailableReasonSources: UnavailableReasonSource[] = [];
+	/** D-117: whether Relay models are offered here, read from files each time the models are loaded. */
+	private relayState: RelayModelsState = { on: false, why: "not read yet" };
+	/** D-117: the task this registry's sessions work, sent to Relay's gateway with each call. */
+	private relayTask: RelayTaskContext | undefined;
 
 	/** Re-register dynamic OAuth providers (e.g. user MCP servers) after refresh() resets the registry. */
 	private onOAuthProvidersReset?: () => void;
@@ -479,6 +493,10 @@ export class ModelRegistry {
 	) {
 		// A claude-plan model the Claude Code binary is too old for (core/claude-plan/provider.ts).
 		this.addUnavailableReasonSource((model) => claudePlanUnavailableReason(model));
+		// D-117: a Relay model this account's plan does not include.
+		this.addUnavailableReasonSource((model) =>
+			model.provider === RELAY_MODELS_PROVIDER ? relayUnavailableReason(this.relayState, model.id) : undefined,
+		);
 		this.loadModels();
 	}
 
@@ -557,7 +575,9 @@ export class ModelRegistry {
 		}
 
 		const builtInModels = this.loadBuiltInModels(overrides, modelOverrides);
-		let combined = this.withClaudePlanModels(this.mergeCustomModels(builtInModels, customModels), builtInModels);
+		let combined = this.withRelayModels(
+			this.withClaudePlanModels(this.mergeCustomModels(builtInModels, customModels), builtInModels),
+		);
 
 		for (const oauthProvider of this.authStorage.getOAuthProviders()) {
 			const cred = this.authStorage.get(oauthProvider.id);
@@ -567,6 +587,34 @@ export class ModelRegistry {
 		}
 
 		this.models = combined;
+	}
+
+	/**
+	 * D-117: Relay models, listed last, while this machine is signed in and the gateway offers them (`relay-models/`).
+	 * Only a registry that reads an agent folder (not an in-memory one) lists them.
+	 */
+	private withRelayModels(models: Model<Api>[]): Model<Api>[] {
+		const agentDir = this.relayAgentDir();
+		this.relayState = agentDir
+			? relayModelsState({ agentDir })
+			: { on: false, why: "this registry reads no agent folder" };
+		configureRelayProvider(this.relayState);
+		const own = models.filter((model) => model.provider !== RELAY_MODELS_PROVIDER);
+		return [...own, ...relayRegistryModels(this.relayState)];
+	}
+
+	private relayAgentDir(): string | undefined {
+		return this.modelsJsonPath ? dirname(this.modelsJsonPath) : undefined;
+	}
+
+	/** D-117: whether Relay models are offered here, and which, as last read. */
+	getRelayModelsState(): RelayModelsState {
+		return this.relayState;
+	}
+
+	/** D-117: the task this registry's sessions work, sent to Relay's gateway with each call (unset: none). */
+	setRelayTask(task: RelayTaskContext | undefined): void {
+		this.relayTask = task;
 	}
 
 	/** With the Claude plan route on, its api is registered and the anthropic catalogue is listed again under it. */
@@ -942,6 +990,7 @@ export class ModelRegistry {
 	}
 
 	private hasProviderAuth(provider: string): boolean {
+		if (provider === RELAY_MODELS_PROVIDER) return this.relayState.on;
 		return this.authStorage.hasAuth(provider) || this.hasConfiguredProviderRequestAuth(provider);
 	}
 
@@ -1213,6 +1262,13 @@ export class ModelRegistry {
 	 * Get API key and request headers for a model.
 	 */
 	async getApiKeyAndHeaders(model: Model<Api>): Promise<ResolvedRequestAuth> {
+		if (model.provider === RELAY_MODELS_PROVIDER) {
+			const agentDir = this.relayAgentDir();
+			if (!agentDir || !this.relayState.on) {
+				return { ok: false, error: this.relayState.on ? "Relay models are not offered here" : this.relayState.why };
+			}
+			return relayRequestAuth(agentDir, this.relayTask);
+		}
 		try {
 			const providerConfig = this.providerRequestConfigs.get(model.provider);
 			const authStorageAuth = await this.authStorage.getApiKeyWithSourceToken(model.provider, {
@@ -1311,6 +1367,7 @@ export class ModelRegistry {
 			oauthProvider?.name ??
 			BUILT_IN_PROVIDER_DISPLAY_NAMES[provider] ??
 			(provider === CLAUDE_PLAN_PROVIDER ? CLAUDE_PLAN_PROVIDER_NAME : undefined) ??
+			(provider === RELAY_MODELS_PROVIDER ? RELAY_MODELS_PROVIDER_NAME : undefined) ??
 			provider
 		);
 	}

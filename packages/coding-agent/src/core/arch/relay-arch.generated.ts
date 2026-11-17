@@ -5,8 +5,8 @@ import type { RelayArch } from "./schema.js";
 export const RELAY_ARCH: RelayArch = {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 25,
-	"hash": "2c792c032ac04b4b04bbe8cf5240f9be04c7b2846f733a2f97da14750d9782d9",
+	"version": 26,
+	"hash": "d714a2accc298db50e3cbe0d4e6e506f911f4797be66436e1115dab6ae5c601a",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -452,19 +452,25 @@ export const RELAY_ARCH: RelayArch = {
 				"openai-codex/gpt-6-astra",
 				"openai/gpt-6-astra",
 				"anthropic/claude-opus-5",
-				"openai-codex/gpt-5.5"
+				"openai-codex/gpt-5.5",
+				"relay/kimi-k3.1",
+				"relay/glm-5"
 			],
 			"strong": [
 				"anthropic/claude-sonnet-5-5",
 				"anthropic/claude-sonnet-5",
 				"anthropic/claude-opus-4-7",
 				"openai-codex/gpt-5.6-sol",
-				"openai-codex/gpt-5.6-terra"
+				"openai-codex/gpt-5.6-terra",
+				"relay/qwen3-coder-next",
+				"relay/glm-5"
 			],
 			"fast": [
 				"anthropic/claude-haiku-4-5",
 				"openai-codex/gpt-5.6-luna",
-				"openai-codex/gpt-5.6-terra"
+				"openai-codex/gpt-5.6-terra",
+				"relay/nemotron-super-3",
+				"relay/qwen3-coder-30b"
 			]
 		},
 		"suitability": [
@@ -922,7 +928,58 @@ export const RELAY_ARCH: RelayArch = {
 				"why": "Relay's start rule since 30 Oct 2026 (decision 10, race by default): tasks go to codex and claude, each signed in as you, and to Relay's own agent only when neither is."
 			}
 		],
-		"learnSchedule": "0 6 * * 1"
+		"learnSchedule": "0 6 * * 1",
+		"relayModels": {
+			"picks": {
+				"easy": {
+					"coder": "qwen3-coder-next",
+					"retry": "devstral-2",
+					"reviewer": [
+						"gpt-oss-120b",
+						"deepseek-v3.2"
+					]
+				},
+				"medium": {
+					"coder": "qwen3-coder-next",
+					"retry": "devstral-2",
+					"reviewer": [
+						"deepseek-v3.2",
+						"gpt-oss-120b"
+					]
+				},
+				"hard": {
+					"coder": "kimi-k3.1",
+					"retry": "glm-5",
+					"reviewer": [
+						"glm-5",
+						"deepseek-v3.2"
+					]
+				}
+			},
+			"free": {
+				"hard": {
+					"coder": "glm-5",
+					"retry": "deepseek-v3.2",
+					"reviewer": [
+						"deepseek-v3.2",
+						"gpt-oss-120b"
+					]
+				}
+			},
+			"planner": [
+				"kimi-k3.1",
+				"glm-5"
+			],
+			"finalCheck": [
+				"glm-5",
+				"deepseek-v3.2",
+				"gpt-oss-120b"
+			],
+			"helpers": [
+				"nemotron-super-3",
+				"qwen3-coder-30b"
+			]
+		}
 	},
 	"meta": {
 		"switch": "RELAY_META",
