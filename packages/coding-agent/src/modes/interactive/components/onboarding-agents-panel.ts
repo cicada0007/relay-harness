@@ -26,6 +26,7 @@ import {
 	agentSignedInRow,
 	agentsFoldedRows,
 	agentsIntroRows,
+	agentsOptionalRow,
 	agentsPromiseRow,
 	answeredRow,
 	type CheckView,
@@ -38,6 +39,8 @@ import {
 	ink,
 	installAnsweredRow,
 	quickCheckHead,
+	relayHowTaskRunsRows,
+	relayModelsReadyRow,
 	stepperRow,
 	vendorLoginHead,
 } from "../onboarding-canvas.js";
@@ -66,9 +69,41 @@ class AgentsBody implements Component {
 
 	render(width: number): string[] {
 		const state = this.flow.state;
-		const lines: string[] = [...agentsIntroRows(), ""];
+		const relayReady = state.relayReady === true;
+		const lines: string[] = [...agentsIntroRows(relayReady), ""];
 		if (state.stage === "looking") {
-			lines.push(`  ${ink.dim("Looking for claude and codex…")}`);
+			lines.push(`  ${ink.dim("Getting ready…")}`);
+			return lines;
+		}
+		// D-119: Relay's models are ready: one row, and claude and codex only when they are already signed in.
+		if (relayReady) {
+			lines.push(relayModelsReadyRow());
+			const ready = connectedAgents(state);
+			for (const name of ready) {
+				const status = state.rows[name].status;
+				if (!status) continue;
+				lines.push(
+					agentDetectedRow({
+						name,
+						installed: true,
+						...(status.version ? { version: status.version } : {}),
+						signedIn: true,
+						...(status.plan ? { plan: status.plan } : {}),
+						next: "ready",
+					}),
+				);
+			}
+			if (ready.length < AGENT_NAMES.length) lines.push("", agentsOptionalRow());
+			if (state.stage === "done") {
+				for (const name of ready) {
+					const row = state.rows[name];
+					if (row.check) lines.push(checkRow(checkView(name, row)));
+				}
+				if (this.getRows() >= 30) {
+					lines.push("", ...(ready.length > 0 ? howTaskRunsRows(ready) : relayHowTaskRunsRows()));
+				}
+				lines.push("", stepperRow(2, "step 2 of 4 done · next: pick a repo · about 1 min", { gap: 8 }));
+			}
 			return lines;
 		}
 		for (const name of AGENT_NAMES) {
@@ -221,6 +256,10 @@ function checkView(name: AgentName, row: AgentRow): CheckView {
 /** The step's folded lines, kept above the next step (O07's top). */
 export function agentsFolded(state: AgentsState): string[] {
 	const ready = connectedAgents(state);
+	// D-119: on Relay's models, the step folds to one line.
+	if (state.relayReady && ready.length === 0) {
+		return [ink.dim("✓ Relay's models · ready · runs on your Relay credits")];
+	}
 	return agentsFoldedRows(
 		ready.map((name) => checkView(name, state.rows[name])),
 		ready,

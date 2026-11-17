@@ -417,7 +417,14 @@ export interface AgentRowView {
 	plan?: string;
 }
 
-export function agentsIntroRows(): string[] {
+export function agentsIntroRows(relayReady = false): string[] {
+	// D-119: Relay's own models are ready, so this step asks for nothing; claude and codex are extras.
+	if (relayReady) {
+		return [
+			`${G2}${ink.white("Ready to work")}`,
+			`${G2}${ink.text("Relay can start on your tasks right away. Nothing to install, nothing to paste.")}`,
+		];
+	}
 	return [
 		`${G2}${ink.white("Connect your agents")}`,
 		`${G2}${ink.text("Relay drives the claude and codex CLIs you already use, signed in as you.")} ${ink.dim("Looked on PATH and in npm globals:")}`,
@@ -439,6 +446,25 @@ export function agentDetectedRow(view: AgentRowView): string {
 		/\s+$/u,
 		"",
 	);
+}
+
+/** D-119: "Relay's models   ✓ ready   · runs on your Relay credits": the one row a person with nothing else needs. */
+export function relayModelsReadyRow(): string {
+	return `${G2}${ink.text(pad("Relay's models", 18, 2))}${ink.green("✓")} ${ink.text("ready")}   ${ink.dim("· runs on your Relay credits")}`;
+}
+
+/** D-119: claude and codex, when Relay's models are ready: "Also works with claude and codex if you use them …". */
+export function agentsOptionalRow(): string {
+	return `${G2}${ink.dim(`Also works with claude and codex, if you use them. Add them any time: ${APP_NAME} agents`)}`;
+}
+
+/** D-119: how a task runs on Relay's models, in plain words. */
+export function relayHowTaskRunsRows(): string[] {
+	return [
+		`${G2}${ink.white("How a task runs")}`,
+		`${G2}${ink.text("Relay picks the right model for each task by itself. If a first attempt fails Relay's checks, another tries next.")}`,
+		`${G2}${ink.text('An agent saying "done" counts for nothing until your tests pass.')} ${ink.dim("Each task stops at its spend limit, with its work kept.")}`,
+	];
 }
 
 export function agentsPromiseRow(): string {

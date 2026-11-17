@@ -9,6 +9,8 @@ import {
 	type ImageContent,
 	type Message,
 	type Model,
+	RELAY_MODELS_DEFAULT_SLUG,
+	RELAY_MODELS_PROVIDER,
 	type ServiceTier,
 	supportsFastMode,
 	type ToolCall,
@@ -3021,6 +3023,23 @@ export class InteractiveMode {
 				// The step folds to its checks and how a task runs, above the next one (O07).
 				menu.pushHistory([...agentsFolded(state), ""]);
 				menu.markStepComplete("agents");
+				// D-119: Relay's models are ready and nothing of the person's own can run: the chat and the tasks run on them,
+				// with no question about models. The model is auto's, never saved as one the person picked.
+				if (state.relayReady && !isOnboardingModelReady(this.getOnboardingState())) {
+					void this.useRelayModelsAtFirstRun()
+						.catch(() => undefined)
+						.then(() => {
+							if (settled) return;
+							if (isOnboardingModelReady(this.getOnboardingState())) {
+								menu.markStepComplete("connect");
+								menu.markStepComplete("choose");
+								const next = nextOnboardingStep(steps, "choose");
+								if (next) goTo(next);
+								else finish("completed");
+							} else goTo("connect");
+						});
+					return;
+				}
 				if (isOnboardingModelReady(this.getOnboardingState())) {
 					menu.markStepComplete("connect");
 					menu.markStepComplete("choose");
@@ -10206,6 +10225,24 @@ export class InteractiveMode {
 		} catch {
 			return undefined;
 		}
+	}
+
+	/**
+	 * D-119: first run's model when Relay's models are all a person has: auto's chat model (GLM-4.7), set on the session
+	 * and marked as auto's (`relayAutoDefault`), so it is never treated as one the person picked by hand.
+	 */
+	private async useRelayModelsAtFirstRun(): Promise<void> {
+		const connection = this.agentConnection;
+		const model = await connection.setModel(RELAY_MODELS_PROVIDER, RELAY_MODELS_DEFAULT_SLUG);
+		this.settingsManager.setRelayAutoDefault(true);
+		const state = await connection.getState();
+		this.patchConnectionState({
+			model: state.model ?? model,
+			serviceTier: state.serviceTier,
+			availableThinkingLevels: state.availableThinkingLevels,
+		});
+		this.footer.invalidate();
+		this.updateEditorBorderColor();
 	}
 
 	private async applySelectedModel(model: AgentConnectionModel): Promise<void> {
