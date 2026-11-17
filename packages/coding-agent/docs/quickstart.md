@@ -50,7 +50,7 @@ To remove Relay, run `relay uninstall`. It lists what it will remove (the app, w
 
 The first time you run `relay`, setup walks four stages in the same terminal, on one stepper (`● Sign in ○ Connect agents ○ Pick a repo ○ First task`):
 
-1. **Sign in** to your Relay account with GitHub, Google, Agent ID or email. It is required, and separate from your Claude and ChatGPT logins.
+1. **Sign in** to your Relay account with GitHub, Google or Agent ID. It is required, and separate from your Claude and ChatGPT logins.
 2. **Connect agents**: Relay finds the claude and codex CLIs, installs one that is missing after asking (`npm i -g @openai/codex`), and runs each vendor's own login in your terminal when it is not signed in; Relay never sees those logins. A quick check reads each agent's model and plan usage.
 3. **Pick a repo**: the folder you started in, or a repo under ~/code, most recent first. Relay names its proof commands and can run them once on main in a clean copy (no AI). If main is red it says which tests fail and stops, unless you mark them as known failures. Your rules, budget (a % of each plan's 5-hour window, 20% of each week kept for you) and notifications go into the repo's `.relay/config.toml`, then Relay shows its one notice about anonymous counts.
 4. **First task**, in the chat: up to three starters with what each is likely to take. The plan names the proof commands step 3 found; the task runs on the model the chat is connected to, and waits for Relay's Python (one-time, about 230 MB) with a line saying the step if it is not ready yet. If the task's run ends before it starts the task, the chat says why.
@@ -82,8 +82,13 @@ Prefer a browser? `relay panel` opens a local page that walks through signing in
 The first time you type `relay`, it takes three steps to a first task, in the chat:
 
 ```
-Welcome to Relay. Sign in to start, free:
-  g GitHub   G Google   a Agent ID   e email
+  Sign in to start. It's free.
+  ╭────────────────────────────────────────────╮
+  │ ❯ 1. Continue with GitHub                  │
+  │   2. Continue with Google                  │
+  │   3. Continue with Agent ID                │
+  ╰────────────────────────────────────────────╯
+  ↑↓ choose · enter continue · ctrl+c quit
   Opened your browser · or use code RLAY-7Q2K at relayevals.com/device
 ✓ Signed in as sathwik
   Found Claude Max signed in on this computer.
@@ -96,7 +101,7 @@ Welcome to Relay. Sign in to start, free:
   1–3 pick one   or just type what you want
 ```
 
-1. **Your Relay account.** Relay asks for a free account before your first task ([Plans](plans.md#sign-in-first)). Pick GitHub, Google, Agent ID or an email link, with its key or Enter. Your browser opens relayevals.com/device with the code filled in and your choice shown first; on a machine with no browser (over SSH), open relayevals.com/device on any device and type the short code. Esc goes on without it, and Relay asks again before your first task. `relay login` signs in from the shell.
+1. **Your Relay account.** Relay needs a free Relay account to be used, so it asks for one first ([Plans](plans.md#sign-in-first)). The screen lists three ways in: **Continue with GitHub**, **Continue with Google** and **Continue with Agent ID**. ↑↓ or 1–3 picks one and Enter continues. Your browser opens relayevals.com/device with the code filled in and your choice shown first; on a machine with no browser (over SSH), open relayevals.com/device on any device and type the short code. There is no skip: Esc only stops a sign-in that is waiting on the browser, and Ctrl+C quits Relay. `relay login` signs in from the shell.
 2. **Connect AI.** Relay looks for an AI this computer already has: Claude Code signed in with your Claude Pro or Max plan, ChatGPT (Relay's own sign-in, or a Codex login), or a provider's API key in your environment. It asks one question: Enter uses it, `o` shows the others. Otherwise you see three choices, such as **Claude Pro/Max**, **ChatGPT** and **API key — bills your platform account**, then **Other…** for every provider. Relay never bills for models; this uses your own account.
    - Claude Pro/Max is one step with no question: Relay gets Claude ready the first time (about 95 MB), uses the Claude account this computer is signed in with or opens Claude's sign-in page, and picks Claude Sonnet 5.5. Usage counts against your plan's limits. An Anthropic API key, Amazon Bedrock or OpenRouter also work ([providers.md](providers.md#claude-plan)).
    - The model is chosen for you: the one Relay recommends for that AI. `/model` changes it.
@@ -105,7 +110,7 @@ Welcome to Relay. Sign in to start, free:
 
 There is no spend-cap question: Relay sets a cap of $25 a task and $100 a day on your AI account, unless you already set one, and the status line shows `cap $25 a task`. Change it under **/settings → Spending limit**, or with `relay policy --usd --day-usd`. A task still stops at 80 turns when that comes first.
 
-Esc ("not now") puts setup off, and it does not open again: `/connect` connects AI whenever you are ready. Ctrl+C, or closing the terminal, leaves setup part-way. The next `relay` opens it on the same step.
+Signing in cannot be put off. After it, Esc ("not now") on Connect AI puts the rest of setup off, and it does not open again: `/connect` connects AI whenever you are ready. Ctrl+C, or closing the terminal, leaves setup part-way. The next `relay` opens it on the same step.
 
 One word for one thing: **Connect AI** is a model provider (`/connect` inside `relay`, or `relay login claude` for a Claude plan); your **Relay account** is `relay login`. `/login` still works as another name for `/connect`.
 

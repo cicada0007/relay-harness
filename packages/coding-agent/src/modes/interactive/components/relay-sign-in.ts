@@ -93,9 +93,6 @@ export const SIGN_IN_CHOICES: readonly SignInWay[] = [
 	{ provider: "agentid", label: "Continue with Agent ID", key: "3" },
 ];
 
-/** The first screen's title when it is the first thing Relay shows (D-81). */
-export const SIGN_IN_FIRST_TITLE = "Welcome to Relay. Sign in to start, free:";
-
 export interface RelaySignInOptions {
 	header?: Component;
 	getHeaderRows?: () => number;

@@ -10,9 +10,9 @@ import type { AuthSelectorProvider } from "./components/oauth-selector.js";
  * The decisions first-run onboarding walks a person through, in order. Since 24 Oct 2026 (D-81's amendment), the
  * fewest steps from `relay` to a first task:
  *
- * 1. The Relay account ("relay"), first, with sign in first on (the default): "Welcome to Relay. Sign in to start,
- *    free:" and four ways in. Not now, Esc and a sign-in that failed or was stopped go on, so it is never a dead end;
- *    the first new thing started then waits for the sign-in (spend-gate.ts).
+ * 1. The Relay account ("relay"), first, with sign in first on (the default): "Sign in to start. It's free." and
+ *    three ways in by name, Continue with GitHub, Google or Agent ID (↑↓ or 1–3, Enter). It is required since 12 Nov
+ *    2026: there is no "Not now", Esc only stops a sign-in in flight, and Ctrl+C quits (`RelaySignInOptions.required`).
  * 2. Connect AI ("connect"): an AI this computer already has is found and offered in one question (core/found-ai.ts);
  *    otherwise three choices and Other….
  * 3. The model ("choose") only when one cannot be chosen for the person: the AI's recommended model is taken otherwise.
