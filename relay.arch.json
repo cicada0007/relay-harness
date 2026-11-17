@@ -1,8 +1,8 @@
 {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 23,
-	"hash": "c4470080e60cf62c16398833140bebfad58fd8b6a645450f2a826f4ce78cfac1",
+	"version": 24,
+	"hash": "b76ae2b34c894269b3c318b1f3da6250a6ccc77e2ceba2505314e202bda086e6",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -313,8 +313,8 @@
 			"words": "Every attempt's change reviewed without being told which harness made it, and compared (D-99).",
 			"file": "packages/coding-agent/src/core/meta/verify/review.ts",
 			"symbol": "CROSS_REVIEW_SYSTEM_PROMPT",
-			"chars": 1288,
-			"sha256": "ff327dec54bbab8464c992e6cf3a14b1d0eb6adff0ee9f61be5588e465a0d165"
+			"chars": 1592,
+			"sha256": "b14126967327d8062fe2eaeb7614254c6efddc926e44a6286f04d0836de3e935"
 		},
 		{
 			"id": "meta.pick",

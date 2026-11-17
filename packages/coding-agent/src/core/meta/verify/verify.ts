@@ -13,6 +13,8 @@
  *    when there are two or more (`review.ts`).
  * 5. One repair try. When no attempt passes every check but one is close (at most relay.arch's
  *    `verify.repairMaxFailures` failed checks), it is sent back once through the injected `repair`, then checked again.
+ *    Since D-114 (17 Nov 2026) only a check Relay ran itself, or a requirement marked "not met" with its reason, sends
+ *    an attempt back (`repairTriggers`); a reviewer's verdict alone never does, in either round.
  * 6. Pick. Only an attempt that fails none of its project checks and reproducing tests, and is proven or meets every
  *    requirement and review with at least one check passed, may be handed over. Among those: proven first, then complete, then the most checks passed.
  *    Attempts still level are shown to the blind picker (`pick.ts`), which sees only what each did and its result; when
@@ -515,6 +517,8 @@ class VerifyRun implements VerifySession {
 		const reviewing = {
 			bothRan: bothVendorsRan(attempts),
 			reviewerFor: options.reviewerFor ?? vendorReviewers(ctx.call),
+			// D-114: the reviewer is shown what the attempts are held to, as the piece's own job.
+			requirements: requirements.value.ok ? requirements.value.value : [],
 		};
 		await addReviews(ctx, verified, reviewing);
 		findSuspects(verified, reproduction.tests, suspect);
@@ -530,7 +534,8 @@ class VerifyRun implements VerifySession {
 		let repairStoodUsd = 0;
 		let repairTry: PickResult["repairTry"];
 		let repairNote: RepairNote | undefined;
-		// A second round only follows a first that stood and left a reviewer's or a requirement's failure: a named bug often takes two.
+		// A second round only follows a first that stood and left a requirement not met: a named fault often takes two.
+		// D-114: a round starts only for what `repairTriggers` names, in both rounds; never for a reviewer's verdict alone.
 		for (let round = 0; round < MAX_REPAIR_ROUNDS && options.repair; round++) {
 			const close = repairCandidate(verified, rules);
 			if (!close) break;
@@ -551,7 +556,7 @@ class VerifyRun implements VerifySession {
 				break;
 			}
 			{
-				const failures = standingOf(counted(close)).failures;
+				const failures = repairTriggers(close);
 				const id = close.attempt.arm.id;
 				try {
 					const next = await options.repair(close.attempt, failures, {
@@ -593,8 +598,8 @@ class VerifyRun implements VerifySession {
 						sentence: `${id} ${before}, so it was given the failures and one more try${after}.`,
 					};
 					notes.push(repairNote.sentence);
-					// Sent back again only for what a check cannot settle by itself: a reviewer's or a requirement's words.
-					if (!stands || standingOf(counted(again)).failures.some(isHard)) break;
+					// Sent back again only for what a check cannot settle by itself: a requirement still not met, with why.
+					if (!stands || repairTriggers(again).some(isHard)) break;
 				} catch (error) {
 					signal?.throwIfAborted();
 					notes.push(
@@ -977,7 +982,7 @@ async function projectChecks(
 async function addReviews(
 	ctx: VerifyContext,
 	verified: Verified[],
-	options: { bothRan: boolean; reviewerFor: ReviewerFor },
+	options: { bothRan: boolean; reviewerFor: ReviewerFor; requirements?: readonly string[] },
 ): Promise<void> {
 	const reviews = await crossReview(
 		ctx,
@@ -1060,7 +1065,7 @@ function standingOf(checks: readonly VerifierCheck[]): Standing {
 }
 
 /** The checks that count for an attempt: every one but a reproducing test taken to be wrong itself. */
-function counted(entry: Verified): VerifierCheck[] {
+function counted(entry: { checks: readonly VerifierCheck[]; suspect: ReadonlyMap<string, string> }): VerifierCheck[] {
 	return entry.checks.filter((check) => check.kind !== "reproduce" || !entry.suspect.has(check.name));
 }
 
@@ -1085,11 +1090,42 @@ function byEvidence(left: Verified, right: Verified): number {
  * one may, and it is no worse on the evidence and fails no more checks.
  */
 function atLeastAsGood(next: Verified, first: Verified): boolean {
-	if (pickable(next) !== pickable(first)) return pickable(next);
-	return (
-		byEvidence(next, first) <= 0 &&
-		standingOf(counted(next)).failures.length <= standingOf(counted(first)).failures.length
-	);
+	// D-114: the try was sent back with what Relay's own checks found, never the reviewer's verdict, so it is held to
+	// those: a reviewer who reads the second version differently does not undo a repair that fixed what it was sent for.
+	const a = withoutReview(next);
+	const b = withoutReview(first);
+	if (pickable(a) !== pickable(b)) return pickable(a);
+	return byEvidence(a, b) <= 0 && standingOf(counted(a)).failures.length <= standingOf(counted(b)).failures.length;
+}
+
+/** An attempt as its own checks alone leave it: its review left out. */
+function withoutReview(entry: Verified): Verified {
+	return { ...entry, checks: entry.checks.filter((check) => check.kind !== "review") };
+}
+
+/**
+ * What may send an attempt back (D-114, 17 Nov 2026): a check Relay ran itself that failed (a project check, a
+ * reproducing test, test integrity), or a requirement marked "not met" with a specific reason. Never a reviewer's
+ * verdict: in the 12-task benchmark it started 37 of 40 repairs, and in 23 of the 40 the try did no better. Its notes
+ * stay on the attempt's checks, in the pick's reason and in the proof.
+ */
+export function repairTriggers(entry: {
+	checks: readonly VerifierCheck[];
+	suspect: ReadonlyMap<string, string>;
+}): VerifierCheck[] {
+	return standingOf(counted(entry)).failures.filter(triggersRepair);
+}
+
+/** Whether one failed check may send its attempt back. */
+function triggersRepair(check: VerifierCheck): boolean {
+	if (isHard(check)) return true;
+	return check.kind === "requirement" && hasReason(check.detail);
+}
+
+/** Whether a "not met" verdict says what is wrong: its evidence, in more than a word. */
+function hasReason(detail: string): boolean {
+	const reason = detail.replace(/^not met:?\s*/iu, "").trim();
+	return reason.length > 0 && !/^no evidence given\.?$/iu.test(reason);
 }
 
 /**
@@ -1144,15 +1180,15 @@ function bySize(left: Verified, right: Verified): number {
 }
 
 /**
- * The attempt that gets the one repair try: none when one that may be handed over fails no check, else the best with
- * few failures and at least one check passed.
+ * The attempt that gets a repair try: none when one that may be handed over has nothing that may send it back
+ * (`repairTriggers`, D-114), else the best with few such failures, at least one, and at least one check passed.
  */
 function repairCandidate(verified: readonly Verified[], rules: RelayArchVerify): Verified | undefined {
-	if (verified.some((entry) => pickable(entry) && standingOf(counted(entry)).failures.length === 0)) return undefined;
+	if (verified.some((entry) => pickable(entry) && repairTriggers(entry).length === 0)) return undefined;
 	return verified
 		.filter((entry) => {
-			const standing = standingOf(counted(entry));
-			return standing.failures.length <= rules.repairMaxFailures && standing.passed > 0;
+			const triggers = repairTriggers(entry).length;
+			return triggers > 0 && triggers <= rules.repairMaxFailures && standingOf(counted(entry)).passed > 0;
 		})
 		.sort((left, right) => byEvidence(left, right) || bySize(left, right))[0];
 }

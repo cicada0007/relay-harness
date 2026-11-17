@@ -180,7 +180,9 @@ export function makeKit(): Kit {
 			case REQUIREMENTS_SYSTEM_PROMPT:
 				return { requirements: answers.requirements(user) };
 			case REQUIREMENT_CHECK_SYSTEM_PROMPT: {
-				const count = (user.match(/^\d+\. /gmu) ?? []).length;
+				// Only the numbered requirements: a request may number its own parts too.
+				const listed = /The requirements:\n([\s\S]*?)\n\nThe project's checks/u.exec(user)?.[1] ?? "";
+				const count = (listed.match(/^\d+\. /gmu) ?? []).length;
 				return { verdicts: answers.verdicts(user, count).map((verdict, index) => ({ n: index + 1, ...verdict })) };
 			}
 			case CROSS_REVIEW_SYSTEM_PROMPT: {

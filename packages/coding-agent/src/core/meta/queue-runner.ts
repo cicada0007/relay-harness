@@ -442,13 +442,28 @@ export class MetaTaskRunner implements TaskRunner {
 		const baseCommit = await armBaseCommit(cwd);
 		// D-113: where the run started, for a task that builds on earlier tasks: tests they wrote are the run's own.
 		const startCommit = await this.startCommit(cwd, baseCommit, signal);
+		const ownText = taskText(queueTask);
+		const whole = request.planRequest?.trim();
 		const task: MetaTask = {
 			id: queueTask.id,
 			repoDir: options.repo,
 			projectKey: options.projectKey,
-			request: request.planRequest
-				? `${taskText(queueTask)}\n\nFrom the request:\n${request.planRequest}`
-				: taskText(queueTask),
+			request: request.planRequest ? `${ownText}\n\nFrom the request:\n${request.planRequest}` : ownText,
+			// D-114: a piece of a larger request is reviewed as that piece, the whole request only its background.
+			...(whole && whole !== ownText.trim()
+				? {
+						piece: {
+							title: queueTask.title,
+							text: ownText,
+							whole,
+							others: (request.plannedWith ?? []).map((other) => ({
+								id: other.id,
+								title: other.title,
+								...(other.doneCriteria?.length ? { doneCriteria: [...other.doneCriteria] } : {}),
+							})),
+						},
+					}
+				: {}),
 			baseCommit,
 			...(startCommit ? { startCommit } : {}),
 			budgetUsd: queueTask.budgets.usd ?? options.ceilingUsd?.() ?? Number.POSITIVE_INFINITY,

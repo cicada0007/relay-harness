@@ -12,19 +12,26 @@
  *   names its reviewer (`by`).
  * - **What the checks cannot show.** The reviewer also says, for each change, what neither the project's checks nor
  *   the change itself can show ("behaviour against the production Redis"); the proof lists it under not verified.
+ *
+ * Amended 17 Nov 2026 (D-114), after the 12-task benchmark: the reviewer refused 141 of 157 changes, at least 29 of
+ * them for not doing the other parts of a six-part request while it judged a one-part piece. **A piece is reviewed as
+ * that piece** (`MetaTask.piece`): it is shown the piece's own text and the requirements the piece is held to as the
+ * job, and the whole request only as background, marked as other pieces' work, with those pieces listed. A task that is
+ * the whole request is shown the request, as before.
  */
 
 import type { Checked } from "@relay/supervisor";
 import type { ModelRegistry } from "../../model-registry.js";
 import { modelName } from "../../model-team.js";
 import type { DeciderCall } from "../../queue/decider.js";
-import type { HarnessId, VerifierCheck } from "../types.js";
+import type { HarnessId, MetaTask, VerifierCheck } from "../types.js";
 import { ask, cut, isRecord, text, type VerifyContext } from "./context.js";
 import { LETTERS, showOrder } from "./pick.js";
 
 export const CROSS_REVIEW_SYSTEM_PROMPT = [
 	"You review changes made for one coding request, as the person who will merge one of them would. Each attempt worked alone in its own copy of the repository. You are shown the request and each attempt's change under a letter. You are not told who or what made any of them, and you are not shown what any attempt said about its own work.",
 	"For each attempt, say whether you would merge it as it is. Look for what breaks: a bug, a case the request names that it misses, a change of behaviour the request did not ask for, a test removed or weakened, a check switched off, a secret or debug output left in, work left unfinished. Style alone is no reason not to merge.",
+	"When the change is one piece of a larger request, you are shown the piece and what it must do, and the whole request only as background. Judge the change on its own piece. The rest of the request is other pieces' work: that this change does not do it is never a problem, and never a reason not to merge.",
 	"When there are two or more attempts, compare them: say in one sentence how each one compares with the others.",
 	"For each attempt, also name what neither the project's checks nor the change itself can show, such as behaviour against a real service, a load the tests do not reach, or a platform they do not run on, in a few words each, or nothing.",
 	'Answer with one JSON object and nothing else: {"reviews": [{"attempt": "<letter>", "verdict": "merge" | "do not merge", "problems": ["<one sentence each>"], "compared": "<one sentence, or empty with one attempt>", "unverified": ["<a few words each>"]}]}, one entry for every attempt.',
@@ -32,6 +39,7 @@ export const CROSS_REVIEW_SYSTEM_PROMPT = [
 
 const REVIEW_MAX_TOKENS = 8_000;
 const MAX_REQUEST_CHARS = 200_000;
+const MAX_PIECE_CHARS = 12_000;
 const MAX_PROBLEMS = 5;
 const MAX_SENTENCE_CHARS = 400;
 /** The least of each change a review shows, however many there are. */
@@ -112,7 +120,12 @@ function otherVendor(harness: HarnessId | undefined): Vendor | undefined {
 export async function crossReview(
 	ctx: VerifyContext,
 	items: readonly ReviewItem[],
-	options: { bothRan?: boolean; reviewerFor?: ReviewerFor } = {},
+	options: {
+		bothRan?: boolean;
+		reviewerFor?: ReviewerFor;
+		/** Added 17 Nov 2026 (D-114). The requirements the attempts are held to, shown as what the piece must do. */
+		requirements?: readonly string[];
+	} = {},
 ): Promise<Map<string, ReviewResult>> {
 	const results = new Map<string, ReviewResult>();
 	if (items.length === 0) return results;
@@ -154,6 +167,7 @@ export async function crossReview(
 			group.items,
 			group.key,
 			notes,
+			options.requirements ?? [],
 		);
 		for (const [armId, result] of checks) results.set(armId, result);
 	}
@@ -166,6 +180,7 @@ async function reviewGroup(
 	items: readonly ReviewItem[],
 	key: string,
 	notes: ReadonlyMap<string, string>,
+	requirements: readonly string[],
 ): Promise<Map<string, ReviewResult>> {
 	const checks = new Map<string, ReviewResult>();
 	const by = modelName(ctx.call.model);
@@ -196,7 +211,7 @@ async function reviewGroup(
 		ctx,
 		CROSS_REVIEW_SYSTEM_PROMPT,
 		[
-			`The request:\n<request>\n${cut(ctx.task.request.trim(), MAX_REQUEST_CHARS)}\n</request>`,
+			reviewedAgainst(ctx.task, requirements),
 			...order.map(
 				(index, shown) =>
 					`Attempt ${LETTERS[shown]}:\n<diff>\n${shorten(shownItems[index]?.diff ?? "", each)}\n</diff>`,
@@ -239,6 +254,44 @@ async function reviewGroup(
 		});
 	});
 	return checks;
+}
+
+/**
+ * What a change is reviewed against (D-114). For a piece of a larger request: the piece and what it must do, then the
+ * whole request as background that is other pieces' work, and those pieces. Otherwise the request, as before.
+ */
+export function reviewedAgainst(
+	task: Pick<MetaTask, "id" | "request" | "piece">,
+	requirements: readonly string[] = [],
+): string {
+	const piece = task.piece;
+	if (!piece) return `The request:\n<request>\n${cut(task.request.trim(), MAX_REQUEST_CHARS)}\n</request>`;
+	const parts = [
+		"This change is one piece of a larger request. Review it against this piece alone.",
+		`The piece, ${task.id} "${piece.title}":\n<piece>\n${cut(piece.text.trim(), MAX_PIECE_CHARS)}\n</piece>`,
+	];
+	if (requirements.length > 0) {
+		parts.push(
+			`What this piece must do:\n${requirements.map((requirement, index) => `${index + 1}. ${requirement}`).join("\n")}`,
+		);
+	}
+	parts.push(
+		`Background only, NOT this piece's job: the whole request the piece was planned from. Its other parts are other pieces' work. A part of it this change does not do is not a problem with this change.\n<background>\n${cut(piece.whole.trim(), MAX_REQUEST_CHARS)}\n</background>`,
+	);
+	if (piece.others.length > 0) {
+		parts.push(
+			`The other pieces, which cover the rest of the request:\n${cut(
+				piece.others
+					.map(
+						(other) =>
+							`- ${other.id} "${other.title}"${other.doneCriteria?.length ? `, done when: ${other.doneCriteria.join("; ")}` : ""}`,
+					)
+					.join("\n"),
+				MAX_PIECE_CHARS,
+			)}`,
+		);
+	}
+	return parts.join("\n\n");
 }
 
 function shorten(diff: string, max: number): string {

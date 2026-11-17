@@ -59,10 +59,28 @@ export interface MetaTask {
 	/** The most the whole task may spend, every arm and every check together. */
 	budgetUsd: number;
 	/**
+	 * Added 17 Nov 2026 (D-114). Set when the task is one piece of a larger request (`relay queue plan`, D-47): the
+	 * piece's own text, the whole request it was planned from, and the other pieces. `request` still holds both, as the
+	 * arms are told; the reviewer is shown the piece as its job and the whole request only as background.
+	 */
+	piece?: TaskPiece;
+	/**
 	 * Added by D-109. The repository's lessons the person accepted, which every arm is told (`lessons/arms.ts`). Unset or
 	 * empty while lessons are off or there are none.
 	 */
 	lessons?: readonly string[];
+}
+
+/** Added 17 Nov 2026 (D-114). One piece of a larger request, as the queue planned it. */
+export interface TaskPiece {
+	/** The piece's title, as its task has it. */
+	title: string;
+	/** The piece's own text: its brief and what must hold for it to be done. */
+	text: string;
+	/** The whole request the piece was planned from. Background: its other parts are other pieces' work. */
+	whole: string;
+	/** The other pieces planned from the same request. */
+	others: Array<{ id: string; title: string; doneCriteria?: string[] }>;
 }
 
 /** Whether the repository's own checks run in a clean machine, from its runnable snapshot (D-100). */

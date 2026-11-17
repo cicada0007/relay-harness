@@ -752,9 +752,11 @@ describe("verify and pick (D-99)", () => {
 		);
 	});
 
-	it("sends a change back a second time when the reviewer still refuses it, and hands over what the reviewer accepts", async () => {
+	// Changed 17 Nov 2026 (D-114): a reviewer's verdict alone no longer sends a change back, so these rounds are started
+	// by a requirement marked not met, which still does. Before, the reviewer's refusal started both.
+	it("sends a change back a second time when a requirement is still not met, and hands over what meets it", async () => {
 		const machine = new FakeMachine(repo);
-		script({ merge: (diff) => !diff.includes("UGLY") });
+		script({ met: (shown) => !shown.includes("UGLY"), merge: () => true });
 		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": `${FIXED}// UGLY ONE\n` });
 		const sent: string[] = [];
 		const repair: RepairAttempt = async (before) => {
@@ -775,12 +777,14 @@ describe("verify and pick (D-99)", () => {
 		expect(sent).toEqual(["a1", "a1"]);
 		expect(pick.picked).toBe("a1");
 		expect(pick.repaired).toBe(true);
-		expect((pick.checks.a1 ?? []).find((check) => check.kind === "review")?.passed).toBe(true);
+		expect((pick.checks.a1 ?? []).filter((check) => check.kind === "requirement" && check.passed !== true)).toEqual(
+			[],
+		);
 	});
 
 	it("keeps the first repair, and reports it, when the second try does no better", async () => {
 		const machine = new FakeMachine(repo);
-		script({ merge: (diff) => !diff.includes("UGLY") });
+		script({ met: (shown) => !shown.includes("UGLY"), merge: () => true });
 		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": `${FIXED}// UGLY ONE\n` });
 		const copies: string[] = [];
 		const repair: RepairAttempt = async (before) => {
@@ -827,8 +831,10 @@ describe("verify and pick (D-99)", () => {
 	});
 
 	it("gives no repair try to an attempt with more than one failed check (decision 7: one repair)", async () => {
-		// Fails `npm test` and the review: two failed checks, more than relay.arch's repairMaxFailures of 1.
+		// Fails `npm test` and a requirement: two failed checks of Relay's own, more than relay.arch's repairMaxFailures
+		// of 1. Changed 17 Nov 2026 (D-114): the second failure was the reviewer's, which is no longer counted.
 		expect(RELAY_ARCH.verify?.repairMaxFailures).toBe(1);
+		script({ met: () => false, merge: () => true });
 		const machine = new FakeMachine(repo);
 		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": BROKEN });
 		const sent: string[] = [];
@@ -843,8 +849,9 @@ describe("verify and pick (D-99)", () => {
 		expect(pick.picked).toBeNull();
 		expect(pick.repairTry).toBeUndefined();
 		expect(pick.reason).not.toContain("one more try");
-		// With one failed check it would have had its try: the limit is the only thing that kept it from one.
-		script({ merge: () => true });
+		// With one failed check it would have had its try: the limit is the only thing that kept it from one. A reviewer
+		// who refuses it as well is not counted towards the limit.
+		script({ met: () => true, merge: () => false });
 		const close = await verifier(machine, { repair })(task(), { ...PROFILE, kind: "feature" }, [a1]);
 		expect(sent).toEqual(["a1"]);
 		expect(close.repairTry).toMatchObject({ armId: "a1" });
@@ -983,9 +990,10 @@ describe("verify and pick (D-99)", () => {
 
 	it("keeps the attempt as it first finished when a repair in a copy does no better", async () => {
 		const machine = new FakeMachine(repo);
-		// Proven and meeting its requirements, but a reviewer would not merge it: close enough for one more try.
+		// Proven, but with one requirement marked not met: close enough for one more try. Changed 17 Nov 2026 (D-114):
+		// the failure was a reviewer's refusal, which no longer sends a change back.
 		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": `${FIXED}// UGLY\n` });
-		script({ merge: (diff) => !diff.includes("UGLY") });
+		script({ met: (shown) => !shown.includes("UGLY"), merge: () => true });
 		const copy = join(root, "wt-a1-repair");
 		const repair: RepairAttempt = async (before) => {
 			git(repo, "worktree", "add", "-q", "--detach", copy, base);
@@ -1003,7 +1011,7 @@ describe("verify and pick (D-99)", () => {
 		expect(pick.picked).toBe("a1");
 		expect(pick.repaired).toBe(false);
 		expect(pick.repairedAttempt).toBeUndefined();
-		expect(pick.checks.a1?.find((check) => check.kind === "review")?.passed).toBe(false);
+		expect(pick.checks.a1?.find((check) => check.kind === "requirement")?.passed).toBe(false);
 		expect(pick.reason).toContain("which did no better, so the attempt as it first finished stands.");
 		expect(pick.repairTry).toMatchObject({ armId: "a1", stands: false, attempt: { worktree: copy } });
 		expect(pick.repairTry?.costUsd).toBeCloseTo(0.2, 9);
@@ -1290,7 +1298,8 @@ describe("verify and pick (D-99)", () => {
 		const id = Array.from({ length: 100 }, (_, n) => `t${n}`).find(
 			(key) => showOrder(`${key}|pick|a1,a2`, 2)[0] === 1,
 		) as string;
-		script({ merge: (diff) => !diff.includes("UGLY") });
+		// Changed 17 Nov 2026 (D-114): the failure both attempts share is a requirement not met, not a reviewer's refusal.
+		script({ met: (shown) => !shown.includes("UGLY"), merge: () => true });
 		const machine = new FakeMachine(repo);
 		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": `${FIXED}// UGLY\n` });
 		const a2 = await attempt(arm("a2", "codex"), { "src/expiry.js": `${FIXED}// UGLY\n// and longer\n` });
