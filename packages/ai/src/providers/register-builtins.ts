@@ -9,6 +9,7 @@ import type {
 	StreamFunction,
 	StreamOptions,
 } from "../types.js";
+import { RELAY_MODELS_API } from "../relay-models.js";
 import { AssistantMessageEventStream } from "../utils/event-stream.js";
 import type { BedrockOptions } from "./amazon-bedrock.js";
 import type { AnthropicOptions } from "./anthropic.js";
@@ -337,6 +338,28 @@ export const streamSimpleOpenAICompletions = createLazySimpleStream(loadOpenAICo
 export const streamOpenAIResponses = createLazyStream(loadOpenAIResponsesProviderModule);
 export const streamSimpleOpenAIResponses = createLazySimpleStream(loadOpenAIResponsesProviderModule);
 const streamBedrockLazy = createLazyStream(loadBedrockProviderModule);
+// D-117: Relay models, through Relay's gateway, which speaks Bedrock's Converse stream. Node only, as Bedrock is.
+let relayModelsProviderModulePromise:
+	| Promise<LazyProviderModule<typeof RELAY_MODELS_API, StreamOptions, SimpleStreamOptions>>
+	| undefined;
+function loadRelayModelsProviderModule(): Promise<
+	LazyProviderModule<typeof RELAY_MODELS_API, StreamOptions, SimpleStreamOptions>
+> {
+	relayModelsProviderModulePromise ||= importNodeOnlyProvider("./relay-models.js").then((module) => {
+		const provider = module as {
+			streamRelayModels: LazyProviderModule<typeof RELAY_MODELS_API, StreamOptions, SimpleStreamOptions>["stream"];
+			streamSimpleRelayModels: LazyProviderModule<
+				typeof RELAY_MODELS_API,
+				StreamOptions,
+				SimpleStreamOptions
+			>["streamSimple"];
+		};
+		return { stream: provider.streamRelayModels, streamSimple: provider.streamSimpleRelayModels };
+	});
+	return relayModelsProviderModulePromise;
+}
+const streamRelayModelsLazy = createLazyStream(loadRelayModelsProviderModule);
+const streamSimpleRelayModelsLazy = createLazySimpleStream(loadRelayModelsProviderModule);
 const streamSimpleBedrockLazy = createLazySimpleStream(loadBedrockProviderModule);
 
 export function registerBuiltInApiProviders(): void {
@@ -392,6 +415,12 @@ export function registerBuiltInApiProviders(): void {
 		api: "bedrock-converse-stream",
 		stream: streamBedrockLazy,
 		streamSimple: streamSimpleBedrockLazy,
+	});
+
+	registerApiProvider({
+		api: RELAY_MODELS_API,
+		stream: streamRelayModelsLazy,
+		streamSimple: streamSimpleRelayModelsLazy,
 	});
 }
 

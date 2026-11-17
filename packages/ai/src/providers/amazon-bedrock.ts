@@ -82,6 +82,16 @@ export interface BedrockOptions extends StreamOptions {
 	 * Set via AWS_BEARER_TOKEN_BEDROCK env var or pass directly.
 	 * @see https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonbedrock.html */
 	bearerToken?: string;
+	/**
+	 * Headers added to every request, after the SDK builds it and before it is signed (so never `authorization`).
+	 * Relay's gateway reads its task, spend limit and machine from these (`relay-models.ts`).
+	 */
+	extraHeaders?: Record<string, string>;
+	/**
+	 * Turns a thrown error into the one the reply records, before it is formatted: Relay's gateway answers in its own
+	 * JSON shape, which the SDK reads as an unknown error.
+	 */
+	mapError?: (error: unknown) => unknown;
 }
 
 type Block = (TextContent | ThinkingContent | ToolCall) & { index?: number; partialJson?: string };
@@ -116,6 +126,8 @@ export const streamBedrock: StreamFunction<"bedrock-converse-stream", BedrockOpt
 
 		const config: BedrockRuntimeClientConfig = {
 			profile: options.profile,
+			// A caller that retries itself (Relay's gateway: the session, and the next model of the tier) says how many.
+			...(options.maxRetries !== undefined ? { maxAttempts: Math.max(1, options.maxRetries + 1) } : {}),
 		};
 		const configuredRegion = getConfiguredBedrockRegion(options);
 		const hasConfiguredProfile = hasConfiguredBedrockProfile();
@@ -191,6 +203,21 @@ export const streamBedrock: StreamFunction<"bedrock-converse-stream", BedrockOpt
 
 		try {
 			const client = new BedrockRuntimeClient(config);
+			const extraHeaders = options.extraHeaders;
+			if (extraHeaders && Object.keys(extraHeaders).length > 0) {
+				client.middlewareStack.add(
+					(next) => async (args) => {
+						const request = args.request as { headers?: Record<string, string> } | undefined;
+						if (request && typeof request === "object" && request.headers) {
+							for (const [name, value] of Object.entries(extraHeaders)) {
+								if (name.toLowerCase() !== "authorization") request.headers[name] = value;
+							}
+						}
+						return next(args);
+					},
+					{ step: "build", name: "relayExtraHeaders" },
+				);
+			}
 			const cacheRetention = resolveCacheRetention(options.cacheRetention);
 			let commandInput = {
 				modelId: model.id,
@@ -263,12 +290,13 @@ export const streamBedrock: StreamFunction<"bedrock-converse-stream", BedrockOpt
 
 			stream.push({ type: "done", reason: output.stopReason, message: output });
 			stream.end();
-		} catch (error) {
+		} catch (thrown) {
 			for (const block of output.content) {
 				delete (block as Block).index;
 				// partialJson is only a streaming scratch buffer; never persist it.
 				delete (block as Block).partialJson;
 			}
+			const error = options.signal?.aborted || !options.mapError ? thrown : options.mapError(thrown);
 			output.stopReason = options.signal?.aborted ? "aborted" : "error";
 			output.errorMessage = formatBedrockError(error);
 			recordStreamFailure(model, output, error);
