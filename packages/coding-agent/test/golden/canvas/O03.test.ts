@@ -32,10 +32,10 @@ describe("O03", () => {
 			"",
 			"  Welcome to Relay  v0.6.122",
 			"",
-			// D-116 (17 Nov 2026): a task starts one attempt; "in parallel" was no longer true.
-			"  Give it a task. It runs claude or codex on it,",
+			// D-119 (18 Nov 2026): Relay's own models need nothing set up; claude and codex are no longer required.
+			"  Give it a task. It does the work with Relay's own models,",
 			"  proves the result with your tests, and opens a PR.",
-			"  You can walk away.",
+			"  Nothing to set up. It uses Claude Code or Codex too, if you have them.",
 			"",
 			"  ● Sign in   ○ Connect agents   ○ Pick a repo   ○ First task        step 1 of 4 · about 2 min",
 			"",
@@ -46,7 +46,8 @@ describe("O03", () => {
 			"  │   3. Continue with Agent ID                │",
 			"  ╰────────────────────────────────────────────╯",
 			"  Opens relayevals.com in your browser. Relay never sees your code,",
-			"  prompts or files. Your Claude and ChatGPT logins come next and stay yours.",
+			// D-119: no Claude or ChatGPT login comes next unless the person has them.
+			"  prompts or files.",
 			"",
 			`↑↓ choose · enter continue · ctrl+c quit${" ".repeat(83)}~ · relay 0.6.122`,
 		]);

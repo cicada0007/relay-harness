@@ -41,6 +41,8 @@ export interface OnboardingPrefsPanelOptions {
 	requestRender: () => void;
 	/** The terminal's height: under 34 rows the rules fold to one line each, and the notice shows on its own. */
 	getRows?: () => number;
+	/** D-119: the task will run on Relay's models: its limit on the plan, said in place of the plan windows. */
+	relay?: { limitUsd: number; plan: string; askOverUsd: number };
 }
 
 export class OnboardingPrefsPanel extends Container implements Focusable {
@@ -84,6 +86,7 @@ export class OnboardingPrefsPanel extends Container implements Focusable {
 			allowed: RULES_ALLOWED,
 			never: RULES_NEVER,
 			taskPct: TASK_FIVE_HOUR_PCT,
+			...(this.options.relay ? { relay: this.options.relay } : {}),
 			weekPct: WEEKLY_RESERVE_PCT,
 			bell: this.prefs.bell,
 			desktop: this.prefs.desktop,

@@ -272,6 +272,31 @@ export function o08(): string[] {
 	];
 }
 
+/** D-119: O08 when the task will run on Relay's models: the Budget rows say the task's spend limit on the plan. */
+export function o08Relay(): string[] {
+	return [
+		...repoFoldedRows(RUNS.slice(2), "412 tests passed in 38s", true),
+		"",
+		stepperRow(2, stepperNote(2, "rules")),
+		"",
+		...rulesRows({
+			repoName: "scriptonia",
+			allowed: RULES_ALLOWED,
+			never: RULES_NEVER,
+			taskPct: 25,
+			weekPct: 20,
+			bell: true,
+			desktop: true,
+			motion: "full",
+			relay: { limitUsd: 0.5, plan: "Free", askOverUsd: 1 },
+		}),
+		savedRow(),
+		...telemetryRows(),
+		...choiceBox(W, { choices: TELEMETRY_CHOICES, selected: 0, focused: true, gap: 6 }),
+		keysRow(RW, firstRunKeys(true, "choose"), REPO_RIGHT),
+	];
+}
+
 export function o09(): string[] {
 	return [
 		...rulesFoldedRows("full"),

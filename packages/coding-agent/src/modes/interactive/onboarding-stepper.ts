@@ -133,21 +133,18 @@ export function bannerFrame(frame: number, motion: MotionMode = "full"): string[
  * by Relay's own agent on the AI the chat is connected to, and the welcome says that instead of a promise the run does
  * not keep.
  */
-export function welcomeLines(meta: boolean): readonly string[] {
+export function welcomeLines(_meta: boolean): readonly string[] {
+	// D-119: Relay's own models need nothing set up; Claude Code and Codex are used too when the person has them.
 	return [
 		"Give it a task.",
-		meta
-			? "It runs claude or codex on it, proves the result with your tests, and opens a PR."
-			: "It works in its own copy of your repo, proves the result with your tests, and opens a PR.",
-		"You can walk away.",
+		"It does the work with Relay's own models, proves the result with your tests, and opens a PR.",
+		"Nothing to set up. It uses Claude Code or Codex too, if you have them.",
 	];
 }
 
 /** The one-line welcome a short terminal gets instead (fewer than 26 rows). */
-export function shortWelcomeLine(meta: boolean): string {
-	return meta
-		? "Give it a task: it runs claude and codex, proves the result with your tests, and opens a PR."
-		: "Give it a task: it works in its own copy, proves the result with your tests, and opens a PR.";
+export function shortWelcomeLine(_meta: boolean): string {
+	return "Give it a task: it does the work with Relay's own models, proves the result with your tests, and opens a PR.";
 }
 
 /** The line under "Welcome to Relay": the version, and that this banner will not be back. */

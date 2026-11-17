@@ -278,14 +278,17 @@ export function welcomeBanner(frame: number, motion: MotionMode): string[] {
 	return out;
 }
 
-/** "Welcome to Relay" and what it does, under the banner (O03). */
+/**
+ * "Welcome to Relay" and what it does, under the banner (O03). Amended 18 Nov 2026 (D-119): Relay works on its own
+ * models with nothing to set up, and uses Claude Code or Codex too when the person has them; neither is required.
+ */
 export function welcomeRows(version: string, playing: boolean): string[] {
 	return [
 		`${G2}${brand.title("Welcome to Relay")}  ${ink.dim(playing ? "any key skips" : `v${version}`)}`,
 		"",
-		`${G2}${ink.white("Give it a task.")} ${ink.text("It runs claude or codex on it,")}`,
+		`${G2}${ink.white("Give it a task.")} ${ink.text("It does the work with Relay's own models,")}`,
 		`${G2}${ink.text("proves the result with your tests, and opens a PR.")}`,
-		`${G2}${ink.dim("You can walk away.")}`,
+		`${G2}${ink.dim("Nothing to set up. It uses Claude Code or Codex too, if you have them.")}`,
 	];
 }
 
@@ -310,7 +313,7 @@ export function signInChoiceRows(choices: readonly SignInChoiceView[], selected:
 		`${G2}${ink.white("Sign in to start.")} ${ink.dim("It's free.")}`,
 		...boxRows(SIGN_IN_BOX, rows, ink.green, 2),
 		`${G2}${ink.dim("Opens relayevals.com in your browser. Relay never sees your code,")}`,
-		`${G2}${ink.dim("prompts or files. Your Claude and ChatGPT logins come next and stay yours.")}`,
+		`${G2}${ink.dim("prompts or files.")}`,
 	];
 }
 
@@ -725,6 +728,11 @@ export interface RulesView {
 	allowed: readonly string[];
 	never: readonly string[];
 	taskPct: number;
+	/**
+	 * D-119: the task runs on Relay's models: its limit in dollars on the plan ("$0.50 on Free") and the estimate over
+	 * which it asks first, in place of the plan windows of Claude Code and Codex.
+	 */
+	relay?: { limitUsd: number; plan: string; askOverUsd: number };
 	weekPct: number;
 	bell: boolean;
 	desktop: boolean;
@@ -750,15 +758,30 @@ export function rulesRows(view: RulesView): string[] {
 		`${G2}${label("Never")}${ink.text(view.never.join(" · "))}`,
 		`${G2}${" ".repeat(10)}${ink.dim("each agent works in its own sandboxed copy, with its own port and env")}`,
 		"",
-		`${G2}${label("Budget")}${ink.text("a task may use up to ")}${ink.white(`${view.taskPct}%`)}${ink.text(" of a 5-hour window, then it pauses")}`,
-		`${G2}${" ".repeat(10)}${ink.text("keep ")}${ink.white(`${view.weekPct}%`)}${ink.text(" of each weekly limit for your own work")}`,
-		`${G2}${" ".repeat(10)}${ink.dim("never buy extra usage or fall back to a weaker model without asking")}`,
+		...budgetRows(view),
 		"",
 		`${G2}${label("Tell me")}${ink.text("when a task is proven, stopped, has a question, or hits a limit")}`,
 		`${G2}${" ".repeat(10)}${tick(view.bell)} ${ink.text("this terminal")} ${ink.dim("(bell)")}   ${tick(view.desktop)} ${ink.text("desktop")}`,
 		"",
 		`${G2}${label("Look")}${ink.text(`theme auto · motion ${view.motion} · inline`)}`,
 		`${G2}${" ".repeat(10)}${ink.dim(`follows your terminal · one spinner, /motion reduced or off · your scrollback stays`)}`,
+	];
+}
+
+/** The Budget rows: the plan windows on Claude Code and Codex, the task's spend limit on Relay's models (D-119). */
+function budgetRows(view: RulesView): string[] {
+	const usd = (amount: number) => `$${amount.toFixed(2)}`;
+	if (view.relay) {
+		return [
+			`${G2}${label("Budget")}${ink.text("each task stops at ")}${ink.white(usd(view.relay.limitUsd))}${ink.text(` on ${view.relay.plan}, with its work kept`)}`,
+			`${G2}${" ".repeat(10)}${ink.text("a task likely to cost more than ")}${ink.white(usd(view.relay.askOverUsd))}${ink.text(" asks first")}`,
+			`${G2}${" ".repeat(10)}${ink.dim("paid from your Relay credits · nothing is charged past the limit")}`,
+		];
+	}
+	return [
+		`${G2}${label("Budget")}${ink.text("a task may use up to ")}${ink.white(`${view.taskPct}%`)}${ink.text(" of a 5-hour window, then it pauses")}`,
+		`${G2}${" ".repeat(10)}${ink.text("keep ")}${ink.white(`${view.weekPct}%`)}${ink.text(" of each weekly limit for your own work")}`,
+		`${G2}${" ".repeat(10)}${ink.dim("never buy extra usage or fall back to a weaker model without asking")}`,
 	];
 }
 

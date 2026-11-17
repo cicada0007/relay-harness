@@ -20,7 +20,12 @@ describe("O04", () => {
 				// 12 Nov 2026 ("make it tasteful"): the welcome's last lines, as first run now words them.
 				{ row: 0, instead: null, decision: 27 },
 				{ row: 1, instead: "  proves the result with your tests, and opens a PR.", decision: 27 },
-				{ row: 2, instead: "  You can walk away.", decision: 27 },
+				// D-119: Relay works on its own models with nothing to set up; Claude Code and Codex are extras.
+				{
+					row: 2,
+					instead: "  Nothing to set up. It uses Claude Code or Codex too, if you have them.",
+					decision: "D-119",
+				},
 				// 12 Nov 2026: the ways in are GitHub, Google and Agent ID, as the sign-in list names them.
 				{
 					row: 14,

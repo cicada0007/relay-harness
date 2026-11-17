@@ -186,7 +186,7 @@ import { readOrgPolicy, writeOrgPolicy, writeSpendCeilings } from "../../core/qu
 import type { DeviceLoginPorts, DeviceLoginReason, SignInProvider } from "../../core/relay-account/device-login.js";
 import { describeRelayLogout, logOutOfRelay } from "../../core/relay-account/logout.js";
 import { signedInName } from "../../core/relay-account/name.js";
-import { cachedPlan } from "../../core/relay-account/plan.js";
+import { cachedPlan, PLAN_LABELS } from "../../core/relay-account/plan.js";
 import { signInFirstEnabled } from "../../core/relay-account/sign-in-first.js";
 import { resolveRelayAccountStatus } from "../../core/relay-account/status.js";
 import {
@@ -200,6 +200,8 @@ import {
 	type RelayAccountStatus,
 	USAGE_REPORT_CONTENTS,
 } from "../../core/relay-account/summary.js";
+import { askOverUsd } from "../../core/relay-credits/limits.js";
+import { planTaskLimitUsd } from "../../core/relay-credits/task-limit.js";
 import { ChatScreen, type ChatScreenFlags } from "../../core/screen/chat-screen.js";
 import { formatMissingSessionCwdPrompt, MissingSessionCwdError } from "../../core/session-cwd.js";
 import { SessionImportFileNotFoundError } from "../../core/session-import-errors.js";
@@ -3137,9 +3139,19 @@ export class InteractiveMode {
 					afterPrefs();
 					return;
 				}
+				// D-119: a task on Relay's models stops at the plan's spend limit; say that, not the plan windows.
+				const relayLimits =
+					this.getCurrentModel()?.provider === RELAY_MODELS_PROVIDER
+						? {
+								limitUsd: planTaskLimitUsd(getAgentDir()),
+								plan: PLAN_LABELS[cachedPlan(getAgentDir()).plan.plan],
+								askOverUsd: askOverUsd(this.settingsManager.getCreditsAskOverUsd()),
+							}
+						: undefined;
 				const panel = new OnboardingPrefsPanel({
 					header: menu.header,
 					repoName: outcome.repo.name,
+					...(relayLimits ? { relay: relayLimits } : {}),
 					prefs: { ...DEFAULT_PREFS, motion: motionFromEnv() },
 					askTelemetry: usageCountsEnabled() && pendingCountsNotice() !== undefined,
 					requestRender,
@@ -10232,6 +10244,9 @@ export class InteractiveMode {
 	 * and marked as auto's (`relayAutoDefault`), so it is never treated as one the person picked by hand.
 	 */
 	private async useRelayModelsAtFirstRun(): Promise<void> {
+		// This window's registry was read before the sign-in: read it again, so it lists Relay's models too (the session
+		// may live in the background service, whose own registry the model change refreshes).
+		this.modelRegistry.refresh();
 		const connection = this.agentConnection;
 		const model = await connection.setModel(RELAY_MODELS_PROVIDER, RELAY_MODELS_DEFAULT_SLUG);
 		this.settingsManager.setRelayAutoDefault(true);
