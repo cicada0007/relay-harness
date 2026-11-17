@@ -258,12 +258,17 @@ export class RelaySignInDriver {
 				producerId: outcome.producerId,
 				token: outcome.token,
 				githubLogin: outcome.githubLogin,
+				...(outcome.displayName ? { displayName: outcome.displayName } : {}),
 				linkedAt: new Date(this.options.ports.now()).toISOString(),
 			};
 			saveRelayAccount(account);
 			countSignIn("finished", reason);
 			this.options.onLinked?.(account);
-			this.emit({ phase: "linked", account: outcome.githubLogin, producerId: outcome.producerId });
+			this.emit({
+				phase: "linked",
+				account: outcome.githubLogin ?? outcome.displayName ?? null,
+				producerId: outcome.producerId,
+			});
 		} catch (error) {
 			this.clearCountdown(countdown);
 			if (this.disposed || signal.aborted) return;

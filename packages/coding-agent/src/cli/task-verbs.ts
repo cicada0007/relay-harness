@@ -341,7 +341,8 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 						: `${view.name} is ${view.state}; only a stopped task runs again.`,
 				);
 			}
-			if (view.stop?.whose === "you") {
+			// D-118: a stop at the task's own spend limit, or at zero credits, is the person's to go on from.
+			if (view.stop?.whose === "you" && view.stop.kind !== "spend-limit" && view.stop.kind !== "out-of-credits") {
 				throw new Error(
 					`${view.name} was taken off the queue, so it does not run again. Hand it to Relay anew: ${APP_NAME} queue add "${view.title}"`,
 				);

@@ -156,6 +156,15 @@ function firstClause(words: string): string {
 
 // ── C03 ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * How a hard task's two agents work (D-116, 17 Nov 2026): one at a time, the second only if the first fails Relay's
+ * checks; at once, the first proven stopping the other, only with `meta.race`. `short` is T06's fields form.
+ */
+export function raceWords(draft: TaskDraft, short = false): string {
+	if (draft.race) return short ? "first proven stops the other" : "the first proven agent stops the other";
+	return short ? "the second only if the first fails" : "one agent first, the other only if it fails Relay's checks";
+}
+
 /** C03's numbered question: start both, edit first, just the first agent, queue it. */
 export function cardMenu(draft: TaskDraft): CardMenuItem[] {
 	const agents = draft.route.filter((row) => row.agent !== "relay");
@@ -251,7 +260,7 @@ export function cardView(draft: TaskDraft, width: number, selected: number): str
 			`${label("budget")}${text(`${many ? "each " : ""}up to ${PLAN_TASK_SHARE_PCT}% of a 5-hour window, then it pauses`)} ${quiet(`· keeps ${PLAN_WEEK_RESERVE_PCT}% of each weekly limit for you`)}`,
 		);
 		rows.push(
-			`${label("")}${quiet(`${many ? "the first proven agent stops the other · " : ""}no extra usage, no weaker model without asking`)}`,
+			`${label("")}${quiet(`${many ? `${raceWords(draft)} · ` : ""}no extra usage, no weaker model without asking`)}`,
 		);
 	}
 	const lines = [`${green("●")} ${text(heading(draft))}`];
@@ -391,7 +400,7 @@ export function fieldsView(
 	if (draft.route.some((row) => row.estimatePct !== undefined)) {
 		const many = draft.route.length > 1;
 		lines.push(
-			`${label("")}${quiet(`up to ${PLAN_TASK_SHARE_PCT}% of a 5-hour window${many ? " each" : ""}, then it pauses${many ? " · first proven stops the other" : ""}`)}`,
+			`${label("")}${quiet(`up to ${PLAN_TASK_SHARE_PCT}% of a 5-hour window${many ? " each" : ""}, then it pauses${many ? ` · ${raceWords(draft, true)}` : ""}`)}`,
 		);
 	}
 	lines.push(

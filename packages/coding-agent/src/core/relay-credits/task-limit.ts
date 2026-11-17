@@ -1,0 +1,109 @@
+/**
+ * A QUEUE TASK ON RELAY'S MODELS, AT ITS LIMIT (pricing v5 §7's first switch, "A Free task reaches $0.50: the task
+ * stops, work is kept, Relay says why"; D-118).
+ *
+ * The queue's runner asks `relayTaskLimit` once its session knows its model. For one of Relay's models the attempt's
+ * spend limit becomes the plan's (Free $0.50, Pro $5, Team and Enterprise $10, or the person's `credits.taskLimitUsd`),
+ * or the task's own when it is lower, and every request says it to the gateway (`x-relay-task-limit-usd`).
+ *
+ * At the limit, or when the gateway says `task_limit` or `out_of_credits`, the attempt ends WITHOUT an error and with a
+ * final stop (`RunResult.stop`, `stopNow`): the supervisor commits what the session did on the task's own branch and
+ * checks it like any attempt, so a change that already passes is proven, and one that does not is parked with this stop
+ * instead of being tried again on more money. The chat's stop card shows the stop: what was spent, where the work is,
+ * and the one command that goes on with a higher limit.
+ */
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { TaskStop } from "@relay/supervisor";
+import { APP_NAME, getAgentDir } from "../../config.js";
+import { cachedPlan, PLAN_LABELS, type RelayPlanName } from "../relay-account/plan.js";
+import { isRelayModelProvider, usd } from "./gateway.js";
+import { TASK_LIMIT_MAX_USD, taskLimitAdjustable, taskLimitUsd } from "./limits.js";
+
+/**
+ * The spend limit of a task whose session runs on `provider`: undefined unless it is one of Relay's models, else the
+ * plan's limit (`setting` is `credits.taskLimitUsd`), or `taskBudget` when that is lower.
+ */
+export function relayTaskLimit(input: {
+	provider: string | undefined;
+	taskBudget: number | undefined;
+	setting?: number;
+	plan?: RelayPlanName;
+	agentDir?: string;
+}): number | undefined {
+	if (!isRelayModelProvider(input.provider)) return undefined;
+	const plan = input.plan ?? cachedPlan(input.agentDir ?? getAgentDir()).plan.plan;
+	const limit = taskLimitUsd(plan, input.setting);
+	return input.taskBudget !== undefined && Number.isFinite(input.taskBudget) && input.taskBudget < limit
+		? input.taskBudget
+		: limit;
+}
+
+/**
+ * The plan's spend limit on one task for the calls this machine makes (D-118): the plan as last read and the person's
+ * `credits.taskLimitUsd` from the global settings. Read from files, at most every 30 s, since every call asks.
+ */
+export function planTaskLimitUsd(agentDir: string = getAgentDir(), now: number = Date.now()): number {
+	const kept = planLimitMemo.get(agentDir);
+	if (kept && now - kept.at < 30_000) return kept.limit;
+	let setting: number | undefined;
+	try {
+		const settings = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8")) as {
+			credits?: { taskLimitUsd?: unknown };
+		};
+		const value = settings.credits?.taskLimitUsd;
+		setting = typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+	} catch {
+		setting = undefined;
+	}
+	const limit = taskLimitUsd(cachedPlan(agentDir, now).plan.plan, setting);
+	planLimitMemo.set(agentDir, { at: now, limit });
+	return limit;
+}
+
+const planLimitMemo = new Map<string, { at: number; limit: number }>();
+
+/** The limit to go on with: twice this one on a plan whose limit is the person's, another $0.50 on Free; at most $100. */
+export function higherLimit(limit: number, plan: RelayPlanName): number {
+	if (!taskLimitAdjustable(plan)) return limit;
+	return Math.min(TASK_LIMIT_MAX_USD, Math.max(limit * 2, limit + 1));
+}
+
+/** The stop for a task that reached its limit: what was spent, where the work is, and how to go on. */
+export function spendLimitStop(input: {
+	taskId: string;
+	branch: string;
+	spent: number;
+	limit: number;
+	plan: RelayPlanName;
+}): TaskStop {
+	const { taskId, limit, plan } = input;
+	const more = higherLimit(limit, plan);
+	const onFree = !taskLimitAdjustable(plan);
+	return {
+		cause: `It reached its ${usd(limit)} spend limit on Relay's models${onFree ? ` (${PLAN_LABELS.free})` : ""} after ${usd(Math.max(input.spent, 0))}. Nothing past the limit was charged, and its work is kept on ${input.branch}. Go on ${onFree ? `for another ${usd(limit)}` : `with a ${usd(more)} limit`}, or run it on your own Claude or ChatGPT plan for nothing (${APP_NAME} agents connects one).`,
+		whose: "you",
+		kind: "spend-limit",
+		next: onFree
+			? `${APP_NAME} retry ${taskId}`
+			: `${APP_NAME} queue budget ${taskId} --usd ${more.toFixed(2)} && ${APP_NAME} retry ${taskId}`,
+		branch: input.branch,
+	};
+}
+
+/** The stop for a task whose credits ran out while it worked: nothing charged past zero, the work kept. */
+export function outOfCreditsStop(input: {
+	taskId: string;
+	branch: string;
+	/** When the month's credits refill, when the gateway said. */
+	refillsOn?: string;
+}): TaskStop {
+	return {
+		cause: `You're out of credits, so Relay's models paused. Nothing was charged past zero, and its work is kept on ${input.branch}.${input.refillsOn ? ` Credits refill on ${input.refillsOn}.` : ""} Top up and go on, or run it on your own Claude or ChatGPT plan for nothing (${APP_NAME} agents connects one).`,
+		whose: "you",
+		kind: "out-of-credits",
+		next: `${APP_NAME} topup && ${APP_NAME} retry ${input.taskId}`,
+		branch: input.branch,
+	};
+}

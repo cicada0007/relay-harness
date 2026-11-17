@@ -183,6 +183,7 @@ import { startUnattendedRun } from "../../core/queue/control.js";
 import { readOrgPolicy, writeOrgPolicy, writeSpendCeilings } from "../../core/queue/policy.js";
 import type { DeviceLoginPorts, DeviceLoginReason, SignInProvider } from "../../core/relay-account/device-login.js";
 import { describeRelayLogout, logOutOfRelay } from "../../core/relay-account/logout.js";
+import { signedInName } from "../../core/relay-account/name.js";
 import { cachedPlan } from "../../core/relay-account/plan.js";
 import { signInFirstEnabled } from "../../core/relay-account/sign-in-first.js";
 import { resolveRelayAccountStatus } from "../../core/relay-account/status.js";
@@ -295,7 +296,7 @@ import { BashExecutionComponent } from "./components/bash-execution.js";
 import { BorderedLoader } from "./components/bordered-loader.js";
 import { BranchSummaryMessageComponent } from "./components/branch-summary-message.js";
 import { type FullPaneOverlayOptions, showFullPaneOverlay } from "./components/centered-overlay.js";
-import { ChatBanner, type HeaderAgent, headerText, updateNews, welcomeKind } from "./components/chat-header.js";
+import { ChatBanner, type HeaderAgent, headerText, welcomeKind, whatsNewLines } from "./components/chat-header.js";
 import {
 	type ChatAgentEvent,
 	ChatSurface,
@@ -334,6 +335,7 @@ import { ConfigurationMenuComponent, type ConfigurationMenuTab } from "./compone
 import { formatContextTree } from "./components/context-tree-format.js";
 import { isCompactAgentMessageNeighbor } from "./components/conversation-components.js";
 import type { CountdownTimer } from "./components/countdown-timer.js";
+import { noteRelaySignIn } from "./components/credits-part.js";
 import { CustomEditor, promptPlaceholder } from "./components/custom-editor.js";
 import { CustomMessageComponent } from "./components/custom-message.js";
 import { DynamicBorder } from "./components/dynamic-border.js";
@@ -2005,12 +2007,16 @@ export class InteractiveMode {
 			const header = new Container();
 			// 12 Nov 2026 ("make it tasteful"): where there is room the top is the banner, the capsule with its baton,
 			// a greeting by name, the agents and the folder; the baton slides in once under full motion.
-			if (!this.welcome) {
+			// 17 Nov 2026 (plan.md item 22): the first start after an update is the banner too, with "What's new" as three
+			// short lines under it, in place of C01's box; only the first run keeps the box.
+			if (this.welcome !== "first-run") {
 				const login = () => this.signedInLogin();
+				const news = this.welcome === "updated" ? this.whatsNewShort() : [];
 				header.addChild(
 					new ChatBanner(headerData, {
 						rows: () => this.ui.terminal.rows,
 						account: () => (login() ? `@${login()}` : undefined),
+						...(news.length > 0 ? { news: { version: this.version, lines: news } } : {}),
 						...(motionFromEnv() === "full" ? { slide: { requestRender: () => this.ui.requestRender() } } : {}),
 					}),
 				);
@@ -2392,11 +2398,14 @@ export class InteractiveMode {
 
 	private signedInName: { at: number; login: string | null } | undefined;
 
-	/** The GitHub name of this machine's Relay account, read again every few seconds: the status line asks on every frame. */
+	/**
+	 * The name of this machine's Relay account, read again every few seconds: the status line asks on every frame. The
+	 * GitHub login, else (plan.md item 14) the name the site gave a Google or Agent ID account.
+	 */
 	private signedInLogin(): string | null {
 		const now = Date.now();
 		if (this.signedInName && now - this.signedInName.at < 5_000) return this.signedInName.login;
-		const login = loadRelayAccount()?.githubLogin ?? null;
+		const login = signedInName(undefined, now);
 		this.signedInName = { at: now, login };
 		return login;
 	}
@@ -2618,8 +2627,9 @@ export class InteractiveMode {
 			},
 		};
 		try {
-			const kind = this.welcome;
-			const news = kind === "updated" ? this.whatsNew() : [];
+			// Item 22: after an update the banner says what is new (above); Home's box is the first run's only.
+			const kind = this.welcome === "first-run" ? this.welcome : undefined;
+			const news: string[] = [];
 			const headerData = this.chatHeaderData();
 			// O09: a first run that just finished in this terminal is the top; the banner waits for the next start.
 			const welcome = kind
@@ -2722,15 +2732,15 @@ export class InteractiveMode {
 		}
 	}
 
-	/** C01's "What's new": two lines from this version's changelog entry and the ^D tip (`updateNews`). */
-	private whatsNew(): string[] {
+	/** Item 22's "What's new": three short lines from this version's changelog entry, under the banner. */
+	private whatsNewShort(): string[] {
 		try {
 			const entry = parseChangelog(getChangelogPath()).find(
 				(each) => `${each.major}.${each.minor}.${each.patch}` === this.version,
 			);
-			return updateNews(entry?.content);
+			return entry ? whatsNewLines(entry.content, 3) : [];
 		} catch {
-			return updateNews(undefined);
+			return [];
 		}
 	}
 
@@ -3591,7 +3601,11 @@ export class InteractiveMode {
 			setState,
 			openUrl: detectNoBrowser() === undefined ? openUrl : () => {},
 			copyCode: (code) => copyDeviceCode(code),
-			onLinked,
+			onLinked: (account) => {
+				onLinked(account);
+				// D-118: the credits are asked for at once, so the welcome bonus is said right after the sign-in.
+				noteRelaySignIn();
+			},
 			reason,
 		});
 	}

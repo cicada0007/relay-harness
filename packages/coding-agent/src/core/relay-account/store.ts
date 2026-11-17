@@ -22,6 +22,11 @@ export interface RelayAccount {
 	producerId: string;
 	token: string;
 	githubLogin: string | null;
+	/**
+	 * Added 17 Nov 2026 (plan.md item 14). The name the site gave at sign-in for an account with no GitHub login (Google,
+	 * Agent ID), shown as `@name` where a GitHub login would be. Absent on accounts linked before, and from older sites.
+	 */
+	displayName?: string;
 	linkedAt: string;
 }
 
@@ -71,6 +76,7 @@ export function loadRelayAccount(path: string = relayAccountPath()): RelayAccoun
 			producerId: parsed.producerId,
 			token: parsed.token,
 			githubLogin: typeof parsed.githubLogin === "string" ? parsed.githubLogin : null,
+			...(typeof parsed.displayName === "string" && parsed.displayName ? { displayName: parsed.displayName } : {}),
 			linkedAt: typeof parsed.linkedAt === "string" ? parsed.linkedAt : "",
 		};
 	} catch {

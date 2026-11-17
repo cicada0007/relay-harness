@@ -12,6 +12,7 @@ import { hostname } from "node:os";
 import { VERSION as RELAY_VERSION } from "../../config.js";
 import { claimMessage, relayServerOrigin } from "./constants.js";
 import { type ProducerIdentity, signClaim } from "./identity.js";
+import { displayNameOf } from "./plan.js";
 
 /** Injected so tests can drive the clock and the wire. */
 export interface DeviceLoginPorts {
@@ -78,7 +79,14 @@ export type StartOutcome =
 	| { kind: "unreachable"; detail: string };
 
 export type PollOutcome =
-	| { kind: "granted"; token: string; producerId: string; githubLogin: string | null }
+	| {
+			kind: "granted";
+			token: string;
+			producerId: string;
+			githubLogin: string | null;
+			/** The name the site says for an account with no GitHub login (Google, Agent ID): plan.md item 14. */
+			displayName?: string;
+	  }
 	| { kind: "expired" }
 	/** The person declined the code on the sign-in page. Like "expired", a new code is one keypress away. */
 	| { kind: "denied" }
@@ -270,6 +278,7 @@ export async function awaitDeviceGrant(
 				token: response.body.access_token,
 				producerId: typeof response.body.producer_id === "string" ? response.body.producer_id : start.deviceCode,
 				githubLogin: typeof response.body.github_login === "string" ? response.body.github_login : null,
+				...displayNameOf(response.body),
 			};
 		}
 		if (response.status === 429) {

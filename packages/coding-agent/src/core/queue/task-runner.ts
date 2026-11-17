@@ -50,6 +50,7 @@ import {
 	type Task,
 	type TaskEvent,
 	type TaskRunner,
+	type TaskStop,
 	type TokenBuckets,
 	tokenBucketsOf,
 } from "@relay/supervisor";
@@ -61,6 +62,9 @@ import { MAX_THREAD_GOAL_OBJECTIVE_CHARS } from "../goals.js";
 import { closeInFlightToolCalls } from "../in-flight-tools.js";
 import { relayToolEvents, StallWatch } from "../meta/arms/activity.js";
 import type { ModelRegistry } from "../model-registry.js";
+import { cachedPlan } from "../relay-account/plan.js";
+import { gatewayRefusalOf } from "../relay-credits/gateway.js";
+import { outOfCreditsStop, relayTaskLimit, spendLimitStop } from "../relay-credits/task-limit.js";
 import { relayModelsLimit } from "../relay-models/errors.js";
 import { usdText } from "../sandbox/e2b-pricing.js";
 import type { QueueTaskSandbox } from "../sandbox/task-sandbox.js";
@@ -314,6 +318,9 @@ interface SessionEnd {
 	cancelled?: string;
 	/** A person paused the attempt, and the session stopped at the end of a turn: the reason, or "" when none was given. */
 	paused?: string;
+	/** D-118: a task on Relay's models at its spend limit, or out of credits: a final stop, with its work kept. */
+	stop?: TaskStop;
+	stopNow?: boolean;
 	stuck?: {
 		finding: StuckFinding;
 		/** Absent when the model was not asked again, after a fresh start. */
@@ -409,6 +416,7 @@ export class QueueTaskRunner implements TaskRunner {
 			...(end.budget ? { budget: end.budget } : {}),
 			...(end.cancelled === undefined ? {} : { cancelled: end.cancelled }),
 			...(end.paused === undefined ? {} : { paused: end.paused }),
+			...(end.stop ? { stop: end.stop, stopNow: end.stopNow === true } : {}),
 			...extra,
 		});
 		if (task.budgets.turns - state.turns <= 0) {
@@ -651,6 +659,42 @@ export class QueueTaskRunner implements TaskRunner {
 		const runtime = await createAgentSessionRuntime(createRuntime, { cwd, agentDir: this.agentDir, sessionManager });
 		const connection = new InProcessAgentConnection(runtime);
 		registry = runtime.session.modelRegistry;
+		// D-118 (pricing v5): a task on Relay's models works to the plan's spend limit (Free $0.50), or its own when lower,
+		// and every request tells the gateway the same limit. At it, the attempt stops with its work kept (below).
+		const relayLimit = relayTaskLimit({
+			provider: runtime.session.model?.provider,
+			taskBudget: usdBudget,
+			setting: runtime.services.settingsManager.getCreditsTaskLimitUsd(),
+			agentDir: this.agentDir,
+		});
+		// The calls tell the gateway the same limit: `setRelayTask` (D-117) reads `usdBudget` at each call.
+		if (relayLimit !== undefined) usdBudget = relayLimit;
+		const relayStop = (): Partial<SessionEnd> | undefined => {
+			if (relayLimit === undefined) return undefined;
+			const refusal = lastGatewayRefusal(runtime.session.messages);
+			if (refusal?.code === "out_of_credits") {
+				const refillsOn = refusal.details.refillsOn;
+				return {
+					stop: outOfCreditsStop({ taskId: task.id, branch: task.branch, ...(refillsOn ? { refillsOn } : {}) }),
+					stopNow: true,
+				};
+			}
+			if (refusal?.code === "task_limit" || overBudget) {
+				const plan = cachedPlan(this.agentDir).plan.plan;
+				return {
+					budget: "spend",
+					stop: spendLimitStop({
+						taskId: task.id,
+						branch: task.branch,
+						spent: refusal?.code === "task_limit" ? Math.max(refusal.details.spent ?? 0, spent()) : spent(),
+						limit: relayLimit,
+						plan,
+					}),
+					stopNow: true,
+				};
+			}
+			return undefined;
+		};
 		const detector = this.options.detectStuck === false ? undefined : new StuckDetector();
 		const stopped: { stuck?: StuckFinding } = {};
 		let sessionTurn = 0;
@@ -1020,6 +1064,10 @@ export class QueueTaskRunner implements TaskRunner {
 				if (cancelled !== undefined) {
 					return { ...end, cancelled };
 				}
+				// D-118: on Relay's models the limit, or the gateway's refusal, is a clean stop with the work kept: no error, so
+				// the supervisor commits the work on the task's branch and checks it, and a final stop, so it is not tried again.
+				const atRelayLimit = relayStop();
+				if (atRelayLimit) return { ...end, ...atRelayLimit };
 				if (overBudget) {
 					return {
 						...end,
@@ -1495,6 +1543,27 @@ export const CLAUDE_PLAN_SESSION_LOCKED_WHAT = "this task's Claude plan session 
  * The last model call's failure, when the session ended on one. A provider's usage limit is named as such, since the
  * session has already waited for it as long as it would (see `AgentSession`).
  */
+/**
+ * The gateway's refusal behind the session's last reply, when it failed on one (D-118): the last assistant message is
+ * an error, and its words or diagnostics carry `{ "code": … }`.
+ */
+export function lastGatewayRefusal(
+	messages: readonly {
+		role: string;
+		stopReason?: string;
+		errorMessage?: string;
+		diagnostics?: readonly { type: string; details?: Record<string, unknown> }[];
+	}[],
+): ReturnType<typeof gatewayRefusalOf> {
+	for (let index = messages.length - 1; index >= 0; index--) {
+		const message = messages[index];
+		if (message?.role !== "assistant") continue;
+		if (message.stopReason !== "error") return undefined;
+		return gatewayRefusalOf(message);
+	}
+	return undefined;
+}
+
 export function lastModelFailure(
 	messages: readonly {
 		role: string;

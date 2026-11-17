@@ -283,7 +283,7 @@ export function welcomeRows(version: string, playing: boolean): string[] {
 	return [
 		`${G2}${brand.title("Welcome to Relay")}  ${ink.dim(playing ? "any key skips" : `v${version}`)}`,
 		"",
-		`${G2}${ink.white("Give it a task.")} ${ink.text("It runs claude and codex in parallel,")}`,
+		`${G2}${ink.white("Give it a task.")} ${ink.text("It runs claude or codex on it,")}`,
 		`${G2}${ink.text("proves the result with your tests, and opens a PR.")}`,
 		`${G2}${ink.dim("You can walk away.")}`,
 	];
@@ -514,37 +514,41 @@ export function checkFootRow(): string {
 	return `${G2}${ink.dim("check used under 1% of each 5-hour window")}`;
 }
 
-/** How a task runs: both agents race, the better proven result wins (decision 10, race by default). */
+/**
+ * How a task runs. **Amendment, 17 Nov 2026 (D-116):** a task starts one agent, and the other tries only if the first
+ * fails Relay's checks; racing both at once is the `meta.race` setting. The words say so, not "race" (decision 10's
+ * "race by default" no longer holds).
+ */
 export function howTaskRunsRows(agents: readonly string[]): string[] {
 	if (agents.length >= 2) {
 		const [a, b] = agents;
 		return [
 			`${G2}${ink.white("How a task runs")}`,
-			`${G2}${ink.text("Each task can race both. The better proven result wins.")}`,
+			`${G2}${ink.text("Each task starts with one of them. If it fails Relay's checks, the other tries next.")}`,
 			"",
 			`    ${ink.text(`task ─┬─ ${pad(a, 8)}`)}${ink.dim("works in its own copy")} ${ink.text("─┐")}`,
-			`          ${ink.text("│                                 ├─ Relay runs your tests on both ─→ ")}${ink.green("proven ✓")} ${ink.text("or")} ${ink.red("proof failed ✗")}`,
+			`          ${ink.text("│                                 ├─ Relay runs your tests on each ─→ ")}${ink.green("proven ✓")} ${ink.text("or")} ${ink.red("proof failed ✗")}`,
 			`          ${ink.text(`└─ ${pad(b, 8)}`)}${ink.dim("works in its own copy")} ${ink.text("─┘")}`,
 			"",
-			`${G2}${ink.text('An agent saying "done" counts for nothing until your tests pass.')} ${ink.dim("If both are proven, you see both and why one won;")}`,
-			`${G2}${ink.dim("the winner becomes the PR. Each agent spends its own plan's limits, never more than your task budget.")}`,
+			`${G2}${ink.text('An agent saying "done" counts for nothing until your tests pass.')} ${ink.dim("The first proven result becomes the PR;")}`,
+			`${G2}${ink.dim("racing both at once is a setting (meta.race). Each agent spends its own plan's limits, never more than your task budget.")}`,
 			"",
-			`${G2}${ink.dim(`Only one agent connected? Relay still works: it races two attempts of the same agent. Add the other any time: ${APP_NAME} agents`)}`,
+			`${G2}${ink.dim(`Only one agent connected? Relay still works: a second attempt of the same agent tries if the first fails. Add the other any time: ${APP_NAME} agents`)}`,
 		];
 	}
 	const only = agents[0] ?? "Relay's agent";
 	return [
 		`${G2}${ink.white("How a task runs")}`,
-		`${G2}${ink.text("Each task races two attempts of the same agent. The better proven result wins.")}`,
+		`${G2}${ink.text("Each task starts with one attempt. If it fails Relay's checks, a second tries next.")}`,
 		"",
 		`    ${ink.text(`task ─┬─ ${pad(only, 8)}`)}${ink.dim("works in its own copy")} ${ink.text("─┐")}`,
-		`          ${ink.text("│                                 ├─ Relay runs your tests on both ─→ ")}${ink.green("proven ✓")} ${ink.text("or")} ${ink.red("proof failed ✗")}`,
+		`          ${ink.text("│                                 ├─ Relay runs your tests on each ─→ ")}${ink.green("proven ✓")} ${ink.text("or")} ${ink.red("proof failed ✗")}`,
 		`          ${ink.text(`└─ ${pad(only, 8)}`)}${ink.dim("works in its own copy")} ${ink.text("─┘")}`,
 		"",
-		`${G2}${ink.text('An agent saying "done" counts for nothing until your tests pass.')} ${ink.dim("If both are proven, you see both and why one won;")}`,
-		`${G2}${ink.dim("the winner becomes the PR. Each agent spends its own plan's limits, never more than your task budget.")}`,
+		`${G2}${ink.text('An agent saying "done" counts for nothing until your tests pass.')} ${ink.dim("The first proven result becomes the PR;")}`,
+		`${G2}${ink.dim("racing both at once is a setting (meta.race). Each agent spends its own plan's limits, never more than your task budget.")}`,
 		"",
-		`${G2}${ink.dim(`Only one agent connected? Relay still works: it races two attempts of the same agent. Add the other any time: ${APP_NAME} agents`)}`,
+		`${G2}${ink.dim(`Only one agent connected? Relay still works: a second attempt of the same agent tries if the first fails. Add the other any time: ${APP_NAME} agents`)}`,
 	];
 }
 
@@ -554,8 +558,8 @@ export function agentsFoldedRows(checks: readonly CheckView[], agents: readonly 
 		...checks.map((check) => ink.dim(`${check.ok ? "✓" : "✗"} ${checkWords(check).join(" · ")}`)),
 		ink.dim(
 			agents.length >= 2
-				? "Each task can race both. The better proven result wins."
-				: "Each task races two attempts of the same agent. The better proven result wins.",
+				? "Each task starts with one of them. If it fails Relay's checks, the other tries next."
+				: "Each task starts with one attempt. If it fails Relay's checks, a second tries next.",
 		),
 	];
 }

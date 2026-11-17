@@ -125,6 +125,9 @@ export function bannerFrame(frame: number, motion: MotionMode = "full"): string[
 /**
  * The lines under the banner, on the first screen only (O03).
  *
+ * **Amendment, 17 Nov 2026 (D-116).** A task starts one attempt, and races only with `meta.race`: the welcome no longer
+ * says claude and codex run "in parallel".
+ *
  * **Amendment, 30 Oct 2026 (first-run fixes).** Racing claude and codex is the meta-harness's, so the welcome says so
  * only while it is on (`RELAY_META`; on by default since 30 Oct 2026, decision 10). With `RELAY_META=0` a task is worked
  * by Relay's own agent on the AI the chat is connected to, and the welcome says that instead of a promise the run does
@@ -134,7 +137,7 @@ export function welcomeLines(meta: boolean): readonly string[] {
 	return [
 		"Give it a task.",
 		meta
-			? "It runs claude and codex in parallel, proves the result with your tests, and opens a PR."
+			? "It runs claude or codex on it, proves the result with your tests, and opens a PR."
 			: "It works in its own copy of your repo, proves the result with your tests, and opens a PR.",
 		"You can walk away.",
 	];

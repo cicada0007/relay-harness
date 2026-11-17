@@ -71,7 +71,7 @@ export interface TaskStartPorts {
 	 * Adds the task to this repository's queue, not started. Says its id and the name rows give it. `only` is C03's
 	 * "Just codex": the agents the person chose, kept with the task's understanding for the run.
 	 */
-	add(draft: TaskDraft, choice?: { only?: string[] }): Promise<{ taskId: string; name: string }>;
+	add(draft: TaskDraft, choice?: { only?: string[]; budgetUsd?: number }): Promise<{ taskId: string; name: string }>;
 	/**
 	 * Starts the queue's run, attached to this chat. "already-running" when a run is working the queue and takes it.
 	 * With `watch`, it waits a moment for the run to take that task and throws `RunDidNotStartError` when the run stops
@@ -141,6 +141,8 @@ export function queueStartPorts(cwd: string, options: QueueStartOptions = {}): T
 				title: draft.title,
 				brief: draft.request,
 				doneCriteria: draft.requirements.map((requirement) => requirement.text),
+				// D-118: a task on Relay's models carries its spend limit, so the queue stops it there.
+				...(choice?.budgetUsd !== undefined ? { budgets: { usd: choice.budgetUsd } } : {}),
 			});
 			const at = new Date(now()).toISOString();
 			const understanding: StoredUnderstanding = {
@@ -190,6 +192,15 @@ export function queueStartPorts(cwd: string, options: QueueStartOptions = {}): T
 	};
 }
 
+/** `meta.race` (D-116) for this repository: off unless set. Never throws. */
+function metaRaceOn(cwd: string, agentDir: string): boolean {
+	try {
+		return SettingsManager.create(cwd, agentDir).getMetaRace();
+	} catch {
+		return false;
+	}
+}
+
 /** How the chat reads a request for the card, in the repository at `cwd`. Never throws: what cannot be read is left out. */
 export async function chatDraftPorts(
 	cwd: string,
@@ -208,6 +219,8 @@ export async function chatDraftPorts(
 	const ports: DraftPorts = {
 		meta,
 		max,
+		// D-116: whether a hard task's agents race, so the card says how they will work.
+		...(metaRaceOn(repo.path, agentDir) ? { race: true } : {}),
 		baseCommit: commit,
 		...(commit ? { facts: gitRepoFacts(repo.path, commit) } : {}),
 		similar: (kind) => similarTasks(queueDir, "", kind),

@@ -32,7 +32,8 @@ describe("O03", () => {
 			"",
 			"  Welcome to Relay  v0.6.122",
 			"",
-			"  Give it a task. It runs claude and codex in parallel,",
+			// D-116 (17 Nov 2026): a task starts one attempt; "in parallel" was no longer true.
+			"  Give it a task. It runs claude or codex on it,",
 			"  proves the result with your tests, and opens a PR.",
 			"  You can walk away.",
 			"",

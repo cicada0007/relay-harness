@@ -1,0 +1,434 @@
+/**
+ * Pricing v5's screens in the terminal (D-118): the words the canvas draws, from the site's answers, with no network.
+ */
+
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+	atZeroLines,
+	bonusLines,
+	creditsStatus,
+	plansV5Body,
+	runningLowLine,
+	taskRunRows,
+} from "../src/cli/plan-screens/credits-sheet.js";
+import { words } from "../src/cli/plan-screens/paint.js";
+import { runPlansCommand } from "../src/cli/plans-command.js";
+import { runTopUpCommand } from "../src/cli/topup-command.js";
+import { signedInName } from "../src/core/relay-account/name.js";
+import { FREE_PLAN, type PlanState, parsePlan, planToWire } from "../src/core/relay-account/plan.js";
+import {
+	cachedCredits,
+	parseCredits,
+	type RelayCredits,
+	refreshCredits,
+	takeRunningLow,
+	takeWelcomeBonus,
+} from "../src/core/relay-credits/credits.js";
+import { estimateTask, taskLimitUsd } from "../src/core/relay-credits/limits.js";
+import { FALLBACK_PRICES } from "../src/core/relay-credits/models.js";
+import { saveWaitingTask, waitForCredits } from "../src/core/relay-credits/topup.js";
+import type { TaskDraft } from "../src/core/tasks/draft.js";
+import { newsLines } from "../src/modes/interactive/components/chat-header.js";
+import { creditsGateFor } from "../src/modes/interactive/components/credits-card.js";
+import { initTheme } from "../src/modes/interactive/theme/theme.js";
+
+/** GET /api/credits as relayevals.com's credits branch answers it (lib/billing/credits/answer.ts). */
+const SITE_ANSWER = {
+	currency: "usd",
+	balance_cents: 2740,
+	by_kind: { monthly_cents: 800, gift_cents: 0, topup_cents: 1940 },
+	soonest_expiry: { at: "2027-02-17T00:00:00.000Z", cents: 800 },
+	included_this_month_cents: 800,
+	refills_on: "2027-02-17T00:00:00.000Z",
+	entries: [
+		{ type: "grant", kind: "topup", what: "topup", cents: 2500, at: "2027-01-20T00:00:00.000Z" },
+		{
+			type: "grant",
+			kind: "gift",
+			what: "welcome",
+			cents: 1000,
+			expires_at: "2026-12-17T00:00:00.000Z",
+			at: "2026-11-17T00:00:00.000Z",
+		},
+	],
+};
+
+function credits(over: Partial<RelayCredits> = {}): RelayCredits {
+	return { ...(parseCredits(SITE_ANSWER) as RelayCredits), ...over };
+}
+
+const NOW = Date.parse("2026-11-29T12:00:00.000Z");
+
+describe("the site's credits, read", () => {
+	it("reads the balance, its kinds, the refill and the welcome bonus, in cents or dollars", () => {
+		const read = parseCredits(SITE_ANSWER);
+		expect(read).toMatchObject({
+			balance: 27.4,
+			byKind: { monthly: 8, gift: 0, topup: 19.4 },
+			includedThisMonth: 8,
+			refillsOn: "2027-02-17T00:00:00.000Z",
+			welcome: { amount: 10, expiresAt: "2026-12-17T00:00:00.000Z" },
+			topups: [{ amount: 25 }],
+		});
+		expect(parseCredits({ balance: 3.5 })?.balance).toBe(3.5);
+		// A site with credits off sends no block: nothing to show.
+		expect(parseCredits(undefined)).toBeUndefined();
+		expect(parseCredits({ plan: "free" })).toBeUndefined();
+	});
+
+	it("keeps the plan's credits block and display name through plan.json", () => {
+		const plan = parsePlan({ plan: "pro", source: "personal", credits: SITE_ANSWER, display_name: "Maya\nRao" });
+		expect(plan?.credits?.balance).toBe(27.4);
+		expect(plan?.displayName).toBe("MayaRao");
+		const again = parsePlan(planToWire(plan!));
+		expect(again?.credits?.byKind.topup).toBe(19.4);
+		expect(again?.displayName).toBe("MayaRao");
+		// An older site: neither field, as before.
+		expect(parsePlan({ plan: "free" })).not.toHaveProperty("credits");
+	});
+});
+
+describe("the screens' words", () => {
+	it("3 · the bonus lands", () => {
+		const lines = bonusLines({
+			bonus: { amount: 10, at: null, expiresAt: "2026-12-29T12:00:00.000Z" },
+			plan: "free",
+			cloudMinutes: 120,
+			now: NOW,
+		}).map(words);
+		expect(lines).toEqual([
+			"✓ $10.00 of credits added · good for 30 days",
+			"✓ 2 cloud hours this month · every month on Free",
+		]);
+	});
+
+	it("the status line: credits and cloud, the amount amber when low", () => {
+		expect(words(creditsStatus(credits(), 300, false))).toBe("credits $27.40 · cloud 5h");
+		expect(words(creditsStatus(credits({ balance: 9.52 }), 115, false))).toBe("credits $9.52 · cloud 1h 55m");
+		expect(creditsStatus(credits({ balance: 0.4 }), undefined, true)[1]?.role).toBe("amber");
+		expect(words(creditsStatus(credits({ balance: 0 }), 40, false))).toBe("credits $0.00 · cloud 40m");
+	});
+
+	it("5 · running low, one line, said once per fall", () => {
+		const home = mkdtempSync(join(tmpdir(), "credits-low-"));
+		try {
+			const low = credits({ balance: 0.8, byKind: { monthly: 0, gift: 0.8, topup: 0 } });
+			expect(takeRunningLow(credits({ balance: 10 }), home, NOW)).toBe(false);
+			expect(takeRunningLow(low, home, NOW)).toBe(true);
+			expect(takeRunningLow(low, home, NOW)).toBe(false);
+			// Topped up, then down again: said again.
+			expect(takeRunningLow(credits({ balance: 25 }), home, NOW)).toBe(false);
+			expect(takeRunningLow(credits({ balance: 2 }), home, NOW)).toBe(true);
+			expect(words(runningLowLine(low, NOW))).toBe(
+				"● $0.80 of credits left. Your bonus ends in 18 days. relay topup adds from $10; /model switches to your own plan or key.",
+			);
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+		}
+	});
+
+	it("the welcome bonus is said once", () => {
+		const home = mkdtempSync(join(tmpdir(), "credits-bonus-"));
+		try {
+			expect(takeWelcomeBonus(credits(), home)?.amount).toBe(10);
+			expect(takeWelcomeBonus(credits(), home)).toBeUndefined();
+			expect(takeWelcomeBonus(credits({ welcome: null }), home)).toBeUndefined();
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+		}
+	});
+
+	it("6 · at zero, as AtZero draws it", () => {
+		const lines = atZeroLines(
+			{ ownPlan: { agent: "claude", name: "Claude" }, refillsOn: "2026-12-17", cloud: true, plan: "free" },
+			0,
+		).map(words);
+		expect(lines).toEqual([
+			"● You're out of credits. Nothing was charged.",
+			"",
+			"    ✓ Your own plan or key keeps working",
+			"    ✓ Checks run on this laptop once your cloud hours are used",
+			"    ○ Relay's models are paused · $1 refill on Dec 17",
+			"",
+			"    Your task is saved. Pick how to run it:",
+			"  ▸ 1. Run it on my Claude plan        free",
+			"    2. Top up and run it               from $10",
+			"    3. Leave it for later",
+		]);
+		// No plan of their own: two choices.
+		expect(atZeroLines({ cloud: false, plan: "pro" }, 0).map(words).slice(-2)).toEqual([
+			"  ▸ 1. Top up and run it               from $10",
+			"    2. Leave it for later",
+		]);
+	});
+
+	it("4 · how the task runs: the model, the estimate and the limit", () => {
+		const estimate = estimateTask({ difficulty: "easy", requirements: 1 }, FALLBACK_PRICES.small);
+		expect(estimate.usd).toBeCloseTo(0.47, 2);
+		expect(
+			taskRunRows({ model: "Relay small", estimate, limit: 0.5, plan: "free", asks: false, askOver: 1 }).map(words),
+		).toEqual([
+			"    Model   Relay small                 about $0.47",
+			"    Limit   stops at $0.50 a task on Free · your work is kept",
+			"    Started on its own. Tasks expected over $1 ask first.",
+		]);
+		const big = estimateTask({ difficulty: "hard", requirements: 4 }, FALLBACK_PRICES.standard);
+		expect(big.usd).toBeGreaterThan(1);
+		expect(
+			words(
+				taskRunRows({ model: "Relay standard", estimate: big, limit: 5, plan: "pro", asks: true, askOver: 1 })[0]!,
+			),
+		).toMatch(/^ {4}Model {3}Relay standard {14}about \$\d+\.\d\d–\$\d+\.\d\d$/u);
+		// Past the limit: said before it starts, with the way out.
+		expect(
+			words(
+				taskRunRows({ model: "Relay standard", estimate: big, limit: 5, plan: "pro", asks: true, askOver: 1 })[3]!,
+			),
+		).toBe(
+			"    Likely more than its $5.00 limit: it stops there with its work kept. Your own Claude or ChatGPT plan runs it for nothing.",
+		);
+	});
+
+	it("the estimate reads what each call sends, not what it writes", () => {
+		const easy = estimateTask({ difficulty: "easy", requirements: 1 }, { inputPerM: 1, outputPerM: 0 });
+		expect(easy.tokens.input).toBe(300_000);
+		const hard = estimateTask({ difficulty: "hard", requirements: 1 }, { inputPerM: 0.5, outputPerM: 1.2 });
+		// A long task on a $0.50/$1.20 model: about $1.70, so a Free task's $0.50 is reached well before the end.
+		expect(hard.usd).toBeCloseTo(1.68, 2);
+	});
+
+	it("the limits: Free $0.50, Pro $5, Team $10, a paid plan's own setting", () => {
+		expect(taskLimitUsd("free")).toBe(0.5);
+		expect(taskLimitUsd("pro")).toBe(5);
+		expect(taskLimitUsd("team")).toBe(10);
+		expect(taskLimitUsd("pro", 7.5)).toBe(7.5);
+		expect(taskLimitUsd("pro", 5000)).toBe(100);
+		expect(taskLimitUsd("free", 7.5)).toBe(0.5);
+	});
+
+	it("8 · relay plans: the table and this month's refill and top-ups", () => {
+		initTheme("relay");
+		const state: PlanState = {
+			freshness: "server",
+			plan: {
+				...FREE_PLAN,
+				plan: "pro",
+				source: "personal",
+				sandbox: {
+					periodStart: "2027-01-17T00:00:00.000Z",
+					usedMinutes: 0,
+					allowanceMinutes: 300,
+					packMinutes: 0,
+					overageCapMinutes: 0,
+					availableMinutes: 300,
+				},
+			},
+		};
+		expect(plansV5Body(state, credits({ welcome: null }), 137).map(words)).toEqual([
+			"                      Free            Pro ← you       Team",
+			"  price               $0              $15 · $12       $25 · $20 a seat",
+			"  credits a month     $1              $8              $12 a seat, pooled",
+			"  cloud a month       2 h             5 h             10 h a seat, pooled",
+			"  Relay's models      small, std      all             all",
+			"  repos in the queue  1               any number      any number",
+			"  unattended runs     no              ✓               ✓",
+			"  own plan or key     free            free            free",
+			"",
+			`── Jan 17 · your Pro month started ${"─".repeat(74)}`,
+			"",
+			"✓ Refilled.",
+			"    This month   $8.00 of credits · 5h cloud        resets Feb 17 · doesn't roll over",
+			"    Top-ups      $19.40                             never expires · used last",
+		]);
+	});
+
+	it("item 22: What's new as three short lines under the banner", () => {
+		initTheme("relay");
+		const rows = newsLines({ version: "0.6.133", lines: ["One", "Two", "Three", "Four"] }, 80).map((row) =>
+			row.replace(/\x1b\[[0-9;]*m/gu, ""),
+		);
+		expect(rows).toEqual(["", "What's new in 0.6.133", "  · One", "  · Two", "  · Three"]);
+		expect(newsLines({ version: "0.6.133", lines: [] }, 80)).toEqual([]);
+	});
+});
+
+describe("the task card's gate", () => {
+	const draft = (difficulty: "easy" | "hard", agents = ["relay"]): TaskDraft =>
+		({
+			request: "add rate limiting to uploads",
+			title: "Add rate limiting to uploads",
+			name: "upload-limits",
+			profile: { kind: "feature", difficulty },
+			requirements: [{ id: "R1", text: "uploads are limited" }],
+			route: agents.map((agent) => ({ agent })),
+		}) as unknown as TaskDraft;
+
+	it("says nothing for a task on the person's own plan or key", () => {
+		expect(
+			creditsGateFor(draft("easy", ["claude"]), { model: "relay/auto", balance: 5, plan: "free", cloud: true }),
+		).toBe(undefined);
+		expect(creditsGateFor(draft("easy"), { model: "anthropic/claude", balance: 5, plan: "free", cloud: true })).toBe(
+			undefined,
+		);
+	});
+
+	it("starts an easy task on its own with its rows, and asks before a costly one", () => {
+		const easy = creditsGateFor(draft("easy"), { model: "relay/auto", balance: 9.52, plan: "free", cloud: true });
+		expect(easy).toMatchObject({ kind: "run", limitUsd: 0.5, asks: false });
+		const hard = creditsGateFor(draft("hard"), { model: "relay/auto", balance: 9.52, plan: "pro", cloud: true });
+		expect(hard).toMatchObject({ kind: "run", limitUsd: 5, asks: true });
+	});
+
+	it("at zero, saves the task and offers the person's own plan first", () => {
+		const zero = creditsGateFor(draft("easy"), {
+			model: "relay/auto",
+			balance: 0,
+			plan: "free",
+			cloud: true,
+			ownPlans: [{ agent: "claude", name: "Claude" }],
+		});
+		expect(zero).toMatchObject({ kind: "zero", choices: ["own", "topup", "later"], ownAgent: "claude" });
+	});
+});
+
+describe("relay topup and relay plans, with a stand-in site", () => {
+	let home: string;
+	let logged: string[];
+
+	beforeEach(() => {
+		home = mkdtempSync(join(tmpdir(), "credits-topup-"));
+		mkdirSync(join(home, "relay-account"), { recursive: true });
+		writeFileSync(
+			join(home, "relay-account", "account.json"),
+			JSON.stringify({
+				server: "https://site.test",
+				producerId: "producer:1",
+				token: "t",
+				githubLogin: null,
+				displayName: "maya",
+			}),
+		);
+		logged = [];
+	});
+
+	afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+	it("opens /topup with nothing in the link, waits for the balance, says what was added and starts the saved task", async () => {
+		const opened: string[] = [];
+		const started: string[] = [];
+		const answers = [credits({ balance: 0 }), credits({ balance: 0 }), credits({ balance: 25 })];
+		saveWaitingTask({ repoPath: "/repo", taskId: "t0007", name: "stream-exports", at: "" }, home);
+		let clock = 0;
+		const code = await runTopUpCommand([], {
+			agentDir: home,
+			log: (line) => logged.push(line),
+			openUrl: (url) => opened.push(url),
+			credits: async () => answers.shift() ?? credits({ balance: 25 }),
+			keys: { listen: () => () => {} },
+			sleep: async (ms) => {
+				clock += ms;
+			},
+			now: () => clock,
+			pollMs: 1_000,
+			startTask: async (task) => {
+				started.push(task.taskId);
+			},
+			paint: (_role, text) => text,
+		});
+		expect(code).toBe(0);
+		expect(opened).toEqual(["https://site.test/topup"]);
+		expect(logged).toEqual([
+			"Opening site.test/topup in your browser.",
+			"Waiting for your top-up. Nothing is charged here; the page takes the payment. Ctrl+C stops waiting.",
+			"✓ $25.00 added. Starting stream-exports.",
+		]);
+		expect(started).toEqual(["t0007"]);
+	});
+
+	it("stops waiting on Esc, and says a later top-up still arrives", async () => {
+		let press: ((key: string) => void) | undefined;
+		let clock = 0;
+		const code = await runTopUpCommand([], {
+			agentDir: home,
+			log: (line) => logged.push(line),
+			openUrl: () => {},
+			credits: async () => credits({ balance: 0 }),
+			keys: {
+				listen: (onKey) => {
+					press = onKey;
+					return () => {};
+				},
+			},
+			sleep: async (ms) => {
+				clock += ms;
+				if (clock > 5_000) press?.("\u001b");
+			},
+			now: () => clock,
+			paint: (_role, text) => text,
+		});
+		expect(code).toBe(0);
+		expect(logged.at(-1)).toBe("Stopped waiting. A top-up made later still arrives: relay plans shows it.");
+	});
+
+	it("waitForCredits gives up after its time", async () => {
+		let clock = 0;
+		const outcome = await waitForCredits(credits(), {
+			credits: async () => credits(),
+			sleep: async (ms) => {
+				clock += ms;
+			},
+			now: () => clock,
+			timeoutMs: 10_000,
+		});
+		expect(outcome).toEqual({ kind: "timeout" });
+	});
+
+	it("reads /api/credits, keeps it, and says nothing when the site has credits off", async () => {
+		const fetch = (async (url: string) =>
+			new Response(JSON.stringify(SITE_ANSWER), {
+				status: url.endsWith("/api/credits") ? 200 : 404,
+			})) as typeof globalThis.fetch;
+		expect((await refreshCredits({ agentDir: home, ports: { fetch } }))?.credits.balance).toBe(27.4);
+		expect(cachedCredits(home)?.credits.balance).toBe(27.4);
+		const off = (async () => new Response("{}", { status: 404 })) as unknown as typeof globalThis.fetch;
+		expect(await refreshCredits({ agentDir: home, ports: { fetch: off } })).toBeUndefined();
+		expect(cachedCredits(home)).toBeUndefined();
+	});
+
+	it("item 14: a Google or Agent ID account is shown by the name the site gave it", () => {
+		expect(signedInName(home)).toBe("maya");
+	});
+
+	it("relay plans shows v5's table when the account has credits, and RT01's when it does not", async () => {
+		const state: PlanState = { freshness: "cache", plan: { ...FREE_PLAN, source: "none" } };
+		await runPlansCommand([], {
+			agentDir: home,
+			log: (line) => logged.push(line),
+			plan: async () => state,
+			usage: () => [],
+			interactive: false,
+			columns: 137,
+			paint: (_role, text) => text,
+			where: [],
+			credits: async () => credits({ balance: 1 }),
+		});
+		expect(logged.join("\n")).toContain("credits a month     $1");
+		logged = [];
+		await runPlansCommand([], {
+			agentDir: home,
+			log: (line) => logged.push(line),
+			plan: async () => state,
+			usage: () => [],
+			interactive: false,
+			columns: 137,
+			paint: (_role, text) => text,
+			where: [],
+			credits: async () => undefined,
+		});
+		expect(logged.join("\n")).not.toContain("credits a month");
+		expect(logged.join("\n")).toContain("price (yearly · monthly)");
+	});
+});

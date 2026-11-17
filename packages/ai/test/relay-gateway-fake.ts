@@ -19,6 +19,8 @@ export interface FakeRequest {
 
 export type FakeAnswer =
 	| { kind: "text"; text: string; input?: number; output?: number }
+	/** Added for D-118's tests: a reply that calls one tool, so a session does work a test can see. */
+	| { kind: "tool"; name: string; args: Record<string, unknown>; input?: number; output?: number }
 	| { kind: "error"; status: number; body: unknown };
 
 export interface FakeGateway {
@@ -79,7 +81,11 @@ export async function startFakeGateway(): Promise<FakeGateway> {
 				return;
 			}
 			response.writeHead(200, { "content-type": "application/vnd.amazon.eventstream" });
-			for (const frame of converseFrames(answer.text, answer.input ?? 1000, answer.output ?? 100)) {
+			const frames =
+				answer.kind === "tool"
+					? toolFrames(answer.name, answer.args, answer.input ?? 1000, answer.output ?? 100, `tool-${slug}-${nth}`)
+					: converseFrames(answer.text, answer.input ?? 1000, answer.output ?? 100);
+			for (const frame of frames) {
 				response.write(frame);
 			}
 			response.end();
@@ -99,6 +105,27 @@ export function converseFrames(text: string, input: number, output: number): Buf
 		frame("contentBlockDelta", { contentBlockIndex: 0, delta: { text } }),
 		frame("contentBlockStop", { contentBlockIndex: 0 }),
 		frame("messageStop", { stopReason: "end_turn" }),
+		frame("metadata", {
+			usage: { inputTokens: input, outputTokens: output, totalTokens: input + output },
+			metrics: { latencyMs: 1 },
+		}),
+	];
+}
+
+/** A Converse stream's frames for one reply that calls one tool. */
+export function toolFrames(
+	name: string,
+	args: Record<string, unknown>,
+	input: number,
+	output: number,
+	id: string,
+): Buffer[] {
+	return [
+		frame("messageStart", { role: "assistant" }),
+		frame("contentBlockStart", { contentBlockIndex: 0, start: { toolUse: { toolUseId: id, name } } }),
+		frame("contentBlockDelta", { contentBlockIndex: 0, delta: { toolUse: { input: JSON.stringify(args) } } }),
+		frame("contentBlockStop", { contentBlockIndex: 0 }),
+		frame("messageStop", { stopReason: "tool_use" }),
 		frame("metadata", {
 			usage: { inputTokens: input, outputTokens: output, totalTokens: input + output },
 			metrics: { latencyMs: 1 },

@@ -188,6 +188,11 @@ export interface ChatBannerOptions {
 	rows: () => number;
 	now?: () => Date;
 	account?: () => string | null | undefined;
+	/**
+	 * Added 17 Nov 2026 (plan.md item 22): on the first start after an update, "What's new" as three short lines under
+	 * the banner (or under the one line on a small terminal), in place of C01's box.
+	 */
+	news?: { version: string; lines: readonly string[] };
 	/** Given, the baton slides in once when Relay opens (full motion only); left out, it is at rest from the start. */
 	slide?: { requestRender: () => void };
 }
@@ -234,7 +239,8 @@ export class ChatBanner {
 	}
 
 	render(width: number): string[] {
-		if (!bannerFits(width, this.options.rows())) return this.line.render(width);
+		const news = newsLines(this.options.news, width);
+		if (!bannerFits(width, this.options.rows())) return [...this.line.render(width), ...news];
 		this.startSlide();
 		const hint = this.data.hint?.();
 		return [
@@ -244,11 +250,30 @@ export class ChatBanner {
 				account: this.options.account?.(),
 				baton: this.baton,
 			}),
+			...news,
 			...(hint ? ["", theme.fg("dim", truncateToWidth(hint, width, "…"))] : []),
 		];
 	}
 
 	invalidate(): void {}
+}
+
+/**
+ * Item 22 (17 Nov 2026): under the banner after an update, a blank row, "What's new in 0.6.133", and at most three short
+ * lines of this version's changelog, each cut to the width. Nothing when there is nothing new to say.
+ *
+ *     What's new in 0.6.133
+ *       · Credits for Relay's models show on the status line
+ *       · relay topup adds credits from the terminal
+ *       · A task on Relay's models stops at its spend limit, its work kept
+ */
+export function newsLines(news: { version: string; lines: readonly string[] } | undefined, width: number): string[] {
+	if (!news || news.lines.length === 0) return [];
+	return [
+		"",
+		truncateToWidth(theme.bold(theme.fg("text", `What's new in ${news.version}`)), width, "…"),
+		...news.lines.slice(0, 3).map((line) => truncateToWidth(theme.fg("muted", `  · ${line}`), width, "…")),
+	];
 }
 
 /**

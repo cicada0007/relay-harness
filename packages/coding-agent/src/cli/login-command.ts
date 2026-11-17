@@ -59,7 +59,9 @@ export async function runLoginCommand(args: string[], options: LoginCommandOptio
 
 	const account = loadRelayAccount();
 	if (account) {
-		log(`Signed in to Relay${account.githubLogin ? ` as @${account.githubLogin}` : ""}.`);
+		log(
+			`Signed in to Relay${(account.githubLogin ?? account.displayName) ? ` as @${account.githubLogin ?? account.displayName}` : ""}.`,
+		);
 		log(`To use another account, run \`${APP_NAME} logout\`, then \`${APP_NAME} login\`.`);
 		log(CONNECT_AI_ELSEWHERE);
 		return 0;

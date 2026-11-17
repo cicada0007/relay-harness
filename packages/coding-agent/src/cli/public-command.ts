@@ -45,6 +45,7 @@ import { namesTask, runTaskVerb, type TaskVerb } from "./task-verbs.js";
 import { runTeamCommand } from "./team-command.js";
 import { runTelemetryCommand } from "./telemetry-command.js";
 import { runTestCommand } from "./test-command.js";
+import { runTopUpCommand } from "./topup-command.js";
 import { runTrustCommand } from "./trust-command.js";
 import { defaultUninstallContext, runUninstallCommand } from "./uninstall-command.js";
 import { runWorkflowCommand } from "./workflow-command.js";
@@ -198,6 +199,8 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return runUpgrade(args.slice(1));
 		case "downgrade":
 			return runDowngrade(args.slice(1));
+		case "topup":
+			return finish(await runTopUpCommand(args.slice(1)));
 		case "login":
 			return runLogin(args.slice(1));
 		case "logout":

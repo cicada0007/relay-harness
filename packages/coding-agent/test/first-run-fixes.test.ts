@@ -475,8 +475,10 @@ describe("12 · the plan names the proof first run found, instead of looking aga
 });
 
 describe("13 · the welcome says what the setting in force does", () => {
-	it("races claude and codex only with RELAY_META on", () => {
-		expect(welcomeLines(true)[1]).toContain("claude and codex in parallel");
+	it("names claude and codex only with RELAY_META on", () => {
+		// D-116: a task starts one attempt, so the welcome no longer says "in parallel".
+		expect(welcomeLines(true)[1]).toContain("claude or codex");
+		expect(welcomeLines(true)[1]).not.toContain("parallel");
 		expect(welcomeLines(false)[1]).not.toContain("parallel");
 		expect(welcomeLines(false)[1]).toBe(
 			"It works in its own copy of your repo, proves the result with your tests, and opens a PR.",

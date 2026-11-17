@@ -1005,6 +1005,26 @@ export class MetaTaskRunner implements TaskRunner {
 		if (limit) {
 			return { providerLimit: limit, error: `the model provider's usage limit: ${limit.message}`, ...turns };
 		}
+		// D-118: an attempt on Relay's models that reached its spend limit or ran out of credits stops the task for good:
+		// the queue parks it with the work kept (the closest attempt's branch) instead of trying again on more money.
+		const money = [...relay.results.values()].find(
+			(result) => result.stop?.kind === "spend-limit" || result.stop?.kind === "out-of-credits",
+		)?.stop;
+		if (money) {
+			const branch = stop?.branch ?? money.branch;
+			return {
+				error: `no attempt was good enough to hand over: ${money.cause}`,
+				stop: {
+					...money,
+					...(branch
+						? { branch, cause: money.branch ? money.cause.replace(money.branch, branch) : money.cause }
+						: {}),
+					...(stop?.branches ? { branches: stop.branches } : {}),
+				},
+				stopNow: true,
+				...turns,
+			};
+		}
 		return {
 			error: `no attempt was good enough to hand over: ${pick.reason}${kept ? ` ${kept.sentence}` : ""}`,
 			...(stop ? { stop } : {}),
