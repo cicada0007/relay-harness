@@ -101,12 +101,14 @@
  *   branch (`stopOfPick`). The supervisor keeps it on the task when it parks it, and writes it on the task's log.
  */
 
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import {
+	BLOCKED_NOTE,
 	type CheckRunner,
 	type ControlCommand,
 	ControlFollower,
+	DECIDER_BLOCKED_NOTE_OPENING,
 	failingTestNames,
 	gatePassed,
 	hasAttemptsTable,
@@ -769,7 +771,11 @@ export class MetaTaskRunner implements TaskRunner {
 		const pick = session ? await session.pick(attempts, signal) : await verify(budgeted, profile, attempts, signal);
 		// The repair try is counted above as it was spent; the pick's cost holds it too, unless its attempt is handed over.
 		// With early checks, the pick's cost holds what they spent as well.
-		spend.usd += Math.max(0, finite(pick.costUsd) - (pick.repairedAttempt ? 0 : spend.repairUsd));
+		// A second try that did not stand is in the pick's cost even then, and was counted as it was spent too.
+		const repairInPick = pick.repairedAttempt
+			? Math.max(0, spend.repairUsd - finite(pick.repairTry?.costUsd ?? spend.repairUsd))
+			: spend.repairUsd;
+		spend.usd += Math.max(0, finite(pick.costUsd) - repairInPick);
 		spend.verifierCounted = true;
 		signal.throwIfAborted();
 		// The attempts as the verifier last checked them: the one repair try's result in place of the attempt it repaired,
@@ -841,7 +847,7 @@ export class MetaTaskRunner implements TaskRunner {
 				final.find((attempt) => attempt.arm.id === pick.picked))
 			: undefined;
 		if (picked) {
-			await this.bring(picked, task, cwd, pick, profile);
+			await this.bring(picked, task, cwd, pick, profile, await refutedNote(picked, pick, log, task.id));
 			const proof = proofForPullRequest(pick, final, options.switches);
 			this.picks.set(queueTask.id, { pick, attempts: final.map(summaryOf), ...(proof ? { proof } : {}) });
 			if (proof) {
@@ -936,6 +942,7 @@ export class MetaTaskRunner implements TaskRunner {
 		cwd: string,
 		pick?: PickResult,
 		profile?: TaskProfile,
+		refuted?: string,
 	): Promise<void> {
 		const commit = await attemptCommit(attempt.worktree, task.baseCommit, `relay: ${attempt.arm.id}'s change`);
 		// Amended 29 Oct 2026: a lockfile the repository does not have, which an install made (the queue's own in the
@@ -951,6 +958,7 @@ export class MetaTaskRunner implements TaskRunner {
 						].filter(isLockfilePath),
 					),
 				];
+		if (refuted) leaveOut.push(refuted);
 		await applyAttempt(cwd, task.baseCommit, commit, leaveOut);
 		const root = resolve(cwd);
 		for (const path of leaveOut) {
@@ -1353,4 +1361,29 @@ function agentModelFor(
 	if (harness.id === "claude-code") return models?.claude;
 	if (harness.id === "codex") return models?.codex;
 	return undefined;
+}
+
+/**
+ * A BLOCKED.md that says the checks cannot run, on an attempt whose checks all just passed on a clean copy, is refuted by
+ * them: an agent's own sandbox can stop what a clean copy runs. Such a note is left out of the change, so the verified work
+ * is not parked. A note about anything else, a missing credential say, or the Decider's own, still parks the task.
+ */
+export function blockedNoteRefuted(note: string, checks: readonly VerifierCheck[]): boolean {
+	if (note.includes(DECIDER_BLOCKED_NOTE_OPENING)) return false;
+	const project = checks.filter((check) => check.kind === "project");
+	if (project.length === 0 || project.some((check) => check.passed !== true)) return false;
+	return /\b(tests?|checks?|lint|sandbox|eperm|spawn\w*|npm run)\b/iu.test(note);
+}
+
+async function refutedNote(
+	picked: FinishedAttempt,
+	pick: PickResult,
+	log: ((line: string) => void) | undefined,
+	taskId: string,
+): Promise<string | undefined> {
+	if (!writesBlockedNote(picked.diff)) return undefined;
+	const note = await readFile(join(picked.worktree, BLOCKED_NOTE), "utf8").catch(() => "");
+	if (!blockedNoteRefuted(note, pick.checks[picked.arm.id] ?? [])) return undefined;
+	log?.(`${taskId} leaves ${BLOCKED_NOTE} out of ${picked.arm.id}'s change: its checks passed on a clean copy`);
+	return BLOCKED_NOTE;
 }

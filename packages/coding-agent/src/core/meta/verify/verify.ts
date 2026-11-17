@@ -524,10 +524,16 @@ class VerifyRun implements VerifySession {
 		}
 		let repaired: Verified | undefined;
 		let repairUsd = 0;
+		// What of it is in the cost of the repaired attempt that stands: a later try that did no better is not.
+		let repairStoodUsd = 0;
 		let repairTry: PickResult["repairTry"];
 		let repairNote: RepairNote | undefined;
-		const close = repairCandidate(verified, rules);
-		if (close && options.repair) {
+		// A second round only follows a first that stood and left a reviewer's or a requirement's failure: a named bug often takes two.
+		for (let round = 0; round < MAX_REPAIR_ROUNDS && options.repair; round++) {
+			const close = repairCandidate(verified, rules);
+			if (!close) break;
+			// The second round is for the attempt the first one repaired, never for another arm's.
+			if (round > 0 && close !== repaired) break;
 			// Room is kept for checking the repaired attempt again: its requirement check and its review, and its runs on
 			// the check machine at what one is expected to cost there.
 			const runs =
@@ -540,7 +546,9 @@ class VerifyRun implements VerifySession {
 				notes.push(
 					`${close.attempt.arm.id} was close, but got no repair try, as checking it again ${refused.replace(/^it /u, "")}.`,
 				);
-			} else {
+				break;
+			}
+			{
 				const failures = standingOf(counted(close)).failures;
 				const id = close.attempt.arm.id;
 				try {
@@ -550,8 +558,9 @@ class VerifyRun implements VerifySession {
 					});
 					signal?.throwIfAborted();
 					// What the repair spent counts against the task; it is the arm's when its result is handed over.
-					repairUsd = Math.max(0, finiteUsd(next.costUsd) - finiteUsd(close.attempt.costUsd));
-					budget.spend(repairUsd);
+					const spentNow = Math.max(0, finiteUsd(next.costUsd) - finiteUsd(close.attempt.costUsd));
+					repairUsd += spentNow;
+					budget.spend(spentNow);
 					const again = await checkAttempt(ctx, next, reproduction, requirements.value, suspect);
 					await addReviews(ctx, [again], reviewing);
 					// A repair in a copy leaves the first attempt as it was, so the better of the two stands.
@@ -559,8 +568,14 @@ class VerifyRun implements VerifySession {
 					if (stands) {
 						verified[verified.indexOf(close)] = again;
 						repaired = again;
+						repairStoodUsd = repairUsd;
 						// The repaired attempt may pass a test every attempt failed before, which then counts again.
 						findSuspects(verified, reproduction.tests, suspect);
+					}
+					if (!stands && repairTry) {
+						// A second try that did no better: the first repair still stands, and is still what is reported.
+						notes.push(`${id} was then given a second try, which did no better, so its first repair stands.`);
+						break;
 					}
 					repairTry = { armId: id, attempt: next, stands, costUsd: repairUsd };
 					const before = failurePhrases(failures);
@@ -576,11 +591,14 @@ class VerifyRun implements VerifySession {
 						sentence: `${id} ${before}, so it was given the failures and one more try${after}.`,
 					};
 					notes.push(repairNote.sentence);
+					// Sent back again only for what a check cannot settle by itself: a reviewer's or a requirement's words.
+					if (!stands || standingOf(counted(again)).failures.some(isHard)) break;
 				} catch (error) {
 					signal?.throwIfAborted();
 					notes.push(
-						`${close.attempt.arm.id} was given one repair try, which failed: ${error instanceof Error ? error.message : String(error)}.`,
+						`${close.attempt.arm.id} was given ${round === 0 ? "one repair try" : "a second repair try"}, which failed: ${error instanceof Error ? error.message : String(error)}.`,
 					);
+					break;
 				}
 			}
 		}
@@ -605,7 +623,7 @@ class VerifyRun implements VerifySession {
 			reason: reasonFor(attempts, verified, choice, notes, repairNote),
 			// The repair is in its attempt's cost when that attempt is handed over; otherwise it is part of what verifying
 			// cost, whether it stood or not, so it is counted once and never lost.
-			costUsd: budget.spent - (handedOver ? repairUsd : 0),
+			costUsd: budget.spent - (handedOver ? repairStoodUsd : 0),
 			...(picked && handedOver ? { repairedAttempt: picked.attempt } : {}),
 			...(reproduction.tests.length > 0
 				? {
@@ -1097,6 +1115,9 @@ function findSuspects(
 function suspectSentence(name: string, why: string): string {
 	return `${capitalized(name)} is taken to be wrong itself: ${why}. It decides nothing, and is not added to the change.`;
 }
+
+/** How many times an attempt that is close may be sent back with what failed. */
+const MAX_REPAIR_ROUNDS = 2;
 
 /** The smaller change, then the cheaper attempt. */
 function bySize(left: Verified, right: Verified): number {

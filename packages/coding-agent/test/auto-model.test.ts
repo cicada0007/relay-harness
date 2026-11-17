@@ -31,6 +31,28 @@ describe("auto model (6 Nov 2026)", () => {
 		expect(CODEX.args(run).join(" ")).not.toContain("model_reasoning_effort");
 	});
 
+	test("codex keeps its own sandbox unless the machine says it is one already (RELAY_EXTERNAL_SANDBOX=1)", () => {
+		const run = { prompt: "p", cwd: "/w", budgetUsd: 1 };
+		const before = process.env.RELAY_EXTERNAL_SANDBOX;
+		try {
+			delete process.env.RELAY_EXTERNAL_SANDBOX;
+			const own = CODEX.args(run);
+			expect(own.join(" ")).toContain("--sandbox workspace-write");
+			expect(own).toContain("sandbox_workspace_write.network_access=false");
+			expect(own).not.toContain("--dangerously-bypass-approvals-and-sandbox");
+			process.env.RELAY_EXTERNAL_SANDBOX = "1";
+			const external = CODEX.args(run);
+			expect(external).toContain("--dangerously-bypass-approvals-and-sandbox");
+			expect(external).not.toContain("--sandbox");
+			// Any other value is not a yes.
+			process.env.RELAY_EXTERNAL_SANDBOX = "true";
+			expect(CODEX.args(run)).toContain("--sandbox");
+		} finally {
+			if (before === undefined) delete process.env.RELAY_EXTERNAL_SANDBOX;
+			else process.env.RELAY_EXTERNAL_SANDBOX = before;
+		}
+	});
+
 	test("the card shows the model each agent will run on", () => {
 		const rows = draftRoute("hard", [{ name: "codex" }, { name: "claude", model: "haiku" }], true);
 		expect(rows.map((row) => row.model)).toEqual(["high effort", "haiku"]);

@@ -98,10 +98,11 @@ It prints what the machine can read about your team: the header with your role a
 
 ## Sign in first
 
-Relay asks a machine that is not signed in for a free Relay account right after install, before the first task: GitHub, Google, Agent ID or an email sign-in link. Relay does not open without it.
+Relay needs a free Relay account to be used. A machine that is not signed in is asked to sign in before anything else, and there is no way to skip it.
 
-- **A new person** signs in as the first step of first run (`Welcome to Relay. Sign in to start, free:`), then connects AI. The browser opens relayevals.com/device with the code filled in and the way you picked shown first; with no browser, the short code is on screen to type on any device. Esc goes on to Connect AI, and the first new task or prompt waits for the sign-in, saved and sent the moment you are back.
-- **If you already use Relay** and are not signed in, the next start asks you to sign in first. Work in progress always finishes.
+- **The sign-in screen** is the same on first run and for someone who already uses Relay. It lists three ways in: **Continue with GitHub**, **Continue with Google** and **Continue with Agent ID**. ↑↓ or 1–3 picks one and Enter continues. The browser opens relayevals.com with the code filled in and the way you picked shown first; with no browser, the short code is on screen to type on any device.
+- **No skip.** There is no "Not now" and no days of grace. Esc does not skip the sign-in; while a sign-in is waiting on the browser it only stops that try. Ctrl+C quits Relay. A prompt given at startup waits for the sign-in and is sent the moment you are back.
+- **Work already running finishes.** Only new work is asked to sign in first.
 - **No $20 count.** No footer counts towards $20 and no heads-up shows at $15; the count itself goes on, as the [anonymous counts](settings.md#anonymous-usage-counts) carry it.
 - **Without a chat.** At a terminal, `relay -p` stops with "Sign in to Relay first. It's free and takes a minute." and exit code 5: run `relay login`, then run again. With nobody at the terminal (a pipe, cron, `CI`) and in RPC mode, it says once on stderr how to sign in and runs. It never waits for a sign-in.
 - **Offline**, nothing is held up, and the chat says so once. Nothing new is sent.
@@ -112,7 +113,7 @@ Relay asks a machine that is not signed in for a free Relay account right after 
 A plan reaches a machine only through its Relay sign-in, so `relay upgrade` on a machine that is not signed in signs it in first, in the terminal, and then opens the page:
 
 ```
-Sign in to Relay with GitHub first, so the plan reaches this machine.
+Sign in to Relay first, so the plan reaches this machine.
 Asking for a sign-in code…
   Open   https://relayevals.com/device   (on any device)
   Code   RLAY-C8ZV-WFCS

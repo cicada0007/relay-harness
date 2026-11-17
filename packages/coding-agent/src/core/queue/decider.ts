@@ -117,6 +117,38 @@ export interface DeciderCall {
 	reasoning?: ModelThinkingLevel;
 	/** Receives each response as it arrives, so a caller can count it toward its own spend (D-75). */
 	onResponse?: (response: AssistantMessage) => void;
+	/** How long to wait before sending a flagged prompt again, one wait per resend. Tests set it to [0, 0]. */
+	flaggedPromptWaitsMs?: readonly number[];
+}
+
+/**
+ * OpenAI sometimes flags an ordinary prompt as "potentially violating our usage policy" and passes the same prompt a
+ * moment later. Replaying one planning request from Relay's small benchmark (8 Nov 2026): 21 sent, 1 flagged, the others
+ * answered, all byte for byte the same. So a flagged prompt is sent again, unchanged, after a wait, at most twice;
+ * a third flag ends the call with the provider's words, as before.
+ */
+const FLAGGED_PROMPT_WAITS_MS = [3_000, 10_000];
+const FLAGGED_PROMPT = /flagged as potentially violating|\binvalid_prompt\b/i;
+
+/** Whether the provider flagged the prompt itself, rather than refusing the model or failing. */
+export function promptFlagged(response: AssistantMessage): boolean {
+	if (response.stopReason !== "error") return false;
+	const failure = response.diagnostics?.find((diagnostic) => diagnostic.type === "provider_stream_failure");
+	const type = (failure?.details as { providerErrorType?: unknown } | undefined)?.providerErrorType;
+	return FLAGGED_PROMPT.test(response.errorMessage ?? "") || (typeof type === "string" && FLAGGED_PROMPT.test(type));
+}
+
+function wait(ms: number, signal?: AbortSignal): Promise<void> {
+	if (ms <= 0) return Promise.resolve();
+	return new Promise((resolve) => {
+		const timer = setTimeout(done, ms);
+		function done() {
+			clearTimeout(timer);
+			signal?.removeEventListener("abort", done);
+			resolve();
+		}
+		signal?.addEventListener("abort", done, { once: true });
+	});
 }
 
 export interface DeciderAnswer<T> {
@@ -534,6 +566,8 @@ export async function askForJson<T>(
 	let calls = 0;
 	let problems: string[] = [];
 	let round = 0;
+	const flaggedWaits = call.flaggedPromptWaitsMs ?? FLAGGED_PROMPT_WAITS_MS;
+	let flagged = 0;
 	while (round < rounds) {
 		const auth = await registry.getApiKeyAndHeaders(model);
 		if (!auth.ok || !auth.apiKey) {
@@ -573,6 +607,16 @@ export async function askForJson<T>(
 			addUsage(tokens, usage);
 		}
 		signal?.throwIfAborted();
+		if (promptFlagged(response) && flagged < flaggedWaits.length) {
+			// The same round, unchanged, after a wait: the flag comes and goes on the same prompt.
+			await wait(flaggedWaits[flagged] ?? 0, signal);
+			signal?.throwIfAborted();
+			flagged++;
+			if (round > 0) {
+				messages.pop();
+			}
+			continue;
+		}
 		if (response.stopReason === "error" || response.stopReason === "aborted") {
 			// D-61: a model the provider will not serve is replaced, and the same round is asked of its replacement.
 			const refusal = response.stopReason === "error" && call.onRefused ? modelRefusal(response) : undefined;

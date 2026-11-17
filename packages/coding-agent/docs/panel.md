@@ -68,7 +68,7 @@ Every number that sums runs opens the runs behind it: a spend tile, a row by rep
 The page opens with Relay's version and "Relay never bills for models; this uses your own account." Six steps follow, each ticked from what is on disk, not from what you clicked:
 1. sign in to a model provider;
 2. choose the default model;
-3. sign in to Relay (free; asked for after $20 of work);
+3. sign in to Relay (free; Relay needs it before any work);
 4. add a repository;
 5. add the first task;
 6. start a run.

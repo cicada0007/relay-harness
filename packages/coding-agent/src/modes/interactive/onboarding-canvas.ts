@@ -350,7 +350,7 @@ export interface DeviceCodeView {
 
 /** The device code, in its box, and the keys for it (O04). There is no "s skip" (decision 9). */
 export function deviceCodeRows(view: DeviceCodeView): string[] {
-	const ways = view.ways ?? "GitHub · Google · email";
+	const ways = view.ways ?? "GitHub · Google · Agent ID";
 	// 69 wide as drawn; a longer code widens the box rather than breaking it.
 	const boxWidth = Math.max(69, 14 + visibleWidth(view.code) + 3 + 39 + 4);
 	return [
