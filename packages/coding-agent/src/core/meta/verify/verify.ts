@@ -147,6 +147,7 @@ import { requestCheck } from "./request.js";
 import { checkRequirements, listRequirements, type Requirements } from "./requirements.js";
 import { crossReview, type ReviewerFor, vendorReviewers } from "./review.js";
 import { metaVerifyEnabled, verifyRules } from "./switch.js";
+import { withoutPassedChecks } from "../../tasks/not-verified.js";
 import { armLabel, checkPhrase } from "./words.js";
 
 /**
@@ -894,7 +895,8 @@ function notVerifiedOf(entry: Verified, profile: TaskProfile, tests: readonly Re
 	const counting = tests.filter((test) => !entry.suspect.has(reproducingTestName(test)));
 	if (profile.kind === "bug" && counting.length === 0) out.push("that the bug is gone: no failing test showed it");
 	for (const name of entry.suspect.keys()) out.push(`${name}, taken to be wrong`);
-	out.push(...(entry.unverified ?? []));
+	// Not what Relay itself ran and saw pass: the reviewer reads the change, not the runs (20 Nov 2026).
+	out.push(...withoutPassedChecks(entry.unverified ?? [], entry.checks));
 	// E6: tests the blueprint allows to fail, which the change was not held to (T22: "listed in the proof of every PR
 	// that relies on them").
 	for (const check of entry.checks) {

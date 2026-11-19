@@ -473,7 +473,11 @@ describe("taskViewFromRecords", () => {
 			attempt: 1,
 			checks: { a1: CODEX_CHECKS, a2: [{ ...CODEX_CHECKS[2]!, passed: false, detail: "not met" }, 7] },
 		};
-		const pick = { ...pickEvent("a1"), notVerified: ["behaviour against your production Redis"] };
+		// 20 Nov 2026: a reviewer's "pnpm test actually runs and passes" is not shown under a How that ran it, exit 0.
+		const pick = {
+			...pickEvent("a1"),
+			notVerified: ["behaviour against your production Redis", "`pnpm test` actually runs and passes"],
+		};
 		const view = taskViewFromRecords({
 			task: fakeTask({
 				status: "verified",

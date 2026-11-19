@@ -22,6 +22,7 @@ import type { ArmEnding, ArmOutcome, ArmSpec, HarnessId, PickResult, VerifierChe
 import type { StoredUnderstanding } from "../meta/understand/understanding.js";
 import { levelGaps, type ProofLevelRecord } from "../meta/verify/levels.js";
 import { stopViewOf, taskEventsOfLog } from "./log.js";
+import { withoutPassedChecks } from "./not-verified.js";
 import { reduceTaskEvents } from "./reduce.js";
 import type {
 	ArmView,
@@ -430,7 +431,11 @@ function proofOf(
 				detail: gate.timedOut ? "timed out" : `exit ${gate.exitCode ?? "none"}`,
 			}));
 	const pickedSpec = specs.find((spec) => spec.id === picked);
-	const proof: ProofView = { checks, notVerified: [...(verifierChecks ? (pick?.notVerified ?? []) : [])] };
+	// A proof recorded before 20 Nov 2026 could list a check Relay ran and saw pass as not verified: never shown.
+	const proof: ProofView = {
+		checks,
+		notVerified: verifierChecks ? withoutPassedChecks(pick?.notVerified ?? [], checks) : [],
+	};
 	if (state === "proven") {
 		proof.level = level?.level ?? "L1";
 		// The pull request's CI as last read (C08 "CI ⠧ running 1m 12s"); `since` is when the reading began.
