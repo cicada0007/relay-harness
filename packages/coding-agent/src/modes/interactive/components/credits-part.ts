@@ -26,10 +26,12 @@ import {
 	type CreditsState,
 	cachedCredits,
 	isRunningLow,
+	noteOutOfCredits,
 	refreshCreditsIfStale,
 	takeRunningLow,
 	takeWelcomeBonus,
 } from "../../../core/relay-credits/credits.js";
+import { gatewayRefusalOf } from "../../../core/relay-credits/gateway.js";
 import { refreshRelayRosterIfStale } from "../../../core/relay-models/roster.js";
 import { theme } from "../theme/theme.js";
 import type { ChatSurfacePart } from "./chat-surface.js";
@@ -64,6 +66,8 @@ export interface CreditsPartOptions {
 	cloud?: () => { left: number; allowance: number } | undefined;
 	/** How often the part looks again for a sign-in it was not told of (ms). */
 	pollMs?: number;
+	/** The gateway said there are no credits left (`balance`, when it said): `noteOutOfCredits` unless given. */
+	outOfCredits?: (balance: number) => void;
 }
 
 /** The part: the status line's credits, the bonus once, and running low once. */
@@ -142,11 +146,25 @@ export function creditsPart(options: CreditsPartOptions = {}): ChatSurfacePart {
 				running = now;
 				if (ended) refresh(true, afterTask);
 			});
+			// 20 Nov 2026: a reply refused for want of credits makes the line say so now, not "credits $10.00" until the
+			// next read; the site is asked too.
+			const outOfCredits =
+				options.outOfCredits ?? ((balance: number) => void noteOutOfCredits(agentDir, host.now(), balance));
+			const stopAgent = surface.onAgentEvent((event) => {
+				if (event.type !== "agent_end") return;
+				const last = [...(event.messages ?? [])].reverse().find((message) => message.role === "assistant");
+				const refusal = last ? gatewayRefusalOf(last as Parameters<typeof gatewayRefusalOf>[0]) : undefined;
+				if (refusal?.code !== "out_of_credits") return;
+				outOfCredits(refusal.details.balance ?? 0);
+				host.requestRender();
+				refresh(true, afterTask);
+			});
 			const timer = setInterval(() => refresh(false, sayWhatIsNew), options.pollMs ?? 60_000);
 			timer.unref?.();
 			return () => {
 				stopSegment();
 				stopBoard();
+				stopAgent();
 				signInListeners.delete(onSignIn);
 				clearInterval(timer);
 			};
