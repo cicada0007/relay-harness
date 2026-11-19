@@ -200,6 +200,8 @@ import {
 	type RelayAccountStatus,
 	USAGE_REPORT_CONTENTS,
 } from "../../core/relay-account/summary.js";
+import { cachedCredits } from "../../core/relay-credits/credits.js";
+import { isRelayModelProvider } from "../../core/relay-credits/gateway.js";
 import { askOverUsd } from "../../core/relay-credits/limits.js";
 import { planTaskLimitUsd } from "../../core/relay-credits/task-limit.js";
 import { relayModelsKnownOn } from "../../core/relay-models/roster.js";
@@ -468,6 +470,7 @@ import {
 	proposedSpendCap,
 	resumeOnboardingStep,
 	spendCapStatusLabel,
+	taskSpendStatusLabel,
 } from "./onboarding-steps.js";
 import type { ClientPromptStashStore, PromptStash, PromptStashState } from "./prompt-stash-state.js";
 import { PythonWarmup } from "./python-ready.js";
@@ -8299,7 +8302,16 @@ export class InteractiveMode {
 		// T00's bottom three rows carry no model name and no shortcuts hint (the status line ends in "? keys"): the tray
 		// says only what is news, the way back to the agents view and the spend cap when one is set.
 		// Decision 4: a cap in dollars only on an API key; on a plan the share is the status line's business.
-		const cap = this.budgetOnPlan() ? undefined : this.spendCapLabel;
+		// Pricing v5: on Relay's own models, with credits on, the plan's limit a task stops at ("limit $0.50 a task").
+		const provider = this.getCurrentModel()?.provider;
+		const cap = taskSpendStatusLabel({
+			provider,
+			// Read from files only on Relay's models, as the status line's credits are.
+			creditsOn: isRelayModelProvider(provider) && cachedCredits(getAgentDir()) !== undefined,
+			planLimitUsd: () => planTaskLimitUsd(),
+			onPlan: this.budgetOnPlan(),
+			capLabel: this.spendCapLabel,
+		});
 		// The way back to the agents view (←) still works; T00's bottom rows do not spell it.
 		void agentsHint;
 		return [depthLabel, cap].filter((label): label is string => label !== undefined).join(" · ");

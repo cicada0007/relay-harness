@@ -17,10 +17,13 @@ import { saveRelayAccount } from "../src/core/relay-account/store.js";
 import { OnboardingAgentsPanel } from "../src/modes/interactive/components/onboarding-agents-panel.js";
 import {
 	type AgentStatus,
+	agentChoices,
 	defaultAgentsPorts,
 	formatCheckLine,
 	formatDetectedRow,
+	installFailureMessage,
 	modelFromCheckOutput,
+	npmOnMachine,
 	OnboardingAgentsFlow,
 	type OnboardingAgentsPorts,
 	planUsageFromEnv,
@@ -289,6 +292,104 @@ describe("connect your agents (O05, O06)", () => {
 		expect(formatCheckLine("codex", row)).toBe("✓ codex  · 5h 7% · answered in 0.9s");
 	});
 });
+
+describe("a machine with no Node.js (20 Nov 2026)", () => {
+	const NEITHER: Record<"claude" | "codex", AgentStatus> = {
+		claude: { name: "claude", installed: false, signedIn: false },
+		codex: { name: "codex", installed: false, signedIn: false },
+	};
+
+	it("says installing needs Node.js, never runs npm, and points to skip", async () => {
+		const { ports, calls } = agents(NEITHER, { npmFound: async () => false });
+		const flow = new OnboardingAgentsFlow(ports, { onChange: () => {} });
+		await flow.start();
+		expect(flow.state.npmMissing).toBe(true);
+		expect(formatDetectedRow("claude", flow.state.rows.claude.status as AgentStatus, true).next).toBe(
+			"→ needs Node.js first (nodejs.org)",
+		);
+		expect(flow.state.current).toBe("claude");
+		const choices = flow.choices();
+		expect(choices.map((choice) => [choice.id, choice.disabled === true])).toEqual([
+			["plan", true],
+			["api-key", true],
+			["skip", false],
+		]);
+		expect(choices[0]?.detail).toBe(
+			"needs Node.js to install claude · npm isn't on this machine · get it from nodejs.org, then relay agents add claude",
+		);
+		expect(choices[0]?.detail).not.toContain("npm i -g");
+		expect(choices[2]?.detail).toBe("add it later, once Node.js is installed: relay agents add claude");
+		// Enter lands on the one choice that can be picked.
+		expect(flow.state.selected).toBe(2);
+		// Picking the plan row anyway attempts nothing.
+		await flow.choose(0);
+		expect(flow.state.rows.claude.phase.kind).toBe("ask");
+		await flow.choose(2);
+		expect(flow.state.current).toBe("codex");
+		expect(flow.choices()[0]?.detail).toContain("needs Node.js to install codex");
+		flow.skipCurrent();
+		await settled(flow, "done");
+		expect(calls).toEqual([]);
+		expect(flow.state.rows.claude.phase.kind).toBe("skipped");
+		expect(flow.state.rows.codex.phase.kind).toBe("skipped");
+	});
+
+	it('an install that finds no npm says so plainly, with no "Executable not found"', async () => {
+		const { ports } = agents(NEITHER, {
+			install: async () => ({ ok: false, ms: 0, tail: 'Executable not found in $PATH: "npm"' }),
+		});
+		const flow = new OnboardingAgentsFlow(ports, { onChange: () => {} });
+		await flow.start();
+		await flow.choose(0);
+		await flow.confirmInstall(true);
+		const phase = flow.state.rows.claude.phase;
+		expect(phase).toEqual({
+			kind: "failed",
+			message:
+				"claude needs Node.js to install, and npm isn't on this machine · get Node.js from nodejs.org, then relay agents add claude",
+		});
+		expect(JSON.stringify(flow.state)).not.toContain("Executable not found");
+		// No "Try again" that would run npm again: the plan row says what it needs, and skip is there.
+		expect(flow.choices().map((choice) => choice.id)).toEqual(["plan", "api-key", "skip"]);
+		expect(flow.choices()[0]?.disabled).toBe(true);
+		// Other npm failures still say npm's own last line.
+		expect(installFailureMessage("codex", "npm ERR! code E404\nnpm ERR! 404 Not Found")).toBe(
+			"npm couldn't install codex: npm ERR! 404 Not Found · install it yourself: npm i -g @openai/codex",
+		);
+	});
+
+	it("with Relay's models on, skipping says they need no agent", () => {
+		const choices = agentChoicesFor("codex", { npmMissing: true, relayReady: true });
+		expect(choices.at(-1)?.detail).toBe("Relay's own models need no agent · add codex later: relay agents add codex");
+	});
+
+	it("looks for npm on PATH, or at the path settings give", () => {
+		const dir = scratch();
+		expect(npmOnMachine("npm", { PATH: dir })).toBe(false);
+		const npm = join(dir, "npm");
+		writeFileSync(npm, "#!/bin/sh\n", { mode: 0o755 });
+		expect(npmOnMachine("npm", { PATH: dir })).toBe(true);
+		expect(npmOnMachine(npm, { PATH: "/nowhere" })).toBe(true);
+		expect(npmOnMachine(join(dir, "pnpm"), { PATH: dir })).toBe(false);
+		const ports = defaultAgentsPorts({
+			env: { PATH: "/nowhere" },
+			agentDir: dir,
+			runInTerminal: async () => 0,
+			runOnTerminal: async () => 0,
+		});
+		return expect(ports.npmFound?.()).resolves.toBe(false);
+	});
+});
+
+function agentChoicesFor(name: "claude" | "codex", machine: { npmMissing: boolean; relayReady: boolean }) {
+	return agentChoices(
+		name,
+		{ phase: { kind: "ask" }, status: { name, installed: false, signedIn: false } },
+		undefined,
+		true,
+		machine,
+	);
+}
 
 describe("zero setup on Relay's models (D-119)", () => {
 	it("with neither CLI and Relay's models ready, asks nothing, installs nothing and goes straight to done", async () => {
