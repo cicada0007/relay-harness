@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.133] - 2026-11-19
+
+- Fixed the macOS install on macOS 27: the native Mac builds are now signed (ad hoc) after they are compiled, and each signature is checked before the release is packed. 0.6.132's Mac build carried an invalid signature, which macOS 26 accepted and macOS 27 refused, so the installer stopped with "didn't install". The installer also says why when a build is stopped before it prints anything.
+
 ## [0.6.132] - 2026-11-17
 
 - Relay no longer says "done" when it is not. A run that worked a planned request checks the combined result against the whole request and ends with "Done" or "Not done: 5 of 6 requirements proven", naming each requirement not proven. A task whose change still has a requirement marked not met is "partly proven" in its log, the queue and the pull request's proof, and the change is kept.
