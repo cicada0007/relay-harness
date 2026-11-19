@@ -17,10 +17,10 @@
 import { type Component, truncateToWidth } from "@relay/tui";
 import { getAgentDir } from "../../../config.js";
 import { PlanUsageStore } from "../../../core/plan-usage/store.js";
-import { type FileChangeSummary, mergeTurnFileChanges } from "./edit-summary.js";
 import type { PlanProvider } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
 import type { ChatAgentEvent, ChatSurface, ChatSurfaceHost, ChatSurfacePart } from "./chat-surface.js";
+import { type FileChangeSummary, mergeTurnFileChanges } from "./edit-summary.js";
 
 export interface AnswerFacts {
 	/** "claude", "codex", or the provider's own name. */

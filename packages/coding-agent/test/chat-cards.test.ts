@@ -553,8 +553,7 @@ describe("D-118 a stop on Relay's credits", () => {
 		// Relay's own agent on Relay's models uses no plan's 5-hour window.
 		arms: [(({ usage5hPct: _window, ...arm }) => ({ ...arm, name: "relay" }))(issue214.arms[0]!)],
 		stop: {
-			cause:
-				"It reached its $0.50 spend limit on Relay's models after $0.49. Nothing past the limit was charged, and its work is kept on relay/t0003.",
+			cause: "It reached its $0.50 spend limit on Relay's models after $0.49. Nothing past the limit was charged, and its work is kept on relay/t0003.",
 			whose: "you",
 			kind: "spend-limit",
 			next: "relay retry t0003 --limit 1.50",

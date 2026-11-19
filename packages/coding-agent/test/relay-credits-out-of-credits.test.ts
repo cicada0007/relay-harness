@@ -51,7 +51,7 @@ describe("the chat's line for a reply refused for want of credits", () => {
 						type: "provider_stream_failure",
 						details: { providerErrorType: "relay:out_of_credits", relay: { balance: 0 } },
 					},
-				] as AssistantMessage["diagnostics"],
+				] as unknown as AssistantMessage["diagnostics"],
 			}),
 		).toBe(RELAY_OUT_OF_CREDITS_LINE);
 	});

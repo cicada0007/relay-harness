@@ -94,6 +94,7 @@ import type { RelayArchVerify } from "../../arch/schema.js";
 import type { DeciderCall } from "../../queue/decider.js";
 import { describeTaskDiff } from "../../queue/request-check.js";
 import type { RelayTaskContext } from "../../relay-models/registry.js";
+import { withoutPassedChecks } from "../../tasks/not-verified.js";
 import type {
 	EarlyVerdict,
 	FinishedAttempt,
@@ -147,7 +148,6 @@ import { requestCheck } from "./request.js";
 import { checkRequirements, listRequirements, type Requirements } from "./requirements.js";
 import { crossReview, type ReviewerFor, vendorReviewers } from "./review.js";
 import { metaVerifyEnabled, verifyRules } from "./switch.js";
-import { withoutPassedChecks } from "../../tasks/not-verified.js";
 import { armLabel, checkPhrase } from "./words.js";
 
 /**

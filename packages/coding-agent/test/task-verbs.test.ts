@@ -574,7 +574,12 @@ describe("relay open, merge, diff, retry and stop", () => {
 	it("retry --limit raises a spend-limit stop's limit before the retry (D-118, 20 Nov 2026)", async () => {
 		const atLimit: TaskView = {
 			...issue214,
-			stop: { cause: "It reached its $0.50 spend limit", whose: "you", kind: "spend-limit", next: "relay retry 214 --limit 1.50" },
+			stop: {
+				cause: "It reached its $0.50 spend limit",
+				whose: "you",
+				kind: "spend-limit",
+				next: "relay retry 214 --limit 1.50",
+			},
 		};
 		const state = fake({ boards: [[atLimit]] });
 		const raised: Array<[string, number]> = [];

@@ -27,7 +27,11 @@ describe("not verified, without what Relay ran", () => {
 		expect(restatesPassedCheck("behaviour with very large integers", checks)).toBe(false);
 		expect(
 			withoutPassedChecks(
-				["python3 -m unittest actually runs and passes", "behaviour with very large integers", "your approval (L3)"],
+				[
+					"python3 -m unittest actually runs and passes",
+					"behaviour with very large integers",
+					"your approval (L3)",
+				],
 				checks,
 			),
 		).toEqual(["behaviour with very large integers", "your approval (L3)"]);

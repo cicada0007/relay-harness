@@ -116,7 +116,8 @@ function raisedLimit(view: TaskView): string | undefined {
 /** The retry choice's words: a plan's window for a plan's task, the credits for a task on Relay's models. */
 function retryWords(view: TaskView, missing: string | undefined): { label: string; detail: string } {
 	const credits = creditStop(view);
-	if (credits === "out-of-credits") return { label: "Top up and go on", detail: "on your Relay credits, its work kept" };
+	if (credits === "out-of-credits")
+		return { label: "Top up and go on", detail: "on your Relay credits, its work kept" };
 	if (credits === "spend-limit") {
 		const limit = raisedLimit(view);
 		return limit
@@ -133,7 +134,10 @@ function verdictOf(arm: ArmView, credits?: "spend-limit" | "out-of-credits"): { 
 	// Stopped at the limit or at zero credits: its checks ran on unfinished work, so that is no failed proof.
 	if (credits && ended.proven !== true) {
 		return {
-			verdict: credits === "spend-limit" ? "stopped at the spend limit · not verified" : "paused, out of credits · not verified",
+			verdict:
+				credits === "spend-limit"
+					? "stopped at the spend limit · not verified"
+					: "paused, out of credits · not verified",
 			failed: false,
 		};
 	}

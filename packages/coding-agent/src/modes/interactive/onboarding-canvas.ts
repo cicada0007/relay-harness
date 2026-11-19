@@ -641,7 +641,9 @@ export function repoListRows(
 			const line = `  ${ink.green("❯")} ${ink.white(pad(repo.name, nameColumn))}${ink.text(pad(repo.path, pathColumn))}${detail}`;
 			rows.push(theme.bg("selectedBg", pad(line, Math.max(visibleWidth(line), width - 25))));
 		} else {
-			rows.push(`    ${ink.text(pad(repo.name, nameColumn))}${ink.dim(`${pad(repo.path, pathColumn)}${repo.detail}`)}`);
+			rows.push(
+				`    ${ink.text(pad(repo.name, nameColumn))}${ink.dim(`${pad(repo.path, pathColumn)}${repo.detail}`)}`,
+			);
 		}
 	});
 	rows.push(`    ${ink.dim("↑↓ move · enter pick · or cd into any repo and run relay there")}`);

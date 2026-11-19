@@ -365,7 +365,9 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 				const usd = Number(values.limit.replace(/^[$]/u, ""));
 				if (!Number.isFinite(usd) || usd <= 0) throw new Error("--limit takes an amount in dollars, like 10.00.");
 				if (view.stop?.kind !== "spend-limit" || !ports.raiseLimit) {
-					throw new Error(`${view.name} did not stop at a spend limit on Relay's models, so it has no limit to raise.`);
+					throw new Error(
+						`${view.name} did not stop at a spend limit on Relay's models, so it has no limit to raise.`,
+					);
 				}
 				limit = await ports.raiseLimit(view, usd);
 			}

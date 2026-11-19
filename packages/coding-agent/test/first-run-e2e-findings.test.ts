@@ -28,13 +28,19 @@ describe("Pick a repo", () => {
 		const rows = repoListRows(
 			140,
 			[
-				{ name: "demo-calc", path: "/private/tmp/e2e-u3/code/demo-calc", detail: "main · clean · last commit 1m ago" },
+				{
+					name: "demo-calc",
+					path: "/private/tmp/e2e-u3/code/demo-calc",
+					detail: "main · clean · last commit 1m ago",
+				},
 				{ name: "a-much-longer-repo-name", path: "~/code/x", detail: "main · clean · 2h ago" },
 			],
 			0,
 			"/private/tmp/e2e-u3/code",
 		).map((row) => stripAnsi(row));
-		expect(rows[2]).toMatch(/demo-calc +\/private\/tmp\/e2e-u3\/code\/demo-calc {2,}main · clean · last commit 1m ago/u);
+		expect(rows[2]).toMatch(
+			/demo-calc +\/private\/tmp\/e2e-u3\/code\/demo-calc {2,}main · clean · last commit 1m ago/u,
+		);
 		expect(rows[3]).toMatch(/a-much-longer-repo-name {2,}~\/code\/x +main · clean/u);
 		// The paths still start together, and so do the branches.
 		expect(rows[2]?.indexOf("/private")).toBe(rows[3]?.indexOf("~/code"));
