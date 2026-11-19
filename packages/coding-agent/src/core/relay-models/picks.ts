@@ -1,27 +1,32 @@
 /**
- * AUTO MODE ON RELAY MODELS (D-117): which Relay model does each job of a task.
+ * AUTO MODE ON RELAY MODELS (D-117, the table and roster amended by D-119): which Relay model does each job of a task,
+ * with no configuration at all.
  *
  * The founder, 17 Nov 2026: "In auto mode, Relay should choose the best model according to their task, so that it
  * changes according to their task. For one long-running task, it can spawn multiple subagents, and the 10 models should
- * be combined to get the best possible result." The table is relay.arch's `router.relayModels`:
+ * be combined to get the best possible result." The table is relay.arch's `router.relayModels`, from Relay's agentic exam
+ * of 18 Nov 2026 (`relay_harness/model-exam`):
  *
- *     difficulty   codes              second attempt*   reviews
- *     easy         Qwen3 Coder Next   Devstral 2        gpt-oss-120b
- *     medium       Qwen3 Coder Next   Devstral 2        DeepSeek V3.2
- *     hard         Kimi K3.1          GLM-5             GLM-5 (DeepSeek V3.2 for GLM-5's own code)
- *     hard, Free   GLM-5              DeepSeek V3.2     DeepSeek V3.2 (gpt-oss-120b for DeepSeek's own code)
+ *     job                                   writes      second attempt*   reviews
+ *     chat answers, questions, small edits  GLM-4.7
+ *     easy task                             GLM-4.7     MiniMax M2.5      Kimi K2.5
+ *     medium task                           GLM-4.7     MiniMax M2.5      DeepSeek V3.2 (Kimi K2.5 for a refactor)
+ *     hard task, planning a long request    Kimi K3.1   GLM-4.7           GLM-5 (DeepSeek V3.2 for GLM's own code)
+ *     hard task on Free (no frontier)       GLM-4.7     MiniMax M2.5      DeepSeek V3.2; GLM-5 plans
  *
  *     * only after the first fails a check (D-116); with `meta.race` on, a hard task's two start at once.
  *
- * Planning a long request into pieces: Kimi K3.1 (GLM-5 on Free). The final check of the combined result: GLM-5. Helpers
- * inside a task (finding files, reading code, summaries, titles, commit messages, the request check): Nemotron Super 3,
- * then Qwen3 Coder 30B.
+ * The final check of a long request: GLM-5, never of the family that wrote the kept code, else DeepSeek V3.2. Helpers
+ * inside a task (finding files, reading code, summaries, titles, commit messages, the request check): Kimi K2.5, then
+ * MiniMax M2.5.
  *
  * Rules every pick follows:
  * - **Never the family it judges.** A reviewer and the final check are never of the family of the code they judge (Kimi,
- *   GLM, Qwen, Mistral, DeepSeek, OpenAI, NVIDIA): the table's list is walked in order for the first that is not.
+ *   GLM, MiniMax, DeepSeek, NVIDIA): the table's list is walked in order for the first that is not.
+ * - **Some models never write code.** DeepSeek V3.2 and Nemotron Super 3 edited the exam's test files in 10 of 24 projects
+ *   each, so they only review and do read-only helper work (`writesCode`).
  * - **What this account may use.** A model the plan does not include (Free: no frontier) or the roster does not list is
- *   replaced by the next model this account may use in the same tier, then in a cheaper tier; never a dearer one.
+ *   replaced by the next model of its tier from another family, then by a cheaper tier; never a dearer one.
  * - **Learned, once there is evidence.** Once a model has at least the router's minimum samples of a kind and difficulty
  *   of task on this machine, the coder may be swapped for the model that verified more often there; between two that
  *   verified equally often, the cheaper. Never from fewer samples than the minimum (`relay-models/learn.ts`).
@@ -37,7 +42,7 @@ import {
 } from "@relay/ai";
 import { relayArch } from "../arch/arch.js";
 import type { RelayArch } from "../arch/schema.js";
-import type { TaskDifficulty } from "../meta/types.js";
+import type { TaskDifficulty, TaskKind } from "../meta/types.js";
 import type { RelayModelOffer, RelayModelsState } from "./roster.js";
 
 export type RelayModelsTable = NonNullable<NonNullable<RelayArch["router"]>["relayModels"]>;
@@ -70,20 +75,30 @@ function usable(state: OnState, slug: string): RelayModelOffer | undefined {
 }
 
 /**
- * The model this account may use in a slug's place: itself, else the next of its tier, else the best of a cheaper
- * tier. Never a dearer tier. Undefined when the account may use nothing at or below it.
+ * The model this account may use in a slug's place: itself, else the next of its tier from another family, else the
+ * best of a cheaper tier. Never a dearer tier. With `writes`, only a model that may write code (D-119). Undefined when
+ * the account may use nothing at or below it.
  */
-export function usableInPlace(state: OnState, slug: string): RelayModelOffer | undefined {
+export function usableInPlace(
+	state: OnState,
+	slug: string,
+	options: { writes?: boolean } = {},
+): RelayModelOffer | undefined {
 	const bare = relaySlugOf(slug);
+	const fitsJob = (offer: RelayModelOffer) => !options.writes || offer.writesCode;
 	const own = usable(state, bare);
-	if (own) return own;
+	if (own && fitsJob(own)) return own;
 	const known = state.models.find((offer) => offer.slug === bare);
 	const tierAt = RELAY_MODEL_TIERS.indexOf(known?.tier ?? "standard");
-	for (const tier of RELAY_MODEL_TIERS.slice(tierAt)) {
-		const next = state.models.find((offer) => offer.tier === tier && offer.allowed);
+	const fits = (offer: RelayModelOffer) => offer.allowed && fitsJob(offer) && offer.slug !== bare;
+	const sameTier = state.models.filter((offer) => offer.tier === (known?.tier ?? "standard") && fits(offer));
+	const otherFamily = sameTier.find((offer) => offer.family !== known?.family);
+	if (otherFamily) return otherFamily;
+	for (const tier of RELAY_MODEL_TIERS.slice(tierAt + 1)) {
+		const next = state.models.find((offer) => offer.tier === tier && fits(offer));
 		if (next) return next;
 	}
-	return undefined;
+	return sameTier[0];
 }
 
 /** The first model of `order` this account may use whose family is none of `families`; else any such model it may use. */
@@ -117,6 +132,12 @@ function rowFor(table: RelayModelsTable, difficulty: TaskDifficulty, plan: strin
 	return (plan === "free" ? table.free?.[difficulty] : undefined) ?? table.picks[difficulty];
 }
 
+/** The row's reviewers for a task of this kind: the kind's own list where the row has one (a refactor's, D-119). */
+function reviewersFor(row: ReturnType<typeof rowFor>, kind: TaskKind | undefined): readonly string[] {
+	const byKind = kind ? row.reviewerByKind?.[kind] : undefined;
+	return byKind && byKind.length > 0 ? byKind : row.reviewer;
+}
+
 /**
  * Who codes, tries again and reviews a task this hard, before learning: the table's row, each pick replaced by what
  * this account may use, the reviewer of another family than the coder's.
@@ -125,17 +146,18 @@ export function relayTaskPicks(
 	state: OnState,
 	difficulty: TaskDifficulty,
 	table: RelayModelsTable | undefined = relayModelsTable(),
+	kind?: TaskKind,
 ): RelayTaskPicks | undefined {
 	if (!table) return undefined;
 	const row = rowFor(table, difficulty, state.plan);
-	const tableCoder = usableInPlace(state, row.coder);
+	const tableCoder = usableInPlace(state, row.coder, { writes: true });
 	if (!tableCoder) return undefined;
 	const cheaper = cachedCheaper(state, tableCoder, difficulty);
 	const coder = cheaper ?? tableCoder;
-	const retryOffer = usableInPlace(state, row.retry);
+	const retryOffer = usableInPlace(state, row.retry, { writes: true });
 	const retry =
 		retryOffer && retryOffer.slug !== coder.slug ? retryOffer : (sameTierOther(state, coder) ?? retryOffer);
-	const reviewer = otherFamily(state, row.reviewer, new Set([coder.family]));
+	const reviewer = otherFamily(state, reviewersFor(row, kind), new Set([coder.family]));
 	return {
 		coder: relayName(coder.slug),
 		retry: relayName((retry ?? coder).slug),
@@ -169,7 +191,8 @@ export function cachedCheaper(
 			offer.allowed &&
 			offer.slug !== pick.slug &&
 			rank(offer) <= rank(pick) &&
-			(offer.exam ?? 0) >= (pick.exam ?? 0) &&
+			offer.writesCode &&
+			(offer.exam?.tests ?? 0) >= (pick.exam?.tests ?? 0) &&
 			relayEntryCacheReadPrice(offer) !== undefined &&
 			relayTaskEstimateUsd(offer, difficulty) < own,
 	);
@@ -178,8 +201,12 @@ export function cachedCheaper(
 	)[0];
 }
 
+/** Another model of the same tier that may write code, of another family first. */
 function sameTierOther(state: OnState, offer: RelayModelOffer): RelayModelOffer | undefined {
-	return state.models.find((each) => each.allowed && each.tier === offer.tier && each.slug !== offer.slug);
+	const others = state.models.filter(
+		(each) => each.allowed && each.writesCode && each.tier === offer.tier && each.slug !== offer.slug,
+	);
+	return others.find((each) => each.family !== offer.family) ?? others[0];
 }
 
 /**
@@ -191,10 +218,11 @@ export function relayReviewerFor(
 	difficulty: TaskDifficulty,
 	codeModel: string,
 	table: RelayModelsTable | undefined = relayModelsTable(),
+	kind?: TaskKind,
 ): string | undefined {
 	if (!table) return undefined;
 	const family = familyOf(state, codeModel);
-	const order = rowFor(table, difficulty, state.plan).reviewer;
+	const order = reviewersFor(rowFor(table, difficulty, state.plan), kind);
 	const offer = otherFamily(state, order, new Set(family ? [family] : []));
 	return offer ? relayName(offer.slug) : undefined;
 }
@@ -205,6 +233,14 @@ export function relayPlanner(
 	table: RelayModelsTable | undefined = relayModelsTable(),
 ): string | undefined {
 	return firstUsable(state, table?.planner ?? []);
+}
+
+/** Who answers in the chat: questions, explanations and small edits (D-119). */
+export function relayChatModel(
+	state: OnState,
+	table: RelayModelsTable | undefined = relayModelsTable(),
+): string | undefined {
+	return firstUsable(state, table?.chat ?? []);
 }
 
 /** The helper for small jobs inside a task (finding files, summaries, titles, commit messages, the request check). */

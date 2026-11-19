@@ -1,0 +1,1 @@
+- First run no longer asks you to install claude or codex or paste a key when your Relay account has Relay's models: the "connect your agents" step shows "Relay's models ✓ ready · runs on your Relay credits", Enter goes on, and your first task runs right away. claude and codex stay optional (`relay agents` adds them any time).

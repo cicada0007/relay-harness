@@ -6,15 +6,17 @@
  * live roster (`GET {base}`, read by the coding agent with the account's token) wins over it whenever it can be read;
  * this list is what Relay knows when it cannot.
  *
- * Chosen on 17 Nov 2026 from a small exam on the founder's AWS account (6 coding problems with hidden tests and a
- * tool-use check, 20 callable models): Kimi K3.1, Kimi K3, GLM-5, Qwen3 Coder Next and gpt-oss-120b solved 7 of 7;
- * DeepSeek V3.2, Devstral 2, Nemotron Super 3 and GLM-4.7 6 of 7; Qwen3 Coder 30B 5 of 7. All passed tool use. Claude
- * and GPT models are refused on that account today, so they are kept here switched off.
+ * Chosen on 18 Nov 2026 (D-119) from an agentic exam on the founder's AWS account: 21 callable models, 8 small projects
+ * (fix a cart bug, fix a crash from a stack trace, add API paging and filters, build a todo app, rename across files, a
+ * Python CSV report, a markdown converter, signup validation), 3 passes each, a tool loop with list, read, write and
+ * run_tests, graded by hidden tests (`relay_harness/model-exam`). The ten with the most hidden tests passed are the
+ * roster; Qwen3 Coder Next (88%), Devstral 2 (86%), Qwen3 Coder 30B (83%) and gpt-oss-120b (82%), on the first roster
+ * (D-117), fell out. Claude and GPT models are refused on that account today, so they are kept here switched off.
  *
  * The model id sent to the gateway is always the roster slug, never a Bedrock id: the gateway maps it.
  */
 
-/** The provider name Relay models are listed under: `relay/qwen3-coder-next`. */
+/** The provider name Relay models are listed under: `relay/glm-4.7`. */
 export const RELAY_MODELS_PROVIDER = "relay";
 
 /** The api the provider streams with: Bedrock's Converse stream, through Relay's gateway. */
@@ -25,7 +27,7 @@ export const RELAY_MODELS_DEFAULT_URL = "https://relayevals.com/api/models";
 export const RELAY_MODELS_URL_ENV = "RELAY_MODELS_URL";
 
 /** The model a session starts on when Relay models are all a person has: the standard coder of auto's table. */
-export const RELAY_MODELS_DEFAULT_SLUG = "qwen3-coder-next";
+export const RELAY_MODELS_DEFAULT_SLUG = "glm-4.7";
 
 /** What a customer pays for a Relay model: Bedrock's list price plus 25% (pricing v5, section 1). */
 export const RELAY_MODELS_MARKUP = 1.25;
@@ -50,6 +52,7 @@ export type RelayModelFamily =
 	| "DeepSeek"
 	| "OpenAI"
 	| "NVIDIA"
+	| "MiniMax"
 	| "Anthropic"
 	| (string & {});
 
@@ -65,6 +68,15 @@ export interface RelayCaching {
 	cacheRead?: number;
 	/** Where this comes from. */
 	source: string;
+}
+
+export interface RelayExam {
+	/** The share of hidden tests passed, 0 to 1. */
+	tests: number;
+	/** Projects solved (every hidden test passed), of 8, the mean of 3 passes. */
+	solved: number;
+	/** US dollars per project at AWS list prices. */
+	usdPerProject: number;
 }
 
 export interface RelayRosterEntry {
@@ -83,18 +95,23 @@ export interface RelayRosterEntry {
 	 * tokens of context on every call, so this decides what a long task costs more than the list price does.
 	 */
 	caching: RelayCaching;
-	/** Relay's exam of 17 Nov 2026: of 7 (6 coding problems with hidden tests and a tool-use check), how many it solved. */
-	exam?: number;
+	/** Relay's agentic exam of 18 Nov 2026 (D-119): 8 small projects, 3 passes each, graded by hidden tests. */
+	exam?: RelayExam;
+	/**
+	 * Whether auto lets it write code. DeepSeek V3.2 and Nemotron Super 3 edited the exam's test files in 10 of 24
+	 * projects each, so they only review and do read-only helper work (D-119).
+	 */
+	writesCode: boolean;
 	/** Whether the gateway can call it today. Off entries are kept so turning one on is a one-line change. */
 	on: boolean;
 }
 
 /*
- * Caching, read 17 Nov 2026. Bedrock's prompt caching page lists no model of the ten for explicit (cachePoint) caching
+ * Caching, read 17 Nov 2026. Bedrock's prompt caching page lists none of the roster for explicit (cachePoint) caching
  * on Converse. Kimi K3's model card: implicit caching by default; explicit caching on Responses, Chat Completions and
  * InvokeModel, and "Converse doesn't support explicit caching for this model". Kimi K3.1 lists a cache-read price of
- * $0.22 per million. A real agent run on Qwen3 Coder Next (bedrock-mantle) cached 0 of 11.9 million prompt tokens.
- * Nothing else was found, so the rest are "unknown" and counted with no cache.
+ * $0.22 per million; the exam of 18 Nov 2026 saw both Kimi K3s cache. Nothing else was found, so the rest are "unknown"
+ * and counted with no cache.
  */
 const IMPLICIT_KIMI_K31: RelayCaching = {
 	mode: "implicit",
@@ -107,11 +124,6 @@ const IMPLICIT_KIMI_K3: RelayCaching = {
 	cachePoint: false,
 	source:
 		"Kimi K3's model card: implicit caching by default, no explicit caching on Converse; no cache-read price found",
-};
-const MEASURED_NONE: RelayCaching = {
-	mode: "none",
-	cachePoint: false,
-	source: "a real agent run cached 0 of 11.9M prompt tokens (bedrock-mantle, 17 Nov 2026)",
 };
 const UNKNOWN: RelayCaching = {
 	mode: "unknown",
@@ -129,16 +141,75 @@ const EXPLICIT_LISTED: RelayCaching = {
  * limits are the providers' published figures as of 17 Nov 2026; the live roster may correct them.
  */
 export const RELAY_ROSTER: readonly RelayRosterEntry[] = [
-	entry("kimi-k3.1", "Kimi K3.1", "frontier", "Kimi", 4.4, 22, 256_000, 32_768, IMPLICIT_KIMI_K31, 7),
-	entry("kimi-k3", "Kimi K3", "frontier", "Kimi", 3, 15, 256_000, 32_768, IMPLICIT_KIMI_K3, 7),
-	entry("glm-5", "GLM-5", "standard", "GLM", 1, 3.2, 200_000, 32_768, UNKNOWN, 7),
-	entry("qwen3-coder-next", "Qwen3 Coder Next", "standard", "Qwen", 0.5, 1.2, 256_000, 32_768, MEASURED_NONE, 7),
-	entry("devstral-2", "Devstral 2", "standard", "Mistral", 0.4, 2, 256_000, 32_768, UNKNOWN, 6),
-	entry("deepseek-v3.2", "DeepSeek V3.2", "standard", "DeepSeek", 0.62, 1.85, 163_840, 32_768, UNKNOWN, 6),
-	entry("glm-4.7", "GLM-4.7", "standard", "GLM", 0.6, 2.2, 200_000, 32_768, UNKNOWN, 6),
-	entry("gpt-oss-120b", "gpt-oss-120b", "small", "OpenAI", 0.15, 0.6, 128_000, 32_768, UNKNOWN, 7),
-	entry("nemotron-super-3", "Nemotron Super 3", "small", "NVIDIA", 0.15, 0.65, 128_000, 32_768, UNKNOWN, 6),
-	entry("qwen3-coder-30b", "Qwen3 Coder 30B", "small", "Qwen", 0.15, 0.6, 256_000, 32_768, UNKNOWN, 5),
+	entry("kimi-k3.1", "Kimi K3.1", "frontier", "Kimi", 4.4, 22, 256_000, 32_768, IMPLICIT_KIMI_K31, exam(1, 8, 0.083)),
+	entry(
+		"kimi-k3",
+		"Kimi K3",
+		"frontier",
+		"Kimi",
+		3.3,
+		16.5,
+		256_000,
+		32_768,
+		IMPLICIT_KIMI_K3,
+		exam(0.99, 7.3, 0.049),
+	),
+	entry("glm-4.7", "GLM-4.7", "standard", "GLM", 0.6, 2.2, 200_000, 32_768, UNKNOWN, exam(0.98, 6.3, 0.006)),
+	entry(
+		"minimax-m2.5",
+		"MiniMax M2.5",
+		"standard",
+		"MiniMax",
+		0.3,
+		1.2,
+		196_608,
+		32_768,
+		UNKNOWN,
+		exam(0.96, 5.3, 0.0045),
+	),
+	entry(
+		"deepseek-v3.2",
+		"DeepSeek V3.2",
+		"standard",
+		"DeepSeek",
+		0.62,
+		1.85,
+		163_840,
+		32_768,
+		UNKNOWN,
+		exam(0.95, 5, 0.07),
+		true,
+		false,
+	),
+	entry("minimax-m2", "MiniMax M2", "standard", "MiniMax", 0.3, 1.2, 196_608, 32_768, UNKNOWN, exam(0.94, 5, 0.014)),
+	entry("kimi-k2.5", "Kimi K2.5", "standard", "Kimi", 0.6, 3, 256_000, 32_768, UNKNOWN, exam(0.94, 5.7, 0.006)),
+	entry("glm-5", "GLM-5", "standard", "GLM", 1, 3.2, 200_000, 32_768, UNKNOWN, exam(0.93, 4, 0.011)),
+	entry(
+		"minimax-m2.1",
+		"MiniMax M2.1",
+		"standard",
+		"MiniMax",
+		0.3,
+		1.2,
+		196_608,
+		32_768,
+		UNKNOWN,
+		exam(0.9, 5, 0.007),
+	),
+	entry(
+		"nemotron-super-3",
+		"Nemotron Super 3",
+		"standard",
+		"NVIDIA",
+		0.15,
+		0.65,
+		128_000,
+		32_768,
+		UNKNOWN,
+		exam(0.89, 4.7, 0.015),
+		true,
+		false,
+	),
 	// Kept off until AWS allows them on Relay's account. Bedrock's caching page lists all three for Converse cache points.
 	entry(
 		"claude-opus-5-5",
@@ -169,6 +240,10 @@ export const RELAY_ROSTER: readonly RelayRosterEntry[] = [
 	entry("gpt-6.1-sol", "GPT-6.1 Sol", "frontier", "OpenAI", 2, 10, 272_000, 64_000, EXPLICIT_LISTED, undefined, false),
 ];
 
+function exam(tests: number, solved: number, usdPerProject: number): RelayExam {
+	return { tests, solved, usdPerProject };
+}
+
 function entry(
 	slug: string,
 	label: string,
@@ -179,8 +254,9 @@ function entry(
 	contextWindow: number,
 	maxTokens: number,
 	caching: RelayCaching,
-	exam?: number,
+	exam?: RelayExam,
 	on = true,
+	writesCode = true,
 ): RelayRosterEntry {
 	return {
 		slug,
@@ -192,6 +268,7 @@ function entry(
 		maxTokens,
 		caching,
 		...(exam !== undefined ? { exam } : {}),
+		writesCode,
 		on,
 	};
 }
@@ -263,6 +340,7 @@ export function relayFamilyOf(slug: string): RelayModelFamily {
 	if (bare.startsWith("deepseek")) return "DeepSeek";
 	if (bare.startsWith("gpt") || bare.startsWith("o3") || bare.startsWith("o4")) return "OpenAI";
 	if (bare.startsWith("nemotron")) return "NVIDIA";
+	if (bare.startsWith("minimax")) return "MiniMax";
 	if (bare.startsWith("claude")) return "Anthropic";
 	return bare.split(/[-.]/u)[0] ?? bare;
 }
@@ -286,14 +364,16 @@ export function isRelayModelName(name: string | undefined): boolean {
 	return typeof name === "string" && name.startsWith(`${RELAY_MODELS_PROVIDER}/`);
 }
 
-/** "Qwen3 Coder Next" for `relay/qwen3-coder-next`; the slug itself for one the roster does not know. */
+/** "GLM-4.7" for `relay/glm-4.7`; the slug itself for one the roster does not know. */
 export function relayModelLabel(name: string, roster: readonly RelayRosterEntry[] = RELAY_ROSTER): string {
 	return relayRosterEntry(name, roster)?.label ?? relaySlugOf(name);
 }
 
 /**
- * Where a model that cannot be called now goes next: the other models of its tier that are on, in roster order after
- * it (then the ones before it), never a model of another tier. `allowed` leaves out what this account may not use.
+ * Where a model that cannot be called now goes next (D-119): the other models of its tier that are on, of another
+ * family, in roster order after it (then the ones before it); when its tier has none, the best of a cheaper tier. Never a
+ * dearer tier. A model that writes code only goes to another that may (`writesCode`). `allowed` leaves out what this
+ * account may not use.
  */
 export function relaySameTierFallbacks(
 	slug: string,
@@ -303,10 +383,18 @@ export function relaySameTierFallbacks(
 	const bare = relaySlugOf(slug);
 	const own = roster.find((each) => each.slug === bare);
 	if (!own) return [];
+	const fits = (each: RelayRosterEntry) =>
+		each.on && each.family !== own.family && allowed(each) && (!own.writesCode || each.writesCode);
 	const tier = roster.filter((each) => each.tier === own.tier);
 	const at = tier.findIndex((each) => each.slug === bare);
-	const ordered = [...tier.slice(at + 1), ...tier.slice(0, at)];
-	return ordered.filter((each) => each.on && allowed(each)).map((each) => each.slug);
+	const same = [...tier.slice(at + 1), ...tier.slice(0, at)].filter(fits);
+	if (same.length > 0) return same.map((each) => each.slug);
+	const cheaper = RELAY_MODEL_TIERS.slice(RELAY_MODEL_TIERS.indexOf(own.tier) + 1);
+	for (const next of cheaper) {
+		const found = roster.filter((each) => each.tier === next && fits(each));
+		if (found.length > 0) return found.map((each) => each.slug);
+	}
+	return [];
 }
 
 /* ── the gateway's errors ─────────────────────────────────────────────────── */

@@ -18,6 +18,8 @@
  * Everything here is a pure function of its inputs, so each screen is tested without a terminal.
  */
 
+import { relayWelcomeOn } from "./relay-welcome.js";
+
 export type FirstRunStage = 0 | 1 | 2 | 3;
 
 export const FIRST_RUN_STAGES = ["Sign in", "Connect agents", "Pick a repo", "First task"] as const;
@@ -133,7 +135,15 @@ export function bannerFrame(frame: number, motion: MotionMode = "full"): string[
  * by Relay's own agent on the AI the chat is connected to, and the welcome says that instead of a promise the run does
  * not keep.
  */
-export function welcomeLines(meta: boolean): readonly string[] {
+export function welcomeLines(meta: boolean, relayOn = relayWelcomeOn()): readonly string[] {
+	// D-119: while Relay's models are known to be on, they need nothing set up; Claude Code and Codex are extras.
+	if (relayOn) {
+		return [
+			"Give it a task.",
+			"It does the work with Relay's own models, proves the result with your tests, and opens a PR.",
+			"Nothing to set up. It uses Claude Code or Codex too, if you have them.",
+		];
+	}
 	return [
 		"Give it a task.",
 		meta
@@ -144,7 +154,10 @@ export function welcomeLines(meta: boolean): readonly string[] {
 }
 
 /** The one-line welcome a short terminal gets instead (fewer than 26 rows). */
-export function shortWelcomeLine(meta: boolean): string {
+export function shortWelcomeLine(meta: boolean, relayOn = relayWelcomeOn()): string {
+	if (relayOn) {
+		return "Give it a task: it does the work with Relay's own models, proves the result with your tests, and opens a PR.";
+	}
 	return meta
 		? "Give it a task: it runs claude and codex, proves the result with your tests, and opens a PR."
 		: "Give it a task: it works in its own copy, proves the result with your tests, and opens a PR.";

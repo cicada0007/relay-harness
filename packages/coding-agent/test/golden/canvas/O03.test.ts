@@ -7,6 +7,7 @@
 import chalk from "chalk";
 import stripAnsi from "strip-ansi";
 import { beforeAll, describe, expect, it } from "vitest";
+import { setRelayWelcome } from "../../../src/modes/interactive/relay-welcome.js";
 import { initTheme } from "../../../src/modes/interactive/theme/theme.js";
 import { o03 } from "./first-run-screens.js";
 
@@ -50,6 +51,23 @@ describe("O03", () => {
 			"",
 			`↑↓ choose · enter continue · ctrl+c quit${" ".repeat(83)}~ · relay 0.6.122`,
 		]);
+	});
+
+	it("D-119: with Relay's models known to be on, says they need nothing set up, and claude and codex are extras", () => {
+		setRelayWelcome(true);
+		try {
+			const rows = o03().map((row) => stripAnsi(row));
+			const at = rows.indexOf("  Welcome to Relay  v0.6.122");
+			expect(rows.slice(at + 2, at + 5)).toEqual([
+				"  Give it a task. It does the work with Relay's own models,",
+				"  proves the result with your tests, and opens a PR.",
+				"  Nothing to set up. It uses Claude Code or Codex too, if you have them.",
+			]);
+			expect(rows).toContain("  prompts or files.");
+			expect(rows.join("\n")).not.toContain("logins come next");
+		} finally {
+			setRelayWelcome(false);
+		}
 	});
 
 	it("paints the capsule in Relay's violets, lit from above, and the way the cursor is on in green", () => {

@@ -88,14 +88,15 @@ describe("the model team", () => {
 			"anthropic/claude-opus-4-7",
 			"openai-codex/gpt-5.6-sol",
 			"openai-codex/gpt-5.6-terra",
-			"relay/qwen3-coder-next",
-			"relay/glm-5",
+			// D-119: GLM-4.7 writes, MiniMax M2.5 after it.
+			"relay/glm-4.7",
+			"relay/minimax-m2.5",
 		]);
 		expect(describeCandidates("decider")).toBe(
 			"Fable 5.1, then Fable 5, Opus 5.5, GPT-6 Astra, Opus 5, GPT-5.5, Kimi K3.1, GLM-5",
 		);
 		expect(describeCandidates("strong")).toBe(
-			"Sonnet 5.5, then Sonnet 5, Opus 4.7, GPT-5.6 Sol, GPT-5.6 Terra, Qwen3 Coder Next, GLM-5",
+			"Sonnet 5.5, then Sonnet 5, Opus 4.7, GPT-5.6 Sol, GPT-5.6 Terra, GLM-4.7, MiniMax M2.5",
 		);
 		expect(shortModelName("anthropic/claude-fable-5-1")).toBe("Fable 5.1");
 		expect(shortModelName("openai-codex/gpt-5.5")).toBe("GPT-5.5");

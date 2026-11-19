@@ -15,6 +15,11 @@
  * of the plan, or Codex's own session files; when it knows nothing yet the % is left out rather than guessed).
  *
  * Every outside call goes through OnboardingAgentsPorts, so the whole step is tested with stand-in CLIs.
+ *
+ * Amended 18 Nov 2026 (D-119, zero setup): when Relay's models are offered to the signed-in account (or
+ * `RELAY_MODELS=1`), they are already ready: one row says so, nothing is asked, installed or pasted, and claude and codex
+ * stay optional ("add later: relay agents"). Enter goes on, and the first task runs on auto with no question about
+ * models.
  */
 
 import { spawn } from "node:child_process";
@@ -34,6 +39,7 @@ import { latestCodexReading } from "../../core/plan-usage/codex.js";
 import { planUsageFromEnv } from "../../core/plan-usage/readings.js";
 import { PlanUsageStore } from "../../core/plan-usage/store.js";
 import { type PlanReading, type PlanUsage, toPlanUsage } from "../../core/plan-usage/types.js";
+import { refreshRelayRoster, relayModelsState } from "../../core/relay-models/roster.js";
 
 export type AgentName = "claude" | "codex";
 export const AGENT_NAMES: readonly AgentName[] = ["claude", "codex"];
@@ -72,6 +78,8 @@ export interface OnboardingAgentsPorts {
 	planUsage?(name: AgentName): Promise<PlanUsage | undefined>;
 	/** The API key variable set for this agent ("ANTHROPIC_API_KEY"), when one is. Never its value. */
 	envKey(name: AgentName): string | undefined;
+	/** D-119: whether Relay's models are ready for this account: then nothing else needs connecting. */
+	relayModels?(): Promise<boolean>;
 }
 
 /** The npm package each agent installs from. */
@@ -96,7 +104,9 @@ export type AgentPhase =
 	| { kind: "installed"; ms: number }
 	| { kind: "signing-in" }
 	| { kind: "failed"; message: string }
-	| { kind: "skipped" };
+	| { kind: "skipped" }
+	/** D-119: not connected and not asked about, since Relay's models are ready: it can be added later. */
+	| { kind: "optional" };
 
 export interface AgentRow {
 	status?: AgentStatus;
@@ -115,6 +125,8 @@ export interface AgentsState {
 	/** The agent the question is about, while asking. */
 	current?: AgentName;
 	selected: number;
+	/** D-119: Relay's models are ready for this account, so tasks run with nothing else connected. */
+	relayReady?: boolean;
 }
 
 export interface AgentChoice {
@@ -244,19 +256,26 @@ export class OnboardingAgentsFlow {
 	}
 
 	async start(): Promise<void> {
-		const statuses = await Promise.all(
-			AGENT_NAMES.map((name) =>
-				this.ports.detect(name).catch((): AgentStatus => ({ name, installed: false, signedIn: false })),
+		const [statuses, relayReady] = await Promise.all([
+			Promise.all(
+				AGENT_NAMES.map((name) =>
+					this.ports.detect(name).catch((): AgentStatus => ({ name, installed: false, signedIn: false })),
+				),
 			),
-		);
+			this.ports.relayModels ? this.ports.relayModels().catch(() => false) : Promise.resolve(false),
+		]);
 		if (this.disposed) return;
+		if (relayReady) this.state.relayReady = true;
 		for (const status of statuses) {
 			const row = this.state.rows[status.name];
 			row.status = status;
+			// D-119: with Relay's models ready, an agent that is not ready is an optional extra, never a question.
 			row.phase =
 				status.installed && status.signedIn && !status.notAccount
 					? { kind: "ready", via: "plan" }
-					: { kind: "ask" };
+					: relayReady
+						? { kind: "optional" }
+						: { kind: "ask" };
 		}
 		this.next();
 	}
@@ -266,7 +285,9 @@ export class OnboardingAgentsFlow {
 		const current = this.state.current;
 		if (!current) return [];
 		const row = this.state.rows[current];
-		const otherReady = AGENT_NAMES.some((name) => name !== current && this.state.rows[name].phase.kind === "ready");
+		const otherReady =
+			this.state.relayReady === true ||
+			AGENT_NAMES.some((name) => name !== current && this.state.rows[name].phase.kind === "ready");
 		const choices = agentChoices(current, row, this.ports.envKey(current), otherReady);
 		if (row.phase.kind === "failed")
 			return [{ id: "retry", label: "Try again", detail: row.phase.message }, ...choices.slice(1)];
@@ -542,6 +563,11 @@ async function meterUsage(name: AgentName, agentDir: string, env: NodeJS.Process
 export function defaultAgentsPorts(options: DefaultAgentsPortsOptions): OnboardingAgentsPorts {
 	const env = options.env ?? process.env;
 	return {
+		async relayModels() {
+			// D-119: the account was signed in a moment ago: ask Relay's model service now, then read what it said.
+			await refreshRelayRoster({ agentDir: options.agentDir, env, refresh: true }).catch(() => undefined);
+			return relayModelsState({ agentDir: options.agentDir, env }).on;
+		},
 		async detect(name) {
 			const binary = await agentBinary(name, options);
 			if (!binary) return { name, installed: false, signedIn: false };

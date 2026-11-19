@@ -172,6 +172,11 @@ export type McpServerConfig =
 export type ThinkingDisplay = "collapsed" | "expanded" | "hidden";
 
 export interface Settings {
+	/**
+	 * D-119: the default model is a Relay model that first run chose because the person had nothing of their own, not one
+	 * they picked with /model. Any model a person picks clears it.
+	 */
+	relayAutoDefault?: boolean;
 	onboardingShown?: boolean;
 	onboardingCompleted?: boolean;
 	/** The first-run step a person left without finishing or saying "not now", so the next start resumes there. */
@@ -886,6 +891,28 @@ export class SettingsManager {
 		return drained;
 	}
 
+	/** D-119: the default model is a Relay model auto chose at first run, not one the person picked. */
+	getRelayAutoDefault(): boolean {
+		return this.settings.relayAutoDefault === true;
+	}
+
+	setRelayAutoDefault(auto: boolean): void {
+		this.globalSettings.relayAutoDefault = auto;
+		this.markModified("relayAutoDefault");
+		this.save();
+	}
+
+	/**
+	 * D-119: the Relay model the person picked by hand with /model (`relay/<slug>`), never swapped for another; undefined
+	 * when their default is not a Relay model, or is one auto chose for them.
+	 */
+	getRelayHandPicked(): string | undefined {
+		const provider = this.getDefaultProvider();
+		const model = this.getDefaultModel();
+		if (provider !== "relay" || !model || this.getRelayAutoDefault()) return undefined;
+		return `relay/${model}`;
+	}
+
 	getOnboardingShown(): boolean {
 		return this.settings.onboardingShown ?? this.settings.onboardingCompleted ?? false;
 	}
@@ -958,6 +985,11 @@ export class SettingsManager {
 		this.globalSettings.defaultModel = modelId;
 		this.markModified("defaultProvider");
 		this.markModified("defaultModel");
+		// A model picked by hand is the person's own (D-119).
+		if (this.globalSettings.relayAutoDefault) {
+			this.globalSettings.relayAutoDefault = false;
+			this.markModified("relayAutoDefault");
+		}
 		this.recordModelUseInternal(provider, modelId);
 		this.markModified("recentModels");
 		this.save();

@@ -2,6 +2,7 @@
 
 import chalk from "chalk";
 import { beforeAll, describe, expect, it } from "vitest";
+import { setRelayWelcome } from "../../../src/modes/interactive/relay-welcome.js";
 import { initTheme } from "../../../src/modes/interactive/theme/theme.js";
 import { goldenBlock } from "./canvas-golden.js";
 import { expectScreen, noSkip } from "./first-run-golden.js";
@@ -34,6 +35,37 @@ describe("O04", () => {
 				{ row: 30, instead: noSkip(goldenBlock("O04")[30]), decision: 9 },
 			],
 		});
+	});
+});
+
+describe("O04 with Relay's models known to be on (D-119)", () => {
+	it("says Relay works on its own models with nothing to set up", () => {
+		setRelayWelcome(true);
+		try {
+			expectScreen("O04", o04(), {
+				exceptions: [
+					{ row: 0, instead: null, decision: 27 },
+					{ row: 1, instead: "  proves the result with your tests, and opens a PR.", decision: 27 },
+					{
+						row: 2,
+						instead: "  Nothing to set up. It uses Claude Code or Codex too, if you have them.",
+						decision: "D-119",
+					},
+					{
+						row: 14,
+						instead: "  │ on the page   GitHub · Google · Agent ID · SSO for teams          │",
+						decision: 27,
+					},
+					{ row: 16, instead: "  c copy link · enter open again", decision: 9 },
+					{ row: 19, instead: null, decision: 9 },
+					{ row: 20, instead: null, decision: 9 },
+					{ row: 21, instead: null, decision: 9 },
+					{ row: 30, instead: noSkip(goldenBlock("O04")[30]), decision: 9 },
+				],
+			});
+		} finally {
+			setRelayWelcome(false);
+		}
 	});
 });
 

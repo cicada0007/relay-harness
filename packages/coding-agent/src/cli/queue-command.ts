@@ -10,7 +10,7 @@ import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { isRelayModelName, RELAY_MODELS_PROVIDER } from "@relay/ai";
+import { isRelayModelName } from "@relay/ai";
 import {
 	ActionsCheckRunner,
 	AUTONOMY_LEVELS,
@@ -1809,8 +1809,7 @@ async function runForeground(
 		// D-117: Relay's own agent works on Relay models when nothing of the person's own can run (the default model fell
 		// to one, rather than the person choosing it with /model): auto then picks a model for each task's job.
 		const relayRun =
-			isRelayModelName(routing.defaultModel) &&
-			services.settingsManager.getDefaultProvider() !== RELAY_MODELS_PROVIDER;
+			isRelayModelName(routing.defaultModel) && services.settingsManager.getRelayHandPicked() === undefined;
 		const relayCombination = relayRun ? new RelayCombination() : undefined;
 		const relayCall = (name: string) => {
 			try {

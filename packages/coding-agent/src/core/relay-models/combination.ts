@@ -2,7 +2,7 @@
  * HOW ONE REQUEST COMBINED RELAY MODELS (D-117), for the run's last words: who planned it, which model each piece's
  * kept work came from, who reviewed and who made the final check.
  *
- *     planned by Kimi K3.1 · 4 pieces: 3 on Qwen3 Coder Next, 1 on Kimi K3.1 · reviewed by DeepSeek V3.2 and GLM-5
+ *     planned by Kimi K3.1 · 4 pieces: 3 on GLM-4.7, 1 on Kimi K3.1 · reviewed by DeepSeek V3.2 and GLM-5
  *
  * Pieces of a long request are separate queue tasks, each routed by its own difficulty, so one request is worked by
  * several models at once; this only collects what they were.

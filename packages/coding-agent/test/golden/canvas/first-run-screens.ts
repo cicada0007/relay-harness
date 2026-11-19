@@ -3,7 +3,10 @@
  * panels put them together at run time. Each returns the screen's rows, newest at the bottom, keys row last.
  */
 
+import { Container } from "@relay/tui";
+import { OnboardingAgentsPanel } from "../../../src/modes/interactive/components/onboarding-agents-panel.js";
 import { SIGN_IN_CHOICES } from "../../../src/modes/interactive/components/relay-sign-in.js";
+import { OnboardingAgentsFlow, type OnboardingAgentsPorts } from "../../../src/modes/interactive/onboarding-agents.js";
 import {
 	type AgentRowView,
 	agentDetectedRow,
@@ -269,6 +272,31 @@ export function o08(): string[] {
 	];
 }
 
+/** D-119: O08 when the task will run on Relay's models: the Budget rows say the task's spend limit on the plan. */
+export function o08Relay(): string[] {
+	return [
+		...repoFoldedRows(RUNS.slice(2), "412 tests passed in 38s", true),
+		"",
+		stepperRow(2, stepperNote(2, "rules")),
+		"",
+		...rulesRows({
+			repoName: "scriptonia",
+			allowed: RULES_ALLOWED,
+			never: RULES_NEVER,
+			taskPct: 25,
+			weekPct: 20,
+			bell: true,
+			desktop: true,
+			motion: "full",
+			relay: { limitUsd: 0.5, plan: "Free", askOverUsd: 1 },
+		}),
+		savedRow(),
+		...telemetryRows(),
+		...choiceBox(W, { choices: TELEMETRY_CHOICES, selected: 0, focused: true, gap: 6 }),
+		keysRow(RW, firstRunKeys(true, "choose"), REPO_RIGHT),
+	];
+}
+
 export function o09(): string[] {
 	return [
 		...rulesFoldedRows("full"),
@@ -303,4 +331,75 @@ export function o09(): string[] {
 		...promptBoxRows(W, firstTaskPlaceholder(3)),
 		firstTaskKeysRow(W),
 	];
+}
+
+/**
+ * D-119, zero setup: O05 for a person with neither claude nor codex whose account has Relay's models, once the step is
+ * settled. The step's body is the real panel's, drawn from a flow in that state.
+ */
+export function o05Relay(): string[] {
+	const ports: OnboardingAgentsPorts = {
+		detect: async (name) => ({ name, installed: false, signedIn: false }),
+		install: async () => ({ ok: false, ms: 0 }),
+		login: async () => {},
+		check: async () => ({ ok: true, ms: 0 }),
+		envKey: () => undefined,
+		relayModels: async () => true,
+	};
+	const flow = new OnboardingAgentsFlow(ports, { onChange: () => {} });
+	flow.state.relayReady = true;
+	flow.state.stage = "done";
+	flow.state.rows.claude = {
+		status: { name: "claude", installed: false, signedIn: false },
+		phase: { kind: "optional" },
+	};
+	flow.state.rows.codex = {
+		status: { name: "codex", installed: false, signedIn: false },
+		phase: { kind: "optional" },
+	};
+	const panel = new OnboardingAgentsPanel({
+		header: new Container(),
+		flow,
+		getRows: () => 40,
+		onContinue: () => {},
+		onBack: () => {},
+		onSkip: () => {},
+	});
+	return [...signedInRows(SIGNED_IN, false), "", stepperRow(1, stepperNote(1)), "", ...panel.render(W), homeKeys()];
+}
+
+/**
+ * D-119: O06's end for a person whose claude is signed in with a plan and whose account also has Relay's models: claude
+ * stays as it was, codex is an optional extra, and nothing was asked.
+ */
+export function o06Relay(): string[] {
+	const ports: OnboardingAgentsPorts = {
+		detect: async (name) => ({ name, installed: false, signedIn: false }),
+		install: async () => ({ ok: false, ms: 0 }),
+		login: async () => {},
+		check: async () => ({ ok: true, ms: 0 }),
+		envKey: () => undefined,
+		relayModels: async () => true,
+	};
+	const flow = new OnboardingAgentsFlow(ports, { onChange: () => {} });
+	flow.state.relayReady = true;
+	flow.state.stage = "done";
+	flow.state.rows.claude = {
+		status: { name: "claude", installed: true, version: "2.1.3", signedIn: true, plan: "Claude Max" },
+		phase: { kind: "ready", via: "plan" },
+		check: { ok: true, model: "opus-5.5", ms: 1200 },
+	};
+	flow.state.rows.codex = {
+		status: { name: "codex", installed: false, signedIn: false },
+		phase: { kind: "optional" },
+	};
+	const panel = new OnboardingAgentsPanel({
+		header: new Container(),
+		flow,
+		getRows: () => 40,
+		onContinue: () => {},
+		onBack: () => {},
+		onSkip: () => {},
+	});
+	return [...panel.render(W), "", homeKeys()];
 }

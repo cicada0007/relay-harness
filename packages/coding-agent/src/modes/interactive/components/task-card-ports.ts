@@ -259,7 +259,7 @@ async function relayDraftPicks(
 	const state = relayModelsState({ agentDir, env });
 	if (!state.on) return undefined;
 	const services = await createAgentSessionServices({ cwd, agentDir });
-	if (services.settingsManager.getDefaultProvider() === RELAY_MODELS_PROVIDER) return undefined;
+	if (services.settingsManager.getRelayHandPicked() !== undefined) return undefined;
 	const model = await resolveDefaultModel(services.settingsManager, services.modelRegistry).catch(() => undefined);
 	if (!model || model.provider !== RELAY_MODELS_PROVIDER) return undefined;
 	const picks = relayTaskPicks(state, difficulty);

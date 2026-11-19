@@ -187,8 +187,8 @@ function withRelayModels(verify: VerifyOptions, relay: RelayRunModels | undefine
 	return {
 		...verify,
 		...(helperCall ? { helperCall } : {}),
-		relayReviewer: (codeModel, difficulty) => {
-			const reviewer = relayReviewerFor(state, difficulty, codeModel);
+		relayReviewer: (codeModel, difficulty, kind) => {
+			const reviewer = relayReviewerFor(state, difficulty, codeModel, undefined, kind);
 			const call = reviewer ? relay.call(reviewer) : undefined;
 			if (call && reviewer) relay.combination?.recordReviewer(reviewer);
 			return call;

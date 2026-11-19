@@ -9,6 +9,8 @@ import {
 	type ImageContent,
 	type Message,
 	type Model,
+	RELAY_MODELS_DEFAULT_SLUG,
+	RELAY_MODELS_PROVIDER,
 	type ServiceTier,
 	supportsFastMode,
 	type ToolCall,
@@ -184,7 +186,7 @@ import { readOrgPolicy, writeOrgPolicy, writeSpendCeilings } from "../../core/qu
 import type { DeviceLoginPorts, DeviceLoginReason, SignInProvider } from "../../core/relay-account/device-login.js";
 import { describeRelayLogout, logOutOfRelay } from "../../core/relay-account/logout.js";
 import { signedInName } from "../../core/relay-account/name.js";
-import { cachedPlan } from "../../core/relay-account/plan.js";
+import { cachedPlan, PLAN_LABELS } from "../../core/relay-account/plan.js";
 import { signInFirstEnabled } from "../../core/relay-account/sign-in-first.js";
 import { resolveRelayAccountStatus } from "../../core/relay-account/status.js";
 import {
@@ -198,6 +200,9 @@ import {
 	type RelayAccountStatus,
 	USAGE_REPORT_CONTENTS,
 } from "../../core/relay-account/summary.js";
+import { askOverUsd } from "../../core/relay-credits/limits.js";
+import { planTaskLimitUsd } from "../../core/relay-credits/task-limit.js";
+import { relayModelsKnownOn } from "../../core/relay-models/roster.js";
 import { ChatScreen, type ChatScreenFlags } from "../../core/screen/chat-screen.js";
 import { formatMissingSessionCwdPrompt, MissingSessionCwdError } from "../../core/session-cwd.js";
 import { SessionImportFileNotFoundError } from "../../core/session-import-errors.js";
@@ -466,6 +471,7 @@ import type { ClientPromptStashStore, PromptStash, PromptStashState } from "./pr
 import { PythonWarmup } from "./python-ready.js";
 import { QueueSelection, type QueueSelectionItem } from "./queue-selection.js";
 import { RelaySignInDriver } from "./relay-sign-in-flow.js";
+import { setRelayWelcome } from "./relay-welcome.js";
 import { SpendGateController } from "./spend-gate.js";
 import { resolveDisplayOptions } from "./theme/display.js";
 import {
@@ -2845,6 +2851,16 @@ export class InteractiveMode {
 		let outcome: TelemetryOnboardingOutcome = "aborted";
 		let flow: OnboardingFlowOutcome | undefined;
 		try {
+			// D-119: the welcome says "Relay's own models, nothing to set up" only when they are known to be on. Asked
+			// beside the first screen, never before it (1.5 s at most, while the banner plays): any failure is off.
+			setRelayWelcome(false);
+			void relayModelsKnownOn({ agentDir: getAgentDir() })
+				.then((on) => {
+					if (!on) return;
+					setRelayWelcome(true);
+					this.ui.requestRender();
+				})
+				.catch(() => undefined);
 			flow = await this.runOnboardingFlow();
 			// Finished or put off on purpose settles first run. Left part-way (the interrupt key) keeps the step it was
 			// on, as a terminal closed mid-way does, and the next start opens there (PLAN §8).
@@ -3021,6 +3037,23 @@ export class InteractiveMode {
 				// The step folds to its checks and how a task runs, above the next one (O07).
 				menu.pushHistory([...agentsFolded(state), ""]);
 				menu.markStepComplete("agents");
+				// D-119: Relay's models are ready and nothing of the person's own can run: the chat and the tasks run on them,
+				// with no question about models. The model is auto's, never saved as one the person picked.
+				if (state.relayReady && !isOnboardingModelReady(this.getOnboardingState())) {
+					void this.useRelayModelsAtFirstRun()
+						.catch(() => undefined)
+						.then(() => {
+							if (settled) return;
+							if (isOnboardingModelReady(this.getOnboardingState())) {
+								menu.markStepComplete("connect");
+								menu.markStepComplete("choose");
+								const next = nextOnboardingStep(steps, "choose");
+								if (next) goTo(next);
+								else finish("completed");
+							} else goTo("connect");
+						});
+					return;
+				}
 				if (isOnboardingModelReady(this.getOnboardingState())) {
 					menu.markStepComplete("connect");
 					menu.markStepComplete("choose");
@@ -3118,9 +3151,19 @@ export class InteractiveMode {
 					afterPrefs();
 					return;
 				}
+				// D-119: a task on Relay's models stops at the plan's spend limit; say that, not the plan windows.
+				const relayLimits =
+					this.getCurrentModel()?.provider === RELAY_MODELS_PROVIDER
+						? {
+								limitUsd: planTaskLimitUsd(getAgentDir()),
+								plan: PLAN_LABELS[cachedPlan(getAgentDir()).plan.plan],
+								askOverUsd: askOverUsd(this.settingsManager.getCreditsAskOverUsd()),
+							}
+						: undefined;
 				const panel = new OnboardingPrefsPanel({
 					header: menu.header,
 					repoName: outcome.repo.name,
+					...(relayLimits ? { relay: relayLimits } : {}),
 					prefs: { ...DEFAULT_PREFS, motion: motionFromEnv() },
 					askTelemetry: usageCountsEnabled() && pendingCountsNotice() !== undefined,
 					requestRender,
@@ -10206,6 +10249,27 @@ export class InteractiveMode {
 		} catch {
 			return undefined;
 		}
+	}
+
+	/**
+	 * D-119: first run's model when Relay's models are all a person has: auto's chat model (GLM-4.7), set on the session
+	 * and marked as auto's (`relayAutoDefault`), so it is never treated as one the person picked by hand.
+	 */
+	private async useRelayModelsAtFirstRun(): Promise<void> {
+		// This window's registry was read before the sign-in: read it again, so it lists Relay's models too (the session
+		// may live in the background service, whose own registry the model change refreshes).
+		this.modelRegistry.refresh();
+		const connection = this.agentConnection;
+		const model = await connection.setModel(RELAY_MODELS_PROVIDER, RELAY_MODELS_DEFAULT_SLUG);
+		this.settingsManager.setRelayAutoDefault(true);
+		const state = await connection.getState();
+		this.patchConnectionState({
+			model: state.model ?? model,
+			serviceTier: state.serviceTier,
+			availableThinkingLevels: state.availableThinkingLevels,
+		});
+		this.footer.invalidate();
+		this.updateEditorBorderColor();
 	}
 
 	private async applySelectedModel(model: AgentConnectionModel): Promise<void> {

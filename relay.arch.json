@@ -1,24 +1,24 @@
 {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 26,
-	"hash": "b5785e22e77d506149810c55994e8930ca0c0082ffefb99104cdeb00b880f3a2",
+	"version": 27,
+	"hash": "427769498bd0716806c5682a334443277bd69fbb7c0f2ef2298de132ec11fbe8",
 	"prompts": [
 		{
 			"id": "session.base",
 			"words": "The system prompt of a top-level session, with the shipped skills installed.",
 			"file": "packages/coding-agent/src/core/prompts/rlm.ts",
 			"symbol": "buildRlmPrompt",
-			"chars": 11873,
-			"sha256": "fcb2b8d93af2395599574a8a5b5470f8ff6e9fd8cc060a9bb65fa6c7c8cd08e9"
+			"chars": 11861,
+			"sha256": "fc0b0c2a3477f71cfb720c550a5a55357f8efa162e00a038ce034ff4b87144fb"
 		},
 		{
 			"id": "session.child",
 			"words": "The system prompt of a child agent one level down.",
 			"file": "packages/coding-agent/src/core/prompts/rlm.ts",
 			"symbol": "buildRlmPrompt",
-			"chars": 11564,
-			"sha256": "2e63af5594c3fbe9d6b1f8ce8474e17bf3263d54c0df4ee43e19b0aeca64f2e7"
+			"chars": 11552,
+			"sha256": "10cb4b718d064e4da66e0eda4e302c8a1ee10299fbdb7ed9f3c8f8268e565485"
 		},
 		{
 			"id": "session.delegation",
@@ -458,15 +458,15 @@
 				"anthropic/claude-opus-4-7",
 				"openai-codex/gpt-5.6-sol",
 				"openai-codex/gpt-5.6-terra",
-				"relay/qwen3-coder-next",
-				"relay/glm-5"
+				"relay/glm-4.7",
+				"relay/minimax-m2.5"
 			],
 			"fast": [
 				"anthropic/claude-haiku-4-5",
 				"openai-codex/gpt-5.6-luna",
 				"openai-codex/gpt-5.6-terra",
-				"relay/nemotron-super-3",
-				"relay/qwen3-coder-30b"
+				"relay/kimi-k2.5",
+				"relay/minimax-m2.5"
 			]
 		},
 		"suitability": [
@@ -928,24 +928,30 @@
 		"relayModels": {
 			"picks": {
 				"easy": {
-					"coder": "qwen3-coder-next",
-					"retry": "devstral-2",
+					"coder": "glm-4.7",
+					"retry": "minimax-m2.5",
 					"reviewer": [
-						"gpt-oss-120b",
+						"kimi-k2.5",
 						"deepseek-v3.2"
 					]
 				},
 				"medium": {
-					"coder": "qwen3-coder-next",
-					"retry": "devstral-2",
+					"coder": "glm-4.7",
+					"retry": "minimax-m2.5",
 					"reviewer": [
 						"deepseek-v3.2",
-						"gpt-oss-120b"
-					]
+						"kimi-k2.5"
+					],
+					"reviewerByKind": {
+						"refactor": [
+							"kimi-k2.5",
+							"deepseek-v3.2"
+						]
+					}
 				},
 				"hard": {
 					"coder": "kimi-k3.1",
-					"retry": "glm-5",
+					"retry": "glm-4.7",
 					"reviewer": [
 						"glm-5",
 						"deepseek-v3.2"
@@ -954,11 +960,11 @@
 			},
 			"free": {
 				"hard": {
-					"coder": "glm-5",
-					"retry": "deepseek-v3.2",
+					"coder": "glm-4.7",
+					"retry": "minimax-m2.5",
 					"reviewer": [
 						"deepseek-v3.2",
-						"gpt-oss-120b"
+						"kimi-k2.5"
 					]
 				}
 			},
@@ -968,12 +974,15 @@
 			],
 			"finalCheck": [
 				"glm-5",
-				"deepseek-v3.2",
-				"gpt-oss-120b"
+				"deepseek-v3.2"
+			],
+			"chat": [
+				"glm-4.7",
+				"minimax-m2.5"
 			],
 			"helpers": [
-				"nemotron-super-3",
-				"qwen3-coder-30b"
+				"kimi-k2.5",
+				"minimax-m2.5"
 			]
 		}
 	},
