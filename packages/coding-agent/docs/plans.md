@@ -55,7 +55,7 @@ On Free, at a terminal, it ends with the choice:
 │ ❯ 1. Upgrade          same as relay upgrade · checkout opens in your browser              │
 │   2. Stay on Free                                                                         │
 ╰──────────────────────────────────────────────────────────────────────────────────────────╯
-scriptonia · main · enter upgrade · esc close        claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%
+scriptonia · main · enter upgrade · esc close                               claude 52% · codex 30%
 ```
 
 - **This month** is the server's answer for your account, with the cloud minutes used and left on a paid plan (the minutes Relay's sandboxes run your checks on). Your own Claude and ChatGPT usage is on the status line, as %; Relay never prices it.
