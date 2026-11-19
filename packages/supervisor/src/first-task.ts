@@ -319,9 +319,18 @@ function sameTask(task: ExistingTask, suggested: SuggestedTask): boolean {
  * The line a screen shows when there is nothing to suggest. When everything found was left out, it says what was left
  * out and why, so an empty screen never reads as "setup found nothing" after it found something.
  */
-export function describeNothingToSuggest(name: string, excluded: readonly ExcludedSuggestion[]): string {
+export function describeNothingToSuggest(
+	name: string,
+	excluded: readonly ExcludedSuggestion[],
+	testsFound?: boolean,
+): string {
 	if (excluded.length === 0) {
-		return `Nothing to suggest for ${name} yet: setup found no failing tests or lint errors, and there are no open labelled issues, coverage gaps or TODO notes to start from.`;
+		// 20 Nov 2026: with no test command found, no test ran, so "no failing tests" was not something setup could know.
+		const setup =
+			testsFound === false
+				? "setup found no test command yet, so no tests were run"
+				: "setup found no failing tests or lint errors";
+		return `Nothing to suggest for ${name} yet: ${setup}, and there are no open labelled issues, coverage gaps or TODO notes to start from.`;
 	}
 	const count = (...causes: ExclusionCause[]) => excluded.filter((entry) => causes.includes(entry.cause)).length;
 	const queued = count("in-queue");
@@ -772,6 +781,11 @@ export interface SuggestFirstTasksOptions {
 export interface FirstTaskSuggestions extends RankedSuggestions {
 	/** One line for each input that could not contribute, and why. */
 	notes: string[];
+	/**
+	 * Added 20 Nov 2026: whether the repository has a test command, in its blueprint or among the ones setup tried.
+	 * Without one no test ran, so an empty list never says setup found no failing tests.
+	 */
+	testsFound?: boolean;
 }
 
 /** Reads what setup found, open issues, coverage and TODO notes, and returns the three best first tasks. */
@@ -802,7 +816,12 @@ export async function suggestFirstTasks(options: SuggestFirstTasksOptions): Prom
 		...(options.existing ? { existing: options.existing } : {}),
 		...(options.now === undefined ? {} : { now: options.now }),
 	});
-	return { ...ranked, notes };
+	const testsFound =
+		(blueprint?.test.length ?? 0) > 0 ||
+		[...(setup?.verified ?? []), ...(setup?.notYetVerified ?? []), ...(setup?.unverified ?? [])].some(
+			(command) => command.field === "test",
+		);
+	return { ...ranked, notes, testsFound };
 }
 
 /**
