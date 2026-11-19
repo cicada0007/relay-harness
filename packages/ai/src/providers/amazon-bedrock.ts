@@ -48,6 +48,19 @@ import { isAdaptiveThinkingClaude, isAlwaysOnThinkingClaude, isLowestEffortWhenO
 import { adjustMaxTokensForThinking, buildBaseOptions, clampReasoning } from "./simple-options.js";
 import { transformMessages } from "./transform-messages.js";
 
+/**
+ * Whether the Bedrock client must use HTTP/1.1 rather than the SDK's default HTTP/2 handler: when asked
+ * (AWS_BEDROCK_FORCE_HTTP1=1), and always in the native build. Bun's node:http2 throws "The "authority" argument
+ * must be of type string, Object, or URL. Received type number" when the SDK opens a session, as an uncaught
+ * exception that killed the session worker on the first request to Relay's models (found 20 Nov 2026).
+ */
+export function bedrockNeedsHttp1(
+	env: Record<string, string | undefined> = process.env,
+	versions: Record<string, string | undefined> = process.versions,
+): boolean {
+	return env.AWS_BEDROCK_FORCE_HTTP1 === "1" || typeof versions.bun === "string";
+}
+
 export type BedrockThinkingDisplay = "summarized" | "omitted";
 
 export interface BedrockOptions extends StreamOptions {
@@ -190,7 +203,7 @@ export const streamBedrock: StreamFunction<"bedrock-converse-stream", BedrockOpt
 					httpAgent: agent,
 					httpsAgent: agent,
 				});
-			} else if (process.env.AWS_BEDROCK_FORCE_HTTP1 === "1") {
+			} else if (bedrockNeedsHttp1()) {
 				const nodeHttpHandler = await import("@smithy/node-http-handler");
 				config.requestHandler = new nodeHttpHandler.NodeHttpHandler();
 			}
