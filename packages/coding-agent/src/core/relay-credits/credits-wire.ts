@@ -21,8 +21,13 @@ export interface RelayCredits {
 	readonly includedThisMonth: number;
 	/** When the month's credits refill, when the site says. */
 	readonly refillsOn: string | null;
-	/** The next credits to end, and how much ends then. */
+	/** The next credits to end, and how much ends then. Often the month's credits: never the bonus's end. */
 	readonly soonestExpiry: { readonly at: string; readonly amount: number } | null;
+	/**
+	 * Added 20 Nov 2026: when the bonus ends, the soonest-ending gift with credit left (the site's `gift_expires_at`).
+	 * Null when the site did not say (an older site) or no gift is left: then no date is shown for the bonus.
+	 */
+	readonly giftExpiresAt: string | null;
 	/** The welcome bonus, when the site says this account got it. */
 	readonly welcome: WelcomeBonus | null;
 	/** Top-ups the site listed among the recent changes, newest first, in dollars. */
@@ -97,9 +102,19 @@ export function parseCredits(value: unknown): RelayCredits | undefined {
 			expiry && text(expiry.at)
 				? { at: text(expiry.at) as string, amount: Math.max(0, dollars(expiry, "amount") ?? centsOf(expiry)) }
 				: null,
+		giftExpiresAt: text(body.gift_expires_at ?? body.giftExpiresAt),
 		welcome: welcome && welcome.amount > 0 ? welcome : null,
 		topups,
 	};
+}
+
+/**
+ * When the bonus ends, to say beside it (20 Nov 2026): the site's own word for the gifts (`gift_expires_at`), else the
+ * welcome grant's end when the site listed it; else undefined, and no date is shown. Never `soonestExpiry`: that is
+ * whatever credits end first, often the month's, and was once shown as the bonus's end ("ends Nov 20" for Dec 19).
+ */
+export function bonusEndsAt(credits: RelayCredits): string | undefined {
+	return credits.giftExpiresAt ?? credits.welcome?.expiresAt ?? undefined;
 }
 
 /** A ledger entry's amount: `cents` is whole cents. */
@@ -124,6 +139,7 @@ export function creditsToWire(credits: RelayCredits): Record<string, unknown> {
 			credits.soonestExpiry === null
 				? null
 				: { at: credits.soonestExpiry.at, cents: cents(credits.soonestExpiry.amount) },
+		gift_expires_at: credits.giftExpiresAt,
 		welcome:
 			credits.welcome === null
 				? null

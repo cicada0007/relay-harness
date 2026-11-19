@@ -405,6 +405,8 @@ export function relaySameTierFallbacks(
  */
 export type RelayModelsErrorCode =
 	| "models_off"
+	/** Added 20 Nov 2026: the day's spend is over twice its plan, so a new task waits until tomorrow (503). */
+	| "models_busy"
 	| "signed_out"
 	| "out_of_credits"
 	| "tier"
@@ -426,6 +428,11 @@ export interface RelayModelsErrorDetails {
 	limit?: number;
 	/** The model the request was for (a slug). */
 	model?: string;
+	/**
+	 * Added 20 Nov 2026. `models_off` at the day's cap and `models_busy`: when Relay's models are back (ISO time, the next
+	 * UTC midnight), when the gateway says. Absent when they were switched off with no end, or the gateway is older.
+	 */
+	resumesAt?: string;
 	/** The person picked this model by hand (/model): it is never swapped for another, so the task stops instead. */
 	handPicked?: boolean;
 }
@@ -454,7 +461,10 @@ export class RelayModelsError extends Error {
 		return this.details.code;
 	}
 
-	/** Whether the next model of the same tier may answer instead: the model, not the account, is the problem. */
+	/**
+	 * Whether the next model of the same tier may answer instead: the model, not the account, is the problem. Never for
+	 * `models_off` or `models_busy`: every Relay model is paused then, so asking the next one only repeats the refusal.
+	 */
 	get fallsBack(): boolean {
 		return this.details.code === "model_unavailable" || this.details.code === "rate_limited";
 	}
@@ -484,6 +494,8 @@ export function relayModelsErrorFrom(status: number | undefined, body: unknown, 
 	if (spent !== undefined) details.spent = spent;
 	const limit = num(source.limit);
 	if (limit !== undefined) details.limit = limit;
+	const resumesAt = str(source.resumes_at) ?? str(source.resumesAt);
+	if (resumesAt && Number.isFinite(Date.parse(resumesAt))) details.resumesAt = resumesAt;
 	if (model) details.model = relaySlugOf(model);
 	return new RelayModelsError(details);
 }
@@ -491,6 +503,7 @@ export function relayModelsErrorFrom(status: number | undefined, body: unknown, 
 function codeOf(status: number | undefined, said: string | undefined): RelayModelsErrorCode {
 	const word = said?.toLowerCase();
 	if (word === "models_off") return "models_off";
+	if (word === "models_busy") return "models_busy";
 	if (word === "out_of_credits") return "out_of_credits";
 	if (word === "tier") return "tier";
 	if (word === "task_limit") return "task_limit";
@@ -510,7 +523,11 @@ export function relayModelsErrorLine(details: RelayModelsErrorDetails): string {
 	const model = details.model ? (relayRosterEntry(details.model)?.label ?? details.model) : "This Relay model";
 	switch (details.code) {
 		case "models_off":
-			return "Relay models are switched off right now. Your own plans and keys still work.";
+			return details.resumesAt
+				? "Relay's models are paused for today. Your own plans and keys still work."
+				: "Relay models are switched off right now. Your own plans and keys still work.";
+		case "models_busy":
+			return "Relay's models are busy today, so new tasks wait until tomorrow. Your own plans and keys still work.";
 		case "signed_out":
 			return "Relay models need you signed in. Run relay login, then try again.";
 		case "out_of_credits": {

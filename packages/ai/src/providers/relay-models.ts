@@ -263,7 +263,7 @@ function failureOf(typed: RelayModelsError): StreamFailureError {
 				? "rate_limit"
 				: code === "model_unavailable"
 					? "server_error"
-					: // Credits, a plan's tier, a task's limit, models switched off: waiting does not lift any of them.
+					: // Credits, a plan's tier, a task's limit, models switched off or busy for the day: no short wait lifts them.
 						"quota";
 	return new StreamFailureError(typed.message, {
 		kind,

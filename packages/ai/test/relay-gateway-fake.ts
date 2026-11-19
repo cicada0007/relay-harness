@@ -21,7 +21,8 @@ export type FakeAnswer =
 	| { kind: "text"; text: string; input?: number; output?: number }
 	/** Added for D-118's tests: a reply that calls one tool, so a session does work a test can see. */
 	| { kind: "tool"; name: string; args: Record<string, unknown>; input?: number; output?: number }
-	| { kind: "error"; status: number; body: unknown };
+	/** `headers`: what the real gateway adds to a refusal (`x-amzn-errortype: <code>`, gateway.ts `refuse`). */
+	| { kind: "error"; status: number; body: unknown; headers?: Record<string, string> };
 
 export interface FakeGateway {
 	/** `http://127.0.0.1:<port>/api/models`. */
@@ -76,7 +77,7 @@ export async function startFakeGateway(): Promise<FakeGateway> {
 			counts.set(slug, nth + 1);
 			const answer = gateway.answer(slug, nth);
 			if (answer.kind === "error") {
-				response.writeHead(answer.status, { "content-type": "application/json" });
+				response.writeHead(answer.status, { "content-type": "application/json", ...answer.headers });
 				response.end(JSON.stringify(answer.body));
 				return;
 			}

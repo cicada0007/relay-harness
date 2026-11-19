@@ -476,6 +476,7 @@ export class MetaTaskRunner implements TaskRunner {
 			baseCommit,
 			...(startCommit ? { startCommit } : {}),
 			budgetUsd: queueTask.budgets.usd ?? options.ceilingUsd?.() ?? Number.POSITIVE_INFINITY,
+			attempt: request.attempt,
 		};
 		// D-109: the lessons the person accepted here, which every arm is told.
 		const lessons = lessonsForArms(options.repo);

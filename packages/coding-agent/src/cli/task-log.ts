@@ -205,7 +205,12 @@ export function logLinesOfRecords(events: readonly LoggedTaskEvent[], taskId?: s
 				break;
 			case "task.requeued":
 			case "task.interrupted":
-				push("back in the queue; the next run goes on with it");
+				// 20 Nov 2026: a task that waits (a plan's limit, Relay's models paused) says why, and what to do now.
+				push(
+					event.type === "task.requeued" && event.waiting === true && typeof event.reason === "string"
+						? `waits · ${event.reason}`
+						: "back in the queue; the next run goes on with it",
+				);
 				break;
 			case "task.paused":
 				push("paused at the end of its turn");

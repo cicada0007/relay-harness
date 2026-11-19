@@ -22,12 +22,14 @@ import { signedInName } from "../src/core/relay-account/name.js";
 import { FREE_PLAN, type PlanState, parsePlan, planToWire } from "../src/core/relay-account/plan.js";
 import {
 	cachedCredits,
+	creditsToWire,
 	parseCredits,
 	type RelayCredits,
 	refreshCredits,
 	takeRunningLow,
 	takeWelcomeBonus,
 } from "../src/core/relay-credits/credits.js";
+import { bonusEndsAt } from "../src/core/relay-credits/credits-wire.js";
 import { estimateRange, taskLimitUsd } from "../src/core/relay-credits/limits.js";
 import { saveWaitingTask, waitForCredits } from "../src/core/relay-credits/topup.js";
 import { mergeRoster, type RelayModelsState } from "../src/core/relay-models/roster.js";
@@ -237,6 +239,38 @@ describe("the screens' words", () => {
 			"    This month   $8.00 of credits · 5h cloud        resets Feb 17 · doesn't roll over",
 			"    Top-ups      $19.40                             never expires · used last",
 		]);
+	});
+
+	// 20 Nov 2026: "bonus $9.97 · ends Nov 20" for a bonus that ends Dec 19. Nov 20 was `soonest_expiry`, the month's.
+	it("the bonus says its own end (gift_expires_at), never the next credits to end, and no date when unknown", () => {
+		initTheme("relay");
+		const state: PlanState = { freshness: "server", plan: { ...FREE_PLAN, plan: "pro", source: "personal" } };
+		const answer = {
+			...SITE_ANSWER,
+			by_kind: { monthly_cents: 800, gift_cents: 997, topup_cents: 0 },
+			soonest_expiry: { at: "2026-11-20T00:00:00.000Z", cents: 800 },
+			gift_expires_at: "2026-12-19T12:00:00.000Z",
+			entries: [],
+		};
+		const read = parseCredits(answer) as RelayCredits;
+		expect(read.giftExpiresAt).toBe("2026-12-19T12:00:00.000Z");
+		expect(bonusEndsAt(read)).toBe("2026-12-19T12:00:00.000Z");
+		// The cache keeps it: a cached copy reads back the same.
+		expect(parseCredits(creditsToWire(read))?.giftExpiresAt).toBe("2026-12-19T12:00:00.000Z");
+		const bonusRow = (credits: RelayCredits) =>
+			plansV5Body(state, credits, 137)
+				.map(words)
+				.find((line) => line.trimStart().startsWith("Bonus"));
+		expect(bonusRow(read)).toMatch(/\$9\.97\s+ends Dec 19 · used second$/u);
+		expect(bonusRow(read)).not.toContain("Nov 20");
+		// An older site sends no gift_expires_at and the welcome grant is not among the entries: no date at all.
+		const older = parseCredits({ ...answer, gift_expires_at: undefined }) as RelayCredits;
+		expect(older.giftExpiresAt).toBeNull();
+		expect(bonusEndsAt(older)).toBeUndefined();
+		expect(bonusRow(older)).toMatch(/\$9\.97\s+used second$/u);
+		// The running-low line goes by the same end.
+		const low = { ...read, balance: 0.8, byKind: { monthly: 0, gift: 0.8, topup: 0 } };
+		expect(words(runningLowLine(low, NOW))).toContain("Your bonus ends in 20 days.");
 	});
 
 	it("item 22: What's new as three short lines under the banner", () => {

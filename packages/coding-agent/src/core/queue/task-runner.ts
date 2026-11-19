@@ -587,7 +587,7 @@ export class QueueTaskRunner implements TaskRunner {
 				...(subagent ? { noBuiltinHerdrReporter: true } : {}),
 			});
 			// D-117: a call on a Relay model tells Relay's gateway the task and its spend limit, read at each call.
-			services.modelRegistry.setRelayTask({ id: task.id, limitUsd: () => usdBudget });
+			services.modelRegistry.setRelayTask({ id: task.id, attempt: request.attempt, limitUsd: () => usdBudget });
 			// A pinned model that cannot run stops the attempt; it never falls back to the default model. A subagent runs
 			// on the model its parent chose for it, which a routed task's session holds to its own (D-46).
 			const model =

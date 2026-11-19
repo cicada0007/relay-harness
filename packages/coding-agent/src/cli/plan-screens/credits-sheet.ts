@@ -120,8 +120,8 @@ export function creditsStatus(credits: RelayCredits, cloudMinutes: number | unde
  *     ● $1.20 of credits left. Your bonus ends in 18 days. relay topup adds from $10; /model switches to your own plan or key.
  */
 export function runningLowLine(credits: RelayCredits, now: number): Line {
-	const ends =
-		credits.welcome?.expiresAt && credits.byKind.gift > 0 ? daysUntil(credits.welcome.expiresAt, now) : undefined;
+	const bonusEnd = credits.giftExpiresAt ?? credits.welcome?.expiresAt;
+	const ends = bonusEnd && credits.byKind.gift > 0 ? daysUntil(bonusEnd, now) : undefined;
 	return [
 		run("amber", "●"),
 		run("text", " "),
@@ -384,8 +384,10 @@ export function plansV5Body(state: PlanState, credits: RelayCredits, columns: nu
 	};
 	lines.push(row("This month", monthLeft, resets));
 	if (credits.byKind.gift > 0 || credits.welcome) {
-		const ends = credits.soonestExpiry ? `ends ${dayWords(credits.soonestExpiry.at)}` : "30 days from sign-in";
-		lines.push(row("Bonus", gift, `${ends} · used second`));
+		// The bonus's own end (credits-wire.ts `bonusEndsAt`), never the next credits to end, which are often the month's
+		// (20 Nov 2026).
+		const end = credits.giftExpiresAt ?? credits.welcome?.expiresAt ?? undefined;
+		lines.push(row("Bonus", gift, `${end ? `ends ${dayWords(end)} · ` : ""}used second`));
 	}
 	lines.push(row("Top-ups", topups, "never expires · used last"));
 	return lines;

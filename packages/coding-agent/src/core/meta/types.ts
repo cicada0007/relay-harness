@@ -59,6 +59,11 @@ export interface MetaTask {
 	/** The most the whole task may spend, every arm and every check together. */
 	budgetUsd: number;
 	/**
+	 * Added 20 Nov 2026: which try of the queue task this is (its attempt). The verifier's calls on Relay's models are
+	 * counted per try, as the arms' are (`relayTaskKey`).
+	 */
+	attempt?: number;
+	/**
 	 * Added 17 Nov 2026 (D-114). Set when the task is one piece of a larger request (`relay queue plan`, D-47): the
 	 * piece's own text, the whole request it was planned from, and the other pieces. `request` still holds both, as the
 	 * arms are told; the reviewer is shown the piece as its job and the whole request only as background.

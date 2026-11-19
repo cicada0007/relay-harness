@@ -275,6 +275,11 @@ export interface TaskWaiting {
 	provider?: string;
 	/** The provider's message, as the session showed it. */
 	reason: string;
+	/**
+	 * Added 20 Nov 2026: what the person can do instead of waiting, as a sentence, when the wait is not a plan's limit
+	 * (`ProviderLimit.nextStep` of a limit that `waits`): "Run it now on your own Claude or ChatGPT plan or key: …".
+	 */
+	next?: string;
 }
 
 /**
@@ -860,6 +865,16 @@ export interface ProviderLimit {
 	 * reset (`Task.waiting`).
 	 */
 	provider?: string;
+	/**
+	 * Added 20 Nov 2026: the task waits for this to lift, as at a usage limit, though `what` says it is something else
+	 * (Relay's models paused for the day). Its `Task.waiting` keeps `what` as its reason and `nextStep` as its way on.
+	 */
+	waits?: boolean;
+	/**
+	 * Added 20 Nov 2026: the task's route named a model that cannot run until this lifts, so it is routed again when it
+	 * next runs: on the person's own plan or key once they connect one, or on the same models once they are back.
+	 */
+	reroute?: boolean;
 }
 
 export interface RunResult {

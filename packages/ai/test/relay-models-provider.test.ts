@@ -114,6 +114,29 @@ describe("the Relay provider", () => {
 		});
 	}
 
+	// 20 Nov 2026: the gateway's refusals as it really sends them, `{ code, message }` with `x-amzn-errortype`. A paused
+	// gateway pauses every Relay model, so the provider never walks the tier asking each one (the e2e run asked three).
+	for (const code of ["models_off", "models_busy"] as const) {
+		it(`reads a real 503 ${code} once, with when the models are back, and never asks another model`, async () => {
+			gateway.answer = () => ({
+				kind: "error",
+				status: 503,
+				body: { code, message: "Relay models are off right now.", resumes_at: "2026-11-21T00:00:00.000Z" },
+				headers: { "x-amzn-errortype": code },
+			});
+			const reply = await streamRelayModels(model(gateway.base), context, { apiKey: "t" }).result();
+			expect(reply.stopReason).toBe("error");
+			const typed = relayModelsErrorOf(reply);
+			expect(typed?.code).toBe(code);
+			expect(typed?.fallsBack).toBe(false);
+			expect(typed?.details.resumesAt).toBe("2026-11-21T00:00:00.000Z");
+			expect(reply.errorMessage).toMatch(code === "models_off" ? /paused for today/u : /busy today/u);
+			const failure = reply.diagnostics?.find((entry) => entry.type === "provider_stream_failure")?.details;
+			expect(failure?.kind).toBe("quota");
+			expect(gateway.requests.map((each) => each.slug)).toEqual(["glm-4.7"]);
+		});
+	}
+
 	it("falls back to the next model of the same tier on model_unavailable, and says which answered", async () => {
 		gateway.answer = (slug) =>
 			slug === "glm-4.7"

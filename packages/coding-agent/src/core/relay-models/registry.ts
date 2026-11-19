@@ -25,6 +25,29 @@ export const RELAY_MODELS_PROVIDER_NAME = "Relay models";
 export interface RelayTaskContext {
 	id: string;
 	limitUsd?: () => number | undefined;
+	/**
+	 * Added 20 Nov 2026: which try of the task this is (the queue's attempt, 1 for the first). The gateway keeps one spend
+	 * total per `x-relay-task`, so each try sends its own key (`relayTaskKey`) and its limit holds for that try.
+	 */
+	attempt?: number;
+}
+
+/**
+ * The key a task's calls are counted under at Relay's gateway (`x-relay-task`), one per try (20 Nov 2026).
+ *
+ * THE LIMIT IS PER TRY (D-120). The gateway sums what a user spent under one key and refuses past the limit the call carries
+ * (`x-relay-task-limit-usd`). With one key for every try, a task stopped at Free's $0.50 was refused at once when the
+ * person went on "for another $0.50", and a paid plan's raised limit only bought the difference. Now the first try keeps
+ * the bare task id (as before, so a run resumed across an update still counts what its try spent), and each later try is
+ * `<id>.try<n>`: the gateway's limit and the queue's own spend budget, which is per attempt too, agree. A try resumed
+ * after an interruption (the same attempt) keeps its key, and what it spent before still counts.
+ *
+ * The gateway takes `[A-Za-z0-9_.:-]` up to 120 characters; a key it would refuse is sent as the bare id instead.
+ */
+export function relayTaskKey(id: string, attempt?: number): string {
+	if (attempt === undefined || !Number.isInteger(attempt) || attempt <= 1) return id;
+	const key = `${id}.try${attempt}`;
+	return /^[A-Za-z0-9_.:-]{1,120}$/u.test(key) ? key : id;
 }
 
 /** The registry's models for an account's roster: every model that is on, at the customer's price. */
@@ -88,14 +111,14 @@ export function relayRequestAuth(
 
 /**
  * The task a call is made for, as Relay's gateway reads it: its id (a queue task's, or the run's for a call about the
- * whole request) and its spend limit, so the gateway counts the call against that limit.
+ * whole request), per try (`relayTaskKey`), and its spend limit, so the gateway counts the call against that limit.
  *
  * D-118: the limit is never above the plan's (Free $0.50, Pro $5, Team and Enterprise $10, or the person's
  * `credits.taskLimitUsd`, `planLimit`): a task with no budget of its own, or a larger one, is sent the plan's.
  */
 export function relayTaskHeaders(task: RelayTaskContext | undefined, planLimit?: number): Record<string, string> {
 	if (!task) return {};
-	const headers: Record<string, string> = { "x-relay-task": task.id };
+	const headers: Record<string, string> = { "x-relay-task": relayTaskKey(task.id, task.attempt) };
 	const own = task.limitUsd?.();
 	const limits = [own, planLimit].filter((value): value is number => value !== undefined && Number.isFinite(value));
 	if (limits.length > 0) headers[RELAY_TASK_LIMIT_HEADER] = Math.min(...limits).toFixed(2);
