@@ -67,7 +67,8 @@ const archiveName = (version) => `relay-${version}-${platform}.tar.gz`;
 
 /** relay-<version>-<platform>.tar.gz: one relay/ folder with the binary. A stand-in prints the version it is. */
 function makeArchive(version, { broken = false } = {}) {
-	const stage = join(root, "stage", `${version}${broken ? "-broken" : ""}`);
+	const tag = broken === "killed" ? "-killed" : broken ? "-broken" : "";
+	const stage = join(root, "stage", `${version}${tag}`);
 	rmSync(stage, { recursive: true, force: true });
 	if (realBinaryDir && !broken) {
 		cpSync(realBinaryDir, join(stage, "relay"), { recursive: true });
@@ -78,11 +79,15 @@ function makeArchive(version, { broken = false } = {}) {
 		writeFileSync(join(stage, "relay", "package.json"), JSON.stringify({ version }));
 		writeFileSync(
 			join(stage, "relay", "relay"),
-			broken ? "#!/bin/sh\necho 'Segmentation fault' >&2\nexit 139\n" : `#!/bin/sh\necho "${version}"\n`,
+			broken === "killed"
+				? "#!/bin/sh\nkill -9 $$\n"
+				: broken
+					? "#!/bin/sh\necho 'Segmentation fault' >&2\nexit 139\n"
+					: `#!/bin/sh\necho "${version}"\n`,
 		);
 		chmodSync(join(stage, "relay", "relay"), 0o755);
 	}
-	const out = join(root, "archives", `${version}${broken ? "-broken" : ""}.tar.gz`);
+	const out = join(root, "archives", `${version}${tag}.tar.gz`);
 	mkdirSync(dirname(out), { recursive: true });
 	execFileSync("tar", ["-czf", out, "-C", stage, "relay"], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
 	return readFileSync(out);
@@ -359,6 +364,23 @@ const cases = [];
 		);
 		check(linkTarget(good.home) === "../versions/9.9.9/relay", `${name}: the link moved to ${linkTarget(good.home)}`);
 		check(!existsSync(join(good.home, ".relay", "versions", "9.9.10")), `${name}: left 9.9.10 behind`);
+	});
+
+	cases.push(async () => {
+		/* 0.6.132 on macOS 27: the kernel killed the build over its signature, so it printed nothing (19 Nov 2026). */
+		const name = "a binary killed before it prints";
+		const run = await install(publish("9.9.12", { broken: "killed" }));
+		const why =
+			process.platform === "darwin"
+				? "macOS stopped it before it started: it did not accept the build's signature"
+				: "it stopped (exit 137) before printing anything";
+		check(run.status === 1, `${name}: expected exit 1, got ${run.status}\n${run.output}`);
+		check(
+			run.output.includes("relay-install: ✗ stopped · relay 9.9.12 was downloaded and verified, but didn't install") &&
+				run.output.includes(why),
+			`${name}: expected "${why}"\n${run.output}`,
+		);
+		check(!existsSync(join(run.home, ".relay", "versions", "9.9.12")), `${name}: left 9.9.12 behind`);
 	});
 
 	cases.push(async () => {

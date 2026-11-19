@@ -143,6 +143,31 @@ for platform in "${PLATFORMS[@]}"; do
     fi
 done
 
+# Sign the macOS builds (19 Nov 2026). `bun build --compile` appends the bundle to a runtime that the linker signed,
+# which leaves that signature invalid ("code or signature have been modified"). macOS 26 still starts such a binary;
+# macOS 27 kills it before it prints anything, so 0.6.132's installer stopped on a customer's Mac. An ad-hoc signature
+# over the finished file is what Apple silicon requires, and each one is verified before it is packed. A Mac build that
+# cannot be signed stops the build: it is never shipped unsigned.
+for platform in "${PLATFORMS[@]}"; do
+    case "$platform" in
+        darwin-*) ;;
+        *) continue ;;
+    esac
+    binary="binaries/$platform/$APP_NAME"
+    echo "Signing $binary (ad hoc)..."
+    if [[ "$(uname -s)" == "Darwin" ]]; then
+        codesign --force --sign - "$binary"
+        codesign --verify --strict "$binary"
+    elif command -v rcodesign >/dev/null 2>&1; then
+        rcodesign sign "$binary"
+        rcodesign verify "$binary"
+    else
+        echo "error: $platform needs a signature, and this machine has neither codesign (macOS) nor rcodesign." >&2
+        echo "       Build the release on a Mac, or install rcodesign (apple-codesign)." >&2
+        exit 1
+    fi
+done
+
 echo "==> Creating release archives..."
 
 # Copy shared files to each platform directory
