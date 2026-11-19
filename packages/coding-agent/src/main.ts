@@ -118,6 +118,7 @@ import {
 	spendRunVerdict,
 } from "./core/relay-account/spend.js";
 import { reportSessionUsageInBackground } from "./core/relay-account/usage.js";
+import { refreshRelayRosterIfStale } from "./core/relay-models/roster.js";
 import type { CreateAgentSessionOptions } from "./core/sdk.js";
 import {
 	formatMissingSessionCwdPrompt,
@@ -1577,6 +1578,8 @@ export async function main(args: string[], options?: MainOptions) {
 			   starts and before each turn, and nothing waits on the answer. */
 			refreshPlan: (onChange) => {
 				refreshPlanIfStale({ agentDir: services.agentDir, onChange });
+				// D-117: and what Relay's model service offers it, the same way: in the background, at most hourly.
+				refreshRelayRosterIfStale({ agentDir: services.agentDir });
 			},
 			...resolvedSessionOptions,
 			// Main agents boot their kernel in the background at session creation;

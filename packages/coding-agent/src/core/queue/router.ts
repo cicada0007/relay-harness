@@ -306,6 +306,8 @@ export class QueueRouter implements TaskRouter {
 					{
 						model: resolveModel(routing.registry, policy.tiers.decider),
 						registry: routing.registry,
+						// D-117: counted against the task on Relay models.
+						relayTask: { id: task.id, limitUsd: () => task.budgets.usd },
 						onRefused: (model, refusal) => routing.replaceDecider(model, refusal),
 						...(signal ? { signal } : {}),
 					},

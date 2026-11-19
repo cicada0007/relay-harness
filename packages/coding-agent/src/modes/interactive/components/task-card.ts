@@ -963,6 +963,8 @@ function runningNow(host: ChatSurfaceHost): number {
 
 /** What `r` says: the route is the router's, chosen at the start. */
 function routeNote(draft: TaskDraft): string {
+	// D-117: on Relay models, which model writes it, which tries again and which reviews.
+	if (draft.relayModels) return draft.relayModels;
 	if (draft.route.every((row) => row.agent === "relay")) {
 		return `Neither claude nor codex is signed in here, so Relay's own agent works it. ${APP_NAME} agents connects them; with both, the router races them on tasks like this.`;
 	}

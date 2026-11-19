@@ -82,6 +82,21 @@ export interface BedrockOptions extends StreamOptions {
 	 * Set via AWS_BEARER_TOKEN_BEDROCK env var or pass directly.
 	 * @see https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonbedrock.html */
 	bearerToken?: string;
+	/**
+	 * Headers added to every request, after the SDK builds it and before it is signed (so never `authorization`).
+	 * Relay's gateway reads its task, spend limit and machine from these (`relay-models.ts`).
+	 */
+	extraHeaders?: Record<string, string>;
+	/**
+	 * Turns a thrown error into the one the reply records, before it is formatted: Relay's gateway answers in its own
+	 * JSON shape, which the SDK reads as an unknown error.
+	 */
+	mapError?: (error: unknown) => unknown;
+	/**
+	 * Whether to send Converse `cachePoint` blocks, when the caller knows (Relay's roster says which of its models
+	 * cache). Unset: decided from the model id, as before (Claude 3.5 Haiku, 3.7 Sonnet and 4.x and later).
+	 */
+	promptCaching?: boolean;
 }
 
 type Block = (TextContent | ThinkingContent | ToolCall) & { index?: number; partialJson?: string };
@@ -116,6 +131,8 @@ export const streamBedrock: StreamFunction<"bedrock-converse-stream", BedrockOpt
 
 		const config: BedrockRuntimeClientConfig = {
 			profile: options.profile,
+			// A caller that retries itself (Relay's gateway: the session, and the next model of the tier) says how many.
+			...(options.maxRetries !== undefined ? { maxAttempts: Math.max(1, options.maxRetries + 1) } : {}),
 		};
 		const configuredRegion = getConfiguredBedrockRegion(options);
 		const hasConfiguredProfile = hasConfiguredBedrockProfile();
@@ -191,11 +208,26 @@ export const streamBedrock: StreamFunction<"bedrock-converse-stream", BedrockOpt
 
 		try {
 			const client = new BedrockRuntimeClient(config);
+			const extraHeaders = options.extraHeaders;
+			if (extraHeaders && Object.keys(extraHeaders).length > 0) {
+				client.middlewareStack.add(
+					(next) => async (args) => {
+						const request = args.request as { headers?: Record<string, string> } | undefined;
+						if (request && typeof request === "object" && request.headers) {
+							for (const [name, value] of Object.entries(extraHeaders)) {
+								if (name.toLowerCase() !== "authorization") request.headers[name] = value;
+							}
+						}
+						return next(args);
+					},
+					{ step: "build", name: "relayExtraHeaders" },
+				);
+			}
 			const cacheRetention = resolveCacheRetention(options.cacheRetention);
 			let commandInput = {
 				modelId: model.id,
-				messages: convertMessages(context, model, cacheRetention),
-				system: buildSystemPrompt(context.systemPrompt, model, cacheRetention),
+				messages: convertMessages(context, model, cacheRetention, options.promptCaching),
+				system: buildSystemPrompt(context.systemPrompt, model, cacheRetention, options.promptCaching),
 				inferenceConfig: {
 					...(options.maxTokens !== undefined && { maxTokens: options.maxTokens }),
 					...(options.temperature !== undefined &&
@@ -263,12 +295,13 @@ export const streamBedrock: StreamFunction<"bedrock-converse-stream", BedrockOpt
 
 			stream.push({ type: "done", reason: output.stopReason, message: output });
 			stream.end();
-		} catch (error) {
+		} catch (thrown) {
 			for (const block of output.content) {
 				delete (block as Block).index;
 				// partialJson is only a streaming scratch buffer; never persist it.
 				delete (block as Block).partialJson;
 			}
+			const error = options.signal?.aborted || !options.mapError ? thrown : options.mapError(thrown);
 			output.stopReason = options.signal?.aborted ? "aborted" : "error";
 			output.errorMessage = formatBedrockError(error);
 			recordStreamFailure(model, output, error);
@@ -619,12 +652,13 @@ function buildSystemPrompt(
 	systemPrompt: string | undefined,
 	model: Model<"bedrock-converse-stream">,
 	cacheRetention: CacheRetention,
+	promptCaching?: boolean,
 ): SystemContentBlock[] | undefined {
 	if (!systemPrompt) return undefined;
 
 	const blocks: SystemContentBlock[] = [{ text: sanitizeSurrogates(systemPrompt) }];
 
-	if (cacheRetention !== "none" && supportsPromptCaching(model)) {
+	if (cacheRetention !== "none" && (promptCaching ?? supportsPromptCaching(model))) {
 		blocks.push({
 			cachePoint: { type: CachePointType.DEFAULT, ...(cacheRetention === "long" ? { ttl: CacheTTL.ONE_HOUR } : {}) },
 		});
@@ -642,6 +676,7 @@ function convertMessages(
 	context: Context,
 	model: Model<"bedrock-converse-stream">,
 	cacheRetention: CacheRetention,
+	promptCaching?: boolean,
 ): Message[] {
 	const result: Message[] = [];
 	const transformedMessages = transformMessages(context.messages, model, normalizeToolCallId);
@@ -776,7 +811,7 @@ function convertMessages(
 	}
 
 	// Add cache point to the last user message for supported Claude models when caching is enabled
-	if (cacheRetention !== "none" && supportsPromptCaching(model) && result.length > 0) {
+	if (cacheRetention !== "none" && (promptCaching ?? supportsPromptCaching(model)) && result.length > 0) {
 		const lastMessage = result[result.length - 1];
 		if (lastMessage.role === ConversationRole.USER && lastMessage.content) {
 			(lastMessage.content as ContentBlock[]).push({

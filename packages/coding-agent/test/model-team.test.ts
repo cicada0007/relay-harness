@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AssistantMessage, getModels, type KnownProvider } from "@relay/ai";
+import { type AssistantMessage, getModels, type KnownProvider, relayRosterEntry } from "@relay/ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { CLAUDE_PLAN_CREDENTIAL } from "../src/core/claude-plan/auth.js";
@@ -78,6 +78,9 @@ describe("the model team", () => {
 			"openai/gpt-6-astra",
 			"anthropic/claude-opus-5",
 			"openai-codex/gpt-5.5",
+			// D-117: Relay models last, used only when nothing of the person's own can run.
+			"relay/kimi-k3.1",
+			"relay/glm-5",
 		]);
 		expect(TEAM_CANDIDATES.strong).toEqual([
 			"anthropic/claude-sonnet-5-5",
@@ -85,15 +88,25 @@ describe("the model team", () => {
 			"anthropic/claude-opus-4-7",
 			"openai-codex/gpt-5.6-sol",
 			"openai-codex/gpt-5.6-terra",
+			"relay/qwen3-coder-next",
+			"relay/glm-5",
 		]);
-		expect(describeCandidates("decider")).toBe("Fable 5.1, then Fable 5, Opus 5.5, GPT-6 Astra, Opus 5, GPT-5.5");
-		expect(describeCandidates("strong")).toBe("Sonnet 5.5, then Sonnet 5, Opus 4.7, GPT-5.6 Sol, GPT-5.6 Terra");
+		expect(describeCandidates("decider")).toBe(
+			"Fable 5.1, then Fable 5, Opus 5.5, GPT-6 Astra, Opus 5, GPT-5.5, Kimi K3.1, GLM-5",
+		);
+		expect(describeCandidates("strong")).toBe(
+			"Sonnet 5.5, then Sonnet 5, Opus 4.7, GPT-5.6 Sol, GPT-5.6 Terra, Qwen3 Coder Next, GLM-5",
+		);
 		expect(shortModelName("anthropic/claude-fable-5-1")).toBe("Fable 5.1");
 		expect(shortModelName("openai-codex/gpt-5.5")).toBe("GPT-5.5");
 	});
 
-	it("names only models the bundled catalogue has", () => {
+	it("names only models the bundled catalogue or Relay's roster has", () => {
 		for (const name of Object.values(TEAM_CANDIDATES).flat()) {
+			if (name.startsWith("relay/")) {
+				expect(relayRosterEntry(name)?.on, name).toBe(true);
+				continue;
+			}
 			const slash = name.indexOf("/");
 			expect(
 				getModels(name.slice(0, slash) as KnownProvider).some((model) => model.id === name.slice(slash + 1)),

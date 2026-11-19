@@ -25,6 +25,9 @@ import type { Slots } from "../../utils/slot-pool.js";
 import type { ModelRegistry } from "../model-registry.js";
 import type { DeciderCall } from "../queue/decider.js";
 import type { PlanState } from "../relay-account/plan.js";
+import type { RelayCombination } from "../relay-models/combination.js";
+import { relayHelper, relayReviewerFor } from "../relay-models/picks.js";
+import type { RelayModelsState } from "../relay-models/roster.js";
 import type { SettingsManager } from "../settings-manager.js";
 import type { DeclaredHarness } from "./arms/declared.js";
 import { modelLessonWriter } from "./lessons/propose.js";
@@ -64,6 +67,24 @@ export interface RealPartsOptions {
 	harnesses?: readonly DeclaredHarness[];
 	now?: () => number;
 	log?: (line: string) => void;
+	/**
+	 * Added 17 Nov 2026 (D-117). Set when Relay's own agent works this run on Relay models because the person has no
+	 * model of their own: the router picks each Relay arm's model, a Relay model of another family reviews each change
+	 * made on one, and the helper asks the request check.
+	 */
+	relayModels?: RelayRunModels;
+}
+
+/** What the parts need to work a run on Relay models (D-117). */
+export interface RelayRunModels {
+	/** Whether Relay models are offered now, and which: read at each task. */
+	state: () => RelayModelsState;
+	/** A call on a Relay model (`relay/<slug>`), through the run's registry; undefined when it cannot be asked. */
+	call: (model: string) => DeciderCall | undefined;
+	/** `meta.race`: a hard task's attempts start at once (D-116). */
+	race?: boolean;
+	/** Collects which models did each job, for the run's last words. */
+	combination?: RelayCombination;
 }
 
 /** The real parts of one queue run, each made only while its switch is on. */
@@ -96,6 +117,14 @@ export function createRealParts(options: RealPartsOptions): RealMetaParts {
 					...(options.probe ? { probe: options.probe } : {}),
 					...(options.harnesses ? { harnesses: options.harnesses } : {}),
 					...(options.now ? { now: options.now } : {}),
+					...(options.relayModels
+						? {
+								relayModels: {
+									state: options.relayModels.state,
+									...(options.relayModels.race ? { race: true } : {}),
+								},
+							}
+						: {}),
 				});
 				const route = router.route;
 				parts.route = (task, profile) => route(task, profile, context.oneAtATime ? { oneAtATime: true } : {});
@@ -117,9 +146,23 @@ export function createRealParts(options: RealPartsOptions): RealMetaParts {
 					...(context.onLearningCost ? { onCost: context.onLearningCost } : {}),
 				});
 			}
+			// D-117: the run's last words say which model each piece's kept work came from.
+			const combination = options.relayModels?.combination;
+			if (combination) {
+				const record = parts.record ?? standIns.record;
+				parts.record = async (task, profile, attempts, pick) => {
+					const picked = attempts.find((attempt) => attempt.arm.id === pick.picked);
+					combination.recordPiece(task.id, picked?.model ?? picked?.arm.auto?.model);
+					await record(task, profile, attempts, pick);
+				};
+			}
 			if (metaVerifyEnabled(env)) {
 				try {
-					parts.verify = verifyPart(standIns.verify, () => verifyOptionsFor(context, options.verifierCall()), env);
+					parts.verify = verifyPart(
+						standIns.verify,
+						() => withRelayModels(verifyOptionsFor(context, options.verifierCall()), options.relayModels),
+						env,
+					);
 				} catch (error) {
 					(context.log ?? options.log)?.(
 						`the verifier's model cannot be used here (${error instanceof Error ? error.message : String(error)}), so the first attempt whose change passes the checks is kept`,
@@ -127,6 +170,28 @@ export function createRealParts(options: RealPartsOptions): RealMetaParts {
 				}
 			}
 			return parts;
+		},
+	};
+}
+
+/**
+ * D-117: on Relay models, a change made on one is reviewed by a Relay model of another family (relay.arch's
+ * `router.relayModels`), and the request check is the helper's.
+ */
+function withRelayModels(verify: VerifyOptions, relay: RelayRunModels | undefined): VerifyOptions {
+	if (!relay) return verify;
+	const state = relay.state();
+	if (!state.on) return verify;
+	const helper = relayHelper(state);
+	const helperCall = helper ? relay.call(helper) : undefined;
+	return {
+		...verify,
+		...(helperCall ? { helperCall } : {}),
+		relayReviewer: (codeModel, difficulty) => {
+			const reviewer = relayReviewerFor(state, difficulty, codeModel);
+			const call = reviewer ? relay.call(reviewer) : undefined;
+			if (call && reviewer) relay.combination?.recordReviewer(reviewer);
+			return call;
 		},
 	};
 }

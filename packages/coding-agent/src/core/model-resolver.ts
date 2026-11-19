@@ -3,7 +3,15 @@
  */
 
 import type { ThinkingLevel } from "@relay/agent-core";
-import { type Api, getLogger, type KnownProvider, type Model, modelsAreEqual } from "@relay/ai";
+import {
+	type Api,
+	getLogger,
+	type KnownProvider,
+	type Model,
+	modelsAreEqual,
+	RELAY_MODELS_DEFAULT_SLUG,
+	RELAY_MODELS_PROVIDER,
+} from "@relay/ai";
 import chalk from "chalk";
 import { minimatch } from "minimatch";
 import { isValidThinkingLevel } from "../cli/args.js";
@@ -599,7 +607,14 @@ export async function findInitialModel(options: {
 		}
 	}
 	if (availableModels.length > 0) {
-		const defaultModel = findPreferredDefaultModel(availableModels) ?? availableModels[0];
+		// D-117: Relay models only when nothing of the person's own can run, and then the standard coder first.
+		const defaultModel =
+			findPreferredDefaultModel(availableModels) ??
+			availableModels.find((candidate) => candidate.provider !== RELAY_MODELS_PROVIDER) ??
+			availableModels.find(
+				(candidate) => candidate.provider === RELAY_MODELS_PROVIDER && candidate.id === RELAY_MODELS_DEFAULT_SLUG,
+			) ??
+			availableModels[0];
 		return {
 			model: defaultModel,
 			thinkingLevel: DEFAULT_THINKING_LEVEL,

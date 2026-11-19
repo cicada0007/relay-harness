@@ -20,6 +20,7 @@ import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { RELAY_MODELS_PROVIDER, relayModelLabel } from "@relay/ai";
 import {
 	type Blueprint,
 	defaultBaseBranch,
@@ -34,7 +35,7 @@ import { createAgentSessionServices } from "../../../core/agent-session-services
 import { relayArch } from "../../../core/arch/arch.js";
 import { armProvenIn, readOutcomes } from "../../../core/meta/router/store.js";
 import { metaEnabled } from "../../../core/meta/switch.js";
-import type { HarnessId, TaskKind } from "../../../core/meta/types.js";
+import type { HarnessId, TaskDifficulty, TaskKind } from "../../../core/meta/types.js";
 import { fastTierModel } from "../../../core/meta/understand/model.js";
 import { gitRepoFacts } from "../../../core/meta/understand/repo-facts.js";
 import { RUNNABLE_FILE } from "../../../core/meta/understand/snapshot.js";
@@ -49,11 +50,14 @@ import { verifyRules } from "../../../core/meta/verify/switch.js";
 import { PlanUsageStore } from "../../../core/plan-usage/store.js";
 import { toPlanUsage } from "../../../core/plan-usage/types.js";
 import { startUnattendedRun, type UnattendedStart, waitForRunStart } from "../../../core/queue/control.js";
+import { resolveDefaultModel } from "../../../core/queue/models.js";
 import { checkQueuePlan } from "../../../core/queue/plan-gate.js";
 import { taskText } from "../../../core/queue/task-text.js";
+import { relayTaskPicks } from "../../../core/relay-models/picks.js";
+import { relayModelsState } from "../../../core/relay-models/roster.js";
 import { fixRepoIssue, preflightRepo, type RepoIssue, type RepoPreflight } from "../../../core/repo-preflight.js";
 import { SettingsManager } from "../../../core/settings-manager.js";
-import type { DraftAgent, DraftPorts, TaskDraft } from "../../../core/tasks/draft.js";
+import type { DraftAgent, DraftPorts, RelayDraftPicks, TaskDraft } from "../../../core/tasks/draft.js";
 import type { PlanProvider } from "../../../core/tasks/view.js";
 import { AGENT_NAMES, defaultAgentsPorts } from "../onboarding-agents.js";
 
@@ -225,7 +229,33 @@ export async function chatDraftPorts(
 		}
 	}
 	if (meta) ports.agents = () => signedInAgents(agentDir, env);
+	// D-117: Relay models, when they are offered and nothing of the person's own can run.
+	if (meta && relayModelsState({ agentDir, env }).on) {
+		ports.relayModels = (difficulty) => relayDraftPicks(repo.path, agentDir, env, difficulty);
+	}
 	return ports;
+}
+
+/** Auto's Relay models for a task this hard, by label, when the default model fell to a Relay model (D-117). */
+async function relayDraftPicks(
+	cwd: string,
+	agentDir: string,
+	env: NodeJS.ProcessEnv,
+	difficulty: TaskDifficulty,
+): Promise<RelayDraftPicks | undefined> {
+	const state = relayModelsState({ agentDir, env });
+	if (!state.on) return undefined;
+	const services = await createAgentSessionServices({ cwd, agentDir });
+	if (services.settingsManager.getDefaultProvider() === RELAY_MODELS_PROVIDER) return undefined;
+	const model = await resolveDefaultModel(services.settingsManager, services.modelRegistry).catch(() => undefined);
+	if (!model || model.provider !== RELAY_MODELS_PROVIDER) return undefined;
+	const picks = relayTaskPicks(state, difficulty);
+	if (!picks) return undefined;
+	return {
+		coder: relayModelLabel(picks.coder),
+		...(picks.retry !== picks.coder ? { retry: relayModelLabel(picks.retry) } : {}),
+		reviewer: relayModelLabel(picks.reviewer),
+	};
 }
 
 /** The person's claude and codex, installed and signed in, with their plans: first run's own check. */

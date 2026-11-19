@@ -1,0 +1,478 @@
+/**
+ * RELAY MODELS (pricing v5, D-117): models a person runs with no key of their own, through Relay's gateway to Amazon
+ * Bedrock, paid from Relay credits.
+ *
+ * This file holds the built-in roster, the one place its slugs, labels, tiers, families and prices are written. The
+ * live roster (`GET {base}`, read by the coding agent with the account's token) wins over it whenever it can be read;
+ * this list is what Relay knows when it cannot.
+ *
+ * Chosen on 17 Nov 2026 from a small exam on the founder's AWS account (6 coding problems with hidden tests and a
+ * tool-use check, 20 callable models): Kimi K3.1, Kimi K3, GLM-5, Qwen3 Coder Next and gpt-oss-120b solved 7 of 7;
+ * DeepSeek V3.2, Devstral 2, Nemotron Super 3 and GLM-4.7 6 of 7; Qwen3 Coder 30B 5 of 7. All passed tool use. Claude
+ * and GPT models are refused on that account today, so they are kept here switched off.
+ *
+ * The model id sent to the gateway is always the roster slug, never a Bedrock id: the gateway maps it.
+ */
+
+/** The provider name Relay models are listed under: `relay/qwen3-coder-next`. */
+export const RELAY_MODELS_PROVIDER = "relay";
+
+/** The api the provider streams with: Bedrock's Converse stream, through Relay's gateway. */
+export const RELAY_MODELS_API = "relay-models";
+
+/** Where the gateway is. `RELAY_MODELS_URL` overrides it (a staging gateway, a test's fake one). */
+export const RELAY_MODELS_DEFAULT_URL = "https://relayevals.com/api/models";
+export const RELAY_MODELS_URL_ENV = "RELAY_MODELS_URL";
+
+/** The model a session starts on when Relay models are all a person has: the standard coder of auto's table. */
+export const RELAY_MODELS_DEFAULT_SLUG = "qwen3-coder-next";
+
+/** What a customer pays for a Relay model: Bedrock's list price plus 25% (pricing v5, section 1). */
+export const RELAY_MODELS_MARKUP = 1.25;
+
+/**
+ * Size classes. Free plans may use small and standard only (pricing v5, section 2). A model that cannot be called falls
+ * back to the next model of the same tier, never to a dearer tier.
+ */
+export type RelayModelTier = "frontier" | "standard" | "small";
+
+export const RELAY_MODEL_TIERS: readonly RelayModelTier[] = ["frontier", "standard", "small"];
+
+/**
+ * Model families. A reviewer and the final check are never of the family of the code they judge, since a model is
+ * more likely to accept its own family's mistakes.
+ */
+export type RelayModelFamily =
+	| "Kimi"
+	| "GLM"
+	| "Qwen"
+	| "Mistral"
+	| "DeepSeek"
+	| "OpenAI"
+	| "NVIDIA"
+	| "Anthropic"
+	| (string & {});
+
+export interface RelayCaching {
+	/**
+	 * `implicit`: Bedrock caches repeated prefixes by itself. `explicit`: it caches at the request's cache points.
+	 * `none`: measured not to cache. `unknown`: no card or run says either way, so Relay counts no cache.
+	 */
+	mode: "implicit" | "explicit" | "none" | "unknown";
+	/** Whether Relay sends Converse `cachePoint` blocks: only where AWS says Converse takes them for this model. */
+	cachePoint: boolean;
+	/** AWS list price of a cached input token, per million, when it is published. */
+	cacheRead?: number;
+	/** Where this comes from. */
+	source: string;
+}
+
+export interface RelayRosterEntry {
+	slug: string;
+	label: string;
+	tier: RelayModelTier;
+	family: RelayModelFamily;
+	/** AWS list price, US dollars per million tokens. The customer pays this times `RELAY_MODELS_MARKUP`. */
+	listPrice: { input: number; output: number };
+	/** What the customer pays per million tokens, when the live roster said it; list times 1.25 otherwise. */
+	price?: { input: number; output: number };
+	contextWindow: number;
+	maxTokens: number;
+	/**
+	 * Prompt caching on Bedrock, from AWS's model cards and Relay's own runs (17 Nov 2026). An agent resends 60k to 70k
+	 * tokens of context on every call, so this decides what a long task costs more than the list price does.
+	 */
+	caching: RelayCaching;
+	/** Relay's exam of 17 Nov 2026: of 7 (6 coding problems with hidden tests and a tool-use check), how many it solved. */
+	exam?: number;
+	/** Whether the gateway can call it today. Off entries are kept so turning one on is a one-line change. */
+	on: boolean;
+}
+
+/*
+ * Caching, read 17 Nov 2026. Bedrock's prompt caching page lists no model of the ten for explicit (cachePoint) caching
+ * on Converse. Kimi K3's model card: implicit caching by default; explicit caching on Responses, Chat Completions and
+ * InvokeModel, and "Converse doesn't support explicit caching for this model". Kimi K3.1 lists a cache-read price of
+ * $0.22 per million. A real agent run on Qwen3 Coder Next (bedrock-mantle) cached 0 of 11.9 million prompt tokens.
+ * Nothing else was found, so the rest are "unknown" and counted with no cache.
+ */
+const IMPLICIT_KIMI_K31: RelayCaching = {
+	mode: "implicit",
+	cachePoint: false,
+	cacheRead: 0.22,
+	source: "Bedrock lists a cache-read price of $0.22/M; Converse takes no cache points for Kimi (Kimi K3's card)",
+};
+const IMPLICIT_KIMI_K3: RelayCaching = {
+	mode: "implicit",
+	cachePoint: false,
+	source:
+		"Kimi K3's model card: implicit caching by default, no explicit caching on Converse; no cache-read price found",
+};
+const MEASURED_NONE: RelayCaching = {
+	mode: "none",
+	cachePoint: false,
+	source: "a real agent run cached 0 of 11.9M prompt tokens (bedrock-mantle, 17 Nov 2026)",
+};
+const UNKNOWN: RelayCaching = {
+	mode: "unknown",
+	cachePoint: false,
+	source: "not on Bedrock's prompt caching list, and no model card or run says either way",
+};
+const EXPLICIT_LISTED: RelayCaching = {
+	mode: "explicit",
+	cachePoint: true,
+	source: "on Bedrock's prompt caching list for explicit cache points",
+};
+
+/**
+ * THE BUILT-IN ROSTER, best first within each tier (the order a same-tier fallback walks). Context windows and output
+ * limits are the providers' published figures as of 17 Nov 2026; the live roster may correct them.
+ */
+export const RELAY_ROSTER: readonly RelayRosterEntry[] = [
+	entry("kimi-k3.1", "Kimi K3.1", "frontier", "Kimi", 4.4, 22, 256_000, 32_768, IMPLICIT_KIMI_K31, 7),
+	entry("kimi-k3", "Kimi K3", "frontier", "Kimi", 3, 15, 256_000, 32_768, IMPLICIT_KIMI_K3, 7),
+	entry("glm-5", "GLM-5", "standard", "GLM", 1, 3.2, 200_000, 32_768, UNKNOWN, 7),
+	entry("qwen3-coder-next", "Qwen3 Coder Next", "standard", "Qwen", 0.5, 1.2, 256_000, 32_768, MEASURED_NONE, 7),
+	entry("devstral-2", "Devstral 2", "standard", "Mistral", 0.4, 2, 256_000, 32_768, UNKNOWN, 6),
+	entry("deepseek-v3.2", "DeepSeek V3.2", "standard", "DeepSeek", 0.62, 1.85, 163_840, 32_768, UNKNOWN, 6),
+	entry("glm-4.7", "GLM-4.7", "standard", "GLM", 0.6, 2.2, 200_000, 32_768, UNKNOWN, 6),
+	entry("gpt-oss-120b", "gpt-oss-120b", "small", "OpenAI", 0.15, 0.6, 128_000, 32_768, UNKNOWN, 7),
+	entry("nemotron-super-3", "Nemotron Super 3", "small", "NVIDIA", 0.15, 0.65, 128_000, 32_768, UNKNOWN, 6),
+	entry("qwen3-coder-30b", "Qwen3 Coder 30B", "small", "Qwen", 0.15, 0.6, 256_000, 32_768, UNKNOWN, 5),
+	// Kept off until AWS allows them on Relay's account. Bedrock's caching page lists all three for Converse cache points.
+	entry(
+		"claude-opus-5-5",
+		"Claude Opus 5.5",
+		"frontier",
+		"Anthropic",
+		5,
+		25,
+		200_000,
+		64_000,
+		EXPLICIT_LISTED,
+		undefined,
+		false,
+	),
+	entry(
+		"claude-sonnet-5-5",
+		"Claude Sonnet 5.5",
+		"frontier",
+		"Anthropic",
+		3,
+		15,
+		200_000,
+		64_000,
+		EXPLICIT_LISTED,
+		undefined,
+		false,
+	),
+	entry("gpt-6.1-sol", "GPT-6.1 Sol", "frontier", "OpenAI", 2, 10, 272_000, 64_000, EXPLICIT_LISTED, undefined, false),
+];
+
+function entry(
+	slug: string,
+	label: string,
+	tier: RelayModelTier,
+	family: RelayModelFamily,
+	input: number,
+	output: number,
+	contextWindow: number,
+	maxTokens: number,
+	caching: RelayCaching,
+	exam?: number,
+	on = true,
+): RelayRosterEntry {
+	return {
+		slug,
+		label,
+		tier,
+		family,
+		listPrice: { input, output },
+		contextWindow,
+		maxTokens,
+		caching,
+		...(exam !== undefined ? { exam } : {}),
+		on,
+	};
+}
+
+/** The gateway's base URL: `RELAY_MODELS_URL` when set, else relayevals.com's. Never ends in a slash. */
+export function relayModelsBaseUrl(
+	env: Record<string, string | undefined> = typeof process === "undefined" ? {} : process.env,
+): string {
+	const configured = env[RELAY_MODELS_URL_ENV]?.trim();
+	return (configured && configured.length > 0 ? configured : RELAY_MODELS_DEFAULT_URL).replace(/\/+$/u, "");
+}
+
+/** What a customer pays per million tokens: list price plus 25%, to the tenth of a cent. */
+export function relayCustomerPrice(listPrice: { input: number; output: number }): { input: number; output: number } {
+	const round = (value: number) => Math.round(value * RELAY_MODELS_MARKUP * 1000) / 1000;
+	return { input: round(listPrice.input), output: round(listPrice.output) };
+}
+
+/** What a customer pays per million tokens for a roster entry: the live roster's price, else list plus 25%. */
+export function relayEntryPrice(entry: RelayRosterEntry): { input: number; output: number } {
+	return entry.price ?? relayCustomerPrice(entry.listPrice);
+}
+
+/** What a customer pays per million cached input tokens, when the model caches and the price is known. */
+export function relayEntryCacheReadPrice(entry: RelayRosterEntry): number | undefined {
+	const { caching } = entry;
+	if ((caching.mode !== "implicit" && caching.mode !== "explicit") || caching.cacheRead === undefined)
+		return undefined;
+	return Math.round(caching.cacheRead * RELAY_MODELS_MARKUP * 1000) / 1000;
+}
+
+/**
+ * The shape of an agent's task, by difficulty: model calls, the context each resends, and what each writes. Starting
+ * estimates from 17 Nov 2026 (a long task resent 60k to 70k tokens a call, 11.9M in all); measured costs replace them
+ * once auto has results here (D-117).
+ */
+export const RELAY_TASK_SHAPES: Readonly<
+	Record<"easy" | "medium" | "hard", { calls: number; contextTokens: number; outputTokens: number }>
+> = {
+	easy: { calls: 10, contextTokens: 40_000, outputTokens: 800 },
+	medium: { calls: 30, contextTokens: 60_000, outputTokens: 1_000 },
+	hard: { calls: 120, contextTokens: 65_000, outputTokens: 1_200 },
+};
+
+/** The share of a call's context a caching model reads from its cache: all but what the last turn added. */
+export const RELAY_CACHED_SHARE = 0.9;
+
+/**
+ * What a task this hard is likely to cost a customer on a model, counting the cache only where the model caches and its
+ * cache price is known; every other model pays the full input price for every resent token.
+ */
+export function relayTaskEstimateUsd(entry: RelayRosterEntry, difficulty: "easy" | "medium" | "hard"): number {
+	const shape = RELAY_TASK_SHAPES[difficulty];
+	const price = relayEntryPrice(entry);
+	const cacheRead = relayEntryCacheReadPrice(entry);
+	const inputPerToken =
+		cacheRead === undefined ? price.input : RELAY_CACHED_SHARE * cacheRead + (1 - RELAY_CACHED_SHARE) * price.input;
+	const perCall = (shape.contextTokens * inputPerToken + shape.outputTokens * price.output) / 1_000_000;
+	return Math.round(shape.calls * perCall * 100) / 100;
+}
+
+/** A model's family from its slug, for a model the built-in roster does not know. */
+export function relayFamilyOf(slug: string): RelayModelFamily {
+	const bare = relaySlugOf(slug).toLowerCase();
+	if (bare.startsWith("kimi")) return "Kimi";
+	if (bare.startsWith("glm")) return "GLM";
+	if (bare.startsWith("qwen")) return "Qwen";
+	if (bare.startsWith("devstral") || bare.startsWith("mistral") || bare.startsWith("codestral")) return "Mistral";
+	if (bare.startsWith("deepseek")) return "DeepSeek";
+	if (bare.startsWith("gpt") || bare.startsWith("o3") || bare.startsWith("o4")) return "OpenAI";
+	if (bare.startsWith("nemotron")) return "NVIDIA";
+	if (bare.startsWith("claude")) return "Anthropic";
+	return bare.split(/[-.]/u)[0] ?? bare;
+}
+
+/** The built-in entry for a slug (a `relay/` prefix is allowed), on or off. */
+export function relayRosterEntry(
+	slug: string,
+	roster: readonly RelayRosterEntry[] = RELAY_ROSTER,
+): RelayRosterEntry | undefined {
+	const bare = relaySlugOf(slug);
+	return roster.find((each) => each.slug === bare);
+}
+
+/** `relay/glm-5` or `glm-5` → `glm-5`. */
+export function relaySlugOf(name: string): string {
+	return name.startsWith(`${RELAY_MODELS_PROVIDER}/`) ? name.slice(RELAY_MODELS_PROVIDER.length + 1) : name;
+}
+
+/** Whether `provider/id` names a Relay model. */
+export function isRelayModelName(name: string | undefined): boolean {
+	return typeof name === "string" && name.startsWith(`${RELAY_MODELS_PROVIDER}/`);
+}
+
+/** "Qwen3 Coder Next" for `relay/qwen3-coder-next`; the slug itself for one the roster does not know. */
+export function relayModelLabel(name: string, roster: readonly RelayRosterEntry[] = RELAY_ROSTER): string {
+	return relayRosterEntry(name, roster)?.label ?? relaySlugOf(name);
+}
+
+/**
+ * Where a model that cannot be called now goes next: the other models of its tier that are on, in roster order after
+ * it (then the ones before it), never a model of another tier. `allowed` leaves out what this account may not use.
+ */
+export function relaySameTierFallbacks(
+	slug: string,
+	roster: readonly RelayRosterEntry[] = RELAY_ROSTER,
+	allowed: (entry: RelayRosterEntry) => boolean = () => true,
+): string[] {
+	const bare = relaySlugOf(slug);
+	const own = roster.find((each) => each.slug === bare);
+	if (!own) return [];
+	const tier = roster.filter((each) => each.tier === own.tier);
+	const at = tier.findIndex((each) => each.slug === bare);
+	const ordered = [...tier.slice(at + 1), ...tier.slice(0, at)];
+	return ordered.filter((each) => each.on && allowed(each)).map((each) => each.slug);
+}
+
+/* ── the gateway's errors ─────────────────────────────────────────────────── */
+
+/**
+ * The gateway's answers that are not a model's reply, one code each. Screens catch these by code: a running-low or
+ * at-zero screen for `out_of_credits`, the plans screen for `tier`, the task's spend limit for `task_limit`.
+ */
+export type RelayModelsErrorCode =
+	| "models_off"
+	| "signed_out"
+	| "out_of_credits"
+	| "tier"
+	| "task_limit"
+	| "rate_limited"
+	| "model_unavailable"
+	| "unknown";
+
+export interface RelayModelsErrorDetails {
+	code: RelayModelsErrorCode;
+	status?: number;
+	/** `out_of_credits`: what is left, in dollars of credit, and when monthly credits refill (ISO date), when said. */
+	balance?: number;
+	refillsOn?: string;
+	/** `tier`: the tier the model needs ("frontier"). */
+	tier?: string;
+	/** `task_limit`: what the task has spent and its limit, in dollars. */
+	spent?: number;
+	limit?: number;
+	/** The model the request was for (a slug). */
+	model?: string;
+	/** The person picked this model by hand (/model): it is never swapped for another, so the task stops instead. */
+	handPicked?: boolean;
+}
+
+/**
+ * The request header that says a model was picked by hand: the provider then never moves it to another model of its
+ * tier. Sent by the coding agent's model registry.
+ */
+export const RELAY_HAND_PICKED_HEADER = "x-relay-fallback";
+export const RELAY_HAND_PICKED_VALUE = "none";
+
+/** The prefix every Relay models error's provider type carries in a session's diagnostics: `relay:out_of_credits`. */
+export const RELAY_MODELS_ERROR_PREFIX = "relay:";
+
+/** A typed gateway error. Its message is one plain line a person can act on. */
+export class RelayModelsError extends Error {
+	readonly details: RelayModelsErrorDetails;
+
+	constructor(details: RelayModelsErrorDetails, message: string = relayModelsErrorLine(details)) {
+		super(message);
+		this.name = "RelayModelsError";
+		this.details = details;
+	}
+
+	get code(): RelayModelsErrorCode {
+		return this.details.code;
+	}
+
+	/** Whether the next model of the same tier may answer instead: the model, not the account, is the problem. */
+	get fallsBack(): boolean {
+		return this.details.code === "model_unavailable" || this.details.code === "rate_limited";
+	}
+}
+
+/** The gateway's JSON error body and HTTP status, as a typed error. Reads the body defensively. */
+export function relayModelsErrorFrom(status: number | undefined, body: unknown, model?: string): RelayModelsError {
+	const record = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
+	const nested =
+		typeof record.error === "object" && record.error !== null ? (record.error as Record<string, unknown>) : undefined;
+	const source = nested ?? record;
+	const said = [source.code, source.error, record.error, source.type].find(
+		(value): value is string => typeof value === "string",
+	);
+	const code = codeOf(status, said);
+	const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
+	const str = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
+	const details: RelayModelsErrorDetails = { code };
+	if (status !== undefined) details.status = status;
+	const balance = num(source.balance);
+	if (balance !== undefined) details.balance = balance;
+	const refillsOn = str(source.refillsOn) ?? str(source.refills_on);
+	if (refillsOn) details.refillsOn = refillsOn;
+	const tier = str(source.tier);
+	if (tier) details.tier = tier;
+	const spent = num(source.spent);
+	if (spent !== undefined) details.spent = spent;
+	const limit = num(source.limit);
+	if (limit !== undefined) details.limit = limit;
+	if (model) details.model = relaySlugOf(model);
+	return new RelayModelsError(details);
+}
+
+function codeOf(status: number | undefined, said: string | undefined): RelayModelsErrorCode {
+	const word = said?.toLowerCase();
+	if (word === "models_off") return "models_off";
+	if (word === "out_of_credits") return "out_of_credits";
+	if (word === "tier") return "tier";
+	if (word === "task_limit") return "task_limit";
+	if (word === "model_unavailable") return "model_unavailable";
+	if (word === "rate_limited" || word === "too_many_requests") return "rate_limited";
+	if (status === 401) return "signed_out";
+	if (status === 402) return "out_of_credits";
+	if (status === 429) return "rate_limited";
+	if (status === 503) return "model_unavailable";
+	return "unknown";
+}
+
+const usd = (value: number) => `$${value.toFixed(2)}`;
+
+/** One plain line for a gateway error, naming what to do. */
+export function relayModelsErrorLine(details: RelayModelsErrorDetails): string {
+	const model = details.model ? (relayRosterEntry(details.model)?.label ?? details.model) : "This Relay model";
+	switch (details.code) {
+		case "models_off":
+			return "Relay models are switched off right now. Your own plans and keys still work.";
+		case "signed_out":
+			return "Relay models need you signed in. Run relay login, then try again.";
+		case "out_of_credits": {
+			const left = details.balance !== undefined ? ` (${usd(details.balance)} left)` : "";
+			const refill = details.refillsOn ? ` Monthly credits refill on ${details.refillsOn}.` : "";
+			return `You are out of Relay credits${left}. Add credits with relay topup.${refill} Your own plans and keys still work.`;
+		}
+		case "tier":
+			return `${model} needs a paid plan${details.tier ? ` (${details.tier} models)` : ""}. See relay plans, or pick a small or standard model.`;
+		case "task_limit":
+			return details.spent !== undefined && details.limit !== undefined
+				? `This task reached its spend limit: ${usd(details.spent)} of ${usd(details.limit)}. Raise the limit to go on.`
+				: "This task reached its spend limit. Raise the limit to go on.";
+		case "rate_limited":
+			return details.handPicked
+				? `${model}, the model you picked, is busy right now (too many requests). Pick another with /model, or try again shortly.`
+				: `${model} is busy right now (too many requests). Relay tries again shortly.`;
+		case "model_unavailable":
+			return details.handPicked
+				? `${model}, the model you picked, cannot be reached right now. Pick another with /model.`
+				: `${model} cannot be reached right now.`;
+		default:
+			return `Relay's model service answered with an error${details.status ? ` (HTTP ${details.status})` : ""}.`;
+	}
+}
+
+/**
+ * The typed error behind a failed reply, from what a session keeps: an assistant message's `provider_stream_failure`
+ * diagnostic, or the diagnostic's details themselves. Undefined when the failure was not a Relay models error.
+ */
+export function relayModelsErrorOf(value: unknown): RelayModelsError | undefined {
+	const details = detailsFrom(value);
+	if (!details) return undefined;
+	const type = details.providerErrorType;
+	if (typeof type !== "string" || !type.startsWith(RELAY_MODELS_ERROR_PREFIX)) return undefined;
+	const relay = typeof details.relay === "object" && details.relay !== null ? details.relay : {};
+	const code = type.slice(RELAY_MODELS_ERROR_PREFIX.length) as RelayModelsErrorCode;
+	return new RelayModelsError({ ...(relay as Partial<RelayModelsErrorDetails>), code });
+}
+
+function detailsFrom(value: unknown): Record<string, unknown> | undefined {
+	if (typeof value !== "object" || value === null) return undefined;
+	const record = value as Record<string, unknown>;
+	if (Array.isArray(record.diagnostics)) {
+		const failure = (record.diagnostics as Array<Record<string, unknown>>).find(
+			(each) => each?.type === "provider_stream_failure",
+		);
+		return typeof failure?.details === "object" && failure.details !== null
+			? (failure.details as Record<string, unknown>)
+			: undefined;
+	}
+	return record;
+}

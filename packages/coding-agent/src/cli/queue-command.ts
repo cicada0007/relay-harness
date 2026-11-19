@@ -10,6 +10,7 @@ import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { isRelayModelName, RELAY_MODELS_PROVIDER } from "@relay/ai";
 import {
 	ActionsCheckRunner,
 	AUTONOMY_LEVELS,
@@ -181,6 +182,9 @@ import { type PlanFreshness, type PlanState, refusalLine } from "../core/relay-a
 import { spendGateHolds, spendGateNeedsYou, spendGateState } from "../core/relay-account/spend.js";
 import { cachedTeamPolicy } from "../core/relay-account/team-policy.js";
 import { reportSessionUsageInBackground } from "../core/relay-account/usage.js";
+import { RelayCombination } from "../core/relay-models/combination.js";
+import { relayFinalCheck } from "../core/relay-models/picks.js";
+import { refreshRelayRoster, relayModelsState } from "../core/relay-models/roster.js";
 import { SANDBOX_IMAGE_NOTICE, SandboxCheckRunner } from "../core/sandbox/check-runner.js";
 import { e2bEstimateNote, e2bTasksEnabled, setUpE2BTasks } from "../core/sandbox/e2b-tasks.js";
 import { relaySandboxAccess } from "../core/sandbox/relay-sandboxes.js";
@@ -829,6 +833,8 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 			model: resolveModel(routing.registry, routing.policy.tiers.decider),
 			registry: routing.registry,
 			onRefused: (model, refusal) => routing.replaceDecider(model, refusal),
+			// D-117: planning a whole request, before any task exists: counted under the request's own id.
+			relayTask: { id: `request-${createHash("sha256").update(request).digest("hex").slice(0, 12)}` },
 		},
 		request,
 		{ ...(await readPlanContext(identity.path)), ...(setUp ? { note: SET_UP_PLAN_NOTE } : {}) },
@@ -1760,6 +1766,9 @@ async function runForeground(
 			? waitingModels(modelWatch, connectedIn(services.modelRegistry)).map((entry) => entry.model)
 			: [];
 		for (const name of newModels) log(newModelWords(name));
+		// D-117: what Relay's model service offers this account, asked (at most hourly) before routing, so a person with
+		// no model of their own gets Relay models.
+		await refreshRelayRoster({ agentDir: getAgentDir() }).catch(() => undefined);
 		const routing = await loadRouting({
 			settings: services.settingsManager,
 			registry: services.modelRegistry,
@@ -1797,6 +1806,24 @@ async function runForeground(
 			});
 		}
 		const defaultModel = routing.defaultModel;
+		// D-117: Relay's own agent works on Relay models when nothing of the person's own can run (the default model fell
+		// to one, rather than the person choosing it with /model): auto then picks a model for each task's job.
+		const relayRun =
+			isRelayModelName(routing.defaultModel) &&
+			services.settingsManager.getDefaultProvider() !== RELAY_MODELS_PROVIDER;
+		const relayCombination = relayRun ? new RelayCombination() : undefined;
+		const relayCall = (name: string) => {
+			try {
+				return { model: resolveModel(routing.registry, name), registry: routing.registry };
+			} catch {
+				return undefined;
+			}
+		};
+		if (relayRun) {
+			log(
+				"Relay's own agent works on Relay models, paid from your Relay credits: no model of your own is set, so auto picks one for each task.",
+			);
+		}
 		// D-46: the Decider's share of the spend cap, and no limit without a cap.
 		const deciderBudgetUsd =
 			spendCapUsd === undefined ? undefined : Math.round(spendCapUsd * routing.policy.deciderShare * 1e6) / 1e6;
@@ -1971,7 +1998,7 @@ async function runForeground(
 					source: tildePath(join(dir, "queue.json")),
 				})
 			: undefined;
-		const reviewer = decider ? new QueueReviewer({ routing, budget, log }) : undefined;
+		const reviewer = decider ? new QueueReviewer({ routing, budget, log, runId }) : undefined;
 		const draft = policy.autonomy.value === "propose";
 		// D-64, C13: the version of the team policy whose ceilings this run started under.
 		const teamPolicyVersion = cachedTeamPolicy()?.version;
@@ -2009,7 +2036,12 @@ async function runForeground(
 						return new QueueTaskRunner({
 							...runnerOptions,
 							controlSince: since,
-							...(arm.model === "default" ? {} : { model: arm.model }),
+							// D-117: on Relay models, a "default" Relay arm runs on auto's pick for the task.
+							...(arm.model !== "default"
+								? { model: arm.model }
+								: arm.auto?.model
+									? { model: arm.auto.model }
+									: {}),
 							// Round 3: from the repository's runnable snapshot when it is current (D-98, D-100).
 							...(arm.where === "e2b" && e2bTasks
 								? { taskSandbox: (request: RunRequest) => e2bTasks.open(request, start?.snapshotId) }
@@ -2065,6 +2097,16 @@ async function runForeground(
 							model: resolveModel(routing.registry, verifierModel(routing.policy.tiers)),
 							registry: routing.registry,
 						}),
+						...(relayRun
+							? {
+									relayModels: {
+										state: () => relayModelsState({ agentDir: getAgentDir() }),
+										call: relayCall,
+										...(services.settingsManager.getMetaRace() ? { race: true } : {}),
+										...(relayCombination ? { combination: relayCombination } : {}),
+									},
+								}
+							: {}),
 						log,
 					}),
 					// D-107: Claude Code and Codex arms on the person's plan run on a share of it, readings go into the
@@ -2188,10 +2230,29 @@ async function runForeground(
 			...(metaEnabled() && metaVerifyEnabled()
 				? {
 						finalChecker: new QueueFinalCheck({
-							call: () => ({
-								model: resolveModel(routing.registry, verifierModel(routing.policy.tiers)),
-								registry: routing.registry,
-							}),
+							call: () => {
+								// D-117: on Relay models, a model of a family none of the kept pieces was written in.
+								const state = relayRun ? relayModelsState({ agentDir: getAgentDir() }) : undefined;
+								const relay =
+									state?.on && relayCombination
+										? relayFinalCheck(state, relayCombination.codeModels())
+										: undefined;
+								const call = relay ? relayCall(relay) : undefined;
+								// D-117: the whole request's check, counted under the run's id and its spend cap.
+								const relayTask = {
+									id: runId,
+									...(spendCapUsd !== undefined ? { limitUsd: () => spendCapUsd } : {}),
+								};
+								if (call && relay) {
+									relayCombination?.recordFinalCheck(relay);
+									return { ...call, relayTask };
+								}
+								return {
+									model: resolveModel(routing.registry, verifierModel(routing.policy.tiers)),
+									registry: routing.registry,
+									relayTask,
+								};
+							},
 							log,
 						}),
 					}
@@ -2258,6 +2319,13 @@ async function runForeground(
 			`finished (${why}): ${summary.verified - partly} verified, ${partly > 0 ? `${partly} partly proven, ` : ""}${summary.parked} set aside, ${summary.retried} retried, ${summary.interrupted} interrupted${summary.paused ? ` (${summary.paused} paused)` : ""}, ${summary.cancelled ?? 0} cancelled, ${formatUsd(summary.costUsd)} spent`,
 		);
 		for (const line of proofSummary(summary).lines) log(line);
+		// D-117: how the run combined Relay models, when it worked on them.
+		if (relayCombination) {
+			const planned = (await store.read()).tasks.some((task) => task.planId !== undefined);
+			if (planned) relayCombination.setPlanner(routing.policy.tiers.decider);
+			const combined = relayCombination.words();
+			if (combined) log(`Relay models: ${combined}.`);
+		}
 		if (contract) {
 			// F6 (REPO-12): the task the person ran from the contract, as its attempt records left it.
 			const task = (await store.read()).tasks.find((each) => each.id === contract.taskId);

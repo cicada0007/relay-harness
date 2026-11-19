@@ -1,0 +1,99 @@
+/**
+ * Relay models in the model registry (D-117): listed under the `relay` provider while `relayModelsState` says they are
+ * offered, signed in with the Relay account's token, each call carrying the task, its spend limit and the machine.
+ */
+
+import {
+	type Api,
+	configureRelayModels,
+	type Model,
+	RELAY_MODELS_API,
+	RELAY_MODELS_PROVIDER,
+	relayEntryCacheReadPrice,
+	relayEntryPrice,
+	relayModelsBaseUrl,
+} from "@relay/ai";
+import { APP_NAME } from "../../config.js";
+import { loadRelayAccount, relayAccountPath } from "../relay-account/store.js";
+import type { RelayModelOffer, RelayModelsState } from "./roster.js";
+
+export const RELAY_MODELS_PROVIDER_NAME = "Relay models";
+
+/** The task a session works, for the gateway: its id and its spend limit in dollars, read at each call. */
+export interface RelayTaskContext {
+	id: string;
+	limitUsd?: () => number | undefined;
+}
+
+/** The registry's models for an account's roster: every model that is on, at the customer's price. */
+export function relayRegistryModels(state: RelayModelsState, env: NodeJS.ProcessEnv = process.env): Model<Api>[] {
+	if (!state.on) return [];
+	const baseUrl = relayModelsBaseUrl(env);
+	return state.models.map((offer) => {
+		const price = relayEntryPrice(offer);
+		// A cached token at its published cache price where the model caches; else at the input price, an upper bound.
+		const cacheRead = relayEntryCacheReadPrice(offer) ?? price.input;
+		return {
+			id: offer.slug,
+			name: offer.label,
+			api: RELAY_MODELS_API,
+			provider: RELAY_MODELS_PROVIDER,
+			baseUrl,
+			reasoning: false,
+			input: ["text"],
+			cost: { input: price.input, output: price.output, cacheRead, cacheWrite: price.input },
+			contextWindow: offer.contextWindow,
+			maxTokens: offer.maxTokens,
+		} as Model<Api>;
+	});
+}
+
+/** Tells the provider which models this account may use, for its same-tier fallback. */
+export function configureRelayProvider(state: RelayModelsState): void {
+	if (!state.on) {
+		configureRelayModels({});
+		return;
+	}
+	const allowed = new Set(state.models.filter((offer) => offer.allowed).map((offer) => offer.slug));
+	configureRelayModels({ roster: state.models, allowed: (entry) => allowed.has(entry.slug) });
+}
+
+/** Why this account cannot use a model of its roster, in one line; undefined when it can. */
+export function relayUnavailableReason(state: RelayModelsState, id: string): string | undefined {
+	if (!state.on) return undefined;
+	const offer = state.models.find((each) => each.slug === id);
+	if (!offer || offer.allowed) return undefined;
+	return state.plan === "free"
+		? `is a ${offer.tier} model, and Free plans use small and standard Relay models (see ${APP_NAME} plans)`
+		: `is not part of this account's plan (see ${APP_NAME} plans)`;
+}
+
+/** The account's token and Relay's headers for one call, or why there are none. */
+export function relayRequestAuth(
+	agentDir: string,
+	task: RelayTaskContext | undefined,
+): { ok: true; apiKey: string; headers: Record<string, string> } | { ok: false; error: string } {
+	const account = loadRelayAccount(relayAccountPath(agentDir));
+	if (!account?.server) {
+		return { ok: false, error: `Relay models need you signed in to Relay. Run ${APP_NAME} login.` };
+	}
+	const headers: Record<string, string> = { "x-relay-machine": account.producerId, ...relayTaskHeaders(task) };
+	return { ok: true, apiKey: account.token, headers };
+}
+
+/**
+ * The task a call is made for, as Relay's gateway reads it: its id (a queue task's, or the run's for a call about the
+ * whole request) and its spend limit, so the gateway counts the call against that limit.
+ */
+export function relayTaskHeaders(task: RelayTaskContext | undefined): Record<string, string> {
+	if (!task) return {};
+	const headers: Record<string, string> = { "x-relay-task": task.id };
+	const limit = task.limitUsd?.();
+	if (limit !== undefined && Number.isFinite(limit)) headers["x-relay-task-limit-usd"] = limit.toFixed(2);
+	return headers;
+}
+
+/** The offers of a tier this account may use, best first. */
+export function allowedOffers(state: RelayModelsState): RelayModelOffer[] {
+	return state.on ? state.models.filter((offer) => offer.allowed) : [];
+}

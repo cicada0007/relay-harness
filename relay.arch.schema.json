@@ -1292,6 +1292,252 @@
 				"learnSchedule": {
 					"type": "string",
 					"description": "Set here: Relay reads this value from relay.arch. When the background service rebuilds each repository's router table and writes the week's note, as relay schedule reads a cron (D-101)."
+				},
+				"relayModels": {
+					"type": "object",
+					"required": [
+						"picks",
+						"planner",
+						"finalCheck",
+						"helpers"
+					],
+					"properties": {
+						"picks": {
+							"type": "object",
+							"required": [
+								"easy",
+								"medium",
+								"hard"
+							],
+							"properties": {
+								"easy": {
+									"type": "object",
+									"required": [
+										"coder",
+										"retry",
+										"reviewer"
+									],
+									"properties": {
+										"coder": {
+											"type": "string",
+											"minLength": 1,
+											"pattern": "^[a-z0-9][a-z0-9.-]*$"
+										},
+										"retry": {
+											"type": "string",
+											"minLength": 1,
+											"pattern": "^[a-z0-9][a-z0-9.-]*$"
+										},
+										"reviewer": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"minLength": 1,
+												"pattern": "^[a-z0-9][a-z0-9.-]*$"
+											},
+											"minItems": 1,
+											"description": "In order: the first this account may use whose family is not the family of the code it reviews."
+										}
+									},
+									"additionalProperties": false
+								},
+								"medium": {
+									"type": "object",
+									"required": [
+										"coder",
+										"retry",
+										"reviewer"
+									],
+									"properties": {
+										"coder": {
+											"type": "string",
+											"minLength": 1,
+											"pattern": "^[a-z0-9][a-z0-9.-]*$"
+										},
+										"retry": {
+											"type": "string",
+											"minLength": 1,
+											"pattern": "^[a-z0-9][a-z0-9.-]*$"
+										},
+										"reviewer": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"minLength": 1,
+												"pattern": "^[a-z0-9][a-z0-9.-]*$"
+											},
+											"minItems": 1,
+											"description": "In order: the first this account may use whose family is not the family of the code it reviews."
+										}
+									},
+									"additionalProperties": false
+								},
+								"hard": {
+									"type": "object",
+									"required": [
+										"coder",
+										"retry",
+										"reviewer"
+									],
+									"properties": {
+										"coder": {
+											"type": "string",
+											"minLength": 1,
+											"pattern": "^[a-z0-9][a-z0-9.-]*$"
+										},
+										"retry": {
+											"type": "string",
+											"minLength": 1,
+											"pattern": "^[a-z0-9][a-z0-9.-]*$"
+										},
+										"reviewer": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"minLength": 1,
+												"pattern": "^[a-z0-9][a-z0-9.-]*$"
+											},
+											"minItems": 1,
+											"description": "In order: the first this account may use whose family is not the family of the code it reviews."
+										}
+									},
+									"additionalProperties": false
+								}
+							},
+							"additionalProperties": false
+						},
+						"free": {
+							"type": "object",
+							"properties": {
+								"easy": {
+									"type": "object",
+									"required": [
+										"coder",
+										"retry",
+										"reviewer"
+									],
+									"properties": {
+										"coder": {
+											"type": "string",
+											"minLength": 1,
+											"pattern": "^[a-z0-9][a-z0-9.-]*$"
+										},
+										"retry": {
+											"type": "string",
+											"minLength": 1,
+											"pattern": "^[a-z0-9][a-z0-9.-]*$"
+										},
+										"reviewer": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"minLength": 1,
+												"pattern": "^[a-z0-9][a-z0-9.-]*$"
+											},
+											"minItems": 1,
+											"description": "In order: the first this account may use whose family is not the family of the code it reviews."
+										}
+									},
+									"additionalProperties": false
+								},
+								"medium": {
+									"type": "object",
+									"required": [
+										"coder",
+										"retry",
+										"reviewer"
+									],
+									"properties": {
+										"coder": {
+											"type": "string",
+											"minLength": 1,
+											"pattern": "^[a-z0-9][a-z0-9.-]*$"
+										},
+										"retry": {
+											"type": "string",
+											"minLength": 1,
+											"pattern": "^[a-z0-9][a-z0-9.-]*$"
+										},
+										"reviewer": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"minLength": 1,
+												"pattern": "^[a-z0-9][a-z0-9.-]*$"
+											},
+											"minItems": 1,
+											"description": "In order: the first this account may use whose family is not the family of the code it reviews."
+										}
+									},
+									"additionalProperties": false
+								},
+								"hard": {
+									"type": "object",
+									"required": [
+										"coder",
+										"retry",
+										"reviewer"
+									],
+									"properties": {
+										"coder": {
+											"type": "string",
+											"minLength": 1,
+											"pattern": "^[a-z0-9][a-z0-9.-]*$"
+										},
+										"retry": {
+											"type": "string",
+											"minLength": 1,
+											"pattern": "^[a-z0-9][a-z0-9.-]*$"
+										},
+										"reviewer": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"minLength": 1,
+												"pattern": "^[a-z0-9][a-z0-9.-]*$"
+											},
+											"minItems": 1,
+											"description": "In order: the first this account may use whose family is not the family of the code it reviews."
+										}
+									},
+									"additionalProperties": false
+								}
+							},
+							"description": "Free plans' own rows, where they differ: Free plans use no frontier model."
+						},
+						"planner": {
+							"type": "array",
+							"items": {
+								"type": "string",
+								"minLength": 1,
+								"pattern": "^[a-z0-9][a-z0-9.-]*$"
+							},
+							"minItems": 1,
+							"description": "Who plans a long request into pieces: the first this account may use."
+						},
+						"finalCheck": {
+							"type": "array",
+							"items": {
+								"type": "string",
+								"minLength": 1,
+								"pattern": "^[a-z0-9][a-z0-9.-]*$"
+							},
+							"minItems": 1,
+							"description": "Who checks the combined result against the whole request (D-115): the first of a family none of the pieces was written in."
+						},
+						"helpers": {
+							"type": "array",
+							"items": {
+								"type": "string",
+								"minLength": 1,
+								"pattern": "^[a-z0-9][a-z0-9.-]*$"
+							},
+							"minItems": 1,
+							"description": "Who does the small jobs inside a task (finding files, reading code, summaries, titles, commit messages, the request check)."
+						}
+					},
+					"additionalProperties": false,
+					"description": "Set here: Relay reads this value from relay.arch. Which Relay model does each job of a task, when Relay's own agent works on Relay models because the person has no model of their own (D-117). Every relay.arch from the version that added it has it; an older one, read by relay arch diff, does not. The central improvement loop's routing lane may propose a change to it."
 				}
 			},
 			"additionalProperties": false,

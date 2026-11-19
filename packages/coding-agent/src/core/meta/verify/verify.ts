@@ -93,12 +93,14 @@ import { RELAY_ARCH } from "../../arch/relay-arch.generated.js";
 import type { RelayArchVerify } from "../../arch/schema.js";
 import type { DeciderCall } from "../../queue/decider.js";
 import { describeTaskDiff } from "../../queue/request-check.js";
+import type { RelayTaskContext } from "../../relay-models/registry.js";
 import type {
 	EarlyVerdict,
 	FinishedAttempt,
 	MetaTask,
 	PickResult,
 	ReproducingTest,
+	TaskDifficulty,
 	TaskProfile,
 	VerifierCheck,
 	Verify,
@@ -188,6 +190,10 @@ export interface VerifyOptions {
 	 * By default, from the models the verifier's registry can ask (`vendorReviewers`).
 	 */
 	reviewerFor?: ReviewerFor;
+	/** Added 17 Nov 2026 (D-117). The request check's model, when not the verifier's: on Relay models, the helper. */
+	helperCall?: DeciderCall;
+	/** Added 17 Nov 2026 (D-117). The reviewer of a change made on a Relay model: never of the code's family. */
+	relayReviewer?: (codeModel: string, difficulty: TaskDifficulty) => DeciderCall | undefined;
 	log?: (line: string) => void;
 }
 
@@ -327,6 +333,12 @@ class VerifyRun implements VerifySession {
 		(this.options.log ?? (() => {}))(line);
 	}
 
+	/** D-117: the task every check's model call is made for, which Relay's gateway counts it against. */
+	private relayTask(): RelayTaskContext {
+		const budget = this.task.budgetUsd;
+		return { id: this.task.id, limitUsd: () => (Number.isFinite(budget) && budget > 0 ? budget : undefined) };
+	}
+
 	/** What every check works with, on this signal. */
 	private async context(signal: AbortSignal | undefined): Promise<VerifyContext> {
 		const { options } = this;
@@ -340,7 +352,7 @@ class VerifyRun implements VerifySession {
 		return {
 			task: this.task,
 			profile: this.profile,
-			call: { ...options.call, ...(signal ? { signal } : {}) },
+			call: { ...options.call, ...(signal ? { signal } : {}), relayTask: this.relayTask() },
 			runner,
 			machine: options.machine ?? {},
 			commands: options.commands ?? EMPTY_COMMANDS,
@@ -349,6 +361,17 @@ class VerifyRun implements VerifySession {
 			timeoutMs: options.timeoutMs ?? RELAY_ARCH.checks.gateTimeoutMinutes * 60_000,
 			...(signal ? { signal } : {}),
 			log: (line) => this.log(line),
+			...(options.helperCall
+				? { helperCall: { ...options.helperCall, ...(signal ? { signal } : {}), relayTask: this.relayTask() } }
+				: {}),
+			...(options.relayReviewer
+				? {
+						relayReviewer: (codeModel: string) => {
+							const call = options.relayReviewer?.(codeModel, this.profile.difficulty);
+							return call ? { ...call, ...(signal ? { signal } : {}), relayTask: this.relayTask() } : undefined;
+						},
+					}
+				: {}),
 		};
 	}
 
@@ -787,7 +810,8 @@ async function checkAttemptFully(
 	const diff = await diffForModels(ctx, attempt);
 	const judged = await checkRequirements(ctx, requirements, diff, project);
 	// D-115: the request check, once, on every attempt, whichever agent made it.
-	const request = await requestCheck(ctx, diff);
+	// D-117: on Relay models, the helper asks it.
+	const request = await requestCheck(ctx.helperCall ? { ...ctx, call: ctx.helperCall } : ctx, diff);
 	return {
 		attempt,
 		checks: [...reproduce, ...project, integrity, ...judged, request],

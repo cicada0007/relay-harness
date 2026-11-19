@@ -5,24 +5,24 @@ import type { RelayArch } from "./schema.js";
 export const RELAY_ARCH: RelayArch = {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 25,
-	"hash": "2c792c032ac04b4b04bbe8cf5240f9be04c7b2846f733a2f97da14750d9782d9",
+	"version": 26,
+	"hash": "b5785e22e77d506149810c55994e8930ca0c0082ffefb99104cdeb00b880f3a2",
 	"prompts": [
 		{
 			"id": "session.base",
 			"words": "The system prompt of a top-level session, with the shipped skills installed.",
 			"file": "packages/coding-agent/src/core/prompts/rlm.ts",
 			"symbol": "buildRlmPrompt",
-			"chars": 11795,
-			"sha256": "31f111a3879d391c735a17b82a85a7ddc905704df3fb49c5677dd11aa1d0a452"
+			"chars": 11873,
+			"sha256": "fcb2b8d93af2395599574a8a5b5470f8ff6e9fd8cc060a9bb65fa6c7c8cd08e9"
 		},
 		{
 			"id": "session.child",
 			"words": "The system prompt of a child agent one level down.",
 			"file": "packages/coding-agent/src/core/prompts/rlm.ts",
 			"symbol": "buildRlmPrompt",
-			"chars": 11486,
-			"sha256": "52b5e3435b40a4e8ec4dbf9797b73d2eb3e3ddccbe52ad99dd47eddac3e25f5e"
+			"chars": 11564,
+			"sha256": "2e63af5594c3fbe9d6b1f8ce8474e17bf3263d54c0df4ee43e19b0aeca64f2e7"
 		},
 		{
 			"id": "session.delegation",
@@ -452,19 +452,25 @@ export const RELAY_ARCH: RelayArch = {
 				"openai-codex/gpt-6-astra",
 				"openai/gpt-6-astra",
 				"anthropic/claude-opus-5",
-				"openai-codex/gpt-5.5"
+				"openai-codex/gpt-5.5",
+				"relay/kimi-k3.1",
+				"relay/glm-5"
 			],
 			"strong": [
 				"anthropic/claude-sonnet-5-5",
 				"anthropic/claude-sonnet-5",
 				"anthropic/claude-opus-4-7",
 				"openai-codex/gpt-5.6-sol",
-				"openai-codex/gpt-5.6-terra"
+				"openai-codex/gpt-5.6-terra",
+				"relay/qwen3-coder-next",
+				"relay/glm-5"
 			],
 			"fast": [
 				"anthropic/claude-haiku-4-5",
 				"openai-codex/gpt-5.6-luna",
-				"openai-codex/gpt-5.6-terra"
+				"openai-codex/gpt-5.6-terra",
+				"relay/nemotron-super-3",
+				"relay/qwen3-coder-30b"
 			]
 		},
 		"suitability": [
@@ -922,7 +928,58 @@ export const RELAY_ARCH: RelayArch = {
 				"why": "Relay's start rule since 30 Oct 2026 (decision 10, race by default): tasks go to codex and claude, each signed in as you, and to Relay's own agent only when neither is."
 			}
 		],
-		"learnSchedule": "0 6 * * 1"
+		"learnSchedule": "0 6 * * 1",
+		"relayModels": {
+			"picks": {
+				"easy": {
+					"coder": "qwen3-coder-next",
+					"retry": "devstral-2",
+					"reviewer": [
+						"gpt-oss-120b",
+						"deepseek-v3.2"
+					]
+				},
+				"medium": {
+					"coder": "qwen3-coder-next",
+					"retry": "devstral-2",
+					"reviewer": [
+						"deepseek-v3.2",
+						"gpt-oss-120b"
+					]
+				},
+				"hard": {
+					"coder": "kimi-k3.1",
+					"retry": "glm-5",
+					"reviewer": [
+						"glm-5",
+						"deepseek-v3.2"
+					]
+				}
+			},
+			"free": {
+				"hard": {
+					"coder": "glm-5",
+					"retry": "deepseek-v3.2",
+					"reviewer": [
+						"deepseek-v3.2",
+						"gpt-oss-120b"
+					]
+				}
+			},
+			"planner": [
+				"kimi-k3.1",
+				"glm-5"
+			],
+			"finalCheck": [
+				"glm-5",
+				"deepseek-v3.2",
+				"gpt-oss-120b"
+			],
+			"helpers": [
+				"nemotron-super-3",
+				"qwen3-coder-30b"
+			]
+		}
 	},
 	"meta": {
 		"switch": "RELAY_META",

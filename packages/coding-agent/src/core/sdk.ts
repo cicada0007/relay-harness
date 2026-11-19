@@ -1,6 +1,13 @@
 import { join } from "node:path";
 import { Agent, type AgentMessage, type ThinkingLevel } from "@relay/agent-core";
-import { clampThinkingLevel, type Message, type Model, streamSimple, supportsFastMode } from "@relay/ai";
+import {
+	clampThinkingLevel,
+	type Message,
+	type Model,
+	RELAY_MODELS_PROVIDER,
+	streamSimple,
+	supportsFastMode,
+} from "@relay/ai";
 import { getAgentDir } from "../config.js";
 import { AgentSession } from "./agent-session.js";
 import type { AgentSessionCreationOptions } from "./agent-session-services.js";
@@ -159,6 +166,12 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 
 	const settingsManager = options.settingsManager ?? SettingsManager.create(cwd, agentDir);
 	const sessionManager = options.sessionManager ?? SessionManager.create(cwd, getDefaultSessionDir(cwd, agentDir));
+	// D-117: a Relay model the person picked with /model is never swapped for another of its tier.
+	modelRegistry.setRelayHandPicked(() =>
+		settingsManager.getDefaultProvider() === RELAY_MODELS_PROVIDER && settingsManager.getDefaultModel()
+			? `${RELAY_MODELS_PROVIDER}/${settingsManager.getDefaultModel()}`
+			: undefined,
+	);
 
 	// Ensure MCP providers are registered and built-in MCP skills are gated by
 	// auth even on the bare SDK path (not just the CLI's createAgentSessionServices).

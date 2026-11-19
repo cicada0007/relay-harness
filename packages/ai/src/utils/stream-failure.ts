@@ -1,4 +1,5 @@
 import { getLogger } from "../log.js";
+import type { RelayModelsErrorDetails } from "../relay-models.js";
 import type { AssistantMessage } from "../types.js";
 import { appendAssistantMessageDiagnostic, extractDiagnosticError } from "./diagnostics.js";
 
@@ -30,6 +31,8 @@ export interface StreamFailureInfo {
 	raw?: string;
 	/** When a usage limit lifts, in epoch milliseconds, when the provider said. */
 	retryAt?: number;
+	/** A Relay models gateway error's details (`relay-models.ts`), when the failure was one. */
+	relay?: RelayModelsErrorDetails;
 }
 
 export class StreamFailureError extends Error {

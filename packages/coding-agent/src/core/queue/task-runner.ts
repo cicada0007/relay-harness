@@ -61,6 +61,7 @@ import { MAX_THREAD_GOAL_OBJECTIVE_CHARS } from "../goals.js";
 import { closeInFlightToolCalls } from "../in-flight-tools.js";
 import { relayToolEvents, StallWatch } from "../meta/arms/activity.js";
 import type { ModelRegistry } from "../model-registry.js";
+import { relayModelsLimit } from "../relay-models/errors.js";
 import { usdText } from "../sandbox/e2b-pricing.js";
 import type { QueueTaskSandbox } from "../sandbox/task-sandbox.js";
 import {
@@ -577,6 +578,8 @@ export class QueueTaskRunner implements TaskRunner {
 				// A subagent shares its parent's Herdr pane, as in main.ts.
 				...(subagent ? { noBuiltinHerdrReporter: true } : {}),
 			});
+			// D-117: a call on a Relay model tells Relay's gateway the task and its spend limit, read at each call.
+			services.modelRegistry.setRelayTask({ id: task.id, limitUsd: () => usdBudget });
 			// A pinned model that cannot run stops the attempt; it never falls back to the default model. A subagent runs
 			// on the model its parent chose for it, which a routed task's session holds to its own (D-46).
 			const model =
@@ -1521,6 +1524,9 @@ export function lastModelFailure(
 				},
 			};
 		}
+		// D-117: a Relay models error that no wait lifts (credits, a plan's tier, the task's limit) stops the run, work kept.
+		const relayLimit = message.stopReason === "error" ? relayModelsLimit(failure, error) : undefined;
+		if (relayLimit) return { error, providerLimit: relayLimit };
 		if (message.stopReason !== "error" || failure?.kind !== "quota") {
 			return { error };
 		}
