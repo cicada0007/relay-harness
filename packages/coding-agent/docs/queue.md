@@ -538,6 +538,8 @@ To go on from it yourself: `git switch relay/t0004/best-attempt`, or `git apply`
 | Every attempt failed at its model provider | the provider | `relay retry <task>` |
 | The bug could not be reproduced in the snapshot at all | Relay's snapshot | `relay snapshot --rebuild && relay retry <task>` |
 | The attempts failed Relay's checks | the agents | `relay retry <task>` |
+| It reached its spend limit on Relay's models | you | `relay retry <task> --limit <usd>` (on Free, `relay retry <task>`) |
+| Your Relay credits ran out while it worked | you | `relay topup && relay retry <task>` |
 
 An attempt whose only failed tests are ones main already fails is not blamed on its agent: the stop is on your repository's side.
 

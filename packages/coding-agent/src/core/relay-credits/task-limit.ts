@@ -81,13 +81,14 @@ export function spendLimitStop(input: {
 	const { taskId, limit, plan } = input;
 	const more = higherLimit(limit, plan);
 	const onFree = !taskLimitAdjustable(plan);
+	const spent = Math.max(input.spent, 0);
 	return {
-		cause: `It reached its ${usd(limit)} spend limit on Relay's models${onFree ? ` (${PLAN_LABELS.free})` : ""} after ${usd(Math.max(input.spent, 0))}. Nothing past the limit was charged, and its work is kept on ${input.branch}. Go on ${onFree ? `for another ${usd(limit)}` : `with a ${usd(more)} limit`}, or run it on your own Claude or ChatGPT plan for nothing (${APP_NAME} agents connects one).`,
+		cause: `It reached its ${usd(limit)} spend limit on Relay's models${onFree ? ` (${PLAN_LABELS.free})` : ""} after ${usd(spent)}. Nothing past the limit was charged, and its work is kept on ${input.branch}. Go on ${onFree ? `for another ${usd(limit)}` : `with a ${usd(more)} limit (your limit for each task from then on)`}, or run it on your own Claude or ChatGPT plan for nothing (${APP_NAME} agents connects one).`,
 		whose: "you",
 		kind: "spend-limit",
-		next: onFree
-			? `${APP_NAME} retry ${taskId}`
-			: `${APP_NAME} queue budget ${taskId} --usd ${more.toFixed(2)} && ${APP_NAME} retry ${taskId}`,
+		// 20 Nov 2026: `relay retry --limit` raises the limit itself. `relay queue budget` could not: a task's own budget
+		// above the plan's limit is never used on Relay's models, so the retry stopped again at once.
+		next: onFree ? `${APP_NAME} retry ${taskId}` : `${APP_NAME} retry ${taskId} --limit ${more.toFixed(2)}`,
 		branch: input.branch,
 	};
 }

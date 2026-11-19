@@ -72,7 +72,11 @@ describe("the gateway's refusals", () => {
 		);
 		expect(free.next).toBe("relay retry t0001");
 		const pro = spendLimitStop({ taskId: "t0002", branch: "relay/t0002", spent: 5.1, limit: 5, plan: "pro" });
-		expect(pro.next).toBe("relay queue budget t0002 --usd 10.00 && relay retry t0002");
+		// 20 Nov 2026: `relay retry --limit` raises the limit; `relay queue budget` could not (a task's own budget above
+		// the plan's limit is never used on Relay's models).
+		expect(pro.next).toBe("relay retry t0002 --limit 10.00");
+		expect(pro.cause).toContain("Go on with a $10.00 limit (your limit for each task from then on)");
+		expect(pro.next).not.toContain("queue budget");
 	});
 });
 
@@ -246,6 +250,38 @@ describe("a Free task on Relay's models", () => {
 		expect(task?.stop).toMatchObject({ kind: "spend-limit" });
 		expect(task?.stop?.cause).toContain("after $0.50");
 		expect(git(repo, "ls-tree", "-r", "--name-only", task?.branch ?? "")).toContain("first.txt");
+	});
+
+	it("an attempt that works a share of the task tells the gateway, and its stop, the task's whole limit", async () => {
+		// The e2e of 20 Nov 2026: a meta-harness arm worked $0.40 of a $0.50 task (the rest went on reading the request),
+		// and the stop said "its $0.40 spend limit … after $0.49" under a card that said "stops at $0.50".
+		gateway.answer = (_slug, nth) =>
+			nth === 0
+				? { kind: "tool", name: "write_file", args: { path: "first.txt" }, input: 1_000 }
+				: { kind: "error", status: 403, body: { code: "task_limit", spent: 0.49, limit: 0.5 } };
+		await store.addTask({ title: "Add a modulo", brief: "Add a modulo", budgets: { turns: 10, usd: 0.5 } });
+		const inner = runner();
+		const share: Pick<QueueTaskRunner, "run"> = {
+			run: (request) =>
+				inner.run({
+					...request,
+					task: { ...request.task, budgets: { ...request.task.budgets, usd: 0.4 } },
+					taskBudgetUsd: 0.5,
+				}),
+		};
+
+		await runSupervisor({
+			repo,
+			store,
+			runner: share as QueueTaskRunner,
+			commands: { initialize: [], maintenance: [], gates: ["false"] },
+			worktreesDir,
+		});
+
+		const [task] = (await store.read()).tasks;
+		expect(new Set(limitHeaders())).toEqual(new Set(["0.50"]));
+		expect(task?.stop?.cause).toContain("It reached its $0.50 spend limit on Relay's models (Free) after $0.49.");
+		expect(task?.stop?.cause).not.toContain("$0.40");
 	});
 
 	it("stops on out_of_credits with nothing charged and the work kept", async () => {

@@ -159,6 +159,12 @@ export interface TaskVerbPorts {
 	/** Puts a stopped task back in the queue; says which try it gets. */
 	retry(view: TaskView): Promise<{ try: string }>;
 	/**
+	 * Added 20 Nov 2026 (D-118): `relay retry <task> --limit <usd>` for a task stopped at its spend limit on Relay's
+	 * models. Raises the person's limit on one task (`credits.taskLimitUsd`) and this task's budget to `usd`, and
+	 * returns the limit that now holds. Throws when the plan's limit is not the person's to change (Free).
+	 */
+	raiseLimit?(view: TaskView, usd: number): Promise<number>;
+	/**
 	 * Added 30 Oct 2026 (the audit's fixes). In the chat: starts the queue's run, attached to this chat, the way the task
 	 * card's Y starts one, so a retry works the task rather than leaving it queued. "already-running" when a run is
 	 * working the queue and takes it. Unset for `relay retry`, which only puts the task back, as `queue retry` does.
@@ -185,6 +191,11 @@ export interface TaskVerbPorts {
 	sleep(ms: number): Promise<void>;
 }
 
+/** What `relay retry --limit` says before the retry: the limit that holds now, for this task and the ones after. */
+function limitLine(limit: number): string {
+	return `Spend limit on one task is now $${limit.toFixed(2)} on Relay's models, for this task and the ones after it.`;
+}
+
 /** Runs one verb. Returns the exit code; a mistake the person can fix is thrown as an Error with the fix in it. */
 export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVerbPorts): Promise<number> {
 	// `snapshot` has its own flags (`--add webkit`, `--allow-failing`): its words go to it as they are. Parsed here, the
@@ -194,9 +205,10 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 		args,
 		strict: true,
 		allowPositionals: true,
-		options: { json: { type: "boolean" } },
+		options: { json: { type: "boolean" }, limit: { type: "string" } },
 	});
 	const json = values.json === true;
+	if (values.limit !== undefined && verb !== "retry") throw new Error("--limit goes with retry only.");
 	// Rows and log lines never wrap (T23): at a terminal they are cut at its width. Sentences and --json are not.
 	const rows = !json && (ROW_VERBS as readonly string[]).includes(verb);
 	const ports: TaskVerbPorts = rows ? { ...given, print: (line) => given.print(toWidth(line, given.width)) } : given;
@@ -333,7 +345,7 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 			return 0;
 		}
 		case "retry": {
-			const view = await oneTask(ports, positionals, "retry <task> [--json]");
+			const view = await oneTask(ports, positionals, "retry <task> [--limit <usd>] [--json]");
 			if (view.state !== "stopped") {
 				throw new Error(
 					view.state === "proven"
@@ -347,6 +359,16 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 					`${view.name} was taken off the queue, so it does not run again. Hand it to Relay anew: ${APP_NAME} queue add "${view.title}"`,
 				);
 			}
+			// D-118: going on with a higher limit, as the spend-limit stop offers (20 Nov 2026).
+			let limit: number | undefined;
+			if (values.limit !== undefined) {
+				const usd = Number(values.limit.replace(/^[$]/u, ""));
+				if (!Number.isFinite(usd) || usd <= 0) throw new Error("--limit takes an amount in dollars, like 10.00.");
+				if (view.stop?.kind !== "spend-limit" || !ports.raiseLimit) {
+					throw new Error(`${view.name} did not stop at a spend limit on Relay's models, so it has no limit to raise.`);
+				}
+				limit = await ports.raiseLimit(view, usd);
+			}
 			const retried = await ports.retry(view);
 			// In the chat the retry starts it too, as the task card's Y does: a retried task never sits at "1 queued".
 			const run = ports.startRun ? await ports.startRun() : undefined;
@@ -355,9 +377,11 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 					task: view.id,
 					state: run ? "running" : "queued",
 					try: retried.try,
+					...(limit !== undefined ? { limitUsd: limit } : {}),
 					...(run ? { run } : {}),
 				});
 			} else if (run) {
+				if (limit !== undefined) ports.print(limitLine(limit));
 				const where =
 					run === "already-running"
 						? "the run already working this repo's queue took it"
@@ -365,7 +389,10 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 				ports.print(
 					`Started ${view.name} again for its ${retried.try} · ${where} · /watch ${view.name}  ${view.title}`,
 				);
-			} else ports.print(`${view.name} is back in the queue for its ${retried.try}  ${view.title}`);
+			} else {
+				if (limit !== undefined) ports.print(limitLine(limit));
+				ports.print(`${view.name} is back in the queue for its ${retried.try}  ${view.title}`);
+			}
 			return 0;
 		}
 		case "stop": {
