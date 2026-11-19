@@ -31,6 +31,7 @@ import {
 	probeDeclaredHarness,
 	readDeclaredHarnesses,
 } from "../core/meta/arms/declared.js";
+import { relayModelsState } from "../core/relay-models/roster.js";
 import { SettingsManager } from "../core/settings-manager.js";
 import {
 	AGENT_NAMES,
@@ -39,6 +40,8 @@ import {
 	type AgentStatus,
 	defaultAgentsPorts,
 	formatDetectedRow,
+	installFailureMessage,
+	needsNodeMessage,
 	type OnboardingAgentsPorts,
 	type PlanUsage,
 } from "../modes/interactive/onboarding-agents.js";
@@ -63,7 +66,9 @@ export interface AgentsCommandOptions {
 	env?: NodeJS.ProcessEnv;
 	log?: (line: string) => void;
 	/** claude and codex: detect, install, the vendor's own login, plan usage. First run's ports unless a test says. */
-	ports?: Pick<OnboardingAgentsPorts, "detect" | "install" | "login" | "planUsage">;
+	ports?: Pick<OnboardingAgentsPorts, "detect" | "install" | "login" | "planUsage" | "npmFound">;
+	/** Whether Relay's own models are on for this account (D-119); read from this machine's files unless a test says. */
+	relayModels?: () => boolean;
 	/** The CLIs the person declared, probed, and why any declaration cannot be used. */
 	declared?: () => Promise<{ agents: DeclaredAgentStatus[]; problems: string[] }>;
 	interactive?: boolean;
@@ -217,7 +222,7 @@ async function addAgent(
 	requested: string | undefined,
 	options: AgentsCommandOptions & {
 		log: (line: string) => void;
-		ports: Pick<OnboardingAgentsPorts, "detect" | "install" | "login" | "planUsage">;
+		ports: Pick<OnboardingAgentsPorts, "detect" | "install" | "login" | "planUsage" | "npmFound">;
 		declared: () => Promise<{ agents: DeclaredAgentStatus[]; problems: string[] }>;
 		json: boolean;
 	},
@@ -258,9 +263,12 @@ async function addAgent(
 		return 0;
 	}
 	const interactive = options.interactive ?? personAtTerminal(options.env ?? process.env);
+	// Relay's native build needs no Node.js, so npm may not be here at all: then nothing is offered that would run it.
+	const npmMissing = !status.installed && ports.npmFound ? !(await ports.npmFound().catch(() => true)) : false;
 	if (!interactive || options.json) {
 		// Nobody can answer the install question or a vendor login here, so say what to run and change nothing.
 		const steps = [
+			...(npmMissing ? ["install Node.js from https://nodejs.org (it comes with npm)"] : []),
 			...(status.installed ? [] : [`npm i -g ${AGENT_PACKAGES[name]}`]),
 			name === "claude" ? "claude auth login --claudeai" : "codex login",
 		];
@@ -270,6 +278,12 @@ async function addAgent(
 			for (const step of steps) log(`  ${step}`);
 			log(`then ${APP_NAME} agents list to check, or ${APP_NAME} agents add ${name} to have Relay run these.`);
 		}
+		return 1;
+	}
+	if (!status.installed && npmMissing) {
+		// Not attempted: there is no npm to run. Said plainly, with the way on.
+		log(`✗ ${needsNodeMessage(name)}`);
+		if (relayModelsOn(options)) log(`Relay's own models need no agent: your tasks run on them meanwhile.`);
 		return 1;
 	}
 	if (!status.installed) {
@@ -285,10 +299,7 @@ async function addAgent(
 			tail: error instanceof Error ? error.message : String(error),
 		}));
 		if (!result.ok) {
-			const tail = result.tail?.trim().split("\n").filter(Boolean).at(-1);
-			log(
-				`✗ npm couldn't install ${name}${tail ? `: ${tail}` : ""} · install it yourself: npm i -g ${AGENT_PACKAGES[name]}`,
-			);
+			log(`✗ ${installFailureMessage(name, result.tail)}`);
 			return 1;
 		}
 		log(`✓ ${name} installed · ${Math.max(1, Math.round(result.ms / 1000))}s`);
@@ -328,6 +339,16 @@ async function addAgent(
 	))
 		log(line);
 	return 0;
+}
+
+/** Whether Relay's own models are on for this account (D-119), so a task needs no agent at all. */
+function relayModelsOn(options: AgentsCommandOptions): boolean {
+	if (options.relayModels) return options.relayModels();
+	try {
+		return relayModelsState({ agentDir: options.agentDir ?? getAgentDir(), env: options.env ?? process.env }).on;
+	} catch {
+		return false;
+	}
 }
 
 /* ── the real ports ───────────────────────────────────────────────────────── */

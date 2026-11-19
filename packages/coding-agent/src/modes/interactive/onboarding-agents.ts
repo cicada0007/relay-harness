@@ -20,12 +20,17 @@
  * `RELAY_MODELS=1`), they are already ready: one row says so, nothing is asked, installed or pasted, and claude and codex
  * stay optional ("add later: relay agents"). Enter goes on, and the first task runs on auto with no question about
  * models.
+ *
+ * Amended 20 Nov 2026 (no Node.js): Relay's native build needs neither Node.js nor npm, so a machine may have no npm at
+ * all. npm is looked for before installing is offered: without it, a missing agent's plan row says it needs Node.js
+ * (nodejs.org) and cannot be picked, nothing is attempted, and skipping is offered whatever else is connected. A failed
+ * install never shows npm's or the shell's raw words when the cause is that npm is not there (`installFailureMessage`).
  */
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { accessSync, constants, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { APP_NAME } from "../../config.js";
 import {
 	describeSubscription,
@@ -80,6 +85,8 @@ export interface OnboardingAgentsPorts {
 	envKey(name: AgentName): string | undefined;
 	/** D-119: whether Relay's models are ready for this account: then nothing else needs connecting. */
 	relayModels?(): Promise<boolean>;
+	/** Whether npm can be run here, to install a missing agent. Absent: assumed to be there. */
+	npmFound?(): Promise<boolean>;
 }
 
 /** The npm package each agent installs from. */
@@ -127,6 +134,8 @@ export interface AgentsState {
 	selected: number;
 	/** D-119: Relay's models are ready for this account, so tasks run with nothing else connected. */
 	relayReady?: boolean;
+	/** npm is not on this machine, so a missing agent cannot be installed here (20 Nov 2026). */
+	npmMissing?: boolean;
 }
 
 export interface AgentChoice {
@@ -146,16 +155,22 @@ export function agentChoices(
 	row: AgentRow,
 	envKey: string | undefined,
 	otherReady = true,
+	machine: { npmMissing?: boolean; relayReady?: boolean } = {},
 ): AgentChoice[] {
 	const words = PLAN_WORDS[name];
 	const installed = row.status?.installed === true;
+	// No npm here: installing is not offered, so the plan row says what it needs and cannot be picked.
+	const cannotInstall = !installed && machine.npmMissing === true;
 	const choices: AgentChoice[] = [
 		{
 			id: "plan",
 			label: `${words.plan} (${words.examples})`,
 			detail: installed
 				? `runs ${name}'s own sign-in in this terminal · it's ${name === "claude" ? "Anthropic" : "OpenAI"}'s page; Relay never sees it`
-				: `installs ${name} first (npm i -g ${AGENT_PACKAGES[name]}, asks first), then runs ${name}'s own login`,
+				: cannotInstall
+					? `needs Node.js to install ${name} · npm isn't on this machine · get it from nodejs.org, then ${APP_NAME} agents add ${name}`
+					: `installs ${name} first (npm i -g ${AGENT_PACKAGES[name]}, asks first), then runs ${name}'s own login`,
+			...(cannotInstall ? { disabled: true } : {}),
 		},
 		{
 			id: "api-key",
@@ -166,7 +181,16 @@ export function agentChoices(
 			...(envKey && installed ? {} : { disabled: true }),
 		},
 	];
-	if (otherReady) {
+	if (cannotInstall) {
+		// Skipping is the way on here, whatever else is connected.
+		choices.push({
+			id: "skip",
+			label: `Skip ${name} for now`,
+			detail: machine.relayReady
+				? `Relay's own models need no agent · add ${name} later: ${APP_NAME} agents add ${name}`
+				: `add it later, once Node.js is installed: ${APP_NAME} agents add ${name}`,
+		});
+	} else if (otherReady) {
 		choices.push({
 			id: "skip",
 			label: `Skip ${name} for now`,
@@ -176,8 +200,32 @@ export function agentChoices(
 	return choices;
 }
 
+/** The words for a missing agent npm cannot install because npm is not on this machine. */
+export function needsNodeMessage(name: AgentName): string {
+	return `${name} needs Node.js to install, and npm isn't on this machine · get Node.js from nodejs.org, then ${APP_NAME} agents add ${name}`;
+}
+
+/** Whether what a failed install said means npm itself could not be found (Node's ENOENT, Bun's or a shell's words). */
+export function npmNotFound(said: string | undefined): boolean {
+	if (!said) return false;
+	return /ENOENT|Executable not found|command not found|not found in \$PATH|No such file or directory/iu.test(said);
+}
+
+/**
+ * What a failed install says: "needs Node.js" when npm itself was not there, never the raw "Executable not found"; else
+ * npm's last line and the command to run by hand.
+ */
+export function installFailureMessage(name: AgentName, tail: string | undefined): string {
+	if (npmNotFound(tail)) return needsNodeMessage(name);
+	return `npm couldn't install ${name}${tail ? `: ${lastLine(tail)}` : ""} · install it yourself: npm i -g ${AGENT_PACKAGES[name]}`;
+}
+
 /** "✓ installed 2.1.3   ✗ not signed in      → sign in with claude's own login": one agent's detected row (O05). */
-export function formatDetectedRow(name: AgentName, status: AgentStatus): { cells: string[]; next: string } {
+export function formatDetectedRow(
+	name: AgentName,
+	status: AgentStatus,
+	npmMissing = false,
+): { cells: string[]; next: string } {
 	const installed = status.installed ? `✓ installed ${status.version ?? ""}`.trimEnd() : "✗ not installed";
 	const signed = !status.installed
 		? ""
@@ -187,7 +235,9 @@ export function formatDetectedRow(name: AgentName, status: AgentStatus): { cells
 				? "✗ not a plan login"
 				: "✗ not signed in";
 	const next = !status.installed
-		? `→ install it: npm i -g ${AGENT_PACKAGES[name]} (asks first)`
+		? npmMissing
+			? "→ needs Node.js first (nodejs.org)"
+			: `→ install it: npm i -g ${AGENT_PACKAGES[name]} (asks first)`
 		: status.signedIn && !status.notAccount
 			? "→ ready"
 			: `→ sign in with ${name}'s own login`;
@@ -256,16 +306,18 @@ export class OnboardingAgentsFlow {
 	}
 
 	async start(): Promise<void> {
-		const [statuses, relayReady] = await Promise.all([
+		const [statuses, relayReady, npmFound] = await Promise.all([
 			Promise.all(
 				AGENT_NAMES.map((name) =>
 					this.ports.detect(name).catch((): AgentStatus => ({ name, installed: false, signedIn: false })),
 				),
 			),
 			this.ports.relayModels ? this.ports.relayModels().catch(() => false) : Promise.resolve(false),
+			this.ports.npmFound ? this.ports.npmFound().catch(() => true) : Promise.resolve(true),
 		]);
 		if (this.disposed) return;
 		if (relayReady) this.state.relayReady = true;
+		if (!npmFound) this.state.npmMissing = true;
 		for (const status of statuses) {
 			const row = this.state.rows[status.name];
 			row.status = status;
@@ -288,8 +340,13 @@ export class OnboardingAgentsFlow {
 		const otherReady =
 			this.state.relayReady === true ||
 			AGENT_NAMES.some((name) => name !== current && this.state.rows[name].phase.kind === "ready");
-		const choices = agentChoices(current, row, this.ports.envKey(current), otherReady);
-		if (row.phase.kind === "failed")
+		const choices = agentChoices(current, row, this.ports.envKey(current), otherReady, {
+			npmMissing: this.state.npmMissing === true,
+			relayReady: this.state.relayReady === true,
+		});
+		// Trying again is offered only where it could go differently: never for an install there is no npm for.
+		const cannotInstall = this.state.npmMissing === true && row.status?.installed !== true;
+		if (row.phase.kind === "failed" && !cannotInstall)
 			return [{ id: "retry", label: "Try again", detail: row.phase.message }, ...choices.slice(1)];
 		return choices;
 	}
@@ -320,6 +377,13 @@ export class OnboardingAgentsFlow {
 			return;
 		}
 		if (!row.status?.installed) {
+			if (this.state.npmMissing) {
+				// Never attempted: there is no npm to run.
+				row.phase = { kind: "failed", message: needsNodeMessage(current) };
+				this.state.selected = this.firstEnabled();
+				this.events.onChange();
+				return;
+			}
 			row.phase = { kind: "confirm-install" };
 			this.events.onChange();
 			return;
@@ -333,6 +397,12 @@ export class OnboardingAgentsFlow {
 		if (!current || this.busy) return;
 		const row = this.state.rows[current];
 		if (row.phase.kind !== "confirm-install") return;
+		if (yes && this.state.npmMissing) {
+			row.phase = { kind: "failed", message: needsNodeMessage(current) };
+			this.state.selected = this.firstEnabled();
+			this.events.onChange();
+			return;
+		}
 		if (!yes) {
 			row.phase = { kind: "ask" };
 			this.events.onChange();
@@ -349,11 +419,10 @@ export class OnboardingAgentsFlow {
 		this.busy = false;
 		if (this.disposed) return;
 		if (!result.ok) {
-			row.phase = {
-				kind: "failed",
-				message: `npm couldn't install ${current}${result.tail ? `: ${lastLine(result.tail)}` : ""} · install it yourself: npm i -g ${AGENT_PACKAGES[current]}`,
-			};
-			this.state.selected = 0;
+			// npm itself was not there after all: say so, and offer nothing that would try it again.
+			if (npmNotFound(result.tail)) this.state.npmMissing = true;
+			row.phase = { kind: "failed", message: installFailureMessage(current, result.tail) };
+			this.state.selected = this.firstEnabled();
 			this.events.onChange();
 			return;
 		}
@@ -403,13 +472,21 @@ export class OnboardingAgentsFlow {
 		this.events.onChange();
 	}
 
+	/** The first choice that can be picked, so Enter never lands on one that cannot. */
+	private firstEnabled(): number {
+		return Math.max(
+			0,
+			this.choices().findIndex((choice) => !choice.disabled),
+		);
+	}
+
 	/** The next agent to ask about, or the check when there is none. */
 	private next(): void {
 		const waiting = AGENT_NAMES.find((name) => this.state.rows[name].phase.kind === "ask");
 		if (waiting) {
 			this.state.stage = "asking";
 			this.state.current = waiting;
-			this.state.selected = 0;
+			this.state.selected = this.firstEnabled();
 			this.events.onChange();
 			return;
 		}
@@ -559,6 +636,19 @@ async function meterUsage(name: AgentName, agentDir: string, env: NodeJS.Process
 	return toPlanUsage(reading);
 }
 
+/** Whether the npm to run (a name looked for on PATH, or a path) is there to be run. */
+export function npmOnMachine(npm: string, env: NodeJS.ProcessEnv): boolean {
+	if (isAbsolute(npm) || npm.includes("/")) {
+		try {
+			accessSync(npm, constants.X_OK);
+			return true;
+		} catch {
+			return false;
+		}
+	}
+	return findOnPath(npm, env) !== undefined;
+}
+
 /** The ports first run uses: the real CLIs, their own logins on this terminal, npm for installing. */
 export function defaultAgentsPorts(options: DefaultAgentsPortsOptions): OnboardingAgentsPorts {
 	const env = options.env ?? process.env;
@@ -598,6 +688,10 @@ export function defaultAgentsPorts(options: DefaultAgentsPortsOptions): Onboardi
 				...(signedIn && /api key/iu.test(said) ? { notAccount: true } : {}),
 				...(signedIn && !/api key/iu.test(said) ? { plan: "ChatGPT" } : {}),
 			};
+		},
+		async npmFound() {
+			const [npm] = options.npmCommand?.length ? options.npmCommand : ["npm"];
+			return npmOnMachine(npm as string, env);
 		},
 		async install(name) {
 			const [npm, ...npmArgs] = options.npmCommand?.length ? options.npmCommand : ["npm"];

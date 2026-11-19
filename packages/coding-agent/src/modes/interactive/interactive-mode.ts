@@ -438,6 +438,8 @@ import {
 	type AgentName,
 	connectedAgents,
 	defaultAgentsPorts,
+	needsNodeMessage,
+	npmNotFound,
 	OnboardingAgentsFlow,
 	type OnboardingAgentsPorts,
 } from "./onboarding-agents.js";
@@ -12841,6 +12843,11 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 	private async connectAgent(name: AgentName): Promise<void> {
 		const ports = this.firstRunAgentsPorts();
 		let status = await ports.detect(name).catch(() => undefined);
+		if (!status?.installed && ports.npmFound && !(await ports.npmFound().catch(() => true))) {
+			// Relay's native build needs no Node.js: with no npm here, installing is not attempted.
+			this.showWarning(`${needsNodeMessage(name)}.`);
+			return;
+		}
 		if (!status?.installed) {
 			const install = await this.showExtensionConfirm(
 				`Install ${name}?`,
@@ -12854,7 +12861,9 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 			const installed = await ports.install(name);
 			if (!installed.ok) {
 				this.showError(
-					`${name} could not be installed: npm failed. Run npm i -g ${AGENT_PACKAGES[name]} in a shell to see why, then /login again.`,
+					npmNotFound(installed.tail)
+						? `${needsNodeMessage(name)}.`
+						: `${name} could not be installed: npm failed. Run npm i -g ${AGENT_PACKAGES[name]} in a shell to see why, then /login again.`,
 				);
 				return;
 			}
