@@ -318,7 +318,16 @@ export type TaskStopWhose = "relay" | "agents" | "provider" | "repo" | "you";
  * - `provider`: the model provider refused or failed every attempt;
  * - `no-work`: no attempt changed anything that could be checked.
  */
-export type TaskStopKind = "red-main" | "not-reproduced" | "needs-package" | "proof-failed" | "provider" | "no-work";
+export type TaskStopKind =
+	| "red-main"
+	| "not-reproduced"
+	| "needs-package"
+	| "proof-failed"
+	| "provider"
+	| "no-work"
+	/** Added 17 Nov 2026 (pricing v5): a task on Relay's models reached its spend limit, or the credits ran out. */
+	| "spend-limit"
+	| "out-of-credits";
 
 /**
  * AN HONEST STOP, STRUCTURED (E6, D-98's amendment of 30 Oct 2026): why a task stopped, whose side that is on, the one

@@ -81,6 +81,8 @@ export interface TaskDraft {
 	 * reviews, in one sentence.
 	 */
 	relayModels?: string;
+	/** D-116: a hard task's agents race (`meta.race`); unset, the second starts only if the first fails Relay's checks. */
+	race?: boolean;
 }
 
 /**
@@ -162,6 +164,8 @@ export interface DraftPorts {
 	agents?: () => Promise<DraftAgent[]>;
 	/** Whether the queue works tasks with the meta-harness (`RELAY_META`). */
 	meta: boolean;
+	/** D-116: whether a hard task's agents work at once (`meta.race`); off, the second starts only if the first fails. */
+	race?: boolean;
 	/**
 	 * Added 17 Nov 2026 (D-117). Auto's Relay models for a task this hard, by label, when Relay's own agent would work it
 	 * on them (no model of the person's own); undefined otherwise.
@@ -247,6 +251,7 @@ export async function understandRequest(request: string, ports: DraftPorts): Pro
 		title,
 		name: slugify(title) || "task",
 		profile: { kind, difficulty },
+		...(ports.race ? { race: true } : {}),
 		...(area && area.files.length > 0 ? { size: sizeOf(area) } : {}),
 		requirements,
 		understanding: {

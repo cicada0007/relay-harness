@@ -161,7 +161,7 @@ export function agentsLines(list: AgentsList, agentDir: string, width = 137): st
 		rows.push({ cells: [own.name.padEnd(8), installed, signed], next });
 	}
 	const widths = [0, 1, 2].map((index) => Math.max(0, ...rows.map((row) => (row.cells[index] ?? "").length)));
-	const lines = ["Agents Relay can race, each signed in as you:"];
+	const lines = ["Agents Relay can run, each signed in as you:"];
 	for (const row of rows) {
 		const cells = row.cells.map((cell, index) => cell.padEnd(widths[index] ?? 0));
 		const whole = `  ${cells.join("   ")}   ${row.next}`.trimEnd();
@@ -175,7 +175,7 @@ export function agentsLines(list: AgentsList, agentDir: string, width = 137): st
 		lines.push(
 			...wrap(
 				"",
-				`A CLI of your own: declare it in ${tildePath(declaredHarnessesPath(agentDir))} (docs/queue.md), and Relay races it too.`,
+				`A CLI of your own: declare it in ${tildePath(declaredHarnessesPath(agentDir))} (docs/queue.md), and Relay can run it too.`,
 				width,
 			),
 		);

@@ -10,7 +10,15 @@ import { TaskCard } from "../../../src/modes/interactive/components/task-card.js
 import { fieldsQuestion, fieldsView } from "../../../src/modes/interactive/components/task-card-views.js";
 import { initTheme } from "../../../src/modes/interactive/theme/theme.js";
 import { canvasHost } from "./canvas-kit.js";
-import { golden, goldenRows, plainRows, roleDiffs, rowDiffs } from "./task-in/golden.js";
+import {
+	golden,
+	goldenRows,
+	plainRows,
+	type RowException,
+	roleDiffs,
+	rowDiffs,
+	withExceptions,
+} from "./task-in/golden.js";
 import { uploadLimitsT06 } from "./task-in/samples.js";
 
 beforeAll(() => {
@@ -23,13 +31,23 @@ describe("T06 · Understood, and the one question", () => {
 	const fields = () => fieldsView(uploadLimitsT06(), width, { question: false });
 	const question = () => [fieldsQuestion(uploadLimitsT06(), width)];
 
+	// D-116 (17 Nov 2026): one attempt first; the two agents race only with meta.race.
+	const exceptions: RowException[] = [
+		{
+			row: 20,
+			instead:
+				"                up to 25% of a 5-hour window each, then it pauses · the second only if the first fails",
+			decision: "D-116",
+		},
+	];
+
 	test("rows 0–22 and the question (row 37) are the canvas's, word for word", () => {
-		expect(rowDiffs(plainRows(fields()), goldenRows(g, 0, 22), 0)).toEqual([]);
+		expect(rowDiffs(plainRows(fields()), withExceptions(goldenRows(g, 0, 22), 0, exceptions), 0)).toEqual([]);
 		expect(rowDiffs(plainRows(question()), goldenRows(g, 37, 37), 37)).toEqual([]);
 	});
 
 	test("every coloured run has its role's colour", () => {
-		expect(roleDiffs(g, 0, 22, fields())).toEqual([]);
+		expect(roleDiffs(g, 0, 22, fields(), exceptions)).toEqual([]);
 		expect(roleDiffs(g, 37, 37, question())).toEqual([]);
 	});
 

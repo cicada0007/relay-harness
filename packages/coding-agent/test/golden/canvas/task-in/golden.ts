@@ -237,11 +237,33 @@ export function rowDiffs(actual: readonly string[], expected: readonly string[],
 	return out;
 }
 
-/** Role mismatches as one line each. */
-export function roleDiffs(g: Golden, from: number, to: number, lines: readonly string[]): string[] {
-	return roleMismatches(g, from, to, lines).map(
-		(each) => `row ${each.row} col ${each.col} "${each.text.slice(0, 40)}": ${each.design} → ${each.actual}`,
-	);
+/**
+ * A row a decision changed from the canvas (D-116, 17 Nov 2026: a hard task's agents no longer race unless
+ * `meta.race` is on): the row as Relay draws it now, and the decision. Its words replace the canvas's, and its colours
+ * are not held to the canvas's runs, which were laid out for the old words.
+ */
+export interface RowException {
+	row: number;
+	instead: string;
+	decision: "D-116";
+}
+
+/** The canvas's rows `from`.., with each exception's row in its place. */
+export function withExceptions(rows: readonly string[], from: number, exceptions: readonly RowException[]): string[] {
+	return rows.map((row, index) => exceptions.find((each) => each.row === from + index)?.instead ?? row);
+}
+
+/** Role mismatches as one line each; rows an exception changed are left out. */
+export function roleDiffs(
+	g: Golden,
+	from: number,
+	to: number,
+	lines: readonly string[],
+	exceptions: readonly RowException[] = [],
+): string[] {
+	return roleMismatches(g, from, to, lines)
+		.filter((each) => !exceptions.some((exception) => exception.row === each.row))
+		.map((each) => `row ${each.row} col ${each.col} "${each.text.slice(0, 40)}": ${each.design} → ${each.actual}`);
 }
 
 /** The width the canvas drew rows `from`..`to` at: its widest row there (some boards draw past their stated width). */

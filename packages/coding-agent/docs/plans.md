@@ -21,7 +21,7 @@ relay plan          # the plan this machine is on, and what it allows, at length
 relay upgrade       # pick a plan, open checkout in your browser, and wait for it to start
 relay downgrade     # open your Billing page: invoices, and cancelling
 relay team          # your team: seats, the sandbox pool this month, the team's limits
-relay agents list   # the agent CLIs Relay can race here: claude, codex and your own
+relay agents list   # the agent CLIs Relay can run here: claude, codex and your own
 relay agents add    # install one after asking, then run its own login in this terminal
 ```
 
@@ -61,6 +61,18 @@ scriptonia · main · enter upgrade · esc close                               c
 - **This month** is the server's answer for your account, with the cloud minutes used and left on a paid plan (the minutes Relay's sandboxes run your checks on). Your own Claude and ChatGPT usage is on the status line, as %; Relay never prices it.
 - **The comparison** is what each plan carries as relayevals.com defines it and Relay's own prices; the only dollars are Relay's. In a narrow terminal the columns drop from the right, never the plan you're on, and a line says which.
 - **The choice** shows only at a terminal on Free or the trial: ↑↓ or a digit, enter, esc. A script gets `Upgrade: relay upgrade` instead, and `--json` the numbers alone.
+
+## Credits, and `relay topup` (pricing v5)
+
+Shown only once relayevals.com sends credits for your account; until then nothing below appears. A credit is a dollar. Credits pay for Relay's own models and for cloud time past the month's included hours, spent in this order: the month's credits, gifts (the $10 welcome bonus, 30 days), then top-ups (never expire).
+
+- **The status line** shows `credits $27.40 · cloud 5h` beside your name; the amount turns amber when you are running low or at zero.
+- **The welcome bonus** is said once, under the sign-in: `✓ $10.00 of credits added · good for 30 days`.
+- **Running low** (under $1, or under 10% of the most you held) is one line under the task that took you there, said once until your balance goes up again.
+- **Before a task on Relay's models** the card shows the model, about what it will cost, and the limit it stops at (Free $0.50, Pro $5, Team $10; `credits.taskLimitUsd` on a paid plan). The estimate is what a task that size usually costs on that model: the context each call resends times the calls such a task takes, counting the cache only where the model caches, at the live price; over $1 (`credits.askOverUsd`) the card asks first. At the limit the task stops with its work kept on its branch, and the stop says what it spent and how to go on, or to run it on your own plan.
+- **At zero** a task on Relay's models is saved, not started: run it on your own Claude or ChatGPT plan, top up and run it, or leave it for later. Nothing is charged.
+- **`relay topup`** opens relayevals.com/topup (nothing about your machine is in the link), waits for the credits (Ctrl+C stops waiting; `--no-wait` only opens the page), says `✓ $25.00 added.`, and starts a task that was waiting for credits.
+- **`relay plans`** compares Free, Pro and Team by price, monthly credits, cloud hours and Relay's models, then shows this month's refill, bonus and top-ups.
 
 ## `relay upgrade` at a terminal
 

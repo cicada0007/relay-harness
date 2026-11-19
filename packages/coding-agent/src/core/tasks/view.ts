@@ -316,7 +316,16 @@ export type StopWhose = "relay" | "agents" | "provider" | "repo" | "you";
  * `needs-package` C10 and T15 ("no WebKit, so R1 couldn't be reproduced"); `proof-failed` the agents' attempts failed
  * Relay's checks; `provider` every attempt failed at the provider; `no-work` nothing changed that could be checked.
  */
-export type StopKind = "red-main" | "not-reproduced" | "needs-package" | "proof-failed" | "provider" | "no-work";
+export type StopKind =
+	| "red-main"
+	| "not-reproduced"
+	| "needs-package"
+	| "proof-failed"
+	| "provider"
+	| "no-work"
+	/** Added 17 Nov 2026 (pricing v5, D-118): Relay's models, at the task's spend limit or out of credits. */
+	| "spend-limit"
+	| "out-of-credits";
 
 /** Why a task stopped, and what gets it going again. C10's stop card, the board's ✗ row, C01's Needs you row. */
 export interface StopView {

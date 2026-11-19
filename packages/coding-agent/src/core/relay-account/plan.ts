@@ -35,6 +35,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { APP_NAME, getAgentDir, VERSION } from "../../config.js";
+import { creditsToWire, parseCredits, type RelayCredits } from "../relay-credits/credits-wire.js";
 import {
 	loadExpiredRelaySignIn,
 	loadRelayAccount,
@@ -123,6 +124,16 @@ export interface RelayPlan {
 	readonly limits: PlanLimits;
 	/** Null on Free: there are no minutes to spend. */
 	readonly sandbox: PlanSandbox | null;
+	/**
+	 * Added 17 Nov 2026 (pricing v5, D-118). The account's credits, when the site sends them (its credits switch is on);
+	 * absent otherwise, and absent from every older server. Shown, never enforced: the gateway enforces credits.
+	 */
+	readonly credits?: RelayCredits | null;
+	/**
+	 * Added 17 Nov 2026 (plan.md item 14). The person's name as the site says it, for an account with no GitHub login
+	 * (Google, Agent ID). Absent from an older server: the chat then shows the GitHub login, or nothing, as before.
+	 */
+	readonly displayName?: string | null;
 }
 
 const PRO: PlanLimits = {
@@ -281,7 +292,24 @@ export function parsePlan(value: unknown): RelayPlan | undefined {
 			runners: flag(limits.runners, false),
 		},
 		sandbox: sandboxOf(answer.sandbox),
+		// Pricing v5 (D-118): only when the site sends them; an older answer, and plan.json written by one, have neither.
+		...(answer.credits === undefined ? {} : { credits: parseCredits(answer.credits) ?? null }),
+		...displayNameOf(answer),
 	};
+}
+
+/**
+ * The person's name, when the site sends one (plan.md item 14): `display_name` or `displayName`, trimmed, at most 40
+ * characters, and never a line break or a control character, since it is drawn on the status line.
+ */
+export function displayNameOf(answer: Record<string, unknown>): { displayName?: string } {
+	const raw = answer.display_name ?? answer.displayName;
+	if (typeof raw !== "string") return {};
+	const clean = raw
+		.replace(/[\u0000-\u001f\u007f]/gu, "")
+		.trim()
+		.slice(0, 40);
+	return clean.length > 0 ? { displayName: clean } : {};
 }
 
 function teamOf(value: unknown): { slug: string; name: string } | null {
@@ -393,6 +421,8 @@ export function planToWire(plan: RelayPlan): Record<string, unknown> {
 						overage_cap_minutes: plan.sandbox.overageCapMinutes,
 						available_minutes: plan.sandbox.availableMinutes,
 					},
+		...(plan.credits === undefined ? {} : { credits: plan.credits === null ? null : creditsToWire(plan.credits) }),
+		...(plan.displayName ? { display_name: plan.displayName } : {}),
 	};
 }
 

@@ -2,6 +2,10 @@
  * What a Relay models gateway error means for a queue task (D-117). The ones no wait lifts (credits gone, models off,
  * a plan's tier, the task's spend limit, a sign-in gone) stop the run and put the task back in the queue with its work
  * kept, saying what stopped it and what to do; nobody gets a surprise bill and nothing is retried against them.
+ *
+ * D-118: `task_limit` and `out_of_credits` are not held here. The queue's runner stops the task at them itself, with
+ * the work committed on its branch and checked, and a stop that says what was spent and how to go on
+ * (`relay-credits/task-limit.ts`).
  * A busy or unreachable model is not here: the provider has already tried the rest of its tier, and the session waits
  * and asks again as it does for any provider.
  */
@@ -11,10 +15,6 @@ import type { ProviderLimit } from "@relay/supervisor";
 import { APP_NAME } from "../../config.js";
 
 const HOLDS: Partial<Record<RelayModelsErrorCode, { what: string; nextStep: string }>> = {
-	out_of_credits: {
-		what: "Relay credits ran out",
-		nextStep: `Add credits with \`${APP_NAME} topup\`, then run \`${APP_NAME} queue run\` again. Your own plans and keys still work`,
-	},
 	models_off: {
 		what: "Relay models are switched off right now",
 		nextStep: `Try again later, or connect your own plan or key with \`${APP_NAME} login\``,
@@ -22,10 +22,6 @@ const HOLDS: Partial<Record<RelayModelsErrorCode, { what: string; nextStep: stri
 	tier: {
 		what: "the task's Relay model needs a paid plan",
 		nextStep: `See \`${APP_NAME} plans\`, or set a small or standard model with /model`,
-	},
-	task_limit: {
-		what: "the task reached its spend limit on Relay models",
-		nextStep: `Raise the task's spend limit, then run \`${APP_NAME} queue run\` again`,
 	},
 	signed_out: {
 		what: "Relay models need this machine signed in to Relay",

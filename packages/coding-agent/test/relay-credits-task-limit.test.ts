@@ -1,0 +1,272 @@
+/**
+ * Pricing v5, step 5 (D-118): a Free task on Relay's models stops at $0.50 with its work kept. The queue's runner drives
+ * a real headless session through the Relay provider (D-117) to a stand-in gateway on 127.0.0.1 (its fake, which answers
+ * Converse frames, here with tool calls), so nothing is paid and nothing leaves the machine.
+ */
+
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { RelayModelsError, setBedrockProviderModule } from "@relay/ai";
+import { QueueStore, runSupervisor } from "@relay/supervisor";
+import { Type } from "typebox";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { bedrockProviderModule } from "../../ai/src/bedrock-provider.js";
+import { type FakeAnswer, type FakeGateway, startFakeGateway } from "../../ai/test/relay-gateway-fake.js";
+import type { ToolDefinition } from "../src/core/extensions/types.js";
+import { QueueTaskRunner } from "../src/core/queue/task-runner.js";
+import { gatewayRefusalOf, RELAY_TASK_LIMIT_HEADER } from "../src/core/relay-credits/gateway.js";
+import { relayTaskLimit, spendLimitStop } from "../src/core/relay-credits/task-limit.js";
+import { relayTaskHeaders } from "../src/core/relay-models/registry.js";
+
+function git(cwd: string, ...args: string[]): string {
+	return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+}
+
+describe("the gateway's refusals", () => {
+	it("are D-117's RelayModelsError, found in a typed error, in diagnostics or in an error's words", () => {
+		const typed = new RelayModelsError({ code: "task_limit", spent: 0.5, limit: 0.5 });
+		expect(gatewayRefusalOf({ error: typed })).toBe(typed);
+		const fromDiagnostics = gatewayRefusalOf({
+			diagnostics: [
+				{
+					type: "provider_stream_failure",
+					details: { providerErrorType: "relay:task_limit", relay: { spent: 0.5, limit: 0.5 } },
+				},
+			],
+		});
+		expect(fromDiagnostics?.code).toBe("task_limit");
+		expect(fromDiagnostics?.details).toMatchObject({ spent: 0.5, limit: 0.5 });
+		const fromWords = gatewayRefusalOf({
+			errorMessage: '402 {"code":"out_of_credits","balance":0,"refillsOn":"Dec 17"}',
+		});
+		expect(fromWords?.code).toBe("out_of_credits");
+		expect(fromWords?.details.refillsOn).toBe("Dec 17");
+		expect(gatewayRefusalOf({ errorMessage: "500 Internal Server Error" })).toBeUndefined();
+	});
+
+	it("tell the gateway the plan's limit, or the task's own when lower, with two decimals", () => {
+		expect(relayTaskHeaders({ id: "t1" }, 0.5)).toEqual({ "x-relay-task": "t1", [RELAY_TASK_LIMIT_HEADER]: "0.50" });
+		expect(relayTaskHeaders({ id: "t1", limitUsd: () => 4 }, 0.5)[RELAY_TASK_LIMIT_HEADER]).toBe("0.50");
+		expect(relayTaskHeaders({ id: "t1", limitUsd: () => 0.2 }, 0.5)[RELAY_TASK_LIMIT_HEADER]).toBe("0.20");
+		expect(relayTaskHeaders({ id: "t1" })).toEqual({ "x-relay-task": "t1" });
+	});
+
+	it("limits only Relay's models: the plan's, or the task's own when lower", () => {
+		expect(relayTaskLimit({ provider: "anthropic", taskBudget: undefined, plan: "free" })).toBeUndefined();
+		expect(relayTaskLimit({ provider: "relay", taskBudget: undefined, plan: "free" })).toBe(0.5);
+		expect(relayTaskLimit({ provider: "relay", taskBudget: 0.2, plan: "free" })).toBe(0.2);
+		expect(relayTaskLimit({ provider: "relay", taskBudget: 4, plan: "free" })).toBe(0.5);
+		expect(relayTaskLimit({ provider: "relay", taskBudget: undefined, plan: "pro" })).toBe(5);
+		expect(relayTaskLimit({ provider: "relay", taskBudget: undefined, plan: "team" })).toBe(10);
+		expect(relayTaskLimit({ provider: "relay", taskBudget: undefined, plan: "pro", setting: 12 })).toBe(12);
+		// Free's $0.50 is not the person's to change.
+		expect(relayTaskLimit({ provider: "relay", taskBudget: undefined, plan: "free", setting: 12 })).toBe(0.5);
+	});
+
+	it("words the stop with what was spent, where the work is and how to go on", () => {
+		const free = spendLimitStop({ taskId: "t0001", branch: "relay/t0001", spent: 0.5, limit: 0.5, plan: "free" });
+		expect(free.cause).toBe(
+			"It reached its $0.50 spend limit on Relay's models (Free) after $0.50. Nothing past the limit was charged, and its work is kept on relay/t0001. Go on for another $0.50, or run it on your own Claude or ChatGPT plan for nothing (relay agents connects one).",
+		);
+		expect(free.next).toBe("relay retry t0001");
+		const pro = spendLimitStop({ taskId: "t0002", branch: "relay/t0002", spent: 5.1, limit: 5, plan: "pro" });
+		expect(pro.next).toBe("relay queue budget t0002 --usd 10.00 && relay retry t0002");
+	});
+});
+
+describe("a Free task on Relay's models", () => {
+	let root: string;
+	let repo: string;
+	let agentDir: string;
+	let stateDir: string;
+	let worktreesDir: string;
+	let gateway: FakeGateway;
+	let store: QueueStore;
+	const saved: Record<string, string | undefined> = {};
+
+	beforeEach(async () => {
+		root = mkdtempSync(join(tmpdir(), "relay-limit-"));
+		repo = join(root, "repo");
+		agentDir = join(root, "agent");
+		stateDir = join(root, "state");
+		worktreesDir = join(root, "worktrees");
+		execFileSync("git", ["init", "-q", "-b", "main", repo]);
+		git(repo, "config", "user.name", "Test");
+		git(repo, "config", "user.email", "test@example.com");
+		git(repo, "config", "commit.gpgsign", "false");
+		writeFileSync(join(repo, "README.md"), "base\n");
+		git(repo, "add", "README.md");
+		git(repo, "commit", "-q", "-m", "base");
+		mkdirSync(join(agentDir, "relay-account"), { recursive: true });
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry: { enabled: false } }));
+		// Signed in, on Free (no plan answer yet), with Relay's models on and the stand-in gateway as their service.
+		writeFileSync(
+			join(agentDir, "relay-account", "account.json"),
+			JSON.stringify({
+				server: "http://127.0.0.1:9",
+				producerId: "producer:test",
+				token: "stand-in",
+				githubLogin: null,
+			}),
+		);
+		gateway = await startFakeGateway();
+		// As the single binary does: the Bedrock module the Relay provider is built over.
+		setBedrockProviderModule(bedrockProviderModule);
+		for (const [name, value] of [
+			["RELAY_MODELS", "1"],
+			["RELAY_MODELS_URL", gateway.base],
+			["AWS_BEDROCK_FORCE_HTTP1", "1"],
+		] as const) {
+			saved[name] = process.env[name];
+			process.env[name] = value;
+		}
+		store = await QueueStore.init(stateDir, {
+			repo: { owner: "local", name: "repo", path: repo },
+			baseBranch: "main",
+		});
+	});
+
+	afterEach(async () => {
+		for (const [name, value] of Object.entries(saved)) {
+			if (value === undefined) delete process.env[name];
+			else process.env[name] = value;
+		}
+		await gateway.close();
+		rmSync(root, { recursive: true, force: true, maxRetries: 40, retryDelay: 50 });
+	});
+
+	/** The work a turn does: a file in the attempt's worktree. */
+	const writeFile: ToolDefinition = {
+		name: "write_file",
+		label: "write_file",
+		description: "Writes a file in the worktree.",
+		parameters: Type.Object({ path: Type.String() }),
+		execute: async (_id, params) => {
+			const [worktree] = readdirSync(worktreesDir);
+			writeFileSync(join(worktreesDir, worktree ?? "", (params as { path: string }).path), "kept\n");
+			return { content: [{ type: "text", text: "written" }], details: {} };
+		},
+	};
+
+	function runner(): QueueTaskRunner {
+		return new QueueTaskRunner({
+			agentDir,
+			sessionDir: join(stateDir, "sessions"),
+			model: "relay/qwen3-coder-next",
+			limits: { gateRetries: 1 },
+			detectStuck: false,
+			customTools: [writeFile],
+		});
+	}
+
+	/**
+	 * A turn that writes `path`, sending 60,000 prompt tokens and writing 2,500, as a long task's calls do through Bedrock
+	 * with no caching: about $0.041 on Qwen3 Coder Next ($0.625 and $1.50 a million), so the 13th call passes $0.50.
+	 */
+	const writes = (path: string): FakeAnswer => ({
+		kind: "tool",
+		name: "write_file",
+		args: { path },
+		input: 60_000,
+		output: 2_500,
+	});
+
+	const limitHeaders = () =>
+		gateway.requests.filter((request) => request.slug).map((request) => request.headers[RELAY_TASK_LIMIT_HEADER]);
+
+	it("stops at $0.50, keeps the work on its branch, is not tried again, and says so", async () => {
+		gateway.answer = (_slug, nth) => writes(`file-${nth + 1}.txt`);
+		await store.addTask({ title: "Rate limit uploads", brief: "Rate limit uploads", budgets: { turns: 40 } });
+
+		// The project's check fails, so nothing is proven: the stop is what parks it.
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner: runner(),
+			commands: { initialize: [], maintenance: [], gates: ["false"] },
+			worktreesDir,
+		});
+
+		const [task] = (await store.read()).tasks;
+		expect(summary.parked).toBe(1);
+		// One attempt, never a second on more money.
+		expect(task?.attempts).toBe(1);
+		expect(task?.history).toHaveLength(1);
+		expect(task?.history[0]?.costUsd).toBeCloseTo(0.536, 2);
+		expect(task?.stop).toMatchObject({ kind: "spend-limit", whose: "you", branch: task?.branch });
+		expect(task?.stop?.cause).toContain("It reached its $0.50 spend limit on Relay's models (Free) after $0.54.");
+		expect(task?.stop?.cause).toContain("run it on your own Claude or ChatGPT plan for nothing");
+		expect(task?.stop?.next).toBe(`relay retry ${task?.id}`);
+		// The work is kept, committed on the task's own branch. The turn that reached the limit ends the session before
+		// its tool runs, and no turn comes after it.
+		const files = git(repo, "ls-tree", "-r", "--name-only", task?.branch ?? "");
+		expect(files).toContain("file-1.txt");
+		expect(files).toContain("file-12.txt");
+		expect(files).not.toContain("file-13.txt");
+		// Every call told the gateway the task and the plan's limit (D-117's headers, D-118's limit), and none came after.
+		expect(limitHeaders().length).toBe(13);
+		expect(new Set(limitHeaders())).toEqual(new Set(["0.50"]));
+		expect(gateway.requests.find((request) => request.slug)?.headers["x-relay-task"]).toBe(task?.id);
+	});
+
+	it("a change that passes its checks at the limit is still proven", async () => {
+		gateway.answer = (_slug, nth) => writes(`file-${nth}.txt`);
+		await store.addTask({ title: "Small fix", brief: "Small fix", budgets: { turns: 40 } });
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner: runner(),
+			commands: { initialize: [], maintenance: [], gates: ["true"] },
+			worktreesDir,
+		});
+
+		expect(summary.verified).toBe(1);
+	});
+
+	it("stops cleanly on the gateway's own task_limit, with the work kept", async () => {
+		gateway.answer = (_slug, nth) =>
+			nth === 0
+				? { kind: "tool", name: "write_file", args: { path: "first.txt" }, input: 1_000 }
+				: { kind: "error", status: 402, body: { code: "task_limit", spent: 0.5, limit: 0.5 } };
+		await store.addTask({ title: "Big change", brief: "Big change", budgets: { turns: 10 } });
+
+		await runSupervisor({
+			repo,
+			store,
+			runner: runner(),
+			commands: { initialize: [], maintenance: [], gates: ["false"] },
+			worktreesDir,
+		});
+
+		const [task] = (await store.read()).tasks;
+		expect(task?.attempts).toBe(1);
+		expect(task?.stop).toMatchObject({ kind: "spend-limit" });
+		expect(task?.stop?.cause).toContain("after $0.50");
+		expect(git(repo, "ls-tree", "-r", "--name-only", task?.branch ?? "")).toContain("first.txt");
+	});
+
+	it("stops on out_of_credits with nothing charged and the work kept", async () => {
+		gateway.answer = (_slug, nth) =>
+			nth === 0
+				? { kind: "tool", name: "write_file", args: { path: "first.txt" }, input: 1_000 }
+				: { kind: "error", status: 402, body: { code: "out_of_credits", balance: 0, refillsOn: "Dec 17" } };
+		await store.addTask({ title: "Out of money", brief: "Out of money", budgets: { turns: 10 } });
+
+		await runSupervisor({
+			repo,
+			store,
+			runner: runner(),
+			commands: { initialize: [], maintenance: [], gates: ["false"] },
+			worktreesDir,
+		});
+
+		const [task] = (await store.read()).tasks;
+		expect(task?.attempts).toBe(1);
+		expect(task?.stop).toMatchObject({ kind: "out-of-credits", next: `relay topup && relay retry ${task?.id}` });
+		expect(task?.stop?.cause).toContain("Credits refill on Dec 17.");
+		expect(git(repo, "ls-tree", "-r", "--name-only", task?.branch ?? "")).toContain("first.txt");
+	});
+});

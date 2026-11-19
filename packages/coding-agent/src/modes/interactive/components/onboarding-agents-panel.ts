@@ -282,17 +282,17 @@ export class OnboardingAgentsPanel extends Container implements Focusable {
 export function howATaskRuns(meta: boolean): { lead: string; diagram: string[]; narrow: string[]; after: string } {
 	if (meta) {
 		return {
-			lead: "Each task can race both. The better proven result wins.",
+			lead: "Each task starts with one of them. If it fails Relay's checks, the other tries next.",
 			diagram: [
 				"  task ─┬─ claude  works in its own copy ─┐",
-				"        │                                 ├─ your tests run on both ─→ proven ✓ or failed ✗",
+				"        │                                 ├─ your tests run on each ─→ proven ✓ or failed ✗",
 				"        └─ codex   works in its own copy ─┘",
 			],
 			narrow: [
 				"  · claude and codex each work in their own copy",
-				"  · Relay runs your tests on both: proven ✓ or proof failed ✗",
+				"  · Relay runs your tests on each: proven ✓ or proof failed ✗",
 			],
-			after: 'An agent saying "done" counts for nothing until your tests pass. If both are proven, you see both and why one won; the winner becomes the PR.',
+			after: 'An agent saying "done" counts for nothing until your tests pass. The first proven result becomes the PR; racing both at once is a setting (meta.race).',
 		};
 	}
 	return {

@@ -13,6 +13,7 @@ import { recapPart } from "./away-recap.js";
 import { chatModePart } from "./chat-mode.js";
 import type { ChatSurfacePart } from "./chat-surface.js";
 import { controlPart } from "./control-part.js";
+import { creditsPart } from "./credits-part.js";
 import { learnedPart } from "./learned-card.js";
 import { overlaysPart } from "./overlays-part.js";
 import { questionNotifyPart } from "./question-notify.js";
@@ -41,6 +42,8 @@ export const CHAT_SURFACE_PARTS: readonly ChatSurfacePart[] = [
 	overlaysPart(),
 	// M04: the provider-retry box, and the pre-turn snapshot /undo files restores.
 	controlPart(),
+	// Pricing v5 (D-118): credits on the status line, the welcome bonus once, running low once.
+	creditsPart(),
 	// C-c: the live arm blocks above the prompt while a task is worked (C04, T08), and C05's transcript on ctrl+o.
 	armBlocksPart(),
 ];

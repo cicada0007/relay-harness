@@ -1,5 +1,5 @@
-Agents Relay can race, each signed in as you:
+Agents Relay can run, each signed in as you:
   claude     ✓ installed 2.1.3    ✓ signed in · Claude Max   5h 12% · wk 30%
   codex      ✓ installed 0.52.0   ✓ signed in · ChatGPT      5h 4% · wk 18%
 Relay never reads, stores or proxies these logins. Each agent keeps its own.
-A CLI of your own: declare it in ~/.relay/agent/meta/harnesses.json (docs/queue.md), and Relay races it too.
+A CLI of your own: declare it in ~/.relay/agent/meta/harnesses.json (docs/queue.md), and Relay can run it too.

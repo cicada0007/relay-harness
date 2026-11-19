@@ -15,6 +15,8 @@ import {
 } from "@relay/ai";
 import { APP_NAME } from "../../config.js";
 import { loadRelayAccount, relayAccountPath } from "../relay-account/store.js";
+import { RELAY_TASK_LIMIT_HEADER } from "../relay-credits/gateway.js";
+import { planTaskLimitUsd } from "../relay-credits/task-limit.js";
 import type { RelayModelOffer, RelayModelsState } from "./roster.js";
 
 export const RELAY_MODELS_PROVIDER_NAME = "Relay models";
@@ -77,19 +79,26 @@ export function relayRequestAuth(
 	if (!account?.server) {
 		return { ok: false, error: `Relay models need you signed in to Relay. Run ${APP_NAME} login.` };
 	}
-	const headers: Record<string, string> = { "x-relay-machine": account.producerId, ...relayTaskHeaders(task) };
+	const headers: Record<string, string> = {
+		"x-relay-machine": account.producerId,
+		...relayTaskHeaders(task, planTaskLimitUsd(agentDir)),
+	};
 	return { ok: true, apiKey: account.token, headers };
 }
 
 /**
  * The task a call is made for, as Relay's gateway reads it: its id (a queue task's, or the run's for a call about the
  * whole request) and its spend limit, so the gateway counts the call against that limit.
+ *
+ * D-118: the limit is never above the plan's (Free $0.50, Pro $5, Team and Enterprise $10, or the person's
+ * `credits.taskLimitUsd`, `planLimit`): a task with no budget of its own, or a larger one, is sent the plan's.
  */
-export function relayTaskHeaders(task: RelayTaskContext | undefined): Record<string, string> {
+export function relayTaskHeaders(task: RelayTaskContext | undefined, planLimit?: number): Record<string, string> {
 	if (!task) return {};
 	const headers: Record<string, string> = { "x-relay-task": task.id };
-	const limit = task.limitUsd?.();
-	if (limit !== undefined && Number.isFinite(limit)) headers["x-relay-task-limit-usd"] = limit.toFixed(2);
+	const own = task.limitUsd?.();
+	const limits = [own, planLimit].filter((value): value is number => value !== undefined && Number.isFinite(value));
+	if (limits.length > 0) headers[RELAY_TASK_LIMIT_HEADER] = Math.min(...limits).toFixed(2);
 	return headers;
 }
 

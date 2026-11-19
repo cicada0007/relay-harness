@@ -539,16 +539,19 @@ describe("a gateway error on a queue task", () => {
 		};
 	};
 
-	it("out of credits stops the run with the work kept, saying what to do", () => {
-		const result = lastModelFailure([failed(402, { error: "out_of_credits", balance: 0 })]);
-		expect(result?.providerLimit).toMatchObject({ what: "Relay credits ran out" });
-		expect(result?.providerLimit?.nextStep).toMatch(/relay topup/u);
+	it("out of credits and a task's spend limit are not held here: the runner stops the task itself (D-118)", () => {
+		// The queue's runner commits and checks the work and parks the task with a stop that says how to go on
+		// (relay-credits-task-limit.test.ts); a hold here would put it back in the queue instead.
+		// (Either still reads as a provider's quota in general, with no Relay hold; the runner's own stop comes first.)
+		expect(
+			lastModelFailure([failed(402, { error: "out_of_credits", balance: 0 })])?.providerLimit?.what,
+		).toBeUndefined();
+		expect(
+			lastModelFailure([failed(403, { error: "task_limit", spent: 1, limit: 1 })])?.providerLimit?.what,
+		).toBeUndefined();
 	});
 
-	it("a task's spend limit and a plan's tier do too", () => {
-		expect(lastModelFailure([failed(403, { error: "task_limit", spent: 1, limit: 1 })])?.providerLimit?.what).toBe(
-			"the task reached its spend limit on Relay models",
-		);
+	it("a plan's tier stops the run with the work kept, saying what to do", () => {
 		expect(lastModelFailure([failed(403, { error: "tier", tier: "frontier" })])?.providerLimit?.what).toBe(
 			"the task's Relay model needs a paid plan",
 		);

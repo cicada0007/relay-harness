@@ -748,7 +748,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	{
 		path: ["agents", "list"],
 		usage: "agents list [--json]",
-		summary: "The agent CLIs Relay can race here: claude, codex and your own",
+		summary: "The agent CLIs Relay can run here: claude, codex and your own",
 		description:
 			"Lists claude and codex, installed or not and signed in or not, with each plan's usage as %, and every CLI you declared (meta.harnesses). Relay never reads, stores or proxies these logins. `agents` on its own still opens the sessions view.",
 		examples: ["agents list", "agents list --json"],
@@ -760,6 +760,15 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		description:
 			"Without a name, the first of claude and codex that is not connected. A missing one is installed with npm after asking; then the vendor's own login runs in this terminal and Relay only waits for it to end. With nobody at the terminal it prints the commands to run and changes nothing. A CLI of your own is declared, not added: docs/queue.md.",
 		examples: ["agents add", "agents add codex"],
+	},
+	{
+		path: ["topup"],
+		usage: "topup [--no-wait]",
+		summary: "Add credits for Relay's models: opens the top-up page and waits for them to arrive",
+		description:
+			"Opens relayevals.com/topup in your browser, where you pick $10, $25, $50 or $100 of credits (a credit is a dollar; top-ups never expire and are used after your monthly credits). Nothing is bought in the terminal and nothing about this machine is in the link. The command waits until the credits arrive (Ctrl+C stops waiting; a top-up paid later still arrives), says how much was added, and starts a task that was waiting for credits.",
+		options: ["--no-wait  Open the page and end, without waiting for the credits"],
+		examples: ["topup", "topup --no-wait"],
 	},
 	{
 		path: ["downgrade"],

@@ -13,6 +13,15 @@ beforeAll(() => {
 
 describe("O07", () => {
 	it("draws the design's rows and colours", () => {
-		expectScreen("O07", o07(), {});
+		expectScreen("O07", o07(), {
+			// D-116 (17 Nov 2026): a task starts one attempt, and the other tries only if it fails.
+			exceptions: [
+				{
+					row: 2,
+					instead: "Each task starts with one of them. If it fails Relay's checks, the other tries next.",
+					decision: "D-116",
+				},
+			],
+		});
 	});
 });

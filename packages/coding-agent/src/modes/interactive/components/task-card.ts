@@ -42,9 +42,13 @@ import {
 	truncateToWidth,
 	wrapTextWithAnsi,
 } from "@relay/tui";
+import { topUpLines } from "../../../cli/plan-screens/credits-sheet.js";
+import { paintLine, themePaint } from "../../../cli/plan-screens/paint.js";
 import { APP_NAME } from "../../../config.js";
 import { logClientError } from "../../../core/friendly-errors.js";
+import { isRelayModelProvider } from "../../../core/relay-credits/gateway.js";
 import { gitFailureLine, type RepoIssue, repoIssueWords } from "../../../core/repo-preflight.js";
+import { SettingsManager } from "../../../core/settings-manager.js";
 import {
 	acceptsOffer,
 	afterAcceptance,
@@ -64,6 +68,8 @@ import { rule } from "./card-frame.js";
 import { chatModeOf } from "./chat-mode.js";
 import { chatTaskQuestion, chatTaskView, relayLine, youRows } from "./chat-mode-views.js";
 import type { ChatAgentEvent, ChatSurface, ChatSurfaceHost, ChatSurfacePart } from "./chat-surface.js";
+import type { CreditsGate } from "./credits-card.js";
+import { CreditsLines } from "./credits-part.js";
 import { numberedKeys, type PromptKey } from "./prompt-answers.js";
 import type { TaskStartPorts } from "./task-card-ports.js";
 import {
@@ -106,7 +112,9 @@ type Phase =
 	| { kind: "unclear"; line: string }
 	| { kind: "failed"; line: string }
 	/** The folder is not ready for a task (repo-preflight.ts): one sentence and its keys; nothing changes without one. */
-	| { kind: "not-ready"; how: "start" | "queue"; only?: string; issue: RepoIssue; fixing?: boolean; note?: string };
+	| { kind: "not-ready"; how: "start" | "queue"; only?: string; issue: RepoIssue; fixing?: boolean; note?: string }
+	/** Added 17 Nov 2026 (D-118): AtZero, the credits are at zero; the task is saved and the person picks how to run it. */
+	| { kind: "at-zero"; selected: number; note?: string; waiting?: AbortController };
 
 /**
  * What the card says when not one requirement could be checked (developer-grade round, 1 Nov 2026): "update it in
@@ -133,6 +141,18 @@ export interface TaskCardDeps {
 	chat?: boolean;
 	/** Added 6 Nov 2026: whether the card asks before starting (`ask-to-start.ts`). Unset: it always asks. */
 	askToStart?(): AskToStart;
+	/**
+	 * Added 17 Nov 2026 (pricing v5, D-118): how a task on Relay's models will run and what it may cost, or that the
+	 * credits are at zero (`credits-card.ts`). Undefined for a task on the person's own plan or key.
+	 */
+	credits?(draft: TaskDraft): CreditsGate | undefined | Promise<CreditsGate | undefined>;
+	/**
+	 * Added 17 Nov 2026 (D-118): AtZero's "Top up and run it": opens the top-up page and waits for the credits; the
+	 * dollars added, or undefined when the person stopped waiting or none arrived. `signal` stops the wait.
+	 */
+	topUp?(signal: AbortSignal): Promise<number | undefined>;
+	/** Added 17 Nov 2026 (D-118): the task saved at zero, so a top-up made in the shell (`relay topup`) starts it. */
+	saveWaiting?(task: { taskId: string; name: string }): void;
 }
 
 /** One task card in the chat. */
@@ -147,6 +167,8 @@ export class TaskCard implements Component, Focusable {
 	private added: { taskId: string; name: string } | undefined;
 	/** The card started the task without asking (6 Nov 2026): the requirements stay shown above "Started". */
 	private startedOnItsOwn = false;
+	/** D-118: how a task on Relay's models runs, once read; undefined for every other task. */
+	private credits: CreditsGate | undefined;
 	private tick = 0;
 	private stopClock: (() => void) | undefined;
 	private readonly startedAt: number;
@@ -176,7 +198,17 @@ export class TaskCard implements Component, Focusable {
 		try {
 			const draft = await this.deps.understand(this.request);
 			this.draft = draft;
-			if (needsClarifying(draft)) {
+			// D-118: a task on Relay's models: its rows, its limit, and whether the credits are at zero.
+			// Asked only of a task on Relay's models: anything else answers at once, so the card does not wait a tick.
+			const gate = needsClarifying(draft) ? undefined : this.deps.credits?.(draft);
+			this.credits = gate instanceof Promise ? await gate.catch(() => undefined) : gate;
+			if (this.credits?.kind === "zero" && !this.deps.chat) {
+				// AtZero: nothing starts and nothing is charged; the task is saved and the person picks how it runs.
+				this.phase = { kind: "at-zero", selected: 0 };
+				this.gateAt = this.host.now();
+				void this.saveAtZero();
+				if (this.host.editorText() === "") this.host.focus(this);
+			} else if (needsClarifying(draft)) {
 				// Nothing Relay could test: one short question, the words back in the prompt to add to, no card.
 				this.phase = { kind: "unclear", line: UNCLEAR_LINE };
 				if (this.host.editorText() === "") this.host.setEditorText(this.request);
@@ -184,7 +216,9 @@ export class TaskCard implements Component, Focusable {
 			} else if (
 				!this.deps.chat &&
 				this.deps.askToStart !== undefined &&
-				startsOnItsOwn(this.deps.askToStart(), draft.profile.difficulty)
+				startsOnItsOwn(this.deps.askToStart(), draft.profile.difficulty) &&
+				// D-118: a task whose estimate is over $1 asks first, whatever ask_to_start says.
+				!(this.credits?.kind === "run" && this.credits.asks)
 			) {
 				// No question: the requirements are shown and the task starts (6 Nov 2026). A folder that is not ready,
 				// or a start that fails, still stops at the card with what to do.
@@ -243,6 +277,9 @@ export class TaskCard implements Component, Focusable {
 	answerKeys(): PromptKey[] {
 		const draft = this.draft;
 		if (this.phase.kind === "not-ready" && draft && !this.phase.fixing) return notReadyAnswerKeys(this.phase.issue);
+		if (this.phase.kind === "at-zero" && this.credits?.kind === "zero" && !this.phase.waiting) {
+			return this.credits.choices.map((_choice, index) => ({ key: String(index + 1) }));
+		}
 		if (this.phase.kind !== "gate" || !draft) return [];
 		const keys: PromptKey[] = [
 			{ key: "y", yes: true, words: ["start", "go"] },
@@ -263,7 +300,7 @@ export class TaskCard implements Component, Focusable {
 	/** The person chose `key` (typed as a word, or pressed): a digit picks that choice and confirms it. */
 	answer(key: string): void {
 		const draft = this.draft;
-		if (this.phase.kind === "not-ready" && draft) {
+		if ((this.phase.kind === "not-ready" || this.phase.kind === "at-zero") && draft) {
 			this.handleInput(key);
 			return;
 		}
@@ -323,7 +360,12 @@ export class TaskCard implements Component, Focusable {
 
 	/** True while the card waits for the person: it has the keyboard then. */
 	isOpen(): boolean {
-		return this.phase.kind === "understanding" || this.phase.kind === "gate" || this.phase.kind === "editing";
+		return (
+			this.phase.kind === "understanding" ||
+			this.phase.kind === "gate" ||
+			this.phase.kind === "editing" ||
+			this.phase.kind === "at-zero"
+		);
 	}
 
 	/**
@@ -336,12 +378,16 @@ export class TaskCard implements Component, Focusable {
 		// T20: /chat's own words stay on the status line ("chat · 1 running").
 		if (this.deps.chat && this.phase.kind !== "editing") return undefined;
 		if (this.phase.kind === "editing") return `${this.draft?.name ?? "task"} · not started · editing requirements`;
+		if (this.phase.kind === "at-zero") return `${this.draft?.name ?? "task"} · saved, out of credits`;
 		if (this.phase.kind !== "gate") return undefined;
 		return `${this.draft?.name ?? "task"} · not started, your call`;
 	}
 
 	/** The menu's keys while the card asks: C03's "↑↓ or 1–4 choose · …", P1's "enter go · esc cancel"; T06 says its own. */
 	keyHint(): string | undefined {
+		if (this.phase.kind === "at-zero") {
+			return this.phase.waiting ? "esc stops waiting" : "↑↓ choose · enter pick · esc later";
+		}
 		if (this.phase.kind !== "gate") return undefined;
 		const layout = this.layout();
 		if (layout === "card") {
@@ -353,6 +399,10 @@ export class TaskCard implements Component, Focusable {
 	}
 
 	handleInput(data: string): void {
+		if (this.phase.kind === "at-zero") {
+			this.atZeroKey(data, this.phase);
+			return;
+		}
 		if (this.phase.kind === "not-ready") {
 			this.notReadyKey(data, this.phase);
 			this.syncPrompt();
@@ -448,7 +498,23 @@ export class TaskCard implements Component, Focusable {
 				? [...request, "", ...wrapRows(theme.fg("warning", this.phase.stopped), width)]
 				: request;
 		}
+		if (this.phase.kind === "at-zero" && this.credits?.kind === "zero") {
+			const paint = themePaint(theme);
+			const rows = [
+				"",
+				cutLine(`${theme.fg("muted", "›")} ${theme.fg("text", this.request)}`, width),
+				"",
+				...this.credits.lines(this.phase.waiting ? -1 : this.phase.selected).map((line) => paintLine(line, paint)),
+			];
+			if (this.phase.note) rows.push("", ...wrapRows(theme.fg("dim", this.phase.note), width));
+			return rows.map((line) => truncateToWidth(line, width, ""));
+		}
 		const lines = ["", ...this.body(draft, width)];
+		// D-118: FirstTask's rows for a task on Relay's models: the model, about what it costs, and where it stops.
+		if (this.credits?.kind === "run" && this.phase.kind !== "failed" && this.phase.kind !== "not-ready") {
+			const paint = themePaint(theme);
+			lines.push("", ...this.credits.rows.map((line) => paintLine(line, paint)));
+		}
 		switch (this.phase.kind) {
 			case "gate":
 				if (this.phase.note) lines.push(cutLine(`  ${theme.fg("muted", this.phase.note)}`, width));
@@ -796,7 +862,14 @@ export class TaskCard implements Component, Focusable {
 		this.host.focusEditor();
 		this.host.requestRender();
 		try {
-			const added = this.added ?? (await this.deps.start.add(draft, only ? { only: [only] } : undefined));
+			// D-118: a task on Relay's models carries its spend limit as its budget, so the queue stops it there.
+			const budgetUsd = this.credits?.kind === "run" ? this.credits.limitUsd : undefined;
+			const choice = {
+				...(only ? { only: [only] } : {}),
+				...(budgetUsd !== undefined ? { budgetUsd } : {}),
+			};
+			const added =
+				this.added ?? (await this.deps.start.add(draft, Object.keys(choice).length > 0 ? choice : undefined));
 			this.added = added;
 			if (how === "queue") {
 				this.settle(`${theme.fg("dim", "○")} ${theme.fg("text", `Queued ${added.name}, not started.`)}`, false, [
@@ -872,6 +945,102 @@ export class TaskCard implements Component, Focusable {
 	private back(): void {
 		this.settle(theme.fg("dim", "Back to the chat. Your message is in the prompt."));
 		this.host.setEditorText(this.request);
+	}
+
+	/** AtZero: the task is saved in the queue, not started, so a top-up made anywhere can start it. */
+	private async saveAtZero(): Promise<void> {
+		const draft = this.draft;
+		if (!draft || this.added) return;
+		try {
+			this.added = await this.deps.start.add(draft);
+			this.deps.saveWaiting?.(this.added);
+		} catch (error) {
+			if (this.phase.kind === "at-zero")
+				this.phase = { ...this.phase, note: `Couldn't save the task: ${messageOf(error)}.` };
+			this.host.requestRender();
+		}
+	}
+
+	/** AtZero's keys: ↑↓ or a number choose, ↵ picks, Esc leaves it for later; Esc while topping up stops waiting. */
+	private atZeroKey(data: string, phase: Extract<Phase, { kind: "at-zero" }>): void {
+		const gate = this.credits;
+		if (gate?.kind !== "zero") return;
+		if (phase.waiting) {
+			if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c")) phase.waiting.abort();
+			return;
+		}
+		const choices = gate.choices;
+		if (matchesKey(data, "up") || matchesKey(data, "down")) {
+			const step = matchesKey(data, "up") ? -1 : 1;
+			this.phase = { ...phase, selected: (phase.selected + step + choices.length) % choices.length };
+			this.host.requestRender();
+			return;
+		}
+		if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c")) {
+			this.pickAtZero("later");
+			return;
+		}
+		const key = decodeKittyPrintable(data) ?? data;
+		if (/^[1-9]$/u.test(key)) {
+			const picked = choices[Number(key) - 1];
+			if (picked) this.pickAtZero(picked);
+			return;
+		}
+		if (matchesKey(data, "enter")) this.pickAtZero(choices[phase.selected] ?? "later");
+	}
+
+	private pickAtZero(choice: "own" | "topup" | "later"): void {
+		const gate = this.credits;
+		const name = this.added?.name ?? this.draft?.name ?? "the task";
+		if (gate?.kind !== "zero") return;
+		if (choice === "own" && gate.ownAgent) {
+			// On the person's own plan: nothing about credits applies to it any more.
+			this.credits = undefined;
+			void this.go("start", gate.ownAgent, true);
+			return;
+		}
+		if (choice === "later") {
+			this.settle(`${theme.fg("dim", "○")} ${theme.fg("text", `Saved ${name} for later.`)}`, false, [
+				theme.fg("dim", `  ${APP_NAME} topup adds credits and starts it · ${APP_NAME} queue run runs it any time`),
+			]);
+			return;
+		}
+		void this.topUpAndRun();
+	}
+
+	/** AtZero's "Top up and run it": the page opens, the card waits for the credits, then the task starts. */
+	private async topUpAndRun(): Promise<void> {
+		if (this.phase.kind !== "at-zero" || !this.deps.topUp) {
+			if (this.phase.kind === "at-zero") {
+				this.phase = {
+					...this.phase,
+					note: `Top up with ${APP_NAME} topup in a shell; the saved task starts once the credits arrive.`,
+				};
+				this.host.requestRender();
+			}
+			return;
+		}
+		const waiting = new AbortController();
+		this.phase = {
+			kind: "at-zero",
+			selected: this.phase.selected,
+			waiting,
+			note: "The top-up page is open in your browser. Waiting for your credits; nothing is charged here. Esc stops waiting.",
+		};
+		this.host.requestRender();
+		const added = await this.deps.topUp(waiting.signal).catch(() => undefined);
+		if (added === undefined) {
+			this.phase = {
+				kind: "at-zero",
+				selected: this.phase.kind === "at-zero" ? this.phase.selected : 0,
+				note: "No credits arrived yet. A top-up paid later still arrives; pick again once it has.",
+			};
+			this.host.requestRender();
+			return;
+		}
+		this.credits = undefined;
+		this.host.appendToChat(new CreditsLines([topUpLines.added(added, this.added?.name ?? this.draft?.name)]));
+		void this.go("start", undefined, true);
 	}
 
 	private settle(line: string, folded = false, more?: string[]): void {
@@ -966,7 +1135,7 @@ function routeNote(draft: TaskDraft): string {
 	// D-117: on Relay models, which model writes it, which tries again and which reviews.
 	if (draft.relayModels) return draft.relayModels;
 	if (draft.route.every((row) => row.agent === "relay")) {
-		return `Neither claude nor codex is signed in here, so Relay's own agent works it. ${APP_NAME} agents connects them; with both, the router races them on tasks like this.`;
+		return `Neither claude nor codex is signed in here, so Relay's own agent works it. ${APP_NAME} agents connects them; with both, the router picks one for each task, and the other tries if it fails.`;
 	}
 	return `The router picks the agents when the task starts, from what was proven on tasks like it here; this is its likely pick. ${APP_NAME} router shows its table, and ${APP_NAME} router allow or deny changes it for every task.`;
 }
@@ -1040,6 +1209,48 @@ export function laterStopProblem(error: unknown): string {
 	return `Your task didn't start: ${why}. It's still queued: ${APP_NAME} queue run starts it again; ${APP_NAME} doctor checks this install${log}.`;
 }
 
+/** D-118: whether the queue's model (the global default, as `relay queue run` reads it) is one of Relay's. Files only. */
+function queueRunsOnRelayModels(cwd: string): boolean {
+	try {
+		return isRelayModelProvider(SettingsManager.create(cwd).getDefaultProvider());
+	} catch {
+		return false;
+	}
+}
+
+/** AtZero's top-up in the chat: the site's /topup page in the browser, then the credits as they arrive. */
+async function chatTopUp(signal: AbortSignal, host: ChatSurfaceHost): Promise<number | undefined> {
+	const [{ loadRelayAccount }, { refreshCredits }, { takeWaitingTask, topUpPageUrl, waitForCredits }] =
+		await Promise.all([
+			import("../../../core/relay-account/store.js"),
+			import("../../../core/relay-credits/credits.js"),
+			import("../../../core/relay-credits/topup.js"),
+		]);
+	const account = loadRelayAccount();
+	if (!account?.server) return undefined;
+	const read = async () => (await refreshCredits())?.credits;
+	const before = await read();
+	if (!before) return undefined;
+	host.openUrl(topUpPageUrl(account.server));
+	const outcome = await waitForCredits(before, {
+		credits: read,
+		sleep: (ms, stop) =>
+			new Promise((resolve) => {
+				const timer = setTimeout(resolve, ms);
+				stop.addEventListener("abort", () => {
+					clearTimeout(timer);
+					resolve();
+				});
+			}),
+		now: () => host.now(),
+		signal,
+	});
+	if (outcome.kind !== "added") return undefined;
+	// The chat starts the task itself: `relay topup` in a shell must not start it a second time.
+	takeWaitingTask();
+	return outcome.amount;
+}
+
 function messageOf(error: unknown): string {
 	return (error instanceof Error ? error.message : String(error)).replace(/\.$/u, "");
 }
@@ -1055,6 +1266,10 @@ export interface TaskCardPartOptions {
 	outsideProject?: (cwd: string) => boolean;
 	/** Whether a card asks before starting (6 Nov 2026); the repository's `[tasks] ask_to_start` unless given. */
 	askToStart?: (host: ChatSurfaceHost) => AskToStart;
+	/** D-118: how a task on Relay's models runs, or that the credits are at zero; this machine's unless given. */
+	credits?: (draft: TaskDraft, host: ChatSurfaceHost) => Promise<CreditsGate | undefined>;
+	/** D-118: AtZero's top-up; opens relayevals.com/topup and waits for the credits unless given. */
+	topUp?: (signal: AbortSignal, host: ChatSurfaceHost) => Promise<number | undefined>;
 }
 
 /**
@@ -1102,7 +1317,7 @@ export function taskCardPart(options: TaskCardPartOptions = {}): ChatSurfacePart
 			const stopPrompt = surface.addPrompt({
 				id: "task-card",
 				// The card's question, and the not-ready sentence's keys (a typed "no" goes back, "commit" commits).
-				asking: () => open?.state() === "gate" || open?.state() === "not-ready",
+				asking: () => open?.state() === "gate" || open?.state() === "not-ready" || open?.state() === "at-zero",
 				askedAt: () => open?.askedAt() ?? 0,
 				keys: () => open?.answerKeys() ?? [],
 				answer: (key) => open?.answer(key),
@@ -1114,6 +1329,18 @@ export function taskCardPart(options: TaskCardPartOptions = {}): ChatSurfacePart
 				id: "task-card.keys",
 				handle(data, context) {
 					const card = open;
+					// D-118: AtZero's keys (↑↓, a number, ↵, Esc) answer it from an empty prompt too.
+					if (card?.state() === "at-zero" && context.editorFocused && context.editorEmpty) {
+						const key = typedText(data);
+						const control =
+							matchesKey(data, "escape") ||
+							matchesKey(data, "enter") ||
+							matchesKey(data, "up") ||
+							matchesKey(data, "down");
+						if (!control && !(key && /^[1-9]$/u.test(key))) return false;
+						card.handleInput(data);
+						return true;
+					}
 					if (!card || card.state() !== "gate" || !context.editorFocused || !context.editorEmpty) return false;
 					const layout = card.layout();
 					const menu = layout === "card" || layout === "handoff";
@@ -1238,6 +1465,18 @@ export function taskCardPart(options: TaskCardPartOptions = {}): ChatSurfacePart
 						afterConversation: conversation || host.isStreaming(),
 						...(inChat ? { chat: true } : {}),
 						askToStart: () => (options.askToStart ? options.askToStart(host) : readAskToStart(host.cwd())),
+						credits: (draft) =>
+							options.credits
+								? options.credits(draft, host)
+								: queueRunsOnRelayModels(host.cwd())
+									? import("./credits-card.js").then(({ creditsGate }) => creditsGate(draft, host.cwd()))
+									: undefined,
+						topUp: (signal) => (options.topUp ? options.topUp(signal, host) : chatTopUp(signal, host)),
+						saveWaiting: (task) => {
+							void import("../../../core/relay-credits/topup.js").then(({ saveWaitingTask }) =>
+								saveWaitingTask({ repoPath: host.cwd(), ...task, at: new Date(host.now()).toISOString() }),
+							);
+						},
 						sendToChat: (message) => {
 							if (inChat && chatMode?.active()) {
 								chatMode.ask(message, { echo: false });

@@ -24,7 +24,10 @@ import { PLAN_PROVIDERS, type PlanUsage, toPlanUsage } from "../core/plan-usage/
 import { relayServerOrigin } from "../core/relay-account/constants.js";
 import { PLAN_LABELS, type PlanState, relayPlan } from "../core/relay-account/plan.js";
 import { PLAN_OFFERS } from "../core/relay-account/plan-catalogue.js";
+import { cachedCredits, refreshCredits } from "../core/relay-credits/credits.js";
+import { creditsToWire, type RelayCredits } from "../core/relay-credits/credits-wire.js";
 import { planJson, runUpgradeCommand } from "./plan-command.js";
+import { plansV5Body } from "./plan-screens/credits-sheet.js";
 import { cliPaint, type Line, type Paint, paintLine, whereWords, words } from "./plan-screens/paint.js";
 import { plansBody, plansChoice, plansSheet, sheetChoices, sheetFooter } from "./plan-screens/plans-sheet.js";
 import { personAtTerminal } from "./relay-sign-in-here.js";
@@ -55,6 +58,11 @@ export interface PlansCommandOptions {
 	paint?: Paint;
 	/** The repository and branch for the status line; read from git when absent. */
 	where?: readonly string[];
+	/**
+	 * Added 17 Nov 2026 (pricing v5, D-118). The account's credits; undefined while the site has none for it, and then the
+	 * plans are compared as before (RT01). Tests pass a stand-in.
+	 */
+	credits?: (options: { refresh: boolean }) => Promise<RelayCredits | undefined>;
 }
 
 /** Runs `relay plans [--json] [--refresh]`. Returns the process exit code. */
@@ -71,8 +79,17 @@ export async function runPlansCommand(args: string[], options: PlansCommandOptio
 	const log = options.log ?? ((line: string) => console.log(line));
 	const state = await (options.plan ?? ((o) => relayPlan({ ...o, agentDir })))({ refresh: values.refresh === true });
 	const usage = (options.usage ?? (() => meterUsage(agentDir, env)))();
+	const credits = await (options.credits ?? ((o) => readCredits(agentDir, o.refresh)))({
+		refresh: values.refresh === true,
+	}).catch(() => undefined);
 	if (values.json === true) {
-		log(JSON.stringify(plansJson(state, usage), null, 2));
+		log(
+			JSON.stringify(
+				{ ...plansJson(state, usage), ...(credits ? { credits: creditsToWire(credits) } : {}) },
+				null,
+				2,
+			),
+		);
 		return 0;
 	}
 	const interactive = options.interactive ?? personAtTerminal(env);
@@ -80,7 +97,9 @@ export async function runPlansCommand(args: string[], options: PlansCommandOptio
 	const paint = options.paint ?? (await cliPaint(env));
 	const sheet = plansSheet(state, { usage, where: options.where ?? whereWords(), interactive });
 	const origin = relayServerOrigin(env);
-	for (const line of plansBody(sheet, columns, origin)) log(paintLine(line, paint));
+	// Pricing v5 (the canvas's ProMonth): with credits, the plans as v5 has them, then this month's refill and top-ups.
+	const body = credits ? [[], ...plansV5Body(state, credits, columns)] : plansBody(sheet, columns, origin);
+	for (const line of body) log(paintLine(line, paint));
 	if (sheet.choices.length === 0) {
 		for (const line of sheet.footer) log(line);
 		return 0;
@@ -120,6 +139,15 @@ export function plansLines(
 }
 
 /* ── shared ───────────────────────────────────────────────────────────────── */
+
+/** The credits as `relay plans` shows them: asked now with --refresh, else this machine's copy, else asked. */
+async function readCredits(agentDir: string, refresh: boolean): Promise<RelayCredits | undefined> {
+	if (!refresh) {
+		const kept = cachedCredits(agentDir);
+		if (kept) return kept.credits;
+	}
+	return (await refreshCredits({ agentDir }))?.credits;
+}
 
 /** `meterUsage` for later: what `relay upgrade` reads once the plan has changed. */
 export function meterUsageFor(agentDir: string, env: NodeJS.ProcessEnv): () => PlanUsage[] {

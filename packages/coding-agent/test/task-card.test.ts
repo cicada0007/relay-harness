@@ -558,7 +558,7 @@ describe("the card in the chat", () => {
 		expect(back.card!.state()).toBe("settled");
 	});
 
-	test("a hard task asks to start 2 agents, and says the first proven stops the other", async () => {
+	test("a hard task asks to start 2 agents, and says the second starts only if the first fails (D-116)", async () => {
 		const hard: DraftPorts = {
 			...ports(),
 			agents: async () => [
@@ -592,10 +592,12 @@ describe("the card in the chat", () => {
 		const text = plain(card.render(110)).join("\n");
 		expect(text).toMatch(/Route\s+codex\s+high effort\s+~10% of 5h\s+ChatGPT Pro/u);
 		expect(text).toMatch(/\s+claude\s+opus\s+~15% of 5h\s+Claude Max/u);
-		expect(text).toContain("up to 25% of a 5-hour window each, then it pauses · first proven stops the other");
+		expect(text).toContain("up to 25% of a 5-hour window each, then it pauses · the second only if the first fails");
 		expect(text).toContain("? Start 2 agents with these requirements?");
 		const handoff = plain(card.render(139)).join("\n");
-		expect(handoff).toContain("2 agents try it separately · about 9 minutes · the better proven result wins");
+		expect(handoff).toContain(
+			"2 agents, one at a time · about 9 minutes · the second only if the first fails Relay's checks",
+		);
 		card.handleInput(ENTER);
 		await flush();
 		await flush();

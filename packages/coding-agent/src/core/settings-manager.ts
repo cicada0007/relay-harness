@@ -234,6 +234,7 @@ export interface Settings {
 	enabledModels?: string[]; // Model patterns for cycling (same format as --models CLI flag)
 	models?: ModelsSettings; // How relay queue routes tasks to models (D-46)
 	meta?: MetaSettings; // The meta-harness's settings, used only while RELAY_META is on (D-98)
+	credits?: CreditsSettings; // Tasks on Relay's models (pricing v5, D-118); read from the global settings only
 	treeFilterMode?: "default" | "no-tools" | "user-only" | "labeled-only" | "all"; // Default: "user-only"
 	thinkingBudgets?: ThinkingBudgetsSettings; // Custom token budgets for thinking levels
 	editorPaddingX?: number; // Horizontal padding for input editor (default: 0)
@@ -242,6 +243,17 @@ export interface Settings {
 	markdown?: MarkdownSettings;
 	warnings?: WarningSettings;
 	sessionDir?: string; // Custom session storage directory (same format as --session-dir CLI flag)
+}
+
+/**
+ * Tasks on Relay's models, paid with credits (pricing v5, D-118). Read from the global settings only: the money is the
+ * person's, so a repository's settings cannot raise what a task may spend.
+ */
+export interface CreditsSettings {
+	/** The spend limit on one task, in dollars, on Pro, Team and Enterprise ($5, $10, $10 unless set). Free's is $0.50. */
+	taskLimitUsd?: number;
+	/** A task whose estimate is over this many dollars asks before it starts. Default: 1. */
+	askOverUsd?: number;
 }
 
 /** The meta-harness's settings (D-98), read only while its switch, RELAY_META, is on. */
@@ -1051,6 +1063,25 @@ export class SettingsManager {
 	 * plans them (the founder's decision 17). Off unless set to true, here or in the project's settings: a task then
 	 * starts one attempt, and the next one in its plan only after the one before it failed Relay's own checks.
 	 */
+	/** `credits.taskLimitUsd` (D-118): the person's own spend limit on one task, from the global settings only. */
+	getCreditsTaskLimitUsd(): number | undefined {
+		const value = this.globalSettings.credits?.taskLimitUsd;
+		return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+	}
+
+	/** `credits.askOverUsd` (D-118): ask before a task whose estimate is over this, from the global settings only. */
+	getCreditsAskOverUsd(): number | undefined {
+		const value = this.globalSettings.credits?.askOverUsd;
+		return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+	}
+
+	/** Sets `credits.taskLimitUsd` in the global settings: "continue with a higher limit" (D-118). */
+	setCreditsTaskLimitUsd(value: number): void {
+		this.globalSettings.credits = { ...this.globalSettings.credits, taskLimitUsd: value };
+		this.markModified("credits", "taskLimitUsd");
+		this.save();
+	}
+
 	getMetaRace(): boolean {
 		return (this.projectSettings.meta?.race ?? this.globalSettings.meta?.race) === true;
 	}

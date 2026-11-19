@@ -14,9 +14,10 @@ export interface Exception {
 	/**
 	 * The founder's decision that changes the row, or "board" where the board's own copy (design-spec, 1 Nov 2026)
 	 * differs from the kit's golden: a row the kit's sampling put there that the board does not draw; "K23" where the
-	 * board's own logo gives way to the master logo (01-foundations §12 K23: the install's capsule, O01).
+	 * board's own logo gives way to the master logo (01-foundations §12 K23: the install's capsule, O01); "D-116" where
+	 * the words said both agents race, and since 17 Nov 2026 a task starts one attempt and races only with `meta.race`.
 	 */
-	decision: 9 | 10 | 11 | 12 | 27 | "board" | "K23";
+	decision: 9 | 10 | 11 | 12 | 27 | "board" | "K23" | "D-116";
 }
 
 export interface ScreenOptions {
