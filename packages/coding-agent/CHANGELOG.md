@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.6.135] - 2026-11-20
+
+- Changed first run to name Relay's own models: the installer asks "Set up now? About 2 min: sign in, Relay's models or claude/codex, pick a repo.", and the welcome says Relay "works with Relay's own models or your claude or codex".
+- Fixed the sign-in screen saying "Relay never sees your code, prompts or files", which is not so on Relay's models. It now says that on your own plan or API key Relay never sees your code or prompts, and that on Relay's models they go via Relay to Amazon Bedrock and Relay keeps no text. The same goes for the Relay account step and the sign-in prompt after $20 of work.
+- Fixed Connect AI saying "Relay never bills for models": it now says an AI of your own uses your own account, so Relay bills nothing for it.
+- Fixed Connect your agents hiding Relay's models when they are on for your account but you have no credits yet: it now shows "Relay's models ✗ no credits yet → no key needed · add credits: relay topup" beside claude and codex, and keeps that line above Connect AI. With credits, the ready path is as before. Relay now reads the site's `balance_cents` and its switch for Relay's models.
+- Fixed "No AI connected yet" after setup naming only /login when Relay's models are on for your account: it now adds "Or use Relay's own models, no key needed: add credits with relay topup."
+- Fixed Esc ("not now") on Connect AI skipping Pick a repo and the first task: it now leaves Connect AI only and goes on to Pick a repo.
+- Fixed long choices in first run's boxes (such as "needs Node.js to install claude · …") running past the box so its right border landed mid-line: they now wrap inside the box, under their own column, at any width.
+- Fixed: a repository whose tests already fail on main can now take tasks. Setup keeps the test command (for example `python3 -m unittest`) in `.relay/blueprint.yaml`, marked as failing already, instead of leaving it out, and while no other check passes it is the check of every task: a task that makes the tests pass is proven, and one that leaves them failing is not, and says they were failing on main before it. A test command that cannot run at all is still refused, and the message now says how it failed instead of asking you to add a command that is already there.
+- Fixed: the first run's banner, opened in a folder that was not the chosen repository with no claude or codex connected, was an empty box around the folder's path. The first run now shows the same banner as every other start: the capsule, Relay and its version, "Good evening, @name", the agents and the folder (and branch, in a repository).
+- Fixed: the status line said "cap $25 a task" in one folder and "limit $5 a task" in another for the same account. When the chat's AI is Relay's own models, or nothing of your own is connected and Relay's models are on, it says the plan's limit ("limit $5 a task" on Pro) in every folder; "cap $25 a task" is only for your own provider.
+- Changed: on the task card, `n` (no) now starts nothing and sends nothing; your words wait in the prompt to edit or send. Sending them to the chat as a message is `c` ("c send as chat" on the card). In /chat, `n` still means "keep chatting".
+- Fixed: a task on Relay's models said "Start 2 agents" over two identical "relay  Relay's own agent, on the AI this chat uses" lines. The card now asks "Start it", names the model Relay's agent works on, and shows a second row only when a different model tries again if a check fails.
+- Fixed: `relay topup` printed no link when no browser could open. It now always prints the full link on its own line, and says "Couldn't open a browser. Open this link:" when opening one fails, or why none opens here (SSH, CI, no display).
+- Fixed: a chat reply refused because the Relay credits ran out was followed by "answered by relay · nothing was changed". The line under it now says "not sent · out of credits".
+- `relay plan` no longer says credits pay for cloud time once credits are on for your account: credits pay for Relay's models, and cloud time comes with your plan and top-ups. `relay upgrade --pack` says it buys the $10 top-up ($10 of credits and 70 cloud minutes) once credits are on, and 500 sandbox minutes otherwise; the help for `relay plan`, `relay plans`, `relay upgrade`, `relay team` and `relay topup` says cloud time where it said sandbox minutes.
+- The model picker names NVIDIA's model "Nemotron 3 Super", as AWS does.
+- The docs page on the model team now describes Relay's own models: the ten, which plans get which, what they cost, the spend limit per task, `relay topup`, and where your prompts go.
+
 ## [0.6.134] - 2026-11-20
 
 - Added Relay models: ten models (Kimi K3.1, Kimi K3, GLM-4.7, MiniMax M2.5, DeepSeek V3.2, MiniMax M2, Kimi K2.5, GLM-5, MiniMax M2.1, Nemotron 3 Super), the ten best of 21 on Relay's own exam of real small projects, that you can run with no key of your own, paid from your Relay credits. They are used only when nothing of your own can run, and only once Relay's model service offers them to your account (or with `RELAY_MODELS=1`). Free plans use all but the two Kimi K3 models.

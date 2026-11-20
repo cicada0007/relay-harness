@@ -1,7 +1,7 @@
 {
   "name": "relay-extension-with-deps",
   "private": true,
-  "version": "0.6.134",
+  "version": "0.6.135",
   "type": "module",
   "scripts": {
     "clean": "echo 'nothing to clean'",
