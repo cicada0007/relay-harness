@@ -12,14 +12,14 @@
  *   bars, and "❯ 1. Go — I'll be away · 2. Change what "done" means" (P1 is drawn at 139 columns; T06, the same moment
  *   at 137, is the fields).
  * - **T06, the fields**, on a narrower terminal: the labelled rows and "? Start 2 agents with these requirements?
- *   Y yes   n no   e edit requirements   r change route   q queue it"; ctrl+o shows every file read.
+ *   Y yes   n no   c send as chat   e edit requirements   r change route   q queue it"; ctrl+o shows every file read.
  *
  * The letter keys of T06 work on every layout, so a person who knows them never has to look. Behind every choice:
  * - **Starts on its own** (amended 6 Nov 2026, founder: asking every time was the friction; it reversed T20's "never
  *   auto-start"). Once the requirements are written the card shows them and starts the task, unless the repository's
  *   `[tasks] ask_to_start` says to ask (`ask-to-start.ts`: `never` by default, `hard`, `every`). When it asks, nothing
- *   is added to the queue until the person says yes or queue; `n` sends the message to the chat as it was; Esc puts it
- *   back in the prompt, as a draft. A task said in /chat always asks (there the question is whether it is a task).
+ *   is added to the queue until the person says yes or queue; `n` starts nothing and sends nothing, the words back in
+ *   the prompt (20 Nov 2026; it used to send them to the chat), as Esc does; `c` sends the message to the chat as it was. A task said in /chat always asks (there the question is whether it is a task).
  * - **Editing** (T07, "2." or `e`): the card folds to one line; the selected line takes typing, ↑↓ move, ⌫ on an empty
  *   line removes it, the last row adds one, ctrl+g puts the list in your editor, ↵ saves and starts, Esc goes back to
  *   the question with the edits kept. A changed line is restated as a test by the model that wrote the list ("checked
@@ -123,11 +123,14 @@ type Phase =
 export const UNCLEAR_LINE =
 	"What should be different when it's done? Relay needs something it can test: a file, a behaviour, a number. Your words are back in the prompt.";
 
+/** What `n` says (20 Nov 2026): nothing started, nothing sent, the words back in the prompt. */
+export const CANCELLED_LINE = "Not started. Your message is in the prompt to edit or send.";
+
 export interface TaskCardDeps {
 	/** Reads the request the way Relay will test it. */
 	understand(request: string): Promise<TaskDraft>;
 	start: TaskStartPorts;
-	/** Sends the message to the chat's own agent as it was typed (`n`). */
+	/** Sends the message to the chat's own agent as it was typed (`c`; `n` in /chat). */
 	sendToChat(text: string): void;
 	/** Restates a changed requirement as the test Relay would run (T07 "checked"); undefined without a model. */
 	check?(requirement: string): Promise<string | undefined>;
@@ -284,6 +287,7 @@ export class TaskCard implements Component, Focusable {
 		const keys: PromptKey[] = [
 			{ key: "y", yes: true, words: ["start", "go"] },
 			{ key: "n", no: true },
+			{ key: "c", words: ["chat"] },
 			{ key: "e", words: ["edit", "change"] },
 			{ key: "r", words: ["route"] },
 			{ key: "q", words: ["queue", "later"] },
@@ -654,8 +658,18 @@ export class TaskCard implements Component, Focusable {
 				return;
 			case "n":
 			case "N":
-				this.settle(theme.fg("dim", "Not a task, then. Sent to the chat as you wrote it."));
-				this.deps.sendToChat(this.request);
+				// T20: in /chat, n is "keep chatting", the words asked there as a question.
+				if (this.deps.chat) {
+					this.sendAsChat();
+					return;
+				}
+				// 20 Nov 2026: no means nothing starts and nothing is sent; the words wait in the prompt.
+				this.settle(theme.fg("dim", CANCELLED_LINE));
+				this.host.setEditorText(this.request);
+				return;
+			case "c":
+			case "C":
+				this.sendAsChat();
 				return;
 			case "r":
 			case "R":
@@ -942,6 +956,12 @@ export class TaskCard implements Component, Focusable {
 	}
 
 	/** Esc: the card closes, the message goes back in the prompt as a draft. */
+	/** `c` (and `n` in /chat): not a task; the words go to the chat as they were typed. */
+	private sendAsChat(): void {
+		this.settle(theme.fg("dim", "Sent to the chat as you wrote it, not as a task."));
+		this.deps.sendToChat(this.request);
+	}
+
 	private back(): void {
 		this.settle(theme.fg("dim", "Back to the chat. Your message is in the prompt."));
 		this.host.setEditorText(this.request);

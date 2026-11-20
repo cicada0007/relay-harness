@@ -3,8 +3,13 @@
  *
  *     $ relay topup
  *     Opening relayevals.com/topup in your browser.
+ *     https://relayevals.com/topup
  *     Waiting for your top-up. Nothing is charged here; the page takes the payment. Ctrl+C stops waiting.
  *     ✓ $25.00 added. Starting stream-exports.
+ *
+ * The link is always printed whole on its own line (20 Nov 2026): over SSH, in CI or with no display no browser is tried
+ * ("This is an SSH session, so no browser opens here. Open this link:"), and when opening one fails the command says
+ * "Couldn't open a browser. Open this link:".
  *
  * The page is the site's own `/topup`, for the account the browser is signed in with; the link carries nothing about
  * this machine or the account. The command waits for `GET /api/credits` to show more (`waitForCredits`), at most fifteen
@@ -18,8 +23,8 @@ import { loadRelayAccount, relayAccountPath } from "../core/relay-account/store.
 import { type CreditsPorts, refreshCredits } from "../core/relay-credits/credits.js";
 import type { RelayCredits } from "../core/relay-credits/credits-wire.js";
 import { takeWaitingTask, topUpPageUrl, type WaitingTask, waitForCredits } from "../core/relay-credits/topup.js";
-import { detectNoBrowser } from "../utils/headless.js";
-import { openUrl } from "../utils/open-url.js";
+import { describeNoBrowser, detectNoBrowser } from "../utils/headless.js";
+import { openUrlChecked } from "../utils/open-url.js";
 import { topUpLines } from "./plan-screens/credits-sheet.js";
 import { cliPaint, type Line, type Paint, paintLine } from "./plan-screens/paint.js";
 import { stdinKeys, type TerminalKeys } from "./relay-sign-in-terminal.js";
@@ -29,7 +34,8 @@ export interface TopUpCommandOptions {
 	env?: NodeJS.ProcessEnv;
 	log?: (line: string) => void;
 	write?: (text: string) => void;
-	openUrl?: (url: string) => void;
+	/** Opens the page; false (or a promise of false) says it could not. Tests stand in for the browser. */
+	openUrl?: (url: string) => unknown;
 	/** Reads the credits now; tests stand in for the site. */
 	credits?: () => Promise<RelayCredits | undefined>;
 	creditsPorts?: CreditsPorts;
@@ -75,13 +81,16 @@ export async function runTopUpCommand(args: string[], options: TopUpCommandOptio
 		return 1;
 	}
 	const page = topUpPageUrl(account.server);
-	const open = options.openUrl ?? (detectNoBrowser(env) === undefined ? openUrl : () => {});
-	say(topUpLines.opening(page));
-	open(page);
-	if (values["no-wait"] === true) {
-		log(`  ${page}`);
-		return 0;
+	// 20 Nov 2026: the full link is always printed on its own line, so it can be copied where no browser opens.
+	const noBrowser = options.openUrl ? undefined : detectNoBrowser(env);
+	if (noBrowser !== undefined) {
+		say(topUpLines.noBrowser(describeNoBrowser(noBrowser)));
+	} else {
+		const opened = await (options.openUrl ?? openUrlChecked)(page);
+		say(opened === false ? topUpLines.couldNotOpen() : topUpLines.opening(page));
 	}
+	say(topUpLines.link(page));
+	if (values["no-wait"] === true) return 0;
 	say(topUpLines.waiting());
 	const stop = new AbortController();
 	const keys = options.keys ?? stdinKeys();

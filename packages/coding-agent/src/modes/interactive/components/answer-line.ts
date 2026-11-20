@@ -12,10 +12,13 @@
  * - **changed**: "nothing was changed" unless a tool that writes files ran; then how many files changed, counted as the
  *   "1 file changed | +1 -1" line under the reply counts them (an edit through the Python kernel included), else how
  *   many writes. Amended 20 Nov 2026: an edit made through `ipython` said "nothing was changed" above "1 file changed".
+ * - **out of credits** (20 Nov 2026): a reply Relay's gateway refused for want of credits answered nothing, so the line
+ *   is "not sent · out of credits" under the credits line, not "answered by relay · nothing was changed".
  */
 
 import { type Component, truncateToWidth } from "@relay/tui";
 import { getAgentDir } from "../../../config.js";
+import { isOutOfRelayCredits } from "../../../core/friendly-errors.js";
 import { PlanUsageStore } from "../../../core/plan-usage/store.js";
 import type { PlanProvider } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
@@ -25,6 +28,11 @@ import { type FileChangeSummary, mergeTurnFileChanges } from "./edit-summary.js"
 export interface AnswerFacts {
 	/** "claude", "codex", or the provider's own name. */
 	by: string;
+	/**
+	 * Added 20 Nov 2026: Relay's gateway refused the reply for want of credits, so nothing answered. The line says "not
+	 * sent · out of credits" (or "stopped · out of credits · …" when tools ran first), never "answered by relay".
+	 */
+	outOfCredits?: boolean;
 	toolCalls: number;
 	/** The plan the reply ran on, and the share of its 5-hour window it used; unset when unknown. */
 	share?: { provider: PlanProvider; pct: number };
@@ -36,7 +44,10 @@ export interface AnswerFacts {
 
 /** "answered from the repo by claude · 4 tool calls · under 1% of your Claude 5-hour window · nothing was changed". */
 export function answerWords(facts: AnswerFacts): string {
-	const parts = [facts.toolCalls > 0 ? `answered from the repo by ${facts.by}` : `answered by ${facts.by}`];
+	if (facts.outOfCredits && facts.toolCalls === 0) return "not sent · out of credits";
+	const parts = facts.outOfCredits
+		? ["stopped · out of credits"]
+		: [facts.toolCalls > 0 ? `answered from the repo by ${facts.by}` : `answered by ${facts.by}`];
 	if (facts.toolCalls > 0) parts.push(`${facts.toolCalls} tool ${facts.toolCalls === 1 ? "call" : "calls"}`);
 	if (facts.share) {
 		const pct = facts.share.pct < 1 ? "under 1%" : `${Math.round(facts.share.pct)}%`;
@@ -131,6 +142,7 @@ export function answerLinePart(options: AnswerLinePartOptions = {}): ChatSurface
 					host.appendToChat(
 						new AnswerLine({
 							by: family.by,
+							...(isOutOfRelayCredits(last) ? { outOfCredits: true } : {}),
 							toolCalls: tools,
 							writes,
 							...(changed.size > 0 ? { files: changed.size } : {}),

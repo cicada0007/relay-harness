@@ -315,18 +315,26 @@ export function relayTaskLimitStatusLabel(limitUsd: number): string {
 }
 
 /**
- * Which dollar figure the status line shows for a task (20 Nov 2026). On one of Relay's own models, while the site sends
- * credits, the plan's task limit (`planLimitUsd`, read from `relay-credits/limits.ts`, never a number of its own here);
- * otherwise the person's cap as before, and nothing in dollars on a Claude or ChatGPT plan (decision 4).
+ * Which dollar figure the status line shows for a task (20 Nov 2026). When the chat's AI is one of Relay's own models,
+ * or nothing of the person's own is connected and Relay's models are on (the chat and its tasks would run on them), the
+ * plan's task limit (`planLimitUsd`, read from `relay-credits/limits.ts`, never a number of its own here); otherwise the
+ * person's cap for their own provider as before, and nothing in dollars on a Claude or ChatGPT plan (decision 4). The
+ * same account says the same thing in every folder: it never depends on whether the credits were read yet.
  */
 export function taskSpendStatusLabel(input: {
 	provider: string | undefined;
-	creditsOn: boolean;
+	/** Whether the chat's provider is the person's own and can run: a key, a login or models.json. */
+	ownConnected: boolean;
+	/** Whether Relay's models are on for this machine (signed in, offered by the gateway). */
+	relayModelsOn: () => boolean;
 	planLimitUsd: () => number;
 	onPlan: boolean;
 	capLabel: string | undefined;
 }): string | undefined {
-	if (input.creditsOn && isRelayModelProvider(input.provider)) return relayTaskLimitStatusLabel(input.planLimitUsd());
+	if (isRelayModelProvider(input.provider)) return relayTaskLimitStatusLabel(input.planLimitUsd());
+	if (!input.ownConnected && !input.onPlan && input.relayModelsOn()) {
+		return relayTaskLimitStatusLabel(input.planLimitUsd());
+	}
 	return input.onPlan ? undefined : input.capLabel;
 }
 

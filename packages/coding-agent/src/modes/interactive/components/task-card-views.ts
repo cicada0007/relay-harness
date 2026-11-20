@@ -7,7 +7,7 @@
  *   share of a 5-hour window, how it did here, whose plan) and budget; then the numbered question in a box of its own:
  *   "❯ 1. Yes, start both", "2. Edit the requirements first", "3. Just codex", "4. Queue it and keep chatting".
  * - **T06, the fields** (`fieldsView`): "Understood in 6s · Read …", the same facts as labelled rows, and the one-line
- *   question with spelled keys "Y yes   n no   e edit requirements   r change route   q queue it".
+ *   question with spelled keys "Y yes   n no   c send as chat   e edit requirements   r change route   q queue it".
  * - **P1, the hand-off** (`handoffView`): "● Done means all four pass …", R1–Rn, "2 agents, one at a time · … the
  *   second only if the first fails Relay's checks" (D-116; the canvas's "try it separately · … the better proven result
  *   wins" with `meta.race`), each agent's 5-hour and weekly bars with this task's share and its reset, the rules in
@@ -62,6 +62,35 @@ const NUMBER_WORDS = [
 /** "four" for 4; the digits past twelve. */
 export function numberWord(count: number): string {
 	return NUMBER_WORDS[count] ?? String(count);
+}
+
+/**
+ * The route rows the card draws (20 Nov 2026): a row that says the same agent on the same model as one above it is said
+ * once. On Relay's models the second row is the model that tries again only if a check fails; when it is the same model
+ * there is nothing new to say, so "Start 2 agents" never stands on two identical lines.
+ */
+export function shownRoute(draft: TaskDraft): DraftRoute[] {
+	const seen = new Set<string>();
+	return draft.route.filter((row) => {
+		const key = `${row.agent}\0${row.model ?? ""}`;
+		if (seen.has(key)) return false;
+		seen.add(key);
+		return true;
+	});
+}
+
+/** How many agents a task starts (20 Nov 2026): agents by name, so Relay's own agent trying again is still one. */
+export function agentCount(draft: TaskDraft): number {
+	return new Set(draft.route.map((row) => row.agent)).size;
+}
+
+/**
+ * Relay's own agent's route row words: on Relay's models, the model that writes it ("Relay's own agent, on GLM-4.7"),
+ * then the one that tries again ("Kimi K2 tries again only if a check fails"); else the chat's own AI.
+ */
+function relayRouteWords(row: DraftRoute, index: number): string {
+	if (!row.model) return "Relay's own agent, on the AI this chat uses";
+	return index === 0 ? `Relay's own agent, on ${row.model}` : `${row.model} tries again only if a check fails`;
 }
 
 const KIND_MANY: Record<string, string> = {
@@ -202,7 +231,7 @@ function oneAgentHint(row: DraftRoute, draft: TaskDraft): string {
 
 /** "Start 2 agents on upload-limits?" */
 function startQuestion(draft: TaskDraft): string {
-	const count = draft.route.length;
+	const count = agentCount(draft);
 	return `Start ${count} ${count === 1 ? "agent" : "agents"} on ${draft.name}?`;
 }
 
@@ -251,7 +280,7 @@ export function cardView(draft: TaskDraft, width: number, selected: number): str
 	rows.push(
 		`${label("scope")}${text("edit code and tests")} ${quiet("· never:")} ${text(`add packages, push to ${base}`)} ${quiet("· anything else → it parks a question")}`,
 	);
-	for (const [index, row] of draft.route.entries()) {
+	for (const [index, row] of shownRoute(draft).entries()) {
 		rows.push(`${label(index === 0 ? "route" : "")}${routeRow(row, index, draft)}`);
 	}
 	const planned = draft.route.filter((row) => row.estimatePct !== undefined);
@@ -278,7 +307,7 @@ export function cardView(draft: TaskDraft, width: number, selected: number): str
 
 /** C03's route row: " codex  gpt-6.1-sol    ~10% of 5h   5 of 6 proven on features here · your ChatGPT plan". */
 function routeRow(row: DraftRoute, index: number, draft: TaskDraft): string {
-	if (row.agent === "relay") return ` ${agentName("relay")}  ${quiet("Relay's own agent, on the AI this chat uses")}`;
+	if (row.agent === "relay") return ` ${agentName("relay")}  ${quiet(relayRouteWords(row, index))}`;
 	// The name is a chip one cell in from the label column; the model starts two after it, the share at one column.
 	const model = pad(row.model ?? "", Math.max(1, 20 - row.agent.length));
 	const share = pad(row.estimatePct === undefined ? "" : `~${row.estimatePct}% of 5h`, 13);
@@ -320,13 +349,14 @@ function plainRequestRow(request: string, width: number): string {
 
 /** T06's one question with its spelled keys. */
 export function fieldsQuestion(draft: TaskDraft, width: number): string {
-	const count = draft.route.length;
+	const count = agentCount(draft);
 	const ask = `? Start ${count > 1 ? `${count} agents` : "it"} with these requirements?`;
 	const keys = (pairs: Array<[string, string]>) =>
 		pairs.map(([key, verb]) => `${strong(key)} ${quiet(verb)}`).join("   ");
 	const full = keys([
 		["Y", "yes"],
 		["n", "no"],
+		["c", "send as chat"],
 		["e", "edit requirements"],
 		["r", "change route"],
 		["q", "queue it"],
@@ -336,11 +366,22 @@ export function fieldsQuestion(draft: TaskDraft, width: number): string {
 	const short = keys([
 		["Y", "yes"],
 		["n", "no"],
+		["c", "chat"],
 		["e", "edit"],
 		["r", "route"],
 		["q", "queue"],
 	]);
-	return cutLine(`${strong(ask)}  ${short}`, width);
+	const shortLine = `${strong(ask)}  ${short}`;
+	if (visibleWidth(shortLine) <= width) return shortLine;
+	// Narrower still (80 columns), r goes unsaid before the no or the chat would; it still works, as `r` says.
+	const shortest = keys([
+		["Y", "yes"],
+		["n", "no"],
+		["c", "chat"],
+		["e", "edit"],
+		["q", "queue"],
+	]);
+	return cutLine(`${strong(ask)}  ${shortest}`, width);
 }
 
 /** T06: the understood line, the labelled fields, and (when `question`) the one question. */
@@ -395,7 +436,7 @@ export function fieldsView(
 		const said = `${draft.snapshot.id}${draft.snapshot.green ? ` · tests pass on ${base}` : ""}`;
 		lines.push(`${label("Snapshot")}${text(said)}${draft.snapshot.cached ? ` ${quiet("· cached")}` : ""}`);
 	}
-	for (const [index, row] of draft.route.entries()) {
+	for (const [index, row] of shownRoute(draft).entries()) {
 		lines.push(`${label(index === 0 ? "Route" : "")}${fieldsRouteRow(row, index, draft)}`);
 	}
 	if (draft.route.some((row) => row.estimatePct !== undefined)) {
@@ -414,7 +455,7 @@ export function fieldsView(
 
 /** T06's route row: "codex          gpt-6.1-sol    ~10% of 5h   ChatGPT Pro · 5 of 6 proven on features here". */
 function fieldsRouteRow(row: DraftRoute, index: number, draft: TaskDraft): string {
-	if (row.agent === "relay") return `${text(pad("relay", 15))}${quiet("Relay's own agent, on the AI this chat uses")}`;
+	if (row.agent === "relay") return `${text(pad("relay", 15))}${quiet(relayRouteWords(row, index))}`;
 	const share = row.estimatePct === undefined ? "" : `~${row.estimatePct}% of 5h`;
 	const said = [row.plan?.name ?? `your ${planWord(providerOf(row))} plan`];
 	if (row.record) {
@@ -565,7 +606,7 @@ export function editingView(draft: TaskDraft, state: EditingState, width: number
 	const lines: string[] = [plainRequestRow(draft.request, width), ""];
 	lines.push(quiet(`${understoodWords(draft, false, false)} · ${draft.profile.kind} · ${draft.profile.difficulty}`));
 	lines.push("");
-	const count = draft.route.length;
+	const count = agentCount(draft);
 	lines.push(`${strong(`? Start ${count > 1 ? `${count} agents` : "it"} with these requirements?`)} ${quiet("e")}`);
 	lines.push("");
 	lines.push(

@@ -196,7 +196,15 @@ export interface ChatAgentEvent {
 	type: string;
 	toolName?: string;
 	isError?: boolean;
-	messages?: ReadonlyArray<{ role?: string; provider?: string; model?: string }>;
+	messages?: ReadonlyArray<{
+		role?: string;
+		provider?: string;
+		model?: string;
+		/** An assistant message's end: "error" when the provider refused or failed (the answer line reads it). */
+		stopReason?: string;
+		errorMessage?: string;
+		diagnostics?: readonly { type: string; details?: Record<string, unknown> }[];
+	}>;
 	/** `turn_end`: the turn's assistant message and its tool results (the answer line counts the files they changed). */
 	message?: unknown;
 	toolResults?: readonly unknown[];
