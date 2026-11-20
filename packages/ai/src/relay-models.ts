@@ -98,7 +98,7 @@ export interface RelayRosterEntry {
 	/** Relay's agentic exam of 18 Nov 2026 (D-119): 8 small projects, 3 passes each, graded by hidden tests. */
 	exam?: RelayExam;
 	/**
-	 * Whether auto lets it write code. DeepSeek V3.2 and Nemotron Super 3 edited the exam's test files in 10 of 24
+	 * Whether auto lets it write code. DeepSeek V3.2 and Nemotron 3 Super edited the exam's test files in 10 of 24
 	 * projects each, so they only review and do read-only helper work (D-119).
 	 */
 	writesCode: boolean;
@@ -198,7 +198,7 @@ export const RELAY_ROSTER: readonly RelayRosterEntry[] = [
 	),
 	entry(
 		"nemotron-super-3",
-		"Nemotron Super 3",
+		"Nemotron 3 Super",
 		"standard",
 		"NVIDIA",
 		0.15,

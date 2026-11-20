@@ -308,7 +308,7 @@ describe("auto's picks on Relay models (D-119)", () => {
 		expect(relayPlanner(free)).toBe("relay/glm-5");
 	});
 
-	it("DeepSeek V3.2 and Nemotron Super 3 never write code, whatever the table or the plan says", () => {
+	it("DeepSeek V3.2 and Nemotron 3 Super never write code, whatever the table or the plan says", () => {
 		for (const plan of ["free", "pro"] as const) {
 			for (const difficulty of ["easy", "medium", "hard"] as const) {
 				for (const kind of ["feature", "bug", "refactor", "test"] as const) {

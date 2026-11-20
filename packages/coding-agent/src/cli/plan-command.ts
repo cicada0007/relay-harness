@@ -203,7 +203,7 @@ export function planLines(state: PlanState, credits?: RelayCredits): string[] {
  *       used         1h 10m of 5h included · resets Dec 20
  *       top-ups      2h 55m of cloud time left from top-ups · never expires
  *
- *     Credits: $37.40 (1 credit = $1), for Relay's models and cloud time past the month's hours
+ *     Credits: $37.40 (1 credit = $1), for Relay's models; cloud time comes with the plan and top-ups
  *       this month   $8.00 · refills Dec 20 · doesn't roll over
  *       bonus        $10.00 · ends Dec 4 · used second
  *       top-ups      $19.40 · never expire · used last
@@ -223,7 +223,7 @@ function v5MonthLines(state: PlanState, credits: RelayCredits): string[] {
 	}
 	lines.push(
 		"",
-		`Credits: ${usd(credits.balance)} (1 credit = $1), for Relay's models and cloud time past the month's hours`,
+		`Credits: ${usd(credits.balance)} (1 credit = $1), for Relay's models; cloud time comes with the plan and top-ups`,
 		`  this month   ${usd(credits.byKind.monthly)}${refills ? ` · refills ${refills}` : ""} · doesn't roll over`,
 	);
 	if (credits.byKind.gift > 0 || credits.welcome) {
@@ -464,7 +464,7 @@ export async function runUpgradeCommand(args: string[], options: UpgradeCommandO
 	if (wait) {
 		for (const line of painted(checkoutLines(url, columns))) log(line);
 	} else {
-		log(what === "pack" ? "Buying 500 sandbox minutes:" : `Starting ${PLAN_LABELS[what as "pro" | "team"]}:`);
+		log(what === "pack" ? packWords(state, agentDir) : `Starting ${PLAN_LABELS[what as "pro" | "team"]}:`);
 		log(`  ${url}`);
 		log("Sign in there with the GitHub account this machine is signed in with, so the agent sees the plan.");
 	}
@@ -511,6 +511,15 @@ export async function runUpgradeCommand(args: string[], options: UpgradeCommandO
 	   design has no such question. `relay plan` still asks once when the trial begins, and `relay remote on` turns sync
 	   on at any time. */
 	return 0;
+}
+
+/**
+ * What `--pack` buys, as the line before its link says it. With credits on (pricing v5) relayevals.com sells the $10
+ * top-up for `?plan=pack`: $10 of credits and 70 cloud minutes. Without credits it is the 500-minute pack it always was.
+ */
+function packWords(state: PlanState, agentDir: string): string {
+	const credits = state.plan.credits ?? cachedCredits(agentDir)?.credits;
+	return credits ? "Buying the $10 top-up ($10 of credits and 70 cloud minutes):" : "Buying 500 sandbox minutes:";
 }
 
 /** A sleep a cancel cuts short. */

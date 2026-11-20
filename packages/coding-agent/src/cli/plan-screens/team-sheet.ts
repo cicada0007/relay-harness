@@ -1,9 +1,9 @@
 /**
  * RT07, `relay team` (admin), as the canvas draws it (30 Oct 2026):
  *
- *     relay 0.7 · org scriptonia · Team · you are @maya, admin · claude ✓ Claude Max · codex ✓ ChatGPT Pro
+ *     relay 0.6 · org acme-app · Team · you are @maya, admin · claude ✓ Claude Max · codex ✓ ChatGPT Pro
  *
- *     scriptonia · Team · October
+ *     acme-app · Team · October
  *
  *       Seats         8 active of 10 · billed for active seats only · $20/seat yearly
  *       Cloud pool    160h this month · 92h used · resets Nov 1   ████████████░░░░░░░░ 58%   20h per active seat, pooled
@@ -21,7 +21,7 @@
  *     │   2. Edit policy           applies to every member from …     │
  *     │   3. Invite someone        2 seats open · billed only once …  │
  *     ╰──────────────────────────────────────────────────────────────╯
- *     scriptonia · main · enter choose · esc close          claude 5h 12% · wk 40%  │  … │  cloud 16h · pool 68h
+ *     acme-app · main · enter choose · esc close            claude 5h 12% · wk 40%  │  … │  cloud 16h · pool 68h
  *
  * `teamScreen` draws a `TeamSheet` in RT07's layout and colours; `teamSheet` fills it from what this machine can read:
  * the plan answer (team, seats, the pool's minutes), the team policy (the ceilings members are held to), the roster
@@ -74,7 +74,7 @@ export interface PersonRow {
 export interface TeamSheet {
 	/** The one-line header, quiet. */
 	header: string;
-	/** "scriptonia" and its quiet words: "Team", "October". */
+	/** "acme-app" and its quiet words: "Team", "October". */
 	title: { name: string; about: string[] };
 	/** Seats and the cloud pool. */
 	rows: { label: string; value: Line }[];

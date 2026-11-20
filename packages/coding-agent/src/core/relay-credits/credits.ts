@@ -1,9 +1,10 @@
 /**
  * AN ACCOUNT'S CREDITS, AS THIS MACHINE KNOWS THEM (pricing v5, 17 Nov 2026; D-118).
  *
- * 1 credit = $1. Credits pay for Relay's models (through relayevals.com's gateway to Amazon Bedrock) and for cloud time
- * past the month's included hours. They come in three kinds, spent in this order: the month's credits (refilled on the
- * billing day, never rolled over), gifts (the $10 welcome bonus, 30 days), then top-ups (never expire).
+ * 1 credit = $1. Credits pay only for Relay's models (through relayevals.com's gateway to Amazon Bedrock); cloud time
+ * comes with the plan each month and with every top-up, never from credits. They come in three kinds, spent in this
+ * order: the month's credits (refilled on the billing day, never rolled over), gifts (the $10 welcome bonus, 30 days),
+ * then top-ups (never expire).
  *
  * ── WHERE THE NUMBERS COME FROM ──
  *

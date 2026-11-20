@@ -205,7 +205,7 @@ export type GitPaths = {
  * True when `path` is the person's home folder (developer-grade round, 1 Nov 2026). A home folder that is itself a
  * git repository (a `git init` run in ~ by accident, or a dotfiles checkout; the founder's has no commits) is never a
  * project Relay works on: without this, every folder under ~ read as part of a repository named after the person, and
- * the status line said "scriptonia main" in ~.
+ * the status line said "acme-app main" in ~.
  */
 export function isHomeFolder(path: string, home: string = homedir()): boolean {
 	if (!home) return false;
@@ -219,7 +219,7 @@ export function isHomeFolder(path: string, home: string = homedir()): boolean {
 	return resolve(path) === resolve(home) || real(path) === real(home);
 }
 
-/** "~/code/scriptonia" for a folder under the home folder, "~" for the home folder itself, else the path. */
+/** "~/code/acme-app" for a folder under the home folder, "~" for the home folder itself, else the path. */
 export function displayFolder(path: string, home: string = homedir()): string {
 	if (home && (path === home || path.startsWith(`${home}/`))) return `~${path.slice(home.length)}`;
 	return path;

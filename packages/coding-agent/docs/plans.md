@@ -20,7 +20,7 @@ relay plans         # the plan you're on this month, and every plan side by side
 relay plan          # the plan this machine is on, and what it allows, at length
 relay upgrade       # pick a plan, open checkout in your browser, and wait for it to start
 relay downgrade     # open your Billing page: invoices, and cancelling
-relay team          # your team: seats, the sandbox pool this month, the team's limits
+relay team          # your team: seats, the cloud pool this month, the team's limits
 relay agents list   # the agent CLIs Relay can run here: claude, codex and your own
 relay agents add    # install one after asking, then run its own login in this terminal
 ```
@@ -41,7 +41,7 @@ relay agents add    # install one after asking, then run its own login in this t
   queue                     1 repo at a time    any number    any number              any number
   unattended runs           —                   ✓             ✓                       ✓
   a model per task          —                   ✓             ✓                       ✓
-  cloud time                —                   5 h/mo        10 h/seat/mo, pooled    25 h/seat/mo, pooled
+  cloud time                2 h/mo              5 h/mo        10 h/seat/mo, pooled    25 h/seat/mo, pooled
   your own runners          —                   —             ✓                       ✓
   price (yearly · monthly)  $0                  $12 · $15     $20 · $25 per seat      from $20k a year
 
@@ -55,7 +55,7 @@ On Free, at a terminal, it ends with the choice:
 │ ❯ 1. Upgrade          same as relay upgrade · checkout opens in your browser              │
 │   2. Stay on Free                                                                         │
 ╰──────────────────────────────────────────────────────────────────────────────────────────╯
-scriptonia · main · enter upgrade · esc close                               claude 52% · codex 30%
+acme-app · main · enter upgrade · esc close                                 claude 52% · codex 30%
 ```
 
 - **This month** is the server's answer for your account, with the cloud minutes used and left on a paid plan (the minutes Relay's sandboxes run your checks on). Your own Claude and ChatGPT usage is on the status line, as %; Relay never prices it.
@@ -64,7 +64,7 @@ scriptonia · main · enter upgrade · esc close                               c
 
 ## Credits, and `relay topup` (pricing v5)
 
-Shown only once relayevals.com sends credits for your account; until then nothing below appears. A credit is a dollar. Credits pay for Relay's own models and for cloud time past the month's included hours, spent in this order: the month's credits, gifts (the $10 welcome bonus, 30 days), then top-ups (never expire).
+Shown only once relayevals.com sends credits for your account; until then nothing below appears. A credit is a dollar. Credits pay for Relay's own models, and only for them: cloud time comes with the plan each month (Free 2 h, Pro 5 h, Team 10 h a seat, pooled, Enterprise 25 h a seat) and with every top-up (70 minutes for every $10, never expiring), and when both are used up checks run on your machine. Credits are spent in this order: the month's credits, gifts (the $10 welcome bonus, 30 days), then top-ups (never expire).
 
 - **The status line** shows `credits $27.40 · cloud 5h` beside your name; the amount turns amber when you are running low or at zero.
 - **The welcome bonus** is said once, under the sign-in: `✓ $10.00 of credits added · good for 30 days`.
@@ -191,7 +191,7 @@ The panel is held to the same line. On Free, a run started from [the panel](pane
 
 ## Sandbox minutes
 
-The one thing Relay meters. Minutes are counted from when a sandbox starts until it stops, per calendar month in UTC, against your plan's pool — your own on Pro, the team's on Team and Enterprise.
+This is how an account without credits counts cloud time; once relayevals.com sends credits for your account, cloud time is the plan's hours and your top-up minutes, as above. The one thing Relay meters. Minutes are counted from when a sandbox starts until it stops, per calendar month in UTC, against your plan's pool — your own on Pro, the team's on Team and Enterprise.
 
 - **Included:** Pro 300 a month; Team 600 per seat, shared; Enterprise 1,500 per seat, shared.
 - **More:** 500 minutes for $10, prepaid. They never expire.
@@ -199,7 +199,7 @@ The one thing Relay meters. Minutes are counted from when a sandbox starts until
 - **When they run out:** checks run on your machine instead and the report says so. Work never stops for billing.
 - **Per task and per sandbox:** 60 minutes a task and 30 minutes a sandbox, on every plan.
 
-`relay plan` prints the month's minutes. Your model usage is never metered by Relay: that account is billed by whoever you connected with `/connect`.
+`relay plan` prints the month's minutes. Your own plans and keys are never metered by Relay: that account is billed by whoever you connected with `/connect`.
 
 ## The trial
 

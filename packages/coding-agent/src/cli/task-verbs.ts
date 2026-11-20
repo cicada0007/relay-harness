@@ -83,7 +83,7 @@ export const WATCH_TAIL = 10;
 export const WATCH_POLL_MS = 1000;
 
 export interface TaskBoard {
-	/** How the repository is named on screen: "scriptonia". */
+	/** How the repository is named on screen: "acme-app". */
 	repo: string;
 	views: TaskView[];
 	/** The plan usage line (E2): the plan meter's latest readings. Unset when it has read nothing yet. */

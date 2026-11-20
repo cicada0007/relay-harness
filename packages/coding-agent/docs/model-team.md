@@ -18,6 +18,18 @@ Choosing a model for each piece of work is part of Pro ([Plans](plans.md)). With
 - **When nothing on the list can run,** the session uses your default model, and a queue tier uses the default model as before.
 - **Thinking on Fable, Opus 5.5 and Sonnet 5.5** can't be turned off. A thinking level of `off` becomes `low`. Relay's own steps that run without thinking (the Decider, `/refine`, compaction, summaries) run Opus 5.5 and Sonnet 5.5 at `low`, and Fable at the provider's default effort.
 
+## Relay's models
+
+Relay's own models run with no key or plan of your own, paid from your Relay credits ([Plans](plans.md)). They show only on a signed-in machine whose account relayevals.com offers them to, are listed under `relay/` (`/model relay/glm-4.7`), and are used only when nothing of your own can run, or when you pick one.
+
+- **The ten:** Kimi K3.1, Kimi K3, GLM-4.7, MiniMax M2.5, DeepSeek V3.2, MiniMax M2, Kimi K2.5, GLM-5, MiniMax M2.1 and Nemotron 3 Super. Free gets the eight standard-tier models (all but the two Kimi K3 models); Pro, Team and Enterprise get all ten.
+- **Who does what:** auto picks one for each job of a task: GLM-4.7 answers in the chat and writes easy and medium tasks, Kimi K3.1 writes hard ones (GLM-4.7 on Free), and a model of another family reviews. DeepSeek V3.2 and Nemotron 3 Super only review. A model you pick with `/model` is never swapped.
+- **What they cost:** Amazon Bedrock's list price plus 25%, from your credits (a credit is a dollar). Credits pay only for these models; cloud time comes with your plan and top-ups.
+- **The limit per task:** $0.50 on Free, $5 on Pro, $10 on Team and Enterprise. `credits.taskLimitUsd` changes it on a paid plan, and a task expected to cost more than `credits.askOverUsd` ($1) asks before it starts ([settings.md](settings.md)). At the limit the task stops with its work kept.
+- **More credits:** `relay topup` opens relayevals.com/topup ($10, $25, $50 or $100; top-ups never expire).
+- **Where your prompts go:** on Relay's models, your prompts and the code the model reads go through Relay to Amazon Bedrock; Relay keeps the counts and the cost, never the text. On your own plan or key nothing goes through Relay.
+- **Turning them off:** `RELAY_MODELS=0`.
+
 ## The session you talk to
 
 - **A new session plans on the planner tier.** Your default model is used only when no planner model can run.

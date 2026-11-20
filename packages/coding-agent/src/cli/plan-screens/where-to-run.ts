@@ -11,7 +11,7 @@
  *     │ Cloud runs use your API keys (Anthropic, OpenAI), billed by them, not Relay · …        │
  *     │ ANTHROPIC_API_KEY ✓ · OPENAI_API_KEY ✓ · read from your keychain, never stored by Relay │
  *     ╰────────────────────────────────────────────────────────────────────────────────────────╯
- *     scriptonia · main · enter go · esc cancel                 claude 5h 44% · wk 54%  │  …  │  cloud 10h 0m
+ *     acme-app · main · enter go · esc cancel                   claude 5h 44% · wk 54%  │  …  │  cloud 10h 0m
  *
  * NOT SHOWN TODAY. Choosing "Cloud" means the task's agents run in Relay's cloud on the account's cloud minutes, and
  * nothing runs agents there yet: the account's minutes pay for checks in Relay's sandboxes (`sandboxChecks`), and

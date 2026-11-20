@@ -10,7 +10,7 @@
  *
  *     200  {
  *            "schema": "relay.team.roster/1",
- *            "team":   { "slug": "scriptonia", "name": "scriptonia" },
+ *            "team":   { "slug": "acme-app", "name": "acme-app" },
  *            "you":    { "login": "maya", "role": "admin" },            owner | admin | member
  *            "seats":  { "active": 8, "paid": 10, "billing": "active" },  billing: "active" bills active seats only
  *            "members": [

@@ -1,7 +1,7 @@
 /**
  * RT08, blocked by team policy, ask the admin, as the canvas draws it (30 Oct 2026), under a stopped task's card:
  *
- *     ✗ Blocked by scriptonia's policy: "never add packages" · set by @maya
+ *     ✗ Blocked by acme-app's policy: "never add packages" · set by @maya
  *       This rule is a team floor; you can't turn it off locally. Nothing was installed and #224 is unchanged.
  *     ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
  *     │ ❯ 1. Ask @maya to allow iconv-lite for #224   sends to Slack #relay + Maya's inbox · #224 parks … │
@@ -30,7 +30,7 @@
 import { type BoxChoice, box, choiceLines, type Line, run, trimEnd } from "./paint.js";
 
 export interface PolicyBlock {
-	/** "scriptonia". */
+	/** "acme-app". */
 	team: string;
 	/** "never add packages". */
 	rule: string;
