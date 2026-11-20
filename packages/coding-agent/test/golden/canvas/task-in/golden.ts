@@ -245,7 +245,8 @@ export function rowDiffs(actual: readonly string[], expected: readonly string[],
 export interface RowException {
 	row: number;
 	instead: string;
-	decision: "D-116";
+	/** "n cancels": 20 Nov 2026, the card's n starts and sends nothing; c sends the words to the chat. */
+	decision: "D-116" | "n cancels";
 }
 
 /** The canvas's rows `from`.., with each exception's row in its place. */

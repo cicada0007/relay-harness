@@ -33,6 +33,12 @@ describe("InteractiveMode startup hints", () => {
 			// Decision 4: the tray shows a dollar cap only on an API key.
 			budgetOnPlan: () => false,
 			spendCapLabel: undefined as string | undefined,
+			// The chat's own provider is connected; Relay's models are off unless a test turns them on.
+			modelRegistry: {
+				hasConfiguredAuth: () => true,
+				getRelayModelsState: () => ({ on: false, why: "off in this test" }),
+			},
+			relayModelsOnRead: { at: Number.MAX_SAFE_INTEGER, on: false },
 		};
 		Object.setPrototypeOf(mode, InteractiveMode.prototype);
 		return mode;
@@ -121,6 +127,26 @@ describe("InteractiveMode startup hints", () => {
 		expect(label()).toBe("cap $25 a task");
 		mode.budgetOnPlan = () => true;
 		expect(label()).toBe("");
+	});
+
+	it("says Relay's limit, never the own-provider cap, when nothing is connected and Relay's models are on (20 Nov 2026)", () => {
+		const mode = createMode();
+		const label = () => stripAnsi(Reflect.get(InteractiveMode.prototype, "getTrayLocationLabel").call(mode));
+		mode.spendCapLabel = "cap $25 a task";
+		// A model of the person's own that is not connected, and Relay's models on (read from the files, as a window whose
+		// registry was read before the first run signed in does).
+		mode.modelRegistry.hasConfiguredAuth = () => false;
+		mode.relayModelsOnRead = { at: Number.MAX_SAFE_INTEGER, on: true };
+		expect(label()).toMatch(/^limit \$[\d.]+ a task$/);
+		// The registry says on, and the chat has no model at all yet.
+		Object.assign(mode.connectionState, { model: undefined });
+		mode.relayModelsOnRead = { at: Number.MAX_SAFE_INTEGER, on: false };
+		mode.modelRegistry.getRelayModelsState = () => ({ on: true }) as never;
+		expect(label()).toMatch(/^limit \$[\d.]+ a task$/);
+		// The person's own provider, connected: their cap.
+		Object.assign(mode.connectionState, { model: { name: "test-model", provider: "anthropic" } });
+		mode.modelRegistry.hasConfiguredAuth = () => true;
+		expect(label()).toBe("cap $25 a task");
 	});
 
 	it("keeps fresh-chat guidance hidden when a mid-turn snapshot still has no committed messages", () => {

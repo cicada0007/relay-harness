@@ -30,8 +30,9 @@ import {
 } from "../src/core/tasks/draft.js";
 import { ChatSurface, type ChatSurfaceHost } from "../src/modes/interactive/components/chat-surface.js";
 import { CHAT_SURFACE_PARTS } from "../src/modes/interactive/components/chat-surface-parts.js";
-import { TaskCard, taskCardPart } from "../src/modes/interactive/components/task-card.js";
+import { CANCELLED_LINE, TaskCard, taskCardPart } from "../src/modes/interactive/components/task-card.js";
 import { queueStartPorts, type TaskStartPorts } from "../src/modes/interactive/components/task-card-ports.js";
+import { fieldsView } from "../src/modes/interactive/components/task-card-views.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
 
 const REQUEST = "add rate limiting to @src/api/upload.ts, 10 req/min per user, 429 with retry-after";
@@ -378,7 +379,10 @@ describe("the card in the chat", () => {
 		expect(text).toContain("up to 25% of a 5-hour window, then it pauses");
 		expect(text).not.toContain("$");
 		const question = lines.find((line) => line.startsWith("?"));
-		expect(question).toMatch(/Y yes {3}n no {3}e edit requirements {3}r change route {3}q queue it/u);
+		expect(question).toMatch(/Y yes {3}n no {3}c chat {3}e edit {3}r route {3}q queue/u);
+		expect(plain(card!.render(137)).find((line) => line.startsWith("?"))).toMatch(
+			/Y yes {3}n no {3}c send as chat {3}e edit requirements {3}r change route {3}q queue it/u,
+		);
 		for (const line of card!.render(110)) expect(visibleWidth(line)).toBeLessThanOrEqual(110);
 	});
 
@@ -515,7 +519,7 @@ describe("the card in the chat", () => {
 		for (const line of raw) expect(visibleWidth(line)).toBeLessThanOrEqual(80);
 		const text = plain(raw).join("\n");
 		expect(text).toContain("R4  anonymous uploads are limited by IP");
-		expect(plain(raw).find((line) => line.startsWith("?"))).toMatch(/Y yes {3}n no {3}e edit {3}r route {3}q queue/u);
+		expect(plain(raw).find((line) => line.startsWith("?"))).toMatch(/Y yes {3}n no {3}c chat {3}e edit {3}q queue/u);
 	});
 
 	test("Y adds the task through the queue and starts its run; the card settles with the answer", async () => {
@@ -535,7 +539,7 @@ describe("the card in the chat", () => {
 		]);
 	});
 
-	test("q queues it without starting; n sends the message to the chat as it was; esc puts it back in the prompt", async () => {
+	test("q queues it without starting; n starts and sends nothing; c sends it to the chat; esc puts it back", async () => {
 		const queued = await openCard();
 		queued.card!.handleInput("q");
 		await flush();
@@ -544,11 +548,25 @@ describe("the card in the chat", () => {
 		expect(queued.runs()).toBe(0);
 		expect(plain(queued.card!.render(137)).join("\n")).toContain("○ Queued upload-limits, not started.");
 
+		// 20 Nov 2026: no means no. Nothing is added or started, nothing goes to the chat, the words wait in the prompt.
 		const no = await openCard();
 		no.card!.handleInput("n");
+		await flush();
 		expect(no.added).toHaveLength(0);
+		expect(no.runs()).toBe(0);
 		expect(no.calls.editor).toBe(REQUEST);
-		expect(no.calls.typed).toEqual(["\r"]);
+		expect(no.calls.typed).toEqual([]);
+		expect(no.card!.state()).toBe("settled");
+		expect(plain(no.card!.render(137)).join("\n")).toContain(CANCELLED_LINE);
+
+		// Sending it as a chat message is c, said on the card.
+		const chat = await openCard();
+		expect(plain(chat.card!.render(137)).join("\n")).toContain("c send as chat");
+		chat.card!.handleInput("c");
+		expect(chat.added).toHaveLength(0);
+		expect(chat.calls.editor).toBe(REQUEST);
+		expect(chat.calls.typed).toEqual(["\r"]);
+		expect(plain(chat.card!.render(137)).join("\n")).toContain("Sent to the chat as you wrote it, not as a task.");
 
 		const back = await openCard();
 		back.card!.handleInput("\x1b");
@@ -556,6 +574,32 @@ describe("the card in the chat", () => {
 		expect(back.calls.editor).toBe(REQUEST);
 		expect(back.calls.typed).toEqual([]);
 		expect(back.card!.state()).toBe("settled");
+	});
+
+	test("on Relay's models one agent is said once: the same model twice is one row, and the question says it", async () => {
+		const draftWith = (retry: string) =>
+			understandRequest(
+				REQUEST,
+				ports({
+					agents: async () => [],
+					relayModels: async () => ({ coder: "GLM-4.7", retry, reviewer: "Kimi K2.5" }),
+				}),
+			);
+		const same = await draftWith("GLM-4.7");
+		const sameRows = plain(fieldsView(same, 137));
+		expect(sameRows.filter((row) => row.includes("Relay's own agent"))).toEqual([
+			"  Route         relay          Relay's own agent, on GLM-4.7",
+		]);
+		expect(sameRows.join("\n")).toContain("? Start it with these requirements?");
+		expect(sameRows.join("\n")).not.toContain("2 agents");
+		// A different model trying again is a row of its own, and still one agent.
+		const other = await draftWith("Kimi K2");
+		const otherRows = plain(fieldsView(other, 137));
+		expect(otherRows.filter((row) => row.includes("relay ") || row.includes("tries again"))).toEqual([
+			"  Route         relay          Relay's own agent, on GLM-4.7",
+			"                relay          Kimi K2 tries again only if a check fails",
+		]);
+		expect(otherRows.join("\n")).toContain("? Start it with these requirements?");
 	});
 
 	test("a hard task asks to start 2 agents, and says the second starts only if the first fails (D-116)", async () => {

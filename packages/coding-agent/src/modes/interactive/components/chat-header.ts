@@ -195,6 +195,11 @@ export interface ChatBannerOptions {
 	news?: { version: string; lines: readonly string[] };
 	/** Given, the baton slides in once when Relay opens (full motion only); left out, it is at rest from the start. */
 	slide?: { requestRender: () => void };
+	/**
+	 * Added 20 Nov 2026: true draws nothing at all. A first run that just finished in this terminal keeps its steps as the
+	 * top (O09), so the banner waits for the next start.
+	 */
+	hidden?: () => boolean;
 }
 
 /**
@@ -239,6 +244,7 @@ export class ChatBanner {
 	}
 
 	render(width: number): string[] {
+		if (this.options.hidden?.()) return [];
 		const news = newsLines(this.options.news, width);
 		if (!bannerFits(width, this.options.rows())) return [...this.line.render(width), ...news];
 		this.startSlide();

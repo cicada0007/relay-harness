@@ -308,7 +308,7 @@ import { BashExecutionComponent } from "./components/bash-execution.js";
 import { BorderedLoader } from "./components/bordered-loader.js";
 import { BranchSummaryMessageComponent } from "./components/branch-summary-message.js";
 import { type FullPaneOverlayOptions, showFullPaneOverlay } from "./components/centered-overlay.js";
-import { ChatBanner, type HeaderAgent, headerText, welcomeKind, whatsNewLines } from "./components/chat-header.js";
+import { ChatBanner, type HeaderAgent, welcomeKind, whatsNewLines } from "./components/chat-header.js";
 import {
 	type ChatAgentEvent,
 	ChatSurface,
@@ -525,6 +525,8 @@ let processWelcome: { kind: ReturnType<typeof welcomeKind> } | undefined;
 
 /** C-a: how often the chat reads this repository's tasks again for the Home block and the status line. */
 const TASK_BOARD_REFRESH_MS = 3_000;
+/** How often the status line reads again whether Relay's models are on, when the registry says off. */
+const RELAY_MODELS_STATUS_READ_MS = 5_000;
 const PROMPT_DRAFT_SAVE_DELAY_MS = 300;
 
 export const START_HINTS = [
@@ -1290,6 +1292,8 @@ export class InteractiveMode {
 	private firstRunCompleted = false;
 	/** Set as first run finishes: its finished steps stay in the terminal above the chat (O09). */
 	private firstRunKeepsHistory = false;
+	/** The status line's last read of whether Relay's models are on (`relayModelsOnForStatus`). */
+	private relayModelsOnRead: { at: number; on: boolean } | undefined;
 	/** First run's choices for the first task (O07–O09): the repo picked, the agents connected, when setup began. */
 	private firstRunRepo: RepoOutcome | undefined;
 	private firstRunAgents: AgentName[] = [];
@@ -2024,19 +2028,21 @@ export class InteractiveMode {
 			// 12 Nov 2026 ("make it tasteful"): where there is room the top is the banner, the capsule with its baton,
 			// a greeting by name, the agents and the folder; the baton slides in once under full motion.
 			// 17 Nov 2026 (plan.md item 22): the first start after an update is the banner too, with "What's new" as three
-			// short lines under it, in place of C01's box; only the first run keeps the box.
-			if (this.welcome !== "first-run") {
-				const login = () => this.signedInLogin();
-				const news = this.welcome === "updated" ? this.whatsNewShort() : [];
-				header.addChild(
-					new ChatBanner(headerData, {
-						rows: () => this.ui.terminal.rows,
-						account: () => (login() ? `@${login()}` : undefined),
-						...(news.length > 0 ? { news: { version: this.version, lines: news } } : {}),
-						...(motionFromEnv() === "full" ? { slide: { requestRender: () => this.ui.requestRender() } } : {}),
-					}),
-				);
-			}
+			// short lines under it, in place of C01's box.
+			// 20 Nov 2026: the first run is the banner too. C01's box drew only what Home had (agents, the folder, tasks), so
+			// with no claude or codex and no task yet it was an empty frame around a path; the banner always has the capsule,
+			// the greeting and the folder. A first run that just finished here keeps its steps as the top instead (O09).
+			const login = () => this.signedInLogin();
+			const news = this.welcome === "updated" ? this.whatsNewShort() : [];
+			header.addChild(
+				new ChatBanner(headerData, {
+					rows: () => this.ui.terminal.rows,
+					account: () => (login() ? `@${login()}` : undefined),
+					...(news.length > 0 ? { news: { version: this.version, lines: news } } : {}),
+					...(motionFromEnv() === "full" ? { slide: { requestRender: () => this.ui.requestRender() } } : {}),
+					...(this.welcome === "first-run" ? { hidden: () => this.firstRunKeepsHistory } : {}),
+				}),
+			);
 			if (verboseInstructions) header.addChild(new Text(verboseInstructions, 1, 0));
 			this.builtInHeader = header;
 			if (this.welcome) this.settingsManager.setLastWelcomeVersion(this.version);
@@ -2659,31 +2665,11 @@ export class InteractiveMode {
 			},
 		};
 		try {
-			// Item 22: after an update the banner says what is new (above); Home's box is the first run's only.
+			// Item 22 and 20 Nov 2026: the banner above is the top on every start, the first run's too; Home draws no box.
 			const kind = this.welcome === "first-run" ? this.welcome : undefined;
-			const news: string[] = [];
-			const headerData = this.chatHeaderData();
-			// O09: a first run that just finished in this terminal is the top; the banner waits for the next start.
-			const welcome = kind
-				? () =>
-						this.firstRunKeepsHistory
-							? undefined
-							: {
-									version: this.version,
-									kind,
-									agents: this.headerAgents,
-									cwd: this.getCurrentCwd(),
-									news,
-									nextTop: theme.fg(
-										"muted",
-										headerText(headerData, Math.max(20, this.ui.terminal.columns - 2)),
-									),
-								}
-				: undefined;
 			this.chatSurfaceHost = host;
 			this.chatSurface.attach(host, [
 				homePart({
-					...(welcome ? { welcome } : {}),
 					// T04/T23: the week counts the finished tasks this machine kept, not only those still on the board.
 					history: (views, now) =>
 						historyOf(views, now, finishedOffBoard(readFinished(this.finishedFile()), views, now)),
@@ -8339,12 +8325,16 @@ export class InteractiveMode {
 		// T00's bottom three rows carry no model name and no shortcuts hint (the status line ends in "? keys"): the tray
 		// says only what is news, the way back to the agents view and the spend cap when one is set.
 		// Decision 4: a cap in dollars only on an API key; on a plan the share is the status line's business.
-		// Pricing v5: on Relay's own models, with credits on, the plan's limit a task stops at ("limit $0.50 a task").
-		const provider = this.getCurrentModel()?.provider;
+		// Pricing v5: on Relay's own models the plan's limit a task stops at ("limit $5 a task"), and so too when nothing of
+		// the person's own is connected and Relay's models are on (20 Nov 2026): the same account says the same thing in
+		// every folder. "cap $25 a task" is for the person's own provider only.
+		const model = this.getCurrentModel();
+		const provider = model?.provider;
 		const cap = taskSpendStatusLabel({
 			provider,
-			// Read from files only on Relay's models, as the status line's credits are.
-			creditsOn: isRelayModelProvider(provider) && cachedCredits(getAgentDir()) !== undefined,
+			ownConnected:
+				model !== undefined && !isRelayModelProvider(provider) && this.modelRegistry.hasConfiguredAuth(model),
+			relayModelsOn: () => this.relayModelsOnForStatus(),
 			planLimitUsd: () => planTaskLimitUsd(),
 			onPlan: this.budgetOnPlan(),
 			capLabel: this.spendCapLabel,
@@ -8352,6 +8342,25 @@ export class InteractiveMode {
 		// The way back to the agents view (←) still works; T00's bottom rows do not spell it.
 		void agentsHint;
 		return [depthLabel, cap].filter((label): label is string => label !== undefined).join(" · ");
+	}
+
+	/**
+	 * Whether Relay's models are on, for the status line (20 Nov 2026): this window's registry when it says on, else the
+	 * files, read at most every few seconds, since the registry may have been read before the first run signed in.
+	 */
+	private relayModelsOnForStatus(): boolean {
+		if (this.modelRegistry.getRelayModelsState().on) return true;
+		const now = Date.now();
+		const kept = this.relayModelsOnRead;
+		if (kept && now - kept.at < RELAY_MODELS_STATUS_READ_MS) return kept.on;
+		let on = false;
+		try {
+			on = relayModelsState({ agentDir: getAgentDir() }).on;
+		} catch {
+			on = false;
+		}
+		this.relayModelsOnRead = { at: now, on };
+		return on;
 	}
 
 	private getShortcutsTrayHint(): string | undefined {
