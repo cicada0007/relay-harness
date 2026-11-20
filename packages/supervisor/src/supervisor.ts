@@ -1042,20 +1042,24 @@ async function holdForProviderLimit(
 	limit: ProviderLimit,
 	held: AttemptRecord,
 ): Promise<void> {
-	// E1: at a provider's usage limit (not something else that stopped the run, `what`), the task waits for it to lift.
+	// E1: at a provider's usage limit (not something else that stopped the run, `what`), the task waits for it to lift;
+	// and at anything else that says it `waits` (Relay's models paused for the day, 20 Nov 2026), with its own words.
 	const waiting: Task["waiting"] =
-		limit.what === undefined
+		limit.what === undefined || limit.waits
 			? {
 					since: Date.now(),
-					reason: limit.message,
+					reason: limit.what ?? limit.message,
 					...(limit.retryAt === undefined ? {} : { resumesAt: limit.retryAt }),
 					...(limit.provider ? { provider: limit.provider } : {}),
+					...(limit.waits && limit.nextStep ? { next: limit.nextStep } : {}),
 				}
 			: undefined;
 	const saved = await options.store.update(task.id, (current) => {
 		current.status = "queued";
 		current.history.push(held);
 		if (waiting) current.waiting = waiting;
+		// The route's model cannot run until the limit lifts: the next run routes the task again (20 Nov 2026).
+		if (limit.reroute) delete current.route;
 	});
 	summary.interrupted++;
 	summary.stopReason = "provider_limit";
@@ -1063,7 +1067,11 @@ async function holdForProviderLimit(
 	await emit(options, log, saved, attemptFinished(held));
 	await emit(options, log, saved, {
 		type: "task.requeued",
-		reason: `${limit.what ?? "the model provider's usage limit"}: ${limit.message}`,
+		// A wait that is not a plan's limit says what stopped it and the way on now, which the task's log shows.
+		reason:
+			limit.waits && limit.what
+				? `${limit.what}.${limit.nextStep ? ` ${limit.nextStep}.` : ""}`
+				: `${limit.what ?? "the model provider's usage limit"}: ${limit.message}`,
 		...(waiting
 			? {
 					waiting: true,

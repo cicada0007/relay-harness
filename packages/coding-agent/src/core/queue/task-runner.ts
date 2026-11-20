@@ -593,6 +593,7 @@ export class QueueTaskRunner implements TaskRunner {
 			// task's limit (`relayTaskWide`, below), never less than the attempt's own.
 			services.modelRegistry.setRelayTask({
 				id: task.id,
+				attempt: request.attempt,
 				limitUsd: () =>
 					relayTaskWide !== undefined && usdBudget !== undefined ? Math.max(relayTaskWide, usdBudget) : usdBudget,
 			});

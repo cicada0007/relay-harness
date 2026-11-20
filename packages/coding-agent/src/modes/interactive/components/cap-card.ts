@@ -22,10 +22,22 @@
  * Waiting is the default and needs nothing: Y, Enter or Esc leaves it. x puts `/stop <task>` in the prompt, as Home's
  * stop key does. e only says where extra usage is bought: Relay never buys it (decision 4). "bell sent", not "bell +
  * phone sent" (decision 11).
+ *
+ * 20 Nov 2026: a task waiting for RELAY'S MODELS, paused for the day or switched off (`TaskView.relayPause`), gets the
+ * same card in its own words: no plan of the person's is full, so it says what paused them, that the work is kept and
+ * no try was used, when they are back when the gateway said, and the way on now, the person's own plan or key:
+ *
+ *     ◷ Relay's models are paused for today · #3 waits, its work kept on relay/3-fix · next: back at 01:00
+ *
+ *       Run it now on your own Claude or ChatGPT plan or key: `relay agents` connects one, then `relay queue run`. …
+ *       Nothing was charged for the calls they refused, and no try of the task was used.
+ *
+ *     ? While Relay's models are paused   Y wait for them   o run it on my own plan   x stop the task
  */
 
-import { runningGlyph } from "@relay/tui";
+import { runningGlyph, wrapTextWithAnsi } from "@relay/tui";
 import { taskRef } from "../../../cli/task-words.js";
+import { APP_NAME } from "../../../config.js";
 import type { ArmView, PlanProvider, PlanUsage, TaskView } from "../../../core/tasks/view.js";
 import { shortModelName } from "../onboarding-agents.js";
 import { theme } from "../theme/theme.js";
@@ -65,7 +77,11 @@ export class CapCard extends ChatCard {
 	}
 
 	protected override endWords(view: TaskView): string | undefined {
-		if (view.state === "running") return `${view.name} picked up again after the reset.`;
+		if (view.state === "running") {
+			return this.view.relayPause
+				? `${view.name} picked up again where it stopped.`
+				: `${view.name} picked up again after the reset.`;
+		}
 		return undefined;
 	}
 
@@ -82,6 +98,7 @@ export class CapCard extends ChatCard {
 	override menu(): CardMenu | undefined {
 		const view = this.view;
 		const ref = taskRef(view);
+		if (view.relayPause) return this.pauseMenu(view, ref);
 		const at = this.resetWords();
 		const provider = waitingProvider(view);
 		const others = this.going().map((arm) => arm.name);
@@ -122,8 +139,65 @@ export class CapCard extends ChatCard {
 		};
 	}
 
+	/** The menu of a wait for Relay's models (20 Nov 2026). */
+	private pauseMenu(view: TaskView, ref: string): CardMenu {
+		const back =
+			this.view.resumesAt === undefined ? "once they are back" : `once they are back at ${this.resetWords()}`;
+		return {
+			style: "keys",
+			title: "While Relay's models are paused",
+			choices: [
+				{
+					label: "wait for them",
+					key: "Y",
+					action: { kind: "later" },
+					done: `Waiting. ${view.name} goes on from where it stopped on the first run ${back}.`,
+				},
+				{
+					label: "run it on my own plan",
+					key: "o",
+					action: { kind: "later" },
+					done: `Connect your Claude or ChatGPT plan or key with ${APP_NAME} agents, then ${APP_NAME} queue run: ${view.name} goes on there, nothing charged to your credits.`,
+				},
+				{
+					label: "stop the task",
+					key: "x",
+					action: { kind: "prefill", text: `/stop ${ref}` },
+					done: `Press enter to stop ${view.name}; its branch is kept.`,
+				},
+			],
+		};
+	}
+
+	/** The rows of a wait for Relay's models (20 Nov 2026): what paused them, the work kept, and the way on now. */
+	private pauseRows(context: CardContext, pause: NonNullable<TaskView["relayPause"]>): string[] {
+		const view = this.view;
+		const width = context.width;
+		const next = view.resumesAt === undefined ? "goes on once they are back" : `back at ${this.resetWords()}`;
+		const lines = [
+			"",
+			cutCells(
+				`${theme.fg("muted", "◷")} ${theme.fg("text", `${pause.what} · ${view.name} waits, its work kept on ${view.branch} · next: ${next}`)}`,
+				width,
+			),
+			"",
+		];
+		const room = Math.max(20, width - 2);
+		if (pause.next) {
+			for (const part of wrapTextWithAnsi(`${pause.next}.`, room)) lines.push(`  ${theme.fg("text", part)}`);
+		}
+		for (const part of wrapTextWithAnsi(
+			"Nothing was charged for the calls they refused, and no try of the task was used.",
+			room,
+		)) {
+			lines.push(`  ${theme.fg("muted", part)}`);
+		}
+		return lines.map((line) => cutCells(line, width));
+	}
+
 	protected rows(context: CardContext): string[] {
 		const view = this.view;
+		if (view.relayPause) return this.pauseRows(context, view.relayPause);
 		const provider = waitingProvider(view);
 		const usage: PlanUsage | undefined = provider
 			? context.board?.planUsage?.find((each) => each.provider === provider)

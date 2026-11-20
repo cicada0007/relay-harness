@@ -18,7 +18,8 @@ import type { ToolDefinition } from "../src/core/extensions/types.js";
 import { QueueTaskRunner } from "../src/core/queue/task-runner.js";
 import { gatewayRefusalOf, RELAY_TASK_LIMIT_HEADER } from "../src/core/relay-credits/gateway.js";
 import { relayTaskLimit, spendLimitStop } from "../src/core/relay-credits/task-limit.js";
-import { relayTaskHeaders } from "../src/core/relay-models/registry.js";
+import { relayTaskHeaders, relayTaskKey } from "../src/core/relay-models/registry.js";
+import { taskViewFromRecords } from "../src/core/tasks/from-records.js";
 
 function git(cwd: string, ...args: string[]): string {
 	return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -51,6 +52,18 @@ describe("the gateway's refusals", () => {
 		expect(relayTaskHeaders({ id: "t1", limitUsd: () => 4 }, 0.5)[RELAY_TASK_LIMIT_HEADER]).toBe("0.50");
 		expect(relayTaskHeaders({ id: "t1", limitUsd: () => 0.2 }, 0.5)[RELAY_TASK_LIMIT_HEADER]).toBe("0.20");
 		expect(relayTaskHeaders({ id: "t1" })).toEqual({ "x-relay-task": "t1" });
+	});
+
+	it("count each try of a task apart: the first under the task's id, each later one under its own key (20 Nov 2026)", () => {
+		expect(relayTaskKey("t0001")).toBe("t0001");
+		expect(relayTaskKey("t0001", 1)).toBe("t0001");
+		expect(relayTaskKey("t0001", 2)).toBe("t0001.try2");
+		expect(relayTaskHeaders({ id: "t0001", attempt: 3 }, 0.5)).toEqual({
+			"x-relay-task": "t0001.try3",
+			[RELAY_TASK_LIMIT_HEADER]: "0.50",
+		});
+		// The gateway takes [A-Za-z0-9_.:-], at most 120: a key it would refuse goes as the id, never as nothing.
+		expect(relayTaskKey("x".repeat(118), 2)).toBe("x".repeat(118));
 	});
 
 	it("limits only Relay's models: the plan's, or the task's own when lower", () => {
@@ -251,6 +264,103 @@ describe("a Free task on Relay's models", () => {
 		expect(task?.stop?.cause).toContain("after $0.50");
 		expect(git(repo, "ls-tree", "-r", "--name-only", task?.branch ?? "")).toContain("first.txt");
 	});
+
+	// 20 Nov 2026: the gateway keeps one spend total per `x-relay-task`. With the same key for every try, the stop's own
+	// "Go on for another $0.50" (relay retry) was refused at once on Free. Each try now has its own key.
+	it("goes on after the stop on a key of its own, so the retry gets its own $0.50", async () => {
+		gateway.answer = (_slug, nth) =>
+			nth === 0 || nth === 2
+				? { kind: "tool", name: "write_file", args: { path: `try-${nth}.txt` }, input: 1_000 }
+				: { kind: "error", status: 403, body: { code: "task_limit", spent: 0.5, limit: 0.5 } };
+		await store.addTask({ title: "Go on", brief: "Go on", budgets: { turns: 10 } });
+		const run = () =>
+			runSupervisor({
+				repo,
+				store,
+				runner: runner(),
+				commands: { initialize: [], maintenance: [], gates: ["false"] },
+				worktreesDir,
+			});
+
+		await run();
+		const [first] = (await store.read()).tasks;
+		expect(first?.stop).toMatchObject({ kind: "spend-limit", next: `relay retry ${first?.id}` });
+		const firstKeys = gateway.requests.filter((request) => request.slug).map((each) => each.headers["x-relay-task"]);
+		expect(new Set(firstKeys)).toEqual(new Set([first?.id]));
+
+		await store.retryTask(first?.id ?? "");
+		const before = gateway.requests.length;
+		await run();
+		const secondKeys = gateway.requests
+			.slice(before)
+			.filter((request) => request.slug)
+			.map((each) => each.headers["x-relay-task"]);
+		expect(secondKeys.length).toBeGreaterThan(0);
+		expect(new Set(secondKeys)).toEqual(new Set([`${first?.id}.try2`]));
+		// Still the plan's limit, now for this try.
+		expect(
+			new Set(
+				gateway.requests
+					.slice(before)
+					.filter((request) => request.slug)
+					.map((each) => each.headers[RELAY_TASK_LIMIT_HEADER]),
+			),
+		).toEqual(new Set(["0.50"]));
+	});
+
+	// 20 Nov 2026, the e2e run: the founder's daily cap was reached mid-task, the gateway answered 503 models_off to three
+	// calls on three models, the task went back to the queue as "interrupted", and the chat said nothing.
+	for (const code of ["models_off", "models_busy"] as const) {
+		it(`waits, kept and untried, when Relay's models are paused (${code}), and says so and how to go on`, async () => {
+			const back = "2026-11-21T00:00:00.000Z";
+			gateway.answer = (_slug, nth) =>
+				nth === 0
+					? { kind: "tool", name: "write_file", args: { path: "first.txt" }, input: 1_000 }
+					: {
+							kind: "error",
+							status: 503,
+							body: { code, message: "Relay models are off right now.", resumes_at: back },
+							headers: { "x-amzn-errortype": code },
+						};
+			await store.addTask({ title: "Paused", brief: "Paused", budgets: { turns: 10 } });
+			await store.update((await store.read()).tasks[0]?.id ?? "", (task) => {
+				task.route = { model: "relay/glm-4.7", tier: "standard" } as unknown as NonNullable<typeof task.route>;
+			});
+
+			const summary = await runSupervisor({
+				repo,
+				store,
+				runner: runner(),
+				commands: { initialize: [], maintenance: [], gates: ["false"] },
+				worktreesDir,
+			});
+
+			const [task] = (await store.read()).tasks;
+			expect(summary.stopReason).toBe("provider_limit");
+			// One refused call: no other model of the tier asked, no retry.
+			const refused = gateway.requests.filter((request) => request.slug).slice(1);
+			expect(refused.map((each) => each.slug)).toEqual(["glm-4.7"]);
+			// Kept in the queue, waiting, with no try spent and no stop: it goes on where it stopped.
+			expect(task?.status).toBe("queued");
+			expect(task?.stop).toBeUndefined();
+			expect(task?.history.at(-1)?.outcome).toBe("interrupted");
+			expect(task?.waiting).toMatchObject({
+				provider: "relay",
+				reason: "Relay's models are paused for today",
+				resumesAt: Date.parse(back),
+			});
+			expect(task?.waiting?.next).toContain("Run it now on your own Claude or ChatGPT plan or key: `relay agents`");
+			expect(task?.waiting?.next).toContain("`relay queue run`");
+			// Routed again on its next run, so a plan connected meanwhile takes it.
+			expect(task?.route).toBeUndefined();
+			// The task's card in the chat: waiting for Relay's models, with the way on now.
+			const view = taskViewFromRecords({ task: task!, repo: { name: "repo" } });
+			expect(view.state).toBe("waiting");
+			expect(view.resumesAt).toBe(Date.parse(back));
+			expect(view.waitingFor).toBeUndefined();
+			expect(view.relayPause).toMatchObject({ what: "Relay's models are paused for today" });
+		});
+	}
 
 	it("an attempt that works a share of the task tells the gateway, and its stop, the task's whole limit", async () => {
 		// The e2e of 20 Nov 2026: a meta-harness arm worked $0.40 of a $0.50 task (the rest went on reading the request),

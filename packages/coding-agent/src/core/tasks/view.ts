@@ -420,6 +420,12 @@ export interface TaskView {
 	 */
 	waitingFor?: PlanProvider;
 	/**
+	 * Added 20 Nov 2026: a waiting task waits for Relay's models, paused (the gateway's `models_off`, `models_busy`), not
+	 * for a plan of the person's: what paused it ("Relay's models are paused for today") and the way on now, to run it on
+	 * the person's own plan or key. Its card is the pause card, not the plan-limit one (T21).
+	 */
+	relayPause?: { what: string; next?: string };
+	/**
 	 * Added 30 Oct 2026 (results). Why a task ran into its plan's limit (T21): the window's use when it started, what
 	 * the task used of it, the week's use, how long it ran before the limit, and what used the window before the task
 	 * ("your own Claude Code session"), when the meter can tell.

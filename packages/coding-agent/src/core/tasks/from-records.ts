@@ -284,6 +284,10 @@ export function taskViewFromRecords(records: TaskRecords): TaskView {
 			task.waiting.resumesAt ?? records.planUsage?.find((usage) => usage.provider === provider)?.resetsAt;
 		if (resumesAt !== undefined) view.resumesAt = resumesAt;
 		if (provider === "claude" || provider === "codex") view.waitingFor = provider;
+		// 20 Nov 2026: Relay's models paused, with what to do now (relay-models/errors.ts).
+		if (provider === "relay") {
+			view.relayPause = { what: task.waiting.reason, ...(task.waiting.next ? { next: task.waiting.next } : {}) };
+		}
 	}
 	return view;
 }

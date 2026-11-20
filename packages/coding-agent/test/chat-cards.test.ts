@@ -392,6 +392,37 @@ describe("T21 the plan-limit card", () => {
 		const { card } = shown((host) => new CapCard(host, issue224, full));
 		expect(plain(card).join("\n")).toContain("cause: your Claude Max 5-hour window is full, not an error");
 	});
+
+	// 20 Nov 2026: a task waiting for Relay's models (the gateway's models_off at the day's cap, or models_busy) used to
+	// say nothing in the chat. It gets this card in its own words: no plan of the person's is full.
+	test("Relay's models paused: what paused them, the work kept, when they are back, and the way on now", async () => {
+		const paused: TaskView = {
+			...issue224,
+			waitingFor: undefined,
+			arms: [],
+			relayPause: {
+				what: "Relay's models are paused for today",
+				next: "Run it now on your own Claude or ChatGPT plan or key: `relay agents` connects one, then `relay queue run`. Or leave it: it goes on from where it stopped on the first run once they are back",
+			},
+		};
+		const { card, calls } = shown((host) => new CapCard(host, paused, boardOf([paused])));
+		const text = plain(card).join("\n");
+		const at = clockWords(paused.resumesAt!);
+		expect(text).toContain(
+			`◷ Relay's models are paused for today · ${paused.name} waits, its work kept on ${paused.branch} · next: back at ${at}`,
+		);
+		expect(text).toContain("Run it now on your own Claude or ChatGPT plan or key: `relay agents` connects one");
+		expect(text).toContain("no try of the task was used");
+		expect(text).not.toContain("Plan limit");
+		expect(text).not.toContain("5-hour");
+		expect(text).toContain(
+			"? While Relay's models are paused   Y wait for them   o run it on my own plan   x stop the task",
+		);
+		card.handleKey("o", EMPTY);
+		await flush();
+		expect(calls.verbs).toEqual([]);
+		expect(plain(card).join("\n")).toContain("relay agents, then relay queue run");
+	});
 });
 
 describe("T22 the main-is-red card", () => {

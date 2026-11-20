@@ -338,7 +338,11 @@ class VerifyRun implements VerifySession {
 	/** D-117: the task every check's model call is made for, which Relay's gateway counts it against. */
 	private relayTask(): RelayTaskContext {
 		const budget = this.task.budgetUsd;
-		return { id: this.task.id, limitUsd: () => (Number.isFinite(budget) && budget > 0 ? budget : undefined) };
+		return {
+			id: this.task.id,
+			...(this.task.attempt === undefined ? {} : { attempt: this.task.attempt }),
+			limitUsd: () => (Number.isFinite(budget) && budget > 0 ? budget : undefined),
+		};
 	}
 
 	/** What every check works with, on this signal. */

@@ -63,6 +63,7 @@ import { minutesWords } from "../core/relay-account/plan-catalogue.js";
 import { signInFirstEnabled } from "../core/relay-account/sign-in-first.js";
 import { isRelayAccountLinked } from "../core/relay-account/store.js";
 import { cachedCredits, type RelayCredits } from "../core/relay-credits/credits.js";
+import { bonusEndsAt } from "../core/relay-credits/credits-wire.js";
 import { usd } from "../core/relay-credits/gateway.js";
 import { detectNoBrowser } from "../utils/headless.js";
 import { openUrl } from "../utils/open-url.js";
@@ -226,12 +227,9 @@ function v5MonthLines(state: PlanState, credits: RelayCredits): string[] {
 		`  this month   ${usd(credits.byKind.monthly)}${refills ? ` · refills ${refills}` : ""} · doesn't roll over`,
 	);
 	if (credits.byKind.gift > 0 || credits.welcome) {
-		// The bonus's own end; else the next credits to end, unless that is only the month's refill.
-		const soonest = credits.soonestExpiry?.at;
-		const end = credits.welcome?.expiresAt ?? (soonest && soonest !== credits.refillsOn ? soonest : undefined);
-		lines.push(
-			`  bonus        ${usd(credits.byKind.gift)} · ${end ? `ends ${dayWords(end)}` : "good for 30 days"} · used second`,
-		);
+		// The bonus's own end, never the next credits to end, which may only be the month's refill.
+		const end = bonusEndsAt(credits);
+		lines.push(`  bonus        ${usd(credits.byKind.gift)} · ${end ? `ends ${dayWords(end)} · ` : ""}used second`);
 	}
 	lines.push(`  top-ups      ${usd(credits.byKind.topup)} · never expire · used last`);
 	return lines;
