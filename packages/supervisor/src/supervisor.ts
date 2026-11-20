@@ -156,6 +156,11 @@ export interface QueueCommands {
 	 * every gate must exit 0, as before.
 	 */
 	allowedFailures?: readonly string[];
+	/**
+	 * D-121: the test gates whose tests fail on the base already, because no command passes there, with the base they
+	 * fail on. A task is still verified only when they pass; a failure of one says the tests were failing before the task.
+	 */
+	failingOnBase?: { base: string; commands: readonly string[] };
 }
 
 export interface SupervisorOptions {
@@ -779,7 +784,7 @@ async function runAttempt(
 						return;
 					}
 					outcome = "gate_failed";
-					failure = verification.failure;
+					failure = failingBeforeTask(verification.failure, verification.failingCommand, options.commands);
 					failingCommand = verification.failingCommand;
 				}
 			}
@@ -2350,6 +2355,27 @@ export function historyDetail(detail: string): string {
 	const first = (detail.split("\n", 1)[0] ?? "").slice(0, 300);
 	const gap = "\n...\n";
 	return `${first}${gap}${detail.slice(-(MAX_HISTORY_DETAIL_CHARS - first.length - gap.length))}`;
+}
+
+/**
+ * A gate's failure, said with what it was before the task when its tests were failing on the base already (D-121): the
+ * task was held to making them pass, and did not. The first line is what the run log, the retry and the parked reason
+ * show, so it is said there.
+ */
+export function failingBeforeTask(
+	failure: string,
+	command: string | undefined,
+	commands: Pick<QueueCommands, "failingOnBase">,
+): string {
+	const failing = commands.failingOnBase;
+	if (!failing || command === undefined || !failing.commands.includes(command)) {
+		return failure;
+	}
+	const [first = "", ...rest] = failure.split("\n");
+	return [
+		`${first.replace(/\.$/u, "")}: its tests were already failing on ${failing.base} before this task, and they still fail after its change.`,
+		...rest,
+	].join("\n");
 }
 
 function parkReason(failure: string, attempt: number): string {

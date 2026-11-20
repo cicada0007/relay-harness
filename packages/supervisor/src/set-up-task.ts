@@ -263,7 +263,13 @@ export async function checkSetUp(input: {
 		return setUpOutcome({
 			head: input.head,
 			steps: found.steps,
-			kept: found.blueprint,
+			// Only what passed: a test command kept though it fails (D-121) does not set a project up.
+			kept: {
+				...found.blueprint,
+				test: found.blueprint.test.filter(
+					(command) => !found.failingOnBase.some((entry) => entry.command === command),
+				),
+			},
 			detected: describeDetection(found.detection),
 		});
 	} catch (error) {

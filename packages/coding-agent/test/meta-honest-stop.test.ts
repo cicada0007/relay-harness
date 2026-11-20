@@ -312,6 +312,15 @@ describe("the structured stop: cause, whose side, next, branches", () => {
 		);
 	});
 
+	it("does not stop a task held to making main's failing check pass (D-121)", () => {
+		const baseline = [{ command: "pnpm test", commit: "7c09d2a41e1c", failing: MAIN_FAILING }];
+		expect(redMainStop({ word: "x", baseline, allowed: undefined, failingOnBase: ["pnpm test"] })).toBeUndefined();
+		// Another check red on main still stops it.
+		expect(redMainStop({ word: "x", baseline, allowed: undefined, failingOnBase: ["npm run test:e2e"] })?.kind).toBe(
+			"red-main",
+		);
+	});
+
 	it("finds the package a check's output says the snapshot lacks", () => {
 		expect(
 			missingPackageOf(

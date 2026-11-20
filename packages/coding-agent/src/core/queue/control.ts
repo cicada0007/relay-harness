@@ -28,6 +28,10 @@ import {
 	detectBlueprint,
 	dockerMissingLine,
 	emptySetupRecord,
+	failedTestsOnBase,
+	failingOnBaseGates,
+	failsOnBase,
+	failsOnBaseOf,
 	formatDeferred,
 	formatSetupStep,
 	headCommit,
@@ -35,6 +39,7 @@ import {
 	listedServicesLine,
 	loadBlueprintWithWarnings,
 	needsServicesReason,
+	noteBlueprintCommandFailing,
 	noteBlueprintCommandLeftOut,
 	type OmittedCommand,
 	parseBlueprint,
@@ -93,6 +98,11 @@ export interface PreparedBlueprint {
 	notYetVerified: DeferredCommand[];
 	/** Each command setup tried this time, with its result; install commands run only to prepare are not among them. */
 	steps: SetupStep[];
+	/**
+	 * D-121: the test commands that run on the base and fail tests there, which are in `blueprint` as every task's check
+	 * because no other command passes on the base. A task is proven only when they pass after its change.
+	 */
+	failingOnBase?: string[];
 }
 
 interface SetupInput {
@@ -190,11 +200,15 @@ export async function prepareBlueprint(
 		omitted: detected.omitted,
 		deferred: detected.deferred,
 		proposed: detected.proposed,
+		failingOnBase: detected.failingOnBase,
 	});
 	const written = await writeBlueprint(input.identity.path, text);
 	announceSaved(input, written, detected.blueprint);
 	for (const omitted of detected.omitted) {
 		log(`left out of ${omitted.field}: \`${omitted.command}\` ${omitted.reason}`);
+	}
+	for (const failing of detected.failingOnBase) {
+		log(failingOnBaseLine(failing.field, failing.command, failing.reason));
 	}
 	if (detected.omitted.length > 0) {
 		log(retryHint(input.baseBranch));
@@ -205,7 +219,7 @@ export async function prepareBlueprint(
 	// Written after the blueprint, so a blueprint a person changes later is newer than the record.
 	const at = new Date().toISOString();
 	await writeSetupRecord(input.queueDir, {
-		...applySetupSteps(emptySetupRecord(at), detected.steps, at),
+		...applySetupSteps(emptySetupRecord(at), detected.steps, at, detected.commit),
 		base: input.baseBranch,
 		commit: detected.commit,
 		relay: VERSION,
@@ -220,7 +234,16 @@ export async function prepareBlueprint(
 		warnings: [],
 		notYetVerified: detected.deferred,
 		steps: detected.steps,
+		failingOnBase: detected.failingOnBase.map((entry) => entry.command),
 	};
+}
+
+/**
+ * What setup says of a test command it keeps though the tests fail on the base (D-121), so nobody reads the red as a
+ * command that does not work, or is told to add a command the file already has.
+ */
+export function failingOnBaseLine(field: SetupField, command: string, reason: string): string {
+	return `${field} \`${command}\` runs, and its tests fail already: ${reason.replace(/\.$/u, "")}. It stays in ${BLUEPRINT_PATH} as the check: while no other command passes, every task is held to it, and a task is proven only when it passes after the change`;
 }
 
 /**
@@ -229,11 +252,9 @@ export async function prepareBlueprint(
  * not verified here, once. Lint and build are gates as before. A blueprint with no services, or a machine with Docker,
  * is returned as it is; the gates start the services themselves.
  */
-async function withoutUnreachableServices<Prepared extends { blueprint: Blueprint; notYetVerified: DeferredCommand[] }>(
-	input: SetupInput,
-	docker: DockerCheck,
-	prepared: Prepared,
-): Promise<Prepared> {
+async function withoutUnreachableServices<
+	Prepared extends { blueprint: Blueprint; notYetVerified: DeferredCommand[]; failingOnBase?: string[] },
+>(input: SetupInput, docker: DockerCheck, prepared: Prepared): Promise<Prepared> {
 	const { blueprint } = prepared;
 	if (blueprint.services.length === 0 || blueprint.test.length === 0 || (await docker.available(input.signal))) {
 		return prepared;
@@ -263,6 +284,7 @@ async function withoutUnreachableServices<Prepared extends { blueprint: Blueprin
 			...prepared.notYetVerified.filter((entry) => !(entry.field === "test" && tests.has(entry.command))),
 			...waiting,
 		],
+		...(prepared.failingOnBase ? { failingOnBase: [] } : {}),
 	};
 }
 
@@ -296,7 +318,7 @@ export async function announceRepository(input: SetupInput): Promise<WorkingTree
  */
 export async function trySetupCommands(
 	input: SetupInput & { commands: readonly SetupCommand[] },
-): Promise<{ blueprint: Blueprint; steps: SetupStep[]; notYetVerified: DeferredCommand[] }> {
+): Promise<{ blueprint: Blueprint; steps: SetupStep[]; notYetVerified: DeferredCommand[]; failingOnBase: string[] }> {
 	const log = input.log ?? (() => undefined);
 	const repo = input.identity.path;
 	const current = parseBlueprint(await readBlueprintText(repo));
@@ -409,6 +431,16 @@ export async function trySetupCommands(
 		if (!target) {
 			continue;
 		}
+		if (step.outcome !== "passed" && failedTestsOnBase(step)) {
+			// D-121: it ran, and the tests failed. A note that it was left out, or put off, no longer holds.
+			text = noteBlueprintCommandFailing(
+				text,
+				target.field,
+				target.command,
+				`ran in a clean checkout of ${input.baseBranch} and its tests failed (${describeOutcome(step)}).`,
+			);
+			continue;
+		}
 		if (step.outcome !== "passed") {
 			// A command the guard put off said the next run would try it. It has now failed, and nothing tries it again on
 			// its own, so its note says it was left out, as a command detection left out says.
@@ -459,6 +491,7 @@ export async function trySetupCommands(
 		};
 	}
 	await writeSetupRecord(input.queueDir, record);
+	const failingOnBase = failingOnBaseGates(final, record);
 	for (const target of targets) {
 		const step = results.find((entry) => entry.field === target.field && entry.command === target.command);
 		const pass = passes.get(`${target.field} ${target.command}`);
@@ -469,6 +502,8 @@ export async function trySetupCommands(
 					? `${target.field} \`${target.command}\` passes on ${input.baseBranch} now, so it is a check from this run on (it had passed on ${pass.branch})`
 					: `${target.field} \`${target.command}\` still fails on ${input.baseBranch}, so it is not a check yet: it passes on ${pass.branch}, and becomes a check once that branch is merged`,
 			);
+		} else if (step && step.outcome !== "passed" && failingOnBase.includes(target.command)) {
+			log(failingOnBaseLine(target.field, target.command, describeOutcome(step)));
 		} else if (step && step.outcome !== "passed") {
 			log(
 				final[target.field].includes(target.command)
@@ -480,7 +515,10 @@ export async function trySetupCommands(
 	return {
 		blueprint: verifiedBlueprint(final, record),
 		steps: results,
-		notYetVerified: notYetVerifiedCommands(final, record),
+		notYetVerified: notYetVerifiedCommands(final, record).filter(
+			(entry) => !(entry.field === "test" && failingOnBase.includes(entry.command)),
+		),
+		failingOnBase,
 	};
 }
 
@@ -524,11 +562,11 @@ async function readBlueprintText(repo: string): Promise<string> {
 async function verifyChangedCommands(
 	input: SetupInput,
 	blueprint: Blueprint,
-): Promise<{ blueprint: Blueprint; notYetVerified: DeferredCommand[]; steps: SetupStep[] }> {
+): Promise<{ blueprint: Blueprint; notYetVerified: DeferredCommand[]; steps: SetupStep[]; failingOnBase: string[] }> {
 	const { record, state } = await setupRecordFor(input.queueDir, blueprint);
 	if (state === "missing") {
 		await writeSetupRecord(input.queueDir, record);
-		return { blueprint, notYetVerified: [], steps: [] };
+		return { blueprint, notYetVerified: [], steps: [], failingOnBase: [] };
 	}
 	if (state === "unreadable") {
 		input.log?.(
@@ -536,12 +574,31 @@ async function verifyChangedCommands(
 		);
 		await writeSetupRecord(input.queueDir, record);
 	}
-	const pending = pendingSetupCommands(blueprint, record);
-	const awaiting = (await commandsToTryAfterMerge(input, record)).filter(
-		(entry) => !pending.some((other) => other.field === entry.field && other.command === entry.command),
+	// D-121: a test command that failed tests on the base is tried there again only once the base has moved.
+	const { pending, failingAgain } = await withoutFailingOnSameBase(
+		input,
+		record,
+		pendingSetupCommands(blueprint, record),
 	);
-	if (pending.length === 0 && awaiting.length === 0) {
-		return { blueprint: verifiedBlueprint(blueprint, record), notYetVerified: [], steps: [] };
+	const awaiting = (await commandsToTryAfterMerge(input, record)).filter(
+		(entry) =>
+			![...pending, ...failingAgain].some((other) => other.field === entry.field && other.command === entry.command),
+	);
+	if (pending.length === 0 && failingAgain.length === 0 && awaiting.length === 0) {
+		const failingOnBase = failingOnBaseGates(blueprint, record);
+		return {
+			blueprint: verifiedBlueprint(blueprint, record),
+			notYetVerified: notYetVerifiedCommands(blueprint, record).filter(
+				(entry) => !(entry.field === "test" && failingOnBase.includes(entry.command)),
+			),
+			steps: [],
+			failingOnBase,
+		};
+	}
+	for (const entry of failingAgain) {
+		input.log?.(
+			`${entry.field} \`${entry.command}\` failed its tests on ${input.baseBranch} before, and ${input.baseBranch} has moved since: trying it there once more before any task`,
+		);
 	}
 	if (pending.length > 0) {
 		const named = pending.map((entry) => `${entry.field} \`${entry.command}\``).join(", ");
@@ -556,8 +613,35 @@ async function verifyChangedCommands(
 	}
 	return trySetupCommands({
 		...input,
-		commands: [...pending, ...awaiting.map(({ field, command }) => ({ field, command }))],
+		commands: [...pending, ...failingAgain, ...awaiting.map(({ field, command }) => ({ field, command }))],
 	});
+}
+
+/**
+ * The commands to try split from the test commands that failed their tests on the base before (D-121): those are tried
+ * again only when the base has moved past the commit they failed on, since trying them on it would only fail again. Git
+ * is asked for the base's commit only when there is such a command.
+ */
+async function withoutFailingOnSameBase(
+	input: SetupInput,
+	record: SetupRecord,
+	commands: Array<{ field: SetupField; command: string }>,
+): Promise<{
+	pending: Array<{ field: SetupField; command: string }>;
+	failingAgain: Array<{ field: SetupField; command: string }>;
+}> {
+	const failing = commands.filter((entry) => failsOnBase(record, entry.field, entry.command));
+	if (failing.length === 0) {
+		return { pending: commands, failingAgain: [] };
+	}
+	const commit = await baseCommit(input.identity.path, input.baseBranch).catch(() => undefined);
+	const moved = failing.filter((entry) => {
+		const mark = failsOnBaseOf(
+			record.unverified.find((other) => other.field === entry.field && other.command === entry.command),
+		);
+		return commit === undefined || mark?.commit === undefined || mark.commit !== commit;
+	});
+	return { pending: commands.filter((entry) => !failing.includes(entry)), failingAgain: moved };
 }
 
 /**
@@ -593,6 +677,9 @@ export async function setupRecordFor(
 	return { record: recordFoundBlueprint(blueprint), state: "missing" };
 }
 
+/** How the reason of a command not verified because it failed when last tried begins. */
+export const FAILED_WHEN_TRIED = "failed when tried: ";
+
 /** The commands not verified on this machine yet, with why: put off by the guard, or failing when last tried. */
 export function notYetVerifiedCommands(blueprint: Blueprint, record: SetupRecord): DeferredCommand[] {
 	return pendingSetupCommands(blueprint, record).map(({ field, command }) => {
@@ -603,7 +690,7 @@ export function notYetVerifiedCommands(blueprint: Blueprint, record: SetupRecord
 			return deferred;
 		}
 		const failed = record.unverified.find(same);
-		return { field, command, reason: failed ? `failed when tried: ${failed.reason}` : "not tried yet" };
+		return { field, command, reason: failed ? `${FAILED_WHEN_TRIED}${failed.reason}` : "not tried yet" };
 	});
 }
 

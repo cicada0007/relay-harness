@@ -832,6 +832,8 @@ export function renderBlueprint(
 		omitted?: OmittedCommand[];
 		deferred?: DeferredCommand[];
 		proposed?: ProposedCommand[];
+		/** D-121: test commands kept though they fail tests on the base, because no other command passes there. */
+		failingOnBase?: OmittedCommand[];
 	} = {},
 ): string {
 	const header = [
@@ -843,7 +845,12 @@ export function renderBlueprint(
 		const from = notes.sources && notes.sources.length > 0 ? ` from ${notes.sources.join(", ")}` : "";
 		// browser_tests are recorded, not run, so the promise is made only of the commands that were.
 		const ran = blueprint.browserTests.length > 0 ? "Each command below except browser_tests" : "Each command below";
-		header.push(`# Detected on ${notes.detectedOn}${from}. ${ran} ran once and exited 0.`);
+		const failing = notes.failingOnBase ?? [];
+		header.push(
+			failing.length > 0
+				? `# Detected on ${notes.detectedOn}${from}. ${ran} ran once, and each exited 0 except the ${failing.length === 1 ? "test command" : "test commands"} noted as failing already.`
+				: `# Detected on ${notes.detectedOn}${from}. ${ran} ran once and exited 0.`,
+		);
 	}
 	if (blueprint.browserTests.length > 0) {
 		header.push(
@@ -857,6 +864,9 @@ export function renderBlueprint(
 	}
 	for (const omitted of notes.omitted ?? []) {
 		header.push(`${leftOutNote(omitted.field, omitted.command)} ${omitted.reason}`);
+	}
+	for (const failing of notes.failingOnBase ?? []) {
+		header.push(`${failingNote(failing.field, failing.command)} ${failing.reason} ${FAILING_KEPT}`);
 	}
 	// A reader of the file can tell which commands no file named, and why the model thought them right.
 	for (const proposed of notes.proposed ?? []) {
@@ -959,7 +969,10 @@ export function setBlueprintCommand(
 	const settled = [command, ...(previous === undefined ? [] : [previous])];
 	const staleNote = (line: string) =>
 		settled.some(
-			(entry) => line.startsWith(leftOutNote(field, entry)) || line.startsWith(deferredNote(field, entry)),
+			(entry) =>
+				line.startsWith(leftOutNote(field, entry)) ||
+				line.startsWith(deferredNote(field, entry)) ||
+				line.startsWith(failingNote(field, entry)),
 		);
 	const unchanged =
 		next.length === list.length &&
@@ -1022,6 +1035,33 @@ export function noteBlueprintCommandLeftOut(text: string, field: SetupField, com
 		.split("\n")
 		.map((line) => (line.startsWith(deferred) ? `${leftOutNote(field, command)} ${reason}` : line))
 		.join("\n");
+}
+
+/**
+ * The blueprint's text with the note that `command` was left out, or put off, turned into the note that it is kept
+ * though it fails tests on the base (D-121): it ran there, so it is in the file and is a check while no other passes.
+ * Text without either note comes back unchanged.
+ */
+export function noteBlueprintCommandFailing(text: string, field: SetupField, command: string, reason: string): string {
+	const left = leftOutNote(field, command);
+	const deferred = deferredNote(field, command);
+	return text
+		.split("\n")
+		.map((line) =>
+			line.startsWith(left) || line.startsWith(deferred)
+				? `${failingNote(field, command)} ${reason} ${FAILING_KEPT}`
+				: line,
+		)
+		.join("\n");
+}
+
+/** What the note on a command kept though it fails on the base says it is for (D-121). */
+const FAILING_KEPT =
+	"It is kept as the check: while no other command passes here, a task is done only when it passes after the change.";
+
+/** The start of the header line that says a test command fails tests on the base and is kept (D-121). */
+function failingNote(field: SetupField, command: string): string {
+	return `# Failing already: ${field} \`${command}\``;
 }
 
 /** The start of the header line that says a detected command was left out, which `setBlueprintCommand` clears. */

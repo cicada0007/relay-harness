@@ -23,6 +23,7 @@ import { addDetachedWorktree, headCommit, removeWorktree } from "./git.js";
 import { DockerCheck, needsServicesReason, type ServicesOutcome, withServices } from "./services.js";
 import {
 	describeOutcome,
+	failedTestsOnBase,
 	formatDeferred,
 	formatSetupDuration,
 	formatSetupStep,
@@ -90,6 +91,11 @@ export interface DetectedBlueprint {
 	proposed: ProposedCommand[];
 	/** The services the test commands ran with, when the blueprint names any and has a test command (REPO-08). */
 	services?: ServicesOutcome;
+	/**
+	 * D-121: test commands that ran on the base and failed tests there, kept in the blueprint's test because no other
+	 * command passed: each is the check of every task. Not among `omitted`.
+	 */
+	failingOnBase: OmittedCommand[];
 }
 
 /**
@@ -426,9 +432,24 @@ export async function detectBlueprint(options: DetectBlueprintOptions): Promise<
 			build = await keepPassing("build", proposal.build);
 		}
 		const commit = await headCommit(dir);
+		/* D-121: MAIN IS RED. With no command that passes, a test command that ran the tests and failed some is kept, as
+		   the check of every task, instead of being left out: a task that turns it green is proven, and one that leaves it
+		   red is not. One that could not run at all is still left out. */
+		const failingOnBase: OmittedCommand[] = [];
+		if (test.length + lint.length + build.length === 0) {
+			for (const entry of omitted.filter((each) => each.field === "test")) {
+				const step = [...steps].reverse().find((each) => each.field === "test" && each.command === entry.command);
+				if (step && failedTestsOnBase(step) && !test.includes(entry.command)) {
+					failingOnBase.push(entry);
+					test.push(entry.command);
+				}
+			}
+		}
+		const left = omitted.filter((entry) => !failingOnBase.includes(entry));
 		return {
 			blueprint: { ...proposal, initialize, test, lint, build, junit },
-			omitted,
+			omitted: left,
+			failingOnBase,
 			deferred,
 			steps,
 			commit,

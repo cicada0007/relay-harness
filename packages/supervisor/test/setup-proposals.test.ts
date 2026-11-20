@@ -570,6 +570,9 @@ describe("detectBlueprint with the model pass (REPO-05)", () => {
 		expect(lines).toContain(
 			"no fix asked for test `npm run test`: it ran the tests and 1 failed, which is for the code to fix, not the command",
 		);
-		expect(detected.blueprint.test).toEqual([]);
+		// D-121: it ran the tests, and nothing else passes, so it stays as the check every task is held to.
+		expect(detected.blueprint.test).toEqual(["npm run test"]);
+		expect(detected.failingOnBase.map((entry) => entry.command)).toEqual(["npm run test"]);
+		expect(detected.omitted.map((entry) => entry.command)).not.toContain("npm run test");
 	});
 });
