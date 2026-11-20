@@ -200,6 +200,7 @@ import {
 	type RelayAccountStatus,
 	USAGE_REPORT_CONTENTS,
 } from "../../core/relay-account/summary.js";
+import { cachedCredits } from "../../core/relay-credits/credits.js";
 import { isRelayModelProvider } from "../../core/relay-credits/gateway.js";
 import { askOverUsd } from "../../core/relay-credits/limits.js";
 import { planTaskLimitUsd } from "../../core/relay-credits/task-limit.js";
