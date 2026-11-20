@@ -8,6 +8,8 @@ import {
 	commandsAwaitingMerge,
 	describeBlueprintContents,
 	emptySetupRecord,
+	failedTestsOnBase,
+	failingOnBaseGates,
 	formatDeferred,
 	formatSetupDuration,
 	formatSetupStep,
@@ -276,7 +278,8 @@ describe("the setup record, kept beside the queue (D-25)", () => {
 		);
 
 		expect(applied.unverified).toEqual([
-			{ field: "test", command: "npm test", reason: "exit 1", at: AT, failing },
+			// D-121: the tests ran and one failed, so it fails on the base rather than not running.
+			{ field: "test", command: "npm test", reason: "exit 1", at: AT, failing, failsOnBase: { at: AT } },
 			{ field: "lint", command: "npm run lint", reason: "exit 1", at: AT, lint },
 		]);
 		expect(applied.steps.every((step) => step.failing === undefined && step.lint === undefined)).toBe(true);
@@ -467,5 +470,80 @@ describe("workingTreeChanges (LOGIN_BUILD §4.1)", () => {
 		writeFileSync(join(repo, "notes", "new.md"), "new\n");
 
 		expect(await workingTreeChanges(repo)).toBe(2);
+	});
+});
+
+describe("a test command that runs and fails on the base (D-121)", () => {
+	const UNITTEST = "python3 -m unittest";
+	/** What `python3 -m unittest` prints for calc.py's `add` returning `a - b`, as it was found on 20 Nov 2026. */
+	const RED = [
+		"F",
+		"======================================================================",
+		"FAIL: test_add (test_calc.TestCalc)",
+		"----------------------------------------------------------------------",
+		"AssertionError: -1 != 5",
+		"",
+		"Ran 1 test in 0.000s",
+		"",
+		"FAILED (failures=1)",
+	].join("\n");
+	const step = (fields: Partial<SetupStep>): SetupStep => ({
+		field: "test",
+		command: UNITTEST,
+		outcome: "failed",
+		exitCode: 1,
+		durationMs: 1,
+		...fields,
+	});
+
+	it("tells tests that ran and failed from a command that could not run", () => {
+		expect(failedTestsOnBase(step({ output: RED }))).toBe(true);
+		expect(failedTestsOnBase(step({ exitCode: 2, output: "1 failed, 3 passed in 0.12s" }))).toBe(true);
+		expect(failedTestsOnBase(step({ output: "", tests: { tests: 3, failed: 1, skipped: 0 } }))).toBe(true);
+		// Not found, cannot run, no test result, timed out, or not a test command: none is main being red.
+		expect(failedTestsOnBase(step({ exitCode: 127, output: "sh: python3: command not found" }))).toBe(false);
+		expect(failedTestsOnBase(step({ exitCode: 126, output: "FAILED (failures=1)" }))).toBe(false);
+		expect(failedTestsOnBase(step({ output: "/usr/bin/python3: No module named pytest" }))).toBe(false);
+		expect(failedTestsOnBase(step({ outcome: "timed out", exitCode: null, output: RED }))).toBe(false);
+		expect(failedTestsOnBase(step({ field: "lint", output: RED }))).toBe(false);
+	});
+
+	it("records the failure as failing on the base, on the commit it failed on", () => {
+		const record = applySetupSteps(emptySetupRecord(AT), [step({ output: RED })], AT, "abc123");
+
+		expect(record.unverified).toEqual([
+			{ field: "test", command: UNITTEST, reason: "exit 1", at: AT, failsOnBase: { at: AT, commit: "abc123" } },
+		]);
+		const unrunnable = applySetupSteps(emptySetupRecord(AT), [step({ exitCode: 127, output: "not found" })], AT);
+		expect(unrunnable.unverified[0]?.failsOnBase).toBeUndefined();
+	});
+
+	it("makes it every task's check while nothing passes on the base, and no check once something does", () => {
+		const red = applySetupSteps(emptySetupRecord(AT), [step({ output: RED })], AT, "abc123");
+		const blueprint = blueprintWith({ test: [UNITTEST], junit: { [UNITTEST]: "report.xml" } });
+
+		expect(failingOnBaseGates(blueprint, red)).toEqual([UNITTEST]);
+		expect(verifiedBlueprint(blueprint, red).test).toEqual([UNITTEST]);
+		expect(verifiedBlueprint(blueprint, red).junit).toEqual({ [UNITTEST]: "report.xml" });
+
+		// A lint that passes is a check of its own, so the red tests are not a check, as before (D-09).
+		const withLint = applySetupSteps(
+			red,
+			[{ field: "lint", command: "ruff check", outcome: "passed", exitCode: 0, durationMs: 1 }],
+			AT,
+		);
+		const both = blueprintWith({ test: [UNITTEST], lint: ["ruff check"] });
+		expect(failingOnBaseGates(both, withLint)).toEqual([]);
+		expect(verifiedBlueprint(both, withLint)).toMatchObject({ test: [], lint: ["ruff check"] });
+
+		// A command that could not run is never a check.
+		const unrunnable = applySetupSteps(emptySetupRecord(AT), [step({ exitCode: 127, output: "not found" })], AT);
+		expect(verifiedBlueprint(blueprint, unrunnable).test).toEqual([]);
+
+		// Once it passes on the base, it is verified like any command, and no longer failing there.
+		const green = applySetupSteps(red, [step({ outcome: "passed", exitCode: 0 })], AT, "def456");
+		expect(green.unverified).toEqual([]);
+		expect(verifiedBlueprint(blueprint, green).test).toEqual([UNITTEST]);
+		expect(failingOnBaseGates(blueprint, green)).toEqual([]);
 	});
 });

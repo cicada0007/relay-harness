@@ -370,6 +370,9 @@ export function needsYou(data: ReportData): NeedsItem[] {
 function notGateLine(entry: NotGate, reportBase: string): string {
 	const used = entry.field === "initialize" ? "run before the tasks" : "a gate";
 	const base = entry.base ?? reportBase;
+	if (entry.kind === "failing_on_base") {
+		return `\`${entry.command}\` (${entry.field}) was already failing on ${base} before any task, when setup tried it: ${firstLine(entry.reason)}. No other test, lint or build command passes on this machine, so it was the check of every task: a task is verified only when it passes after its change, and one that leaves it failing is not`;
+	}
 	if (entry.kind === "deferred") {
 		return `\`${entry.command}\` (${entry.field}) was put off by setup's ten-minute guard, so it was not ${used} and the tasks were verified without it. The next \`relay queue run\` tries it first, or try it now from the repository's page in \`relay panel\``;
 	}

@@ -60,13 +60,21 @@ export function unallowedBaseline(
 /**
  * The stop before any arm starts (T22): tests fail on main and the blueprint does not allow them. Undefined when main
  * is green, or every failed test on it is allowed.
+ *
+ * D-121: a check that fails on main because no other command passes there is every task's check, and the task is held
+ * to making it pass (`failingOnBase`), so its failures on main are what the task is for, not a stop.
  */
 export function redMainStop(input: {
 	word: string;
 	baseline: readonly BaselineFailure[] | undefined;
 	allowed: readonly string[] | undefined;
+	failingOnBase?: readonly string[];
 }): TaskStop | undefined {
-	const red = unallowedBaseline(input.baseline, input.allowed);
+	const held = input.failingOnBase ?? [];
+	const red = unallowedBaseline(
+		input.baseline?.filter((each) => !held.includes(each.command)),
+		input.allowed,
+	);
 	const first = red[0];
 	if (!first) return undefined;
 	const failing = red.flatMap((each) => each.failing);
