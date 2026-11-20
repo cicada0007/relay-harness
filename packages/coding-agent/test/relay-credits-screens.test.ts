@@ -551,10 +551,36 @@ describe("relay topup and relay plans, with a stand-in site", () => {
 		expect(opened).toEqual(["https://site.test/topup"]);
 		expect(logged).toEqual([
 			"Opening site.test/topup in your browser.",
+			"https://site.test/topup",
 			"Waiting for your top-up. Nothing is charged here; the page takes the payment. Ctrl+C stops waiting.",
 			"✓ $25.00 added. Starting stream-exports.",
 		]);
 		expect(started).toEqual(["t0007"]);
+	});
+
+	it("prints the whole link on its own line, and says so when no browser opens (20 Nov 2026)", async () => {
+		const run = (options: Parameters<typeof runTopUpCommand>[1]) =>
+			runTopUpCommand(["--no-wait"], {
+				agentDir: home,
+				log: (line) => logged.push(line),
+				credits: async () => credits({ balance: 0 }),
+				paint: (_role, text) => text,
+				...options,
+			});
+		// The opener failed (`open` or xdg-open missing, or it exited with an error).
+		expect(await run({ openUrl: async () => false })).toBe(0);
+		expect(logged).toEqual(["Couldn't open a browser. Open this link:", "https://site.test/topup"]);
+		// Over SSH no browser is tried at all.
+		logged = [];
+		expect(await run({ env: { SSH_CONNECTION: "10.0.0.1 22 10.0.0.2 22" } })).toBe(0);
+		expect(logged).toEqual([
+			"This is an SSH session, so no browser opens here. Open this link:",
+			"https://site.test/topup",
+		]);
+		// Opened: the same link under the line that says so.
+		logged = [];
+		expect(await run({ openUrl: async () => true })).toBe(0);
+		expect(logged).toEqual(["Opening site.test/topup in your browser.", "https://site.test/topup"]);
 	});
 
 	it("stops waiting on Esc, and says a later top-up still arrives", async () => {

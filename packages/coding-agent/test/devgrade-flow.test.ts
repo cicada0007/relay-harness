@@ -277,10 +277,23 @@ describe("the founder's case: yes on the task card", () => {
 		expect(c.sent).toEqual([]);
 	});
 
-	test('"no" sends the request to the chat as it was, once; the "o" and Enter go nowhere', async () => {
+	test('"no" starts nothing and sends nothing; the request waits in the prompt, the "o" and Enter go nowhere', async () => {
+		// 20 Nov 2026: no means no. It used to send the request to the chat; that is "chat" (c) now.
 		const c = chat();
 		await c.ask();
 		c.type("no");
+		c.press(ENTER);
+		await flush();
+		expect(c.added).toHaveLength(0);
+		expect(c.runs()).toBe(0);
+		expect(c.sent).toEqual([]);
+		expect(c.editor()).toBe(REQUEST);
+	});
+
+	test('"chat" sends the request to the chat as it was, once', async () => {
+		const c = chat();
+		await c.ask();
+		c.type("chat");
 		c.press(ENTER);
 		await flush();
 		expect(c.added).toHaveLength(0);

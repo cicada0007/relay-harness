@@ -21,6 +21,16 @@ import {
 } from "./task-in/golden.js";
 import { uploadLimitsT06 } from "./task-in/samples.js";
 
+// 20 Nov 2026: n means no (nothing starts, nothing is sent); sending the words to the chat is c, said on the card.
+const question37: RowException[] = [
+	{
+		row: 37,
+		instead:
+			"? Start 2 agents with these requirements?   Y yes   n no   c send as chat   e edit requirements   r change route   q queue it",
+		decision: "n cancels",
+	},
+];
+
 beforeAll(() => {
 	initTheme("relay");
 });
@@ -43,12 +53,12 @@ describe("T06 · Understood, and the one question", () => {
 
 	test("rows 0–22 and the question (row 37) are the canvas's, word for word", () => {
 		expect(rowDiffs(plainRows(fields()), withExceptions(goldenRows(g, 0, 22), 0, exceptions), 0)).toEqual([]);
-		expect(rowDiffs(plainRows(question()), goldenRows(g, 37, 37), 37)).toEqual([]);
+		expect(rowDiffs(plainRows(question()), withExceptions(goldenRows(g, 37, 37), 37, question37), 37)).toEqual([]);
 	});
 
 	test("every coloured run has its role's colour", () => {
 		expect(roleDiffs(g, 0, 22, fields(), exceptions)).toEqual([]);
-		expect(roleDiffs(g, 37, 37, question())).toEqual([]);
+		expect(roleDiffs(g, 37, 37, question(), question37)).toEqual([]);
 	});
 
 	test("ctrl+o's full transcript names every file read", () => {
@@ -88,7 +98,7 @@ describe("T06, T07 · the question and the editing keys stand in the prompt's pl
 		const { card, prompt } = await opened();
 		expect(prompt()).toBeDefined();
 		const rows = plainRows(prompt()!.render(g.size.cols));
-		expect(rows[1]).toBe(goldenRows(g, 37, 37)[0]);
+		expect(rows[1]).toBe(question37[0]?.instead);
 		expect(rows[0]).toMatch(/^─+$/u);
 		expect(plainRows(card.render(g.size.cols)).join("\n")).not.toContain("? Start 2 agents");
 	});

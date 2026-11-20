@@ -30,7 +30,7 @@ import { truncateToWidth, visibleWidth } from "@relay/tui";
 import type { TaskDifficulty } from "../../../core/meta/types.js";
 import type { DraftRoute, TaskDraft } from "../../../core/tasks/draft.js";
 import { theme } from "../theme/theme.js";
-import { numberWord } from "./task-card-views.js";
+import { agentCount, numberWord } from "./task-card-views.js";
 
 /** Where the words start after the speaker column ("you    ", "relay  "). */
 export const SPEAKER_WIDTH = 7;
@@ -204,7 +204,7 @@ export function proofWords(draft: TaskDraft): string {
 
 /** "small · 1 agent · ~4% of your codex 5-hour window · runs alongside the 1 task already running". */
 export function sizeWords(draft: TaskDraft, running: number): string {
-	const agents = draft.route.length;
+	const agents = agentCount(draft);
 	const parts = [SIZE_WORDS[draft.profile.difficulty], `${agents} ${agents === 1 ? "agent" : "agents"}`];
 	const share = shareWords(draft.route);
 	if (share) parts.push(share);

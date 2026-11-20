@@ -53,6 +53,20 @@ export function looksLikeRawError(text: string): boolean {
 	);
 }
 
+/** Whether a reply ended on Relay's gateway refusing it for want of credits: nothing was answered. */
+export function isOutOfRelayCredits(message: {
+	provider?: string;
+	stopReason?: string;
+	errorMessage?: string;
+	diagnostics?: readonly { type: string; details?: Record<string, unknown> }[];
+}): boolean {
+	return (
+		message.stopReason === "error" &&
+		isRelayModelProvider(message.provider) &&
+		gatewayRefusalOf(message)?.code === "out_of_credits"
+	);
+}
+
 /**
  * The sentence to show for a turn that ended on the provider's error, or undefined to show the message as it is (not an
  * error, a message already in plain words, or a kind with no sentence).
@@ -62,9 +76,7 @@ export function friendlyProviderError(message: AssistantMessage, contextWindow?:
 	const text = message.errorMessage ?? "";
 	const recorded = message.diagnostics?.some((diagnostic) => diagnostic.type === "provider_stream_failure") === true;
 	// Relay's own models out of credits: the credits line, whatever words the refusal reached the session in.
-	if (isRelayModelProvider(message.provider) && gatewayRefusalOf(message)?.code === "out_of_credits") {
-		return RELAY_OUT_OF_CREDITS_LINE;
-	}
+	if (isOutOfRelayCredits(message)) return RELAY_OUT_OF_CREDITS_LINE;
 	if (!recorded && !looksLikeRawError(text)) return undefined;
 	const code = providerBlocker(message, contextWindow);
 	const sentence = code ? FRIENDLY_PROVIDER_ERRORS[code] : undefined;

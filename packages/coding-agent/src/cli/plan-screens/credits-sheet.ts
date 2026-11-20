@@ -285,6 +285,12 @@ export const topUpLines = {
 		run("white", page.replace(/^https?:\/\//u, "")),
 		run("text", " in your browser."),
 	],
+	/** Added 20 Nov 2026: the browser could not be opened; the link follows on its own line. */
+	couldNotOpen: (): Line => [run("text", "Couldn't open a browser. Open this link:")],
+	/** No browser here (SSH, CI, no display): why, from `describeNoBrowser`, then the link on its own line. */
+	noBrowser: (why: string): Line => [run("text", `${why} Open this link:`)],
+	/** The page's full address, alone on its line so it can be copied. */
+	link: (page: string): Line => [run("white", page)],
 	waiting: (): Line => [
 		run("dim", "Waiting for your top-up. Nothing is charged here; the page takes the payment. Ctrl+C stops waiting."),
 	],

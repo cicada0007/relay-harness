@@ -126,6 +126,31 @@ describe("the banner at the top of the chat", () => {
 		banner.dispose();
 	});
 
+	it("is whole on a first run in a folder that is not a repo, with no agents (20 Nov 2026)", () => {
+		const banner = new ChatBanner(data({ agents: () => [], branch: () => undefined, cwd: () => "/work/notes" }), {
+			rows: () => 40,
+			now: () => EVENING,
+			account: () => "@relayevals",
+			hidden: () => false,
+		});
+		expect(plain(banner.render(100)).map((row) => row.trimEnd())).toEqual([
+			"",
+			"   ▄▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄       Relay 0.6.131",
+			" ▄▀                   ▀▄     Good evening, @relayevals",
+			" █      · · →          █",
+			" ▀▄        ▄▄▄        ▄▀",
+			"   ▀▀▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▀▀       /work/notes",
+		]);
+	});
+
+	it("draws nothing while a first run that just finished keeps its steps as the top (O09)", () => {
+		let kept = true;
+		const banner = new ChatBanner(data(), { rows: () => 40, now: () => EVENING, hidden: () => kept });
+		expect(banner.render(120)).toEqual([]);
+		kept = false;
+		expect(plain(banner.render(120))[1]).toContain("Relay 0.6.131");
+	});
+
 	it("is at rest from the start without the slide (reduced motion)", () => {
 		const banner = new ChatBanner(data(), { rows: () => 40, now: () => EVENING });
 		expect(plain(banner.render(120))[3]).toBe(" █      · · →          █");
