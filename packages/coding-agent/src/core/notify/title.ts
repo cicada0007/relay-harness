@@ -2,11 +2,11 @@
  * The window title: static counts, never animated (M03, T00 rule 6).
  *
  * Forms:
- * - nothing running: "scriptonia — relay"
- * - one working: "1 working — scriptonia — relay"
- * - two asking: "2 need you · 1 working — scriptonia — relay"
+ * - nothing running: "acme-app — relay"
+ * - one working: "1 working — acme-app — relay"
+ * - two asking: "2 need you · 1 working — acme-app — relay"
  *
- * - one asking: "1 needs you · 2 working — scriptonia — relay" (M01, M02)
+ * - one asking: "1 needs you · 2 working — acme-app — relay" (M01, M02)
  *
  * Zero counts are dropped. The title is written only when its text changes,
  * and the person's own title comes back on exit (ProcessTerminal saves it
@@ -25,7 +25,7 @@ export interface TitleCounts {
 	working?: number;
 }
 
-/** "2 need you · 1 working — scriptonia — relay". */
+/** "2 need you · 1 working — acme-app — relay". */
 export function formatWindowTitle(place: string, counts: TitleCounts = {}): string {
 	const parts: string[] = [];
 	const needYou = counts.needYou ?? 0;

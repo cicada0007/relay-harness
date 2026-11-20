@@ -384,7 +384,7 @@ export interface TaskView {
 	name: string;
 	/** "Login loops on Safari". */
 	title: string;
-	/** The repository's name: "scriptonia". Status line left (M03) and title. */
+	/** The repository's name: "acme-app". Status line left (M03) and title. */
 	repo: string;
 	/** The task's branch: "relay/upload-limits". C08's PR line. */
 	branch: string;

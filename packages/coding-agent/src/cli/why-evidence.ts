@@ -3,7 +3,7 @@
  * for each agent on the task, how often it was proven on tasks like this one here, what a proven result used of a
  * 5-hour window, and how long it took:
  *
- *     Why these agents  router · feature · TypeScript · scriptonia · from 14 finished tasks
+ *     Why these agents  router · feature · TypeScript · acme-app · from 14 finished tasks
  *       agent    model          plan           proven    usage per proven    median time    decision
  *       codex    gpt-6.1-sol    ChatGPT Pro    5 of 6    ~11% of 5h          8m             picked  best proven rate
  *

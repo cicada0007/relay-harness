@@ -21,7 +21,7 @@
  *     │ ❯ 1. Looks right, save to .relay/config   commit it to share with your team  │
  *     │   2. Change something                                                        │
  *     ╰──────────────────────────────────────────────────────────────────────────────╯
- *     scriptonia main · enter save · esc cancel            claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%
+ *     acme-app main · enter save · esc cancel              claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%
  *
  * Every row is what is real here: the agents as first run's Connect agents step finds them, the proof commands the
  * repository's own files declare, the rules and budget first run writes (onboarding-prefs.ts), and the plan meter.
@@ -182,7 +182,7 @@ export function initChoiceBox(selected: number, width: number): string[] {
 
 /**
  * The row under the box: where, the keys, and the plan meter on the right. Decision 13: the T pages' form of the
- * status line, "scriptonia main · …", the repository bright and the branch after one space.
+ * status line, "acme-app main · …", the repository bright and the branch after one space.
  */
 export function initFootRow(data: InitScreenData, width: number): string {
 	return splitRow(

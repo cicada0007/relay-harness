@@ -23,7 +23,7 @@
  * Rules every pick follows:
  * - **Never the family it judges.** A reviewer and the final check are never of the family of the code they judge (Kimi,
  *   GLM, MiniMax, DeepSeek, NVIDIA): the table's list is walked in order for the first that is not.
- * - **Some models never write code.** DeepSeek V3.2 and Nemotron Super 3 edited the exam's test files in 10 of 24 projects
+ * - **Some models never write code.** DeepSeek V3.2 and Nemotron 3 Super edited the exam's test files in 10 of 24 projects
  *   each, so they only review and do read-only helper work (`writesCode`).
  * - **What this account may use.** A model the plan does not include (Free: no frontier) or the roster does not list is
  *   replaced by the next model of its tier from another family, then by a cheaper tier; never a dearer one.

@@ -375,7 +375,7 @@ describe("the screens' words", () => {
 			"  top-ups      2h 55m of cloud time left from top-ups · never expires",
 			"When the month's hours and top-up time are gone, checks run on this machine and the run report says so.",
 			"",
-			"Credits: $37.40 (1 credit = $1), for Relay's models and cloud time past the month's hours",
+			"Credits: $37.40 (1 credit = $1), for Relay's models; cloud time comes with the plan and top-ups",
 			"  this month   $8.00 · refills Dec 20 · doesn't roll over",
 			"  bonus        $10.00 · ends Dec 17 · used second",
 			"  top-ups      $19.40 · never expire · used last",

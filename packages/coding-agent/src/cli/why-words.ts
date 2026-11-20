@@ -2,7 +2,7 @@
  * `relay why <task>` and the chat's `/why` (T17, match the canvas, 30 Oct 2026): why these agents, why this pick, and
  * what it used, the same rows in the shell and the chat:
  *
- *     Why these agents  router · feature · TypeScript · scriptonia · from 14 finished tasks
+ *     Why these agents  router · feature · TypeScript · acme-app · from 14 finished tasks
  *
  *       agent    model          plan           proven    usage per proven    median time    decision
  *       codex    gpt-6.1-sol    ChatGPT Pro    5 of 6    ~11% of 5h          8m             picked  best proven rate

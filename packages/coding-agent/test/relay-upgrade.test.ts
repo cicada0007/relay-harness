@@ -7,7 +7,7 @@
  * relayevals.com, GitHub or this machine's clipboard.
  */
 
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,6 +19,7 @@ import { APP_NAME, ENV_AGENT_DIR } from "../src/config.js";
 import type { DeviceLoginPorts } from "../src/core/relay-account/device-login.js";
 import { planRecheckPath } from "../src/core/relay-account/plan.js";
 import { loadRelayAccount, saveRelayAccount } from "../src/core/relay-account/store.js";
+import { creditsCachePath } from "../src/core/relay-credits/credits.js";
 import { RELAY_CODE_REQUEST } from "../src/modes/interactive/relay-sign-in-flow.js";
 import type { ClipboardTarget } from "../src/utils/clipboard.js";
 
@@ -258,6 +259,45 @@ describe("relay upgrade", () => {
 		expect(run.opened).toEqual(["https://relayevals.com/upgrade?plan=pro&interval=month"]);
 		expect(run.logs).toContain("  https://relayevals.com/upgrade?plan=pro&interval=month");
 		expect(run.refreshPlan).toHaveBeenCalledOnce();
+	});
+
+	it("says --pack is 500 sandbox minutes while the account has no credits", async () => {
+		const run = capture({ signedIn: () => true, interactive: false });
+
+		expect(await runUpgradeCommand(["--pack"], run.options)).toBe(0);
+
+		expect(run.opened).toEqual(["https://relayevals.com/upgrade?plan=pack"]);
+		expect(run.logs[0]).toBe("Buying 500 sandbox minutes:");
+	});
+
+	it("says --pack is the $10 top-up once the account has credits (pricing v5)", async () => {
+		const account = {
+			server: "https://relay.test",
+			producerId: "producer:abc",
+			token: "cli-token",
+			githubLogin: "octocat",
+			linkedAt: "2026-11-20T12:00:00.000Z",
+		};
+		saveRelayAccount(account);
+		writeFileSync(
+			creditsCachePath(agentDir),
+			JSON.stringify({
+				server: account.server,
+				producerId: account.producerId,
+				fetchedAt: new Date().toISOString(),
+				credits: {
+					currency: "usd",
+					balance_cents: 1000,
+					by_kind: { monthly_cents: 0, gift_cents: 1000, topup_cents: 0 },
+				},
+			}),
+		);
+		const run = capture({ signedIn: () => true, interactive: false });
+
+		expect(await runUpgradeCommand(["--pack"], run.options)).toBe(0);
+
+		expect(run.opened).toEqual(["https://relayevals.com/upgrade?plan=pack"]);
+		expect(run.logs[0]).toBe("Buying the $10 top-up ($10 of credits and 70 cloud minutes):");
 	});
 
 	it("asks for the plan again, and keeps asking every minute while the checkout may be under way", async () => {

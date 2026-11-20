@@ -17,7 +17,7 @@
  *     │ ❯ 1. Upgrade          same as relay upgrade · checkout opens … │
  *     │   2. Stay on Free                                              │
  *     ╰──────────────────────────────────────────────────────────────╯
- *     scriptonia · main · enter upgrade · esc close        claude 5h 34% · wk 52%  │  codex …  │  cloud 6m
+ *     acme-app · main · enter upgrade · esc close          claude 5h 34% · wk 52%  │  codex …  │  cloud 6m
  *
  * THE LAYOUT IS THE CANVAS'S; THE ROWS ARE THE PLANS'. `plansScreen` draws a `PlansSheet` exactly as RT01 lays it out,
  * colours by role included. What goes in the rows is data: `plansSheet` fills them from the server's answer for this

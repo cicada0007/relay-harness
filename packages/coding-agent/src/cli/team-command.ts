@@ -2,9 +2,9 @@
  * `relay team` (RT07; 30 Oct 2026): the team this machine's account is on, drawn as the canvas draws it
  * (`plan-screens/team-sheet.ts`).
  *
- *     relay 0.6 · org scriptonia · Team · you are @maya, admin · claude ✓ Claude Max · codex ✓ ChatGPT
+ *     relay 0.6 · org acme-app · Team · you are @maya, admin · claude ✓ Claude Max · codex ✓ ChatGPT
  *
- *     Scriptonia · Team · October
+ *     Acme · Team · October
  *
  *       Seats         8 active of 10 · billed for active seats only · $20/seat yearly
  *       Cloud pool    100h this month · 58h 20m used · resets Nov 1   ████████████░░░░░░░░ 58%   10h per active seat, pooled

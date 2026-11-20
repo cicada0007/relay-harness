@@ -696,7 +696,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	{
 		path: ["plan"],
 		usage: "plan [--json] [--refresh]",
-		summary: "Show the plan this machine is on, what it allows and its sandbox minutes",
+		summary: "Show the plan this machine is on, what it allows and its cloud time",
 		description: SIGN_IN_FIRST
 			? `The agent asks relayevals.com which plan your Relay account is on, keeps the answer for an hour, and keeps using it for three days when it cannot ask. Sessions ask in the background when they start and before a turn, whenever the answer is older than that, and never wait for it. A machine that is not signed in runs as Free, and is asked to sign in before its first task (${APP_NAME} login). Besides the sign-in and the plan, Relay sends only anonymous usage counts; see relayevals.com/privacy.`
 			: `The agent asks relayevals.com which plan your Relay account is on, keeps the answer for an hour, and keeps using it for three days when it cannot ask. Sessions ask in the background when they start and before a turn, whenever the answer is older than that, and never wait for it. A machine that is not signed in runs as Free, and is asked to sign in once it has done $20 of model work (${APP_NAME} login). Besides the sign-in and the plan, Relay sends only anonymous usage counts; see relayevals.com/privacy.`,
@@ -711,7 +711,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		usage: "plans [--json] [--refresh]",
 		summary: "The plan you're on this month, and every plan side by side",
 		description:
-			"Prints the plan this machine is on with this month's sandbox minutes and your own Claude and ChatGPT plan usage as %, then Free, Pro, Team and Enterprise side by side with Relay's prices. At a terminal on Free it ends with one choice, Upgrade or stay; a script gets the command to run instead. Columns drop from the right in a narrow terminal. relay plan is the longer account of the same answer.",
+			"Prints the plan this machine is on with this month's cloud time (sandbox minutes on older plans), your credits when your account has them, and your own Claude and ChatGPT plan usage as %, then Free, Pro, Team and Enterprise side by side with Relay's prices. At a terminal on Free it ends with one choice, Upgrade or stay; a script gets the command to run instead. Columns drop from the right in a narrow terminal. relay plan is the longer account of the same answer.",
 		options: [
 			"--json     Print the plan, every plan's limits, minutes and price, and the AI usage %",
 			"--refresh  Ask relayevals.com now rather than using the hour-old answer",
@@ -727,7 +727,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		options: [
 			"--yearly   Ask for the yearly price (monthly otherwise)",
 			"--monthly  Ask for the monthly price",
-			"--pack     500 sandbox minutes, bought once",
+			"--pack     A one-time cloud pack: the $10 top-up ($10 of credits, 70 cloud minutes) once credits are on, else 500 sandbox minutes",
 			"--no-wait  Open the page and end, without waiting for the plan to change",
 			"--json     Print the link and the plan this machine is on now; never waits",
 		],
@@ -736,9 +736,9 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	{
 		path: ["team"],
 		usage: "team [--json] [--refresh]",
-		summary: "Your team: seats, the sandbox pool this month and the limits every member is held to",
+		summary: "Your team: seats, the cloud pool this month and the limits every member is held to",
 		description:
-			"Read-only. Prints what this machine already asks relayevals.com for: the team's name and seats, the pooled sandbox minutes this month, and the team's limits, which no member can loosen. The roster, caps, the policy and invites are changed on relayevals.com, and the command prints the link.",
+			"Read-only. Prints what this machine already asks relayevals.com for: the team's name and seats, the pooled cloud time this month, and the team's limits, which no member can loosen. The roster, caps, the policy and invites are changed on relayevals.com, and the command prints the link.",
 		options: [
 			"--json     Print the team, its pool, its limits and the answer's age",
 			"--refresh  Ask relayevals.com now rather than using the hour-old answers",
@@ -766,7 +766,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		usage: "topup [--no-wait]",
 		summary: "Add credits for Relay's models: opens the top-up page and waits for them to arrive",
 		description:
-			"Opens relayevals.com/topup in your browser, where you pick $10, $25, $50 or $100 of credits (a credit is a dollar; top-ups never expire and are used after your monthly credits). Nothing is bought in the terminal and nothing about this machine is in the link. The command waits until the credits arrive (Ctrl+C stops waiting; a top-up paid later still arrives), says how much was added, and starts a task that was waiting for credits.",
+			"Opens relayevals.com/topup in your browser, where you pick $10, $25, $50 or $100 of credits (a credit is a dollar; top-ups never expire and are used after your monthly credits). Credits pay for Relay's models; each top-up also adds 70 minutes of cloud time for every $10. Nothing is bought in the terminal and nothing about this machine is in the link. The command waits until the credits arrive (Ctrl+C stops waiting; a top-up paid later still arrives), says how much was added, and starts a task that was waiting for credits.",
 		options: ["--no-wait  Open the page and end, without waiting for the credits"],
 		examples: ["topup", "topup --no-wait"],
 	},

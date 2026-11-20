@@ -13,7 +13,7 @@
  *     text    (none)         the terminal's own
  *
  * Also here, because every plan screen ends with them: the rounded box a choice sits in, the numbered choice inside it,
- * the block bar (`████████░░░░░░`), and the status line a shell command leaves at the bottom ("scriptonia · main ·
+ * the block bar (`████████░░░░░░`), and the status line a shell command leaves at the bottom ("acme-app · main ·
  * enter upgrade · esc close" on the left, plan usage and cloud time on the right).
  *
  * Every glyph these screens use is one cell wide, so a string's length is its width on screen.
@@ -231,7 +231,7 @@ export function fitParts(parts: readonly string[], room: number): string {
  *
  * **Amendment, 31 Oct 2026 (decision 13, the T-pages form everywhere).** Given `where` (the repository and branch),
  * the left side starts as the chat's status line does: the repository bright, the branch after one space
- * ("scriptonia main · enter upgrade · esc close"), not the RT canvas's "scriptonia · main".
+ * ("acme-app main · enter upgrade · esc close"), not the RT canvas's "acme-app · main".
  */
 export function statusLine(
 	left: readonly string[],
