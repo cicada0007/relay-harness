@@ -187,6 +187,8 @@ async function get(url, method = "GET") {
 		method,
 		headers: { "accept-encoding": "identity", "cache-control": "no-cache" },
 		redirect: "error",
+		// A stalled download would otherwise hang the publish; verify() retries it.
+		signal: AbortSignal.timeout(10 * 60_000),
 	});
 	const body = Buffer.from(await response.arrayBuffer());
 	return { status: response.status, contentType: response.headers.get("content-type"), body };
@@ -984,18 +986,30 @@ function put(entry) {
 	});
 }
 
+/*
+ * Reads each upload back from the public address. A download that drops
+ * mid-body ("terminated") is a slow or uneven connection, not a bad upload,
+ * so it is retried like a wrong checksum is; on 20 Nov 2026 one dropped
+ * read-back of a 30 MB binary stopped the 0.6.135 publish twice.
+ */
+const VERIFY_ATTEMPTS = 6;
+
 async function verify(entry) {
-	for (let n = 1; n <= 3; n += 1) {
-		const live = await get(entry.url);
-		const liveSha = sha256(live.body);
-		if (live.status === 200 && liveSha === entry.sha256 && live.contentType === entry.contentType) return;
-		if (n === 3) {
-			throw new Error(
+	for (let n = 1; n <= VERIFY_ATTEMPTS; n += 1) {
+		let problem;
+		try {
+			const live = await get(entry.url);
+			const liveSha = sha256(live.body);
+			if (live.status === 200 && liveSha === entry.sha256 && live.contentType === entry.contentType) return;
+			problem =
 				`${entry.url}: HTTP ${live.status}, sha256 ${liveSha}, content-type ${live.contentType}; ` +
-					`expected sha256 ${entry.sha256}, content-type ${entry.contentType}`,
-			);
+				`expected sha256 ${entry.sha256}, content-type ${entry.contentType}`;
+		} catch (error) {
+			problem = `${entry.url}: reading it back failed: ${failureReason(error)}`;
 		}
-		sleep(2000 * n);
+		if (n === VERIFY_ATTEMPTS) throw new Error(problem);
+		line(`  read-back ${n} of ${entry.key} — ${redact(problem)}; trying again`);
+		sleep(5000 * n);
 	}
 }
 
