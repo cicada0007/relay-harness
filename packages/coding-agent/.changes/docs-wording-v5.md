@@ -1,3 +1,0 @@
-- `relay plan` no longer says credits pay for cloud time once credits are on for your account: credits pay for Relay's models, and cloud time comes with your plan and top-ups. `relay upgrade --pack` says it buys the $10 top-up ($10 of credits and 70 cloud minutes) once credits are on, and 500 sandbox minutes otherwise; the help for `relay plan`, `relay plans`, `relay upgrade`, `relay team` and `relay topup` says cloud time where it said sandbox minutes.
-- The model picker names NVIDIA's model "Nemotron 3 Super", as AWS does.
-- The docs page on the model team now describes Relay's own models: the ten, which plans get which, what they cost, the spend limit per task, `relay topup`, and where your prompts go.
