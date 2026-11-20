@@ -101,7 +101,10 @@ describe("OnboardingMenuComponent", () => {
 		expect(menu.getConnectView()).toBe("list");
 		const output = flat(menu);
 		expect(output).toContain(`Welcome to Relay v${VERSION}`);
-		expect(output).toContain("Use an AI you already have. Relay never bills for models; this uses your own account.");
+		expect(output).toContain(
+			"Use an AI you already have. This uses your own account, so Relay bills nothing for it.",
+		);
+		expect(output).not.toContain("never bills for models");
 		expect(output).toContain("Anthropic");
 		expect(output).not.toContain("Cerebras");
 		expect(output).not.toContain("paste an API key");

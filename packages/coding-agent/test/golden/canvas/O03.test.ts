@@ -34,7 +34,8 @@ describe("O03", () => {
 			"  Welcome to Relay  v0.6.122",
 			"",
 			// D-116 (17 Nov 2026): a task starts one attempt; "in parallel" was no longer true.
-			"  Give it a task. It runs claude or codex on it,",
+			// 20 Nov 2026: Relay's own models are launched, so the welcome names them beside claude and codex.
+			"  Give it a task. It works with Relay's own models or your claude or codex,",
 			"  proves the result with your tests, and opens a PR.",
 			"  You can walk away.",
 			"",
@@ -46,8 +47,10 @@ describe("O03", () => {
 			"  │   2. Continue with Google                  │",
 			"  │   3. Continue with Agent ID                │",
 			"  ╰────────────────────────────────────────────╯",
-			"  Opens relayevals.com in your browser. Relay never sees your code,",
-			"  prompts or files. Your Claude and ChatGPT logins come next and stay yours.",
+			// 20 Nov 2026: "Relay never sees your code, prompts or files" was not so on Relay's models.
+			"  Opens relayevals.com in your browser. Claude and ChatGPT logins stay yours.",
+			"  On your own plan or API key, Relay never sees your code or prompts.",
+			"  On Relay's models they go via Relay to Amazon Bedrock. Relay keeps no text.",
 			"",
 			`↑↓ choose · enter continue · ctrl+c quit${" ".repeat(83)}~ · relay 0.6.122`,
 		]);
@@ -63,8 +66,10 @@ describe("O03", () => {
 				"  proves the result with your tests, and opens a PR.",
 				"  Nothing to set up. It uses Claude Code or Codex too, if you have them.",
 			]);
-			expect(rows).toContain("  prompts or files.");
-			expect(rows.join("\n")).not.toContain("logins come next");
+			expect(rows).toContain("  Opens relayevals.com in your browser.");
+			expect(rows).toContain("  On Relay's models they go via Relay to Amazon Bedrock. Relay keeps no text.");
+			expect(rows.join("\n")).not.toContain("logins stay yours");
+			expect(rows.join("\n")).not.toContain("never sees your code,");
 		} finally {
 			setRelayWelcome(false);
 		}

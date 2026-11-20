@@ -81,7 +81,7 @@ describe("O02 · Set up now?", () => {
 	it("narrower than the box: the same rows without it, the keys alone", () => {
 		const narrow = runInstaller(finishedInstall(80, "relay_block_draw asked"));
 		const rows = block(installerScreen("", narrow.out, 80));
-		expect(rows).toContain("? Set up now? About 2 minutes: sign in, connect claude and codex, pick a repo.");
+		expect(rows).toContain("? Set up now? About 2 min: sign in, Relay's models or claude/codex, pick a repo.");
 		expect(rows).toContain("❯ 1. Set up now");
 		expect(rows).toContain("  2. Later — run relay any time");
 		expect(rows.at(-1)).toBe("enter continue · esc back · s skip · ctrl+c quit (nothing half-done is kept)");

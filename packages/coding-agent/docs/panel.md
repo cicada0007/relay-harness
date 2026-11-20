@@ -65,7 +65,7 @@ Every number that sums runs opens the runs behind it: a spend tile, a row by rep
 
 ### Get started
 
-The page opens with Relay's version and "Relay never bills for models; this uses your own account." Six steps follow, each ticked from what is on disk, not from what you clicked:
+The page opens with Relay's version and "This uses your own account, so Relay bills nothing for it." (Relay's own models are paid from credits.) Six steps follow, each ticked from what is on disk, not from what you clicked:
 1. sign in to a model provider;
 2. choose the default model;
 3. sign in to Relay (free; Relay needs it before any work);

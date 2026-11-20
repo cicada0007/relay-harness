@@ -530,7 +530,7 @@ export interface PanelRowCopy {
 }
 
 export interface PanelSetup {
-	/** First run's welcome line (PLAN F1): the version, and that Relay never bills for models. */
+	/** First run's welcome line (PLAN F1): the version, and that Relay bills nothing for an AI of the person's own. */
 	welcome: { title: string; note: string };
 	/** The rows after the sign-ins: the API key (D-64), then Skip. */
 	rows: { apiKey: PanelRowCopy; skip: PanelRowCopy };

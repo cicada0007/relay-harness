@@ -12,7 +12,7 @@ relayevals@Sathwiks-MacBook-Air ~ % curl -fsSL https://relayevals.com/install.sh
   PATH added to ~/.zshrc (1 line) · uninstall: relay uninstall                                                                             
   new terminals will find relay; this one is ready too                                                                                     
                                                                                                                                            
-Set up now? About 2 minutes: sign in, connect claude and codex, pick a repo.  ✓ 1. Set up now                                              
+Set up now? About 2 min: sign in, Relay's models or claude/codex, pick a repo.  ✓ 1. Set up now                                             
                                                                                                                                            
           ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·                                                                                    
     ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·                                                                                  

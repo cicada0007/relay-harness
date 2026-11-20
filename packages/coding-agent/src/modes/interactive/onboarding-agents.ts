@@ -25,6 +25,10 @@
  * all. npm is looked for before installing is offered: without it, a missing agent's plan row says it needs Node.js
  * (nodejs.org) and cannot be picked, nothing is attempted, and skipping is offered whatever else is connected. A failed
  * install never shows npm's or the shell's raw words when the cause is that npm is not there (`installFailureMessage`).
+ *
+ * Amended 20 Nov 2026 (no credits): Relay's models on for the account with a balance of $0 are neither ready nor
+ * hidden. The step asks about claude and codex as it does without Relay's models, and says, beside them, that Relay's
+ * models need no key and only credits: "Relay's models  ✗ no credits yet  → no key needed · add credits: relay topup".
  */
 
 import { spawn } from "node:child_process";
@@ -44,7 +48,13 @@ import { latestCodexReading } from "../../core/plan-usage/codex.js";
 import { planUsageFromEnv } from "../../core/plan-usage/readings.js";
 import { PlanUsageStore } from "../../core/plan-usage/store.js";
 import { type PlanReading, type PlanUsage, toPlanUsage } from "../../core/plan-usage/types.js";
-import { refreshRelayRoster, relayModelsState } from "../../core/relay-models/roster.js";
+import { cachedCredits } from "../../core/relay-credits/credits.js";
+import {
+	type RelayModelsReadiness,
+	refreshRelayRoster,
+	relayModelsReadiness,
+	relayModelsState,
+} from "../../core/relay-models/roster.js";
 
 export type AgentName = "claude" | "codex";
 export const AGENT_NAMES: readonly AgentName[] = ["claude", "codex"];
@@ -83,8 +93,11 @@ export interface OnboardingAgentsPorts {
 	planUsage?(name: AgentName): Promise<PlanUsage | undefined>;
 	/** The API key variable set for this agent ("ANTHROPIC_API_KEY"), when one is. Never its value. */
 	envKey(name: AgentName): string | undefined;
-	/** D-119: whether Relay's models are ready for this account: then nothing else needs connecting. */
-	relayModels?(): Promise<boolean>;
+	/**
+	 * D-119: whether Relay's models are ready for this account: then nothing else needs connecting. "needs-credits": on
+	 * for the account, but the balance is $0 (20 Nov 2026). A boolean is read as "ready" or "off".
+	 */
+	relayModels?(): Promise<boolean | RelayModelsReadiness>;
 	/** Whether npm can be run here, to install a missing agent. Absent: assumed to be there. */
 	npmFound?(): Promise<boolean>;
 }
@@ -136,6 +149,8 @@ export interface AgentsState {
 	relayReady?: boolean;
 	/** npm is not on this machine, so a missing agent cannot be installed here (20 Nov 2026). */
 	npmMissing?: boolean;
+	/** Relay's models are on for this account but there are no credits yet: offered, with `relay topup` (20 Nov 2026). */
+	relayNeedsCredits?: boolean;
 }
 
 export interface AgentChoice {
@@ -155,7 +170,7 @@ export function agentChoices(
 	row: AgentRow,
 	envKey: string | undefined,
 	otherReady = true,
-	machine: { npmMissing?: boolean; relayReady?: boolean } = {},
+	machine: { npmMissing?: boolean; relayReady?: boolean; relayNeedsCredits?: boolean } = {},
 ): AgentChoice[] {
 	const words = PLAN_WORDS[name];
 	const installed = row.status?.installed === true;
@@ -188,7 +203,9 @@ export function agentChoices(
 			label: `Skip ${name} for now`,
 			detail: machine.relayReady
 				? `Relay's own models need no agent · add ${name} later: ${APP_NAME} agents add ${name}`
-				: `add it later, once Node.js is installed: ${APP_NAME} agents add ${name}`,
+				: machine.relayNeedsCredits
+					? `Relay's own models need no agent, only credits: ${APP_NAME} topup`
+					: `add it later, once Node.js is installed: ${APP_NAME} agents add ${name}`,
 		});
 	} else if (otherReady) {
 		choices.push({
@@ -306,17 +323,23 @@ export class OnboardingAgentsFlow {
 	}
 
 	async start(): Promise<void> {
-		const [statuses, relayReady, npmFound] = await Promise.all([
+		const [statuses, relayAnswer, npmFound] = await Promise.all([
 			Promise.all(
 				AGENT_NAMES.map((name) =>
 					this.ports.detect(name).catch((): AgentStatus => ({ name, installed: false, signedIn: false })),
 				),
 			),
-			this.ports.relayModels ? this.ports.relayModels().catch(() => false) : Promise.resolve(false),
+			this.ports.relayModels
+				? this.ports.relayModels().catch((): RelayModelsReadiness => "off")
+				: Promise.resolve<RelayModelsReadiness>("off"),
 			this.ports.npmFound ? this.ports.npmFound().catch(() => true) : Promise.resolve(true),
 		]);
 		if (this.disposed) return;
+		const relay: RelayModelsReadiness =
+			relayAnswer === true ? "ready" : relayAnswer === false ? "off" : (relayAnswer ?? "off");
+		const relayReady = relay === "ready";
 		if (relayReady) this.state.relayReady = true;
+		if (relay === "needs-credits") this.state.relayNeedsCredits = true;
 		if (!npmFound) this.state.npmMissing = true;
 		for (const status of statuses) {
 			const row = this.state.rows[status.name];
@@ -343,6 +366,7 @@ export class OnboardingAgentsFlow {
 		const choices = agentChoices(current, row, this.ports.envKey(current), otherReady, {
 			npmMissing: this.state.npmMissing === true,
 			relayReady: this.state.relayReady === true,
+			relayNeedsCredits: this.state.relayNeedsCredits === true,
 		});
 		// Trying again is offered only where it could go differently: never for an install there is no npm for.
 		const cannotInstall = this.state.npmMissing === true && row.status?.installed !== true;
@@ -656,7 +680,12 @@ export function defaultAgentsPorts(options: DefaultAgentsPortsOptions): Onboardi
 		async relayModels() {
 			// D-119: the account was signed in a moment ago: ask Relay's model service now, then read what it said.
 			await refreshRelayRoster({ agentDir: options.agentDir, env, refresh: true }).catch(() => undefined);
-			return relayModelsState({ agentDir: options.agentDir, env }).on;
+			const state = relayModelsState({ agentDir: options.agentDir, env });
+			if (!state.on) return "off";
+			// The roster carries the balance (20 Nov 2026: `balance_cents`); a site that leaves it out is read from the
+			// credits this machine last kept, with no second request.
+			if (state.balance !== undefined) return relayModelsReadiness(state);
+			return relayModelsReadiness(state, cachedCredits(options.agentDir)?.credits.balance);
 		},
 		async detect(name) {
 			const binary = await agentBinary(name, options);

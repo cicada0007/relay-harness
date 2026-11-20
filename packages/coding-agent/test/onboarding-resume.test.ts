@@ -72,7 +72,7 @@ interface FirstRunHost {
 }
 
 /** Stand-in claude and codex: claude signed in on Claude Max, codex not installed. Nothing is run. */
-function standInAgents(): OnboardingAgentsPorts {
+function standInAgents(relayModels?: OnboardingAgentsPorts["relayModels"]): OnboardingAgentsPorts {
 	const statuses: Record<string, AgentStatus> = {
 		claude: { name: "claude", installed: true, version: "2.1.3", signedIn: true, plan: "Claude Max" },
 		codex: { name: "codex", installed: false, signedIn: false },
@@ -84,6 +84,7 @@ function standInAgents(): OnboardingAgentsPorts {
 		check: async () => ({ ok: true, model: "opus-5.5", ms: 1200 }),
 		planUsage: async (name) => ({ provider: name, fiveHourPct: 12, weekPct: 30, resetsAt: undefined }),
 		envKey: () => undefined,
+		...(relayModels ? { relayModels } : {}),
 	};
 }
 
@@ -212,6 +213,7 @@ describe("first run in the terminal: sign in first, Connect AI, the cap without 
 		countsNotice?: string,
 		found?: FoundAi,
 		repo: { red?: boolean } = {},
+		relayModels?: OnboardingAgentsPorts["relayModels"],
 	): Promise<Start> {
 		const harness = await createHarness();
 		harnesses.push(harness);
@@ -270,7 +272,7 @@ describe("first run in the terminal: sign in first, Connect AI, the cap without 
 			});
 		// What looking at this computer finds (core/found-ai.ts), stood in for: nothing unless the test says.
 		host.findFirstRunAi = async () => found;
-		host.firstRunAgentsPorts = standInAgents;
+		host.firstRunAgentsPorts = () => standInAgents(relayModels);
 		host.firstRunRepoPorts = () => standInRepo(projectDir, repo.red);
 		void countsNotice;
 		const opened = host.shouldRunOnboarding();
@@ -492,21 +494,44 @@ describe("first run in the terminal: sign in first, Connect AI, the cap without 
 			expect(savedStep()).toBe("repo");
 		});
 
-		it("keeps a cap somebody set, and settles on Esc (not now) on Connect AI", async () => {
+		it("keeps a cap somebody set; Esc (not now) on Connect AI leaves that step only, and Pick a repo follows", async () => {
 			signInToRelay();
 			writeFileSync(orgPolicyPath(agentDir), JSON.stringify({ version: 1, maxUsdPerTask: 5 }));
 			const first = await start(false);
 			await throughAgents(first);
 			await shortList(first);
 			first.menu().handleInput("\x1b");
+			// 20 Nov 2026: Esc here skipped Pick a repo and the first task too, straight into the chat.
+			await vi.waitFor(() => expect(first.menu().getActiveStep()).toBe("repo"));
+			expect(first.menu().isStepComplete("connect")).toBe(false);
+			await throughRepo(first, "1", false);
 			await expect(first.run).resolves.toBe(true);
-			expect(first.statuses.at(-1)).toBe(firstRunPutOffLine(false));
+			expect(first.statuses).not.toContain(firstRunPutOffLine(false));
 			expect(first.settings.getOnboardingShown()).toBe(true);
 			// claude is connected with Claude Max, so a task's budget is a plan share (decision 4): the cap somebody set is
 			// kept as it is, and no dollar cap is added (first-run fixes, 30 Oct 2026).
 			expect(policy()).toMatchObject({ maxUsdPerTask: 5 });
 			expect(policy()).not.toHaveProperty("maxUsdPerDay");
 			expect((await start(false)).run).toBeUndefined();
+		});
+
+		it("offers Relay's models with no credits yet beside claude and codex, and keeps the way to them above Connect AI", async () => {
+			signInToRelay();
+			const first = await start(false, {}, undefined, undefined, {}, async () => "needs-credits");
+			const menu = first.menu();
+			await vi.waitFor(() => expect(screen(first)).toContain("codex · not installed · how should codex sign in?"));
+			// Not "Ready to work": nothing can run on them yet. Not hidden either (20 Nov 2026).
+			expect(screen(first)).toContain("Connect your agents");
+			expect(screen(first)).toContain("Relay's models ✗ no credits yet → no key needed · add credits: relay topup");
+			await throughAgents(first);
+			await vi.waitFor(() => expect(menu.getActiveStep()).toBe("connect"));
+			await shortList(first);
+			expect(screen(first)).toContain("✗ Relay's models · no key needed · add credits: relay topup");
+			expect(screen(first)).toContain(
+				"Use an AI you already have. This uses your own account, so Relay bills nothing for it.",
+			);
+			menu.handleInput("\x03");
+			await first.run;
 		});
 
 		it("opens the key providers from the API-key row, and goes on as a sign-in does", async () => {

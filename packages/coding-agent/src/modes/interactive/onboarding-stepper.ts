@@ -147,7 +147,7 @@ export function welcomeLines(meta: boolean, relayOn = relayWelcomeOn()): readonl
 	return [
 		"Give it a task.",
 		meta
-			? "It runs claude or codex on it, proves the result with your tests, and opens a PR."
+			? "It works with Relay's own models or your claude or codex, proves the result with your tests, and opens a PR."
 			: "It works in its own copy of your repo, proves the result with your tests, and opens a PR.",
 		"You can walk away.",
 	];
@@ -159,7 +159,7 @@ export function shortWelcomeLine(meta: boolean, relayOn = relayWelcomeOn()): str
 		return "Give it a task: it does the work with Relay's own models, proves the result with your tests, and opens a PR.";
 	}
 	return meta
-		? "Give it a task: it runs claude and codex, proves the result with your tests, and opens a PR."
+		? "Give it a task: it works with Relay's own models or your claude or codex, proves the result with your tests, and opens a PR."
 		: "Give it a task: it works in its own copy, proves the result with your tests, and opens a PR.";
 }
 

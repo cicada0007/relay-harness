@@ -85,7 +85,7 @@ import {
 	uploadAgentTraceFile,
 	uploadAllAgentTraces,
 } from "../../core/agent-traces.js";
-import { isNoModelsAvailableMessage } from "../../core/auth-guidance.js";
+import { formatNoModelsAvailableMessage, isNoModelsAvailableMessage } from "../../core/auth-guidance.js";
 import { formatAuthCorruptionNotice, formatAuthRemoveFailure } from "../../core/auth-storage.js";
 import { CLAUDE_PLAN_NOTICE } from "../../core/claude-plan/auth.js";
 import {
@@ -204,7 +204,12 @@ import { cachedCredits } from "../../core/relay-credits/credits.js";
 import { isRelayModelProvider } from "../../core/relay-credits/gateway.js";
 import { askOverUsd } from "../../core/relay-credits/limits.js";
 import { planTaskLimitUsd } from "../../core/relay-credits/task-limit.js";
-import { relayModelsKnownOn } from "../../core/relay-models/roster.js";
+import {
+	type RelayModelsReadiness,
+	relayModelsKnownOn,
+	relayModelsReadiness,
+	relayModelsState,
+} from "../../core/relay-models/roster.js";
 import { ChatScreen, type ChatScreenFlags } from "../../core/screen/chat-screen.js";
 import { formatMissingSessionCwdPrompt, MissingSessionCwdError } from "../../core/session-cwd.js";
 import { SessionImportFileNotFoundError } from "../../core/session-import-errors.js";
@@ -2330,7 +2335,13 @@ export class InteractiveMode {
 			const action = this.getModelFallbackWarningAction(modelFallbackMessage);
 			modelFallbackWarningShown = true;
 			if (action === "show" && modelFallbackMessage) {
-				this.showWarning(modelFallbackMessage);
+				// "No AI connected yet" was written before first run signed in: said again now, it names Relay's own models
+				// when they are on for the account (20 Nov 2026).
+				this.showWarning(
+					isNoModelsAvailableMessage(modelFallbackMessage)
+						? formatNoModelsAvailableMessage({ relayModels: this.relayModelsReadinessHere() })
+						: modelFallbackMessage,
+				);
 			}
 		};
 
@@ -2392,6 +2403,16 @@ export class InteractiveMode {
 			},
 			...(continueTarget ? { select: { sessionId: continueTarget.id } } : {}),
 		};
+	}
+
+	/** Whether Relay's own models can run for this account now, from files only: "ready", "needs-credits" or "off". */
+	private relayModelsReadinessHere(): RelayModelsReadiness {
+		try {
+			const agentDir = getAgentDir();
+			return relayModelsReadiness(relayModelsState({ agentDir }), cachedCredits(agentDir)?.credits.balance);
+		} catch {
+			return "off";
+		}
 	}
 
 	private getModelFallbackWarningAction(modelFallbackMessage: string | undefined): ModelFallbackWarningAction {
@@ -2997,7 +3018,12 @@ export class InteractiveMode {
 				hide();
 				countFirstRunEnd(end === "completed" ? "COMPLETED" : end === "not_now" ? "NOT_NOW" : "LEFT");
 				if (end === "not_now") {
-					this.showStatus(firstRunPutOffLine(isOnboardingModelReady(this.getOnboardingState())));
+					this.showStatus(
+						firstRunPutOffLine(
+							isOnboardingModelReady(this.getOnboardingState()),
+							this.relayModelsReadinessHere(),
+						),
+					);
 				} else if (end === "left") {
 					this.showStatus(`Setup paused. It opens at the same step the next time ${APP_NAME} starts.`);
 				} else {
@@ -3459,7 +3485,18 @@ export class InteractiveMode {
 						if (!relayFirst) goTo("prefs");
 					}
 				},
-				onCancel: () => finish("not_now"),
+				// Esc ("not now") on Connect AI or the model leaves that step only: first run goes on to Pick a repo and the
+				// first task, with no AI connected yet (20 Nov 2026: it skipped both and dropped into the chat).
+				onCancel: () => {
+					if (lastStep === "connect" || lastStep === "choose") {
+						const next = nextOnboardingStep(steps, "choose");
+						if (next) {
+							goTo(next);
+							return;
+						}
+					}
+					finish("not_now");
+				},
 				onLeave: () => finish("left"),
 			});
 			// Look at this computer for an AI it already has, now, so the answer is there when Connect AI opens: the

@@ -552,7 +552,7 @@ describe("the panel's sign-in, then its test", () => {
 		const setup = await api<PanelSetup>("GET", "setup");
 		expect(setup.welcome).toEqual({
 			title: `Welcome to Relay v${VERSION}`,
-			note: "Relay never bills for models; this uses your own account.",
+			note: "This uses your own account, so Relay bills nothing for it.",
 		});
 		expect(setup.rows).toEqual({
 			apiKey: { label: "API key", detail: "bills your platform account" },

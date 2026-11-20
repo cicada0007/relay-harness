@@ -57,8 +57,10 @@ export interface RelayRosterAnswer {
 		/** Whether auto may let it write code (D-119). */
 		writesCode?: boolean;
 	}>;
-	/** Credits left, in dollars, when the gateway said. */
+	/** Credits left, in dollars, when the gateway said (`balance`, or the site's `balance_cents`). */
 	balance?: number;
+	/** False when the gateway said Relay's models are switched off for everyone (its top-level `on`). */
+	on?: boolean;
 }
 
 interface RosterCache {
@@ -150,8 +152,22 @@ export function parseRelayRoster(value: unknown): RelayRosterAnswer | undefined 
 			...(price ? { price } : {}),
 		});
 	}
-	const balance = typeof record.balance === "number" && Number.isFinite(record.balance) ? record.balance : undefined;
-	return { models, ...(balance !== undefined ? { balance } : {}) };
+	// relayevals.com answers `balance_cents` (20 Nov 2026); `balance` in dollars is read too.
+	const cents =
+		typeof record.balance_cents === "number" && Number.isFinite(record.balance_cents)
+			? record.balance_cents
+			: undefined;
+	const balance =
+		cents !== undefined
+			? cents / 100
+			: typeof record.balance === "number" && Number.isFinite(record.balance)
+				? record.balance
+				: undefined;
+	return {
+		models,
+		...(balance !== undefined ? { balance } : {}),
+		...(record.on === false ? { on: false } : {}),
+	};
 }
 
 function priceOf(value: unknown): { input: number; output: number } | undefined {
@@ -284,7 +300,8 @@ export function relayModelsState(
 	if (!account?.server) return { on: false, why: "Relay models need you signed in to Relay (relay login)" };
 	const plan = cachedPlan(agentDir, now).plan.plan;
 	const kept = keptCache(account, relayRosterCachePath(agentDir), now, ROSTER_GRACE_MS);
-	if (kept?.cache.off) return { on: false, why: "Relay's model service says Relay models are off right now" };
+	if (kept?.cache.off || kept?.cache.answer?.on === false)
+		return { on: false, why: "Relay's model service says Relay models are off right now" };
 	if (kept?.cache.answer && kept.cache.answer.models.length > 0) {
 		return {
 			on: true,
@@ -298,6 +315,20 @@ export function relayModelsState(
 		return { on: true, models: mergeRoster(undefined, plan), plan, source: "built-in" };
 	}
 	return { on: false, why: "Relay's model service has not answered this machine yet" };
+}
+
+/**
+ * Whether a person can run Relay's models now (20 Nov 2026): "ready"; "needs-credits" when they are on for the account
+ * but the balance is known to be $0 (the roster's, else this machine's last credits answer), so first run and the chat
+ * say "add credits: relay topup" rather than either hiding them or calling them ready; or "off". `creditsBalance` (the
+ * credits answer, asked more often than the roster) wins over the roster's balance when it is known.
+ */
+export type RelayModelsReadiness = "off" | "ready" | "needs-credits";
+
+export function relayModelsReadiness(state: RelayModelsState, creditsBalance?: number): RelayModelsReadiness {
+	if (!state.on) return "off";
+	const balance = creditsBalance ?? state.balance;
+	return balance !== undefined && balance <= 0 ? "needs-credits" : "ready";
 }
 
 /** Free plans may use small and standard models; every paid plan all of them (pricing v5, section 2). */

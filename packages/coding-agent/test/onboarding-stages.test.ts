@@ -480,9 +480,20 @@ describe("zero setup on Relay's models (D-119)", () => {
 					runOnTerminal: async () => 0,
 				});
 			gateway.roster = { status: 503, body: { error: "models_off" } };
-			expect(await make().relayModels?.()).toBe(false);
+			expect(await make().relayModels?.()).toBe("off");
 			gateway.roster = { status: 200, body: { models: [{ slug: "glm-4.7", tier: "standard", allowed: true }] } };
-			expect(await make().relayModels?.()).toBe(true);
+			expect(await make().relayModels?.()).toBe("ready");
+			// 20 Nov 2026: on for the account with $0 of credits (the site's balance_cents) is neither ready nor off.
+			gateway.roster = {
+				status: 200,
+				body: { on: true, balance_cents: 0, models: [{ slug: "glm-4.7", tier: "standard", allowed: true }] },
+			};
+			expect(await make().relayModels?.()).toBe("needs-credits");
+			gateway.roster = {
+				status: 200,
+				body: { on: true, balance_cents: 1000, models: [{ slug: "glm-4.7", tier: "standard", allowed: true }] },
+			};
+			expect(await make().relayModels?.()).toBe("ready");
 		} finally {
 			await gateway.close();
 		}

@@ -116,8 +116,20 @@ export function firstRunWelcome(version: string): string {
 	return `Welcome to Relay v${version}`;
 }
 
-/** First run's promise about money (PLAN F1). Relay is never the one billing for a model. */
-export const NEVER_BILLS_FOR_MODELS = "Relay never bills for models; this uses your own account.";
+/**
+ * First run's promise about money (PLAN F1), for an AI of the person's own. Amended 20 Nov 2026: it said "Relay never
+ * bills for models", which stopped being true the day Relay's own models launched (they are paid from Relay credits).
+ * What stays true is that an AI of the person's own is billed by its vendor, never by Relay.
+ */
+export const OWN_AI_BILLING = "This uses your own account, so Relay bills nothing for it.";
+
+/**
+ * Who sees the code and the prompts (20 Nov 2026). On the person's own Claude or ChatGPT plan or API key nothing goes
+ * through Relay. On Relay's models the prompts and the code the model reads go through Relay to Amazon Bedrock; Relay
+ * keeps token counts and cost, never the text. Every first-run screen that speaks of privacy says both halves.
+ */
+export const OWN_AI_PRIVACY = "On your own plan or API key, Relay never sees your code or prompts.";
+export const RELAY_MODELS_PRIVACY = "On Relay's models they go via Relay to Amazon Bedrock. Relay keeps no text.";
 
 /**
  * The first-run API-key row (D-64). Listed after every subscription sign-in and never the one selected when the list
@@ -130,8 +142,13 @@ export const API_KEY_ROW = { label: "API key", detail: "bills your platform acco
  * What the chat says when first run is put off (Skip or Esc). With no model yet it says how to connect one; with one, that
  * the chat is ready.
  */
-export function firstRunPutOffLine(modelReady: boolean): string {
-	return modelReady ? "Setup closed. Your AI is connected, so start typing." : formatNoModelsAvailableMessage();
+export function firstRunPutOffLine(
+	modelReady: boolean,
+	relayModels: "off" | "ready" | "needs-credits" = "off",
+): string {
+	return modelReady
+		? "Setup closed. Your AI is connected, so start typing."
+		: formatNoModelsAvailableMessage({ relayModels });
 }
 
 /** The Skip row: first run is put off, not failed, and says where to pick it up. */

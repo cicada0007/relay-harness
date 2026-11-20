@@ -6,6 +6,7 @@
  * a stack or an internal word; `test/first-session-errors.test.ts` checks.
  */
 
+import { APP_NAME } from "../config.js";
 import { BUILT_IN_PROVIDER_DISPLAY_NAMES } from "./provider-display-names.js";
 
 const UNKNOWN_PROVIDER = "unknown";
@@ -30,8 +31,23 @@ export function getProviderLoginHelp(): string {
 	return CONNECT_HINT;
 }
 
-export function formatNoModelsAvailableMessage(): string {
-	return `No AI connected yet. ${CONNECT_HINT}`;
+/** How every "no AI" message starts, so a message from another process is still known for one. */
+const NO_MODELS_LEAD = "No AI connected yet.";
+
+/**
+ * "No AI connected yet. Type /login …". When Relay's own models are on for the account (20 Nov 2026) it names them too:
+ * with no credits, the command that adds some; with credits, /model.
+ */
+export function formatNoModelsAvailableMessage(
+	options: { relayModels?: "off" | "ready" | "needs-credits" } = {},
+): string {
+	const relay =
+		options.relayModels === "needs-credits"
+			? ` Or use Relay's own models, no key needed: add credits with ${APP_NAME} topup.`
+			: options.relayModels === "ready"
+				? " Or type /model to use Relay's own models, no key needed."
+				: "";
+	return `${NO_MODELS_LEAD} ${CONNECT_HINT}${relay}`;
 }
 
 /**
@@ -43,7 +59,7 @@ export function formatNoModelsAvailableMessage(): string {
  * startup notices that stay valid.
  */
 export function isNoModelsAvailableMessage(message: string | undefined): boolean {
-	return message === formatNoModelsAvailableMessage();
+	return message?.startsWith(`${NO_MODELS_LEAD} ${CONNECT_HINT}`) === true;
 }
 
 export function formatNoModelSelectedMessage(): string {

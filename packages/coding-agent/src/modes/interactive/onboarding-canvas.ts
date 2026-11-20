@@ -16,11 +16,13 @@
  * - 11: no phone yet, so "Tell me" has no phone choice, no pairing code and no QR until phone push is built.
  */
 
-import { visibleWidth } from "@relay/tui";
+import { truncateToWidth, visibleWidth } from "@relay/tui";
 import chalk from "chalk";
 import { APP_NAME } from "../../config.js";
+import { wrapHanging, wrapRow } from "./components/onboarding-wrap.js";
 import { ink } from "./components/repo-screen-parts.js";
 import { BANNER_FRAMES, FIRST_RUN_STAGES, type FirstRunStage, type MotionMode } from "./onboarding-stepper.js";
+import { OWN_AI_PRIVACY, RELAY_MODELS_PRIVACY } from "./onboarding-steps.js";
 import { relayWelcomeOn } from "./relay-welcome.js";
 import { theme } from "./theme/theme.js";
 
@@ -50,19 +52,33 @@ export function whereLabel(input: { place: string; version?: string; branch?: st
 	return input.branch ? `${input.place} · ${input.branch}` : `${input.place} · relay ${input.version ?? ""}`.trim();
 }
 
-/** A box `width` wide, `indent` in: each content row is one line inside "│ … │". */
+/** The room inside a box `width` wide: "│ " and " │" take four columns. */
+const boxInner = (width: number) => Math.max(1, width - 4);
+
+/**
+ * A box `width` wide, `indent` in: each content row is one line inside "│ … │". A row wider than the inside wraps onto
+ * rows of its own, under its text (20 Nov 2026: at 120 columns a long choice ran past the box, so its right border
+ * landed mid-line), so the borders stay whole at any width.
+ */
 export function boxRows(
 	width: number,
 	content: readonly string[],
 	paint: (text: string) => string,
 	indent = 0,
 ): string[] {
-	const inner = Math.max(1, width - 4);
+	const inner = boxInner(width);
 	const lead = " ".repeat(indent);
+	const fitted = content.flatMap((row) => {
+		if (visibleWidth(row) <= inner) return [row];
+		const own = /^ */u.exec(row.replace(/\x1b\[[0-9;]*m/gu, ""))?.[0].length ?? 0;
+		return wrapHanging(row, inner, Math.min(own + 2, Math.floor(inner / 3))).map((line) =>
+			visibleWidth(line) <= inner ? line : truncateToWidth(line, inner, ""),
+		);
+	});
 	return [
-		`${lead}${paint(`╭${"─".repeat(width - 2)}╮`)}`,
-		...content.map((row) => `${lead}${paint("│")} ${pad(row, inner)} ${paint("│")}`),
-		`${lead}${paint(`╰${"─".repeat(width - 2)}╯`)}`,
+		`${lead}${paint(`╭${"─".repeat(Math.max(0, width - 2))}╮`)}`,
+		...fitted.map((row) => `${lead}${paint("│")} ${pad(row, inner)} ${paint("│")}`),
+		`${lead}${paint(`╰${"─".repeat(Math.max(0, width - 2))}╯`)}`,
 	];
 }
 
@@ -91,14 +107,18 @@ export function choiceBox(
 		options.detailColumn ?? Math.max(...labels.map((label) => visibleWidth(label))) + (options.gap ?? 3);
 	const rows: string[] = [];
 	if (options.title) rows.push(options.title);
+	const inner = boxInner(width);
+	// A detail too long for the box goes on under itself, in the detail column; a box too narrow for that column puts
+	// it under the label instead.
+	const detailAt = 2 + labelWidth;
+	const indent = detailAt <= inner - 24 ? detailAt : 5;
 	options.choices.forEach((choice, index) => {
 		const label = labels[index];
-		const detail = choice.detail ? ink.dim(choice.detail) : "";
-		if (index === options.selected) {
-			rows.push(`${ink.green(`❯ ${pad(label, labelWidth)}`)}${detail}`);
-		} else {
-			rows.push(`  ${ink.text(pad(label, labelWidth))}${detail}`);
-		}
+		const head =
+			index === options.selected
+				? ink.green(`❯ ${pad(label, labelWidth)}`)
+				: `  ${ink.text(pad(label, labelWidth))}`;
+		rows.push(...(choice.detail ? wrapRow(head, choice.detail, inner, indent, ink.dim) : [head]));
 	});
 	return boxRows(width, rows, options.focused ? ink.green : ink.faint);
 }
@@ -295,7 +315,8 @@ export function welcomeRows(version: string, playing: boolean, relayOn = relayWe
 					`${G2}${ink.dim("Nothing to set up. It uses Claude Code or Codex too, if you have them.")}`,
 				]
 			: [
-					`${G2}${ink.white("Give it a task.")} ${ink.text("It runs claude or codex on it,")}`,
+					// 20 Nov 2026: Relay's own models are launched, so the welcome names them even before the site has said so.
+					`${G2}${ink.white("Give it a task.")} ${ink.text("It works with Relay's own models or your claude or codex,")}`,
 					`${G2}${ink.text("proves the result with your tests, and opens a PR.")}`,
 					`${G2}${ink.dim("You can walk away.")}`,
 				]),
@@ -326,9 +347,11 @@ export function signInChoiceRows(
 	return [
 		`${G2}${ink.white("Sign in to start.")} ${ink.dim("It's free.")}`,
 		...boxRows(SIGN_IN_BOX, rows, ink.green, 2),
-		`${G2}${ink.dim("Opens relayevals.com in your browser. Relay never sees your code,")}`,
 		// D-119: no Claude or ChatGPT login comes next on Relay's models, unless the person has them.
-		`${G2}${ink.dim(relayOn ? "prompts or files." : "prompts or files. Your Claude and ChatGPT logins come next and stay yours.")}`,
+		`${G2}${ink.dim(relayOn ? "Opens relayevals.com in your browser." : "Opens relayevals.com in your browser. Claude and ChatGPT logins stay yours.")}`,
+		// 20 Nov 2026: it said "Relay never sees your code, prompts or files", which is not so on Relay's models.
+		`${G2}${ink.dim(OWN_AI_PRIVACY)}`,
+		`${G2}${ink.dim(RELAY_MODELS_PRIVACY)}`,
 	];
 }
 
@@ -469,6 +492,19 @@ export function agentDetectedRow(view: AgentRowView): string {
 /** D-119: "Relay's models   ✓ ready   · runs on your Relay credits": the one row a person with nothing else needs. */
 export function relayModelsReadyRow(): string {
 	return `${G2}${ink.text(pad("Relay's models", 18, 2))}${ink.green("✓")} ${ink.text("ready")}   ${ink.dim("· runs on your Relay credits")}`;
+}
+
+/**
+ * Relay's models are on for the account, but there are no credits yet (20 Nov 2026): offered beside claude and codex,
+ * never hidden: "Relay's models   ✗ no credits yet   → no key needed · add credits: relay topup".
+ */
+export function relayModelsNeedCreditsRow(): string {
+	return `${G2}${ink.text(pad("Relay's models", 18, 2))}${ink.amber("✗ no credits yet")}   ${ink.dim(`→ no key needed · add credits: ${APP_NAME} topup`)}`;
+}
+
+/** The same, folded above the next step. */
+export function relayModelsNeedCreditsFolded(): string {
+	return ink.dim(`✗ Relay's models · no key needed · add credits: ${APP_NAME} topup`);
 }
 
 /** D-119: claude or codex not connected, when Relay's models are ready: "Also works with codex, if you use it …". */

@@ -29,7 +29,7 @@ describe("O03 · the installer's half: answered, then handed to relay", () => {
 	it("Later says so on the same line", () => {
 		const later = runInstaller(finishedInstall(139, "relay_block_draw asked\nrelay_block_draw later"));
 		expect(block(installerScreen("", later.out, 139)).at(-1)).toBe(
-			"Set up now? About 2 minutes: sign in, connect claude and codex, pick a repo.  ✓ 2. Later — run relay any time",
+			"Set up now? About 2 min: sign in, Relay's models or claude/codex, pick a repo.  ✓ 2. Later — run relay any time",
 		);
 	});
 });
