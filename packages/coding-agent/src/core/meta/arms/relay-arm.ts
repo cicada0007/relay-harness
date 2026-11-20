@@ -131,6 +131,8 @@ export class RelayArmDriver implements ArmDriver {
 			...(request.passedOver ? { passedOver: request.passedOver } : {}),
 			...(request.plannedWith ? { plannedWith: request.plannedWith } : {}),
 			...(retry ? { retry } : {}),
+			// D-118: the arm works a share of the task's budget; the gateway and the stop speak of the whole task's.
+			...(request.task.budgets.usd !== undefined ? { taskBudgetUsd: request.task.budgets.usd } : {}),
 			signal,
 			onCost: (usd) => {
 				costUsd = usd;

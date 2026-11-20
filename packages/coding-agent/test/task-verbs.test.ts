@@ -571,6 +571,39 @@ describe("relay open, merge, diff, retry and stop", () => {
 		);
 	});
 
+	it("retry --limit raises a spend-limit stop's limit before the retry (D-118, 20 Nov 2026)", async () => {
+		const atLimit: TaskView = {
+			...issue214,
+			stop: {
+				cause: "It reached its $0.50 spend limit",
+				whose: "you",
+				kind: "spend-limit",
+				next: "relay retry 214 --limit 1.50",
+			},
+		};
+		const state = fake({ boards: [[atLimit]] });
+		const raised: Array<[string, number]> = [];
+		state.ports.raiseLimit = async (view, usd) => {
+			raised.push([view.id, usd]);
+			return usd;
+		};
+		expect(await runTaskVerb("retry", ["214", "--limit", "1.50"], state.ports)).toBe(0);
+		expect(raised).toEqual([["214", 1.5]]);
+		expect(state.printed).toEqual([
+			"Spend limit on one task is now $1.50 on Relay's models, for this task and the ones after it.",
+			"#214 is back in the queue for its second try  Login loops on Safari",
+		]);
+		// Only a spend-limit stop has a limit to raise.
+		const other = fake({ boards: [BOARD] });
+		other.ports.raiseLimit = state.ports.raiseLimit;
+		await expect(runTaskVerb("retry", ["214", "--limit", "1.50"], other.ports)).rejects.toThrow(
+			"#214 did not stop at a spend limit on Relay's models, so it has no limit to raise.",
+		);
+		await expect(runTaskVerb("retry", ["214", "--limit", "lots"], state.ports)).rejects.toThrow(
+			"--limit takes an amount in dollars",
+		);
+	});
+
 	it("in the chat, a retry starts the queue's run too, as the task card's Y does", async () => {
 		for (const answer of ["started", "already-running"] as const) {
 			const state = fake({ boards: [BOARD], chat: true });

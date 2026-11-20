@@ -148,7 +148,9 @@ export async function readFirstTasks(cwd: string, ports: FirstTaskReadPorts): Pr
 	});
 	const suggestions = (found?.suggestions ?? []).slice(0, 3);
 	if (suggestions.length === 0) {
-		const why = found ? describeNothingToSuggest(name, found.excluded) : `I couldn't find a first task in ${name}.`;
+		const why = found
+			? describeNothingToSuggest(name, found.excluded, found.testsFound)
+			: `I couldn't find a first task in ${name}.`;
 		return { kind: "nothing", line: `${why} Type what you want me to do.` };
 	}
 	return { kind: "suggestions", name, identity, suggestions };

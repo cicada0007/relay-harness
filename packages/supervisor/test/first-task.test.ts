@@ -319,6 +319,10 @@ describe("rankSuggestions (REPO-11)", () => {
 		expect(describeNothingToSuggest("acme/app", [])).toBe(
 			"Nothing to suggest for acme/app yet: setup found no failing tests or lint errors, and there are no open labelled issues, coverage gaps or TODO notes to start from.",
 		);
+		// 20 Nov 2026: with no test command, no test ran, so it never says it found no failing tests.
+		expect(describeNothingToSuggest("demo-calc", [], false)).toBe(
+			"Nothing to suggest for demo-calc yet: setup found no test command yet, so no tests were run, and there are no open labelled issues, coverage gaps or TODO notes to start from.",
+		);
 		const scope = { allow: ["**"], deny: ["src/auth/**", "test/**", "src/a.ts"] };
 		const ranked = rankSuggestions(
 			everything({
@@ -500,6 +504,7 @@ describe("suggestFirstTasks, reading the repository and GitHub", () => {
 		});
 
 		expect(seen).toEqual([]);
+		expect(found.testsFound).toBe(true);
 		expect(found.notes).toEqual([
 			"open issues are not among these: no GitHub token (set GH_TOKEN or GITHUB_TOKEN, or run `gh auth login`)",
 		]);
@@ -520,6 +525,8 @@ describe("suggestFirstTasks, reading the repository and GitHub", () => {
 			"failing tests and lint errors are not among these: setup has not run on this machine yet",
 			"open issues are not among these: origin is not a GitHub repository",
 		]);
+		// No blueprint and no setup: no test command, so the empty screen never says "no failing tests".
+		expect(found.testsFound).toBe(false);
 	});
 
 	it("reads the labelled issues with the token, and leaves out one with an open linked pull request", async () => {

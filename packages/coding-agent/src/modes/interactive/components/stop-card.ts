@@ -98,10 +98,49 @@ export function tookWords(view: TaskView): string | undefined {
 	return taskTook(view, finishedAt ?? updatedAt);
 }
 
+/**
+ * A stop on Relay's credits (D-118): at the task's spend limit, or out of credits. Its words are about money and the
+ * limit, never a plan's 5-hour window, and an agent cut off there did not fail its proof: it was stopped (20 Nov 2026).
+ */
+export function creditStop(view: TaskView): "spend-limit" | "out-of-credits" | undefined {
+	const kind = view.stop?.kind;
+	return kind === "spend-limit" || kind === "out-of-credits" ? kind : undefined;
+}
+
+/** The limit a spend-limit stop goes on with, from its `next` (`relay retry t0003 --limit 1.50`), when it raises one. */
+function raisedLimit(view: TaskView): string | undefined {
+	const found = /--limit\s+\$?(\d+(?:\.\d+)?)/u.exec(view.stop?.next ?? "");
+	return found ? `$${Number(found[1]).toFixed(2)}` : undefined;
+}
+
+/** The retry choice's words: a plan's window for a plan's task, the credits for a task on Relay's models. */
+function retryWords(view: TaskView, missing: string | undefined): { label: string; detail: string } {
+	const credits = creditStop(view);
+	if (credits === "out-of-credits")
+		return { label: "Top up and go on", detail: "on your Relay credits, its work kept" };
+	if (credits === "spend-limit") {
+		const limit = raisedLimit(view);
+		return limit
+			? { label: `Go on with a ${limit} limit`, detail: `on your Relay credits · ${limit} a task from now on` }
+			: { label: "Go on", detail: "on your Relay credits, from where it stopped" };
+	}
+	return { label: missing ? `Add ${missing} and retry` : "Retry", detail: "up to 25% of a 5-hour window again" };
+}
+
 /** One agent's end, as C10's row says it: "proof failed ✗" and why. */
-function verdictOf(arm: ArmView): { verdict: string; failed: boolean } {
+function verdictOf(arm: ArmView, credits?: "spend-limit" | "out-of-credits"): { verdict: string; failed: boolean } {
 	const ended = arm.ended;
 	if (!ended) return { verdict: "not verified · stopped with the task", failed: false };
+	// Stopped at the limit or at zero credits: its checks ran on unfinished work, so that is no failed proof.
+	if (credits && ended.proven !== true) {
+		return {
+			verdict:
+				credits === "spend-limit"
+					? "stopped at the spend limit · not verified"
+					: "paused, out of credits · not verified",
+			failed: false,
+		};
+	}
 	if (ended.proven === false) return { verdict: "proof failed ✗", failed: true };
 	if (ended.proven === true) return { verdict: "proven ✓", failed: false };
 	return { verdict: ended.ending === "superseded" ? "stopped" : `${ended.ending} · not verified`, failed: false };
@@ -222,8 +261,7 @@ export class StopCard extends ChatCard {
 				tone: "accent",
 				choices: [
 					{
-						label: missing ? `Add ${missing} and retry` : "Retry",
-						detail: "up to 25% of a 5-hour window again",
+						...retryWords(view, missing),
 						action: retry,
 						done: stop?.next ? `→ ${stop.next}` : `→ ${APP_NAME} retry ${ref}`,
 					},
@@ -266,10 +304,11 @@ export class StopCard extends ChatCard {
 				],
 			};
 		}
+		const words = retryWords(view, missing);
 		const choices: CardChoice[] = [
 			{
-				label: missing ? `Yes, add ${missing} and retry` : "Yes, retry",
-				detail: "up to 25% of a 5-hour window again",
+				label: `Yes, ${words.label.charAt(0).toLowerCase()}${words.label.slice(1)}`,
+				detail: words.detail,
 				action: retry,
 				done: stop?.next ? `→ ${stop.next}` : `→ ${APP_NAME} retry ${ref}`,
 			},
@@ -289,7 +328,11 @@ export class StopCard extends ChatCard {
 		}
 		return {
 			style: "box",
-			title: missing ? `Retry ${view.name} with ${missing}?` : `Retry ${view.name}?`,
+			title: creditStop(view)
+				? `Go on with ${view.name}?`
+				: missing
+					? `Retry ${view.name} with ${missing}?`
+					: `Retry ${view.name}?`,
 			choices,
 			hint: "↑↓ choose · enter confirm · l command log · esc back to chat",
 			extra: [{ key: "l", action: { kind: "verbs", steps: [{ verb: "log", args: ref }] } }],
@@ -352,7 +395,7 @@ export class StopCard extends ChatCard {
 			rows.push(BOX_RULE, theme.bold(theme.fg("text", "What each agent tried")));
 			const column = Math.max(0, ...tried.map((arm) => (arm.summary ?? "").length)) + 5;
 			for (const arm of tried) {
-				const { verdict, failed } = verdictOf(arm);
+				const { verdict, failed } = verdictOf(arm, creditStop(view));
 				const branch = arm.branch ?? stop?.branches?.find((each) => each.arm === arm.name)?.branch;
 				const rest = [arm.ended?.why, branch].filter((word) => word).join(" · ");
 				rows.push(
@@ -372,7 +415,7 @@ export class StopCard extends ChatCard {
 			for (const sentence of stop?.explain ?? []) rows.push(theme.fg("muted", sentence));
 		}
 		if (stop?.next) {
-			rows.push(BOX_RULE, theme.bold(theme.fg("text", "To get this proven")));
+			rows.push(BOX_RULE, theme.bold(theme.fg("text", creditStop(view) ? "To go on" : "To get this proven")));
 			if (stop.missing)
 				rows.push(theme.fg("text", `Add ${stop.missing} to the sandbox, then retry with the same requirements:`));
 			const cost = costWords(view);

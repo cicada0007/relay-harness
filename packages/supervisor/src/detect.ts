@@ -565,7 +565,16 @@ async function detectPython(dir: string, files: string[], detection: ProjectDete
 		if (text) requirements.push([file, text]);
 	}
 	const setupPy = existsSync(join(dir, "setup.py"));
-	if (!pyproject && !pipfile && requirements.length === 0 && !setupPy) return;
+	// 20 Nov 2026: a project of plain Python files and unittest tests (`test_calc.py`, its README saying "python3 -m
+	// unittest") has no manifest; setup found no proof command, ran no tests, and said there were no failing ones.
+	const unittest = await unittestOrigin(dir, files);
+	if (!pyproject && !pipfile && requirements.length === 0 && !setupPy) {
+		if (!unittest) return;
+		detection.stack.push("Python");
+		add(detection, "test", "python3 -m unittest", { source: "unittest", origin: unittest, confidence: "medium" });
+		detection.testFramework ??= "unittest";
+		return;
+	}
 
 	// The manager is the one whose lockfile is present, in this order; without one, requirements files, then pip. A
 	// Pipfile without its lock decides only when nothing else says how to install: pip has always installed a
@@ -630,6 +639,14 @@ async function detectPython(dir: string, files: string[], detection: ProjectDete
 			{ command: `${runner}pytest --junitxml=${DEFAULT_JUNIT_PATH}`, path: DEFAULT_JUNIT_PATH },
 		);
 		detection.testFramework ??= "pytest";
+	} else if (unittest) {
+		// No pytest anywhere, and tests unittest finds on its own: the standard library's runner, in the project's env.
+		add(detection, "test", `${manager.name === "pip" ? "python -m " : `${runner}python -m `}unittest`, {
+			source: "unittest",
+			origin: unittest,
+			confidence: "medium",
+		});
+		detection.testFramework ??= "unittest";
 	}
 	const ruff = /\[tool\.ruff/.test(pyproject)
 		? "pyproject.toml [tool.ruff]"
@@ -680,6 +697,23 @@ async function detectPython(dir: string, files: string[], detection: ProjectDete
 			}
 		}
 	}
+}
+
+/**
+ * Where `python -m unittest` would find tests with no arguments (its own discovery: `test*.py` files at the top, or in a
+ * `tests` or `test` package beside them): the first such file, as the origin; undefined when it would find none.
+ */
+async function unittestOrigin(dir: string, files: readonly string[]): Promise<string | undefined> {
+	const isTest = (name: string) => /^test.*\.py$/u.test(name);
+	const top = files.filter(isTest).sort()[0];
+	if (top) return top;
+	for (const folder of ["tests", "test"]) {
+		if (!files.includes(folder)) continue;
+		const inside = await readdir(join(dir, folder)).catch(() => [] as string[]);
+		const first = inside.filter(isTest).sort()[0];
+		if (inside.includes("__init__.py") && first) return `${folder}/${first}`;
+	}
+	return undefined;
 }
 
 /** Where pytest is named, from the most telling place to the least: its configuration, a dependency, a folder. */

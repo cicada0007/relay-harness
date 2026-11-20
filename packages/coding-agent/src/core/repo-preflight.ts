@@ -9,7 +9,10 @@
  * - not a git repository: blocks; `g` runs `git init` here.
  * - no commits yet: blocks; `c` commits what is here as the first commit (git add -A respects .gitignore).
  * - detached HEAD: blocks; no key (which branch is the person's call).
- * - uncommitted changes: asks; `c` commits them first, Enter starts from the last commit without them.
+ * - uncommitted changes: asks; `c` commits them first, Enter starts from the last commit without them. Relay's own
+ *   files in `.relay/` (its blueprint, its .gitignore, the rules first run writes) are not the person's changes and
+ *   are not counted (20 Nov 2026: after the first task, every task asked about "2 uncommitted changes" that were
+ *   `.relay/.gitignore` and `.relay/blueprint.yaml`).
  * - no remote: a note only; the work stays on this machine and no pull request is opened.
  */
 
@@ -75,9 +78,21 @@ export async function preflightRepo(
 		return { issue: { kind: "detached" }, notes };
 	}
 	const status = (await succeeds(git, cwd, ["status", "--porcelain", "--untracked-files=normal"])) ?? "";
-	const files = status.split("\n").filter((line) => line.trim() !== "").length;
+	const files = status.split("\n").filter((line) => line.trim() !== "" && !isRelayOwnPath(statusPath(line))).length;
 	if (files > 0) return { issue: { kind: "dirty", files }, notes };
 	return { notes };
+}
+
+/** The path a `git status --porcelain` line is about (the new one of a rename), without git's quotes. */
+export function statusPath(line: string): string {
+	const rest = line.slice(3);
+	const path = rest.includes(" -> ") ? rest.slice(rest.lastIndexOf(" -> ") + 4) : rest;
+	return path.startsWith('"') && path.endsWith('"') ? path.slice(1, -1) : path;
+}
+
+/** Whether a repository path is in Relay's own `.relay/` folder (or is the folder, as untracked). */
+export function isRelayOwnPath(path: string): boolean {
+	return path === ".relay" || path === ".relay/" || path.startsWith(".relay/");
 }
 
 export interface RepoIssueWords {

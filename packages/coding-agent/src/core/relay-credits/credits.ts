@@ -167,6 +167,36 @@ export function cachedCredits(agentDir: string = getAgentDir(), now: number = Da
 	return fromPlan ? { credits: fromPlan, checkedAt: planState.checkedAt ?? new Date(now).toISOString() } : undefined;
 }
 
+/**
+ * Relay's gateway answered `out_of_credits` (20 Nov 2026): the copy here says so at once, with the balance the gateway
+ * gave (none left, unless it said otherwise), so the status line no longer shows "credits $10.00" beside a reply that
+ * could not be paid for. The site is asked again as usual; its answer replaces this one. Undefined when this machine
+ * shows no credits.
+ */
+export function noteOutOfCredits(
+	agentDir: string = getAgentDir(),
+	now: number = Date.now(),
+	balance = 0,
+): CreditsState | undefined {
+	const account = loadRelayAccount(relayAccountPath(agentDir));
+	if (account === undefined || !account.server) return undefined;
+	const known = cachedCredits(agentDir, now);
+	if (!known) return undefined;
+	const left = Math.max(0, Number.isFinite(balance) ? balance : 0);
+	if (known.credits.balance <= left) return known;
+	const credits: RelayCredits = {
+		...known.credits,
+		balance: left,
+		byKind: left === 0 ? { monthly: 0, gift: 0, topup: 0 } : known.credits.byKind,
+	};
+	const fetchedAt = new Date(now).toISOString();
+	writeCreditsCache(
+		{ server: account.server, producerId: account.producerId, fetchedAt, credits },
+		creditsCachePath(agentDir),
+	);
+	return { credits, checkedAt: fetchedAt };
+}
+
 export interface CreditsOptions {
 	readonly agentDir?: string;
 	readonly ports?: CreditsPorts;

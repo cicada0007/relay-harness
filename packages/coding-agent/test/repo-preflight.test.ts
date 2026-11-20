@@ -1,11 +1,18 @@
 /** Each way a folder is not ready for a task, found with real git, and the fixes behind the keys. */
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { fixRepoIssue, gitFailureLine, preflightRepo, repoIssueWords } from "../src/core/repo-preflight.js";
+import {
+	fixRepoIssue,
+	gitFailureLine,
+	isRelayOwnPath,
+	preflightRepo,
+	repoIssueWords,
+	statusPath,
+} from "../src/core/repo-preflight.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -46,6 +53,24 @@ describe("preflightRepo", () => {
 		expect(await preflightRepo(dir)).toEqual({ notes: [{ kind: "no-remote" }] });
 	});
 
+	it("does not count Relay's own .relay files as the person's uncommitted changes", async () => {
+		const dir = folder();
+		git(dir, "init", "-q", "-b", "main");
+		writeFileSync(join(dir, "a.txt"), "a\n");
+		mkdirSync(join(dir, ".relay"));
+		writeFileSync(join(dir, ".relay", "config.toml"), "[rules]\n");
+		git(dir, "add", "-A");
+		git(dir, "commit", "-q", "-m", "one");
+		// The e2e: after a first task, .relay/.gitignore and .relay/blueprint.yaml were new, and each task asked.
+		writeFileSync(join(dir, ".relay", ".gitignore"), "outcomes.jsonl\n");
+		writeFileSync(join(dir, ".relay", "blueprint.yaml"), "version: 1\n");
+		writeFileSync(join(dir, ".relay", "config.toml"), "[rules]\nnever = []\n");
+		expect(await preflightRepo(dir)).toEqual({ notes: [{ kind: "no-remote" }] });
+		expect(statusPath('?? ".relay/odd name.yaml"')).toBe(".relay/odd name.yaml");
+		expect(statusPath("R  old.txt -> .relay/new.txt")).toBe(".relay/new.txt");
+		expect(isRelayOwnPath(".relayrc")).toBe(false);
+	});
+
 	it("finds uncommitted changes, a detached HEAD and no remote", async () => {
 		const dir = folder();
 		git(dir, "init", "-q", "-b", "main");
@@ -55,6 +80,11 @@ describe("preflightRepo", () => {
 		writeFileSync(join(dir, "a.txt"), "b\n");
 		writeFileSync(join(dir, "new.txt"), "n\n");
 		expect(await preflightRepo(dir)).toEqual({ issue: { kind: "dirty", files: 2 }, notes: [{ kind: "no-remote" }] });
+		// Relay's own files in .relay/ are not the person's changes (20 Nov 2026).
+		mkdirSync(join(dir, ".relay"));
+		writeFileSync(join(dir, ".relay", ".gitignore"), "outcomes.jsonl\n");
+		writeFileSync(join(dir, ".relay", "blueprint.yaml"), "version: 1\n");
+		expect((await preflightRepo(dir)).issue).toEqual({ kind: "dirty", files: 2 });
 		git(dir, "stash", "-u", "-q");
 		git(dir, "checkout", "-q", "--detach");
 		expect((await preflightRepo(dir)).issue).toEqual({ kind: "detached" });

@@ -197,6 +197,9 @@ export interface ChatAgentEvent {
 	toolName?: string;
 	isError?: boolean;
 	messages?: ReadonlyArray<{ role?: string; provider?: string; model?: string }>;
+	/** `turn_end`: the turn's assistant message and its tool results (the answer line counts the files they changed). */
+	message?: unknown;
+	toolResults?: readonly unknown[];
 }
 
 /** One piece of the redesigned chat. `install` registers what it needs and may return its own clean-up. */
