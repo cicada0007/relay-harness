@@ -280,6 +280,20 @@ printf 'ANSWER %s\\n' "$relay_setup_answer"`,
 			`"Set up now?": expected the O02 copy\n${answer.out}`,
 		);
 	}
+	// ── what relay's first run reads its keys from: never the /dev/tty alias when the terminal can be named ──
+	{
+		const given = run(`printf 'INPUT %s\\n' "$(relay_setup_input)"`, { RELAY_INSTALLER_TTY: "/dev/null" });
+		check(given.out.trim() === "INPUT /dev/null", `RELAY_INSTALLER_TTY: expected it as relay's input\n${given.out}`);
+		const none = run(`printf 'INPUT %s\\n' "$(relay_setup_input </dev/null 2>/dev/null)"`);
+		/* With no terminal on stdout or stderr, ps may still name this shell's controlling terminal (a developer's run);
+		   under CI there is none, and the fallback is /dev/tty. Either way, a terminal device. */
+		check(/^INPUT \/dev\/(tty|ttys\d+|pts\/\d+)$/u.test(none.out.trim()), `no terminal on stdout or stderr: expected a terminal device\n${none.out}`);
+		check(
+			!source.includes('exec "$relay_installed_bin" <"${RELAY_INSTALLER_TTY:-/dev/tty}"'),
+			"install.sh still starts relay's first run on the /dev/tty alias, where the native build reads no keys on macOS",
+		);
+		check(source.includes('exec "$relay_installed_bin" <"$relay_ss_input"'), "install.sh: expected relay's first run on relay_setup_input");
+	}
 	{
 		const env = run(`relay_live=1; relay_ask_setup; printf 'ANSWER %s\\n' "$relay_setup_answer"`, { RELAY_INSTALL_SETUP: "now" });
 		check(env.out.trim() === "ANSWER now", `RELAY_INSTALL_SETUP=now: expected now without asking\n${env.out}`);

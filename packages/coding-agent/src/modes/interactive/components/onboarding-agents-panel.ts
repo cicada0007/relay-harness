@@ -119,7 +119,7 @@ class AgentsBody implements Component {
 					...(status.version ? { version: status.version } : {}),
 					signedIn: status.signedIn && status.notAccount !== true,
 					...(status.plan ? { plan: status.plan } : {}),
-					next: formatDetectedRow(name, status).next.replace(/^→ /u, ""),
+					next: formatDetectedRow(name, status, state.npmMissing === true).next.replace(/^→ /u, ""),
 				}),
 			);
 		}
@@ -268,6 +268,8 @@ export function agentsFolded(state: AgentsState): string[] {
 
 export class OnboardingAgentsPanel extends Container implements Focusable {
 	focused = false;
+	/** The summary's Enter (or s) was taken: the step goes on once. */
+	private continued = false;
 
 	constructor(private readonly options: OnboardingAgentsPanelOptions) {
 		super();
@@ -293,8 +295,16 @@ export class OnboardingAgentsPanel extends Container implements Focusable {
 			return;
 		}
 		if (state.stage === "done") {
-			if (kb.matches(data, "tui.select.confirm")) this.options.onContinue();
-			else if (data === "s" || data === "S") this.options.onSkip();
+			// Once: on Relay's models the next step opens after a moment (the session moves to them first), and a second
+			// Enter then folded the step into the history again: "✓ Relay's models · ready" twice (20 Nov 2026).
+			if (this.continued) return;
+			if (kb.matches(data, "tui.select.confirm")) {
+				this.continued = true;
+				this.options.onContinue();
+			} else if (data === "s" || data === "S") {
+				this.continued = true;
+				this.options.onSkip();
+			}
 			return;
 		}
 		if (state.stage !== "asking" || !state.current) return;

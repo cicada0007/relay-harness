@@ -69,10 +69,12 @@ Shown only once relayevals.com sends credits for your account; until then nothin
 - **The status line** shows `credits $27.40 · cloud 5h` beside your name; the amount turns amber when you are running low or at zero.
 - **The welcome bonus** is said once, under the sign-in: `✓ $10.00 of credits added · good for 30 days`.
 - **Running low** (under $1, or under 10% of the most you held) is one line under the task that took you there, said once until your balance goes up again.
-- **Before a task on Relay's models** the card shows the model, about what it will cost, and the limit it stops at (Free $0.50, Pro $5, Team $10; `credits.taskLimitUsd` on a paid plan). The estimate is what a task that size usually costs on that model: the context each call resends times the calls such a task takes, counting the cache only where the model caches, at the live price; over $1 (`credits.askOverUsd`) the card asks first. At the limit the task stops with its work kept on its branch, and the stop says what it spent and how to go on, or to run it on your own plan.
+- **Before a task on Relay's models** the card shows the model, about what it will cost, and the limit it stops at (Free $0.50, Pro $5, Team $10; `credits.taskLimitUsd` on a paid plan). The estimate is what a task that size usually costs on that model: the context each call resends times the calls such a task takes, counting the cache only where the model caches, at the live price; over $1 (`credits.askOverUsd`) the card asks first. At the limit the task stops with its work kept on its branch, and the stop says what it spent and how to go on, or to run it on your own plan. On a paid plan `relay retry <task> --limit <usd>` goes on with a higher limit, which is then your limit for each task; the stop names the amount (twice the limit).
 - **At zero** a task on Relay's models is saved, not started: run it on your own Claude or ChatGPT plan, top up and run it, or leave it for later. Nothing is charged.
 - **`relay topup`** opens relayevals.com/topup (nothing about your machine is in the link), waits for the credits (Ctrl+C stops waiting; `--no-wait` only opens the page), says `✓ $25.00 added.`, and starts a task that was waiting for credits.
-- **`relay plans`** compares Free, Pro and Team by price, monthly credits, cloud hours and Relay's models, then shows this month's refill, bonus and top-ups.
+- **`relay plans`** compares Free, Pro and Team by price, monthly credits, cloud hours and Relay's models, then shows this month's refill, bonus and top-ups. The month starts on your billing day, or on the day your trial started.
+- **`relay plan`** shows the month the same way: cloud hours used of those included, the cloud time left from top-ups, and your credits by kind (this month's, the bonus with its end date, top-ups).
+- **The status line**, while the chat runs on Relay's models, shows the limit a task stops at (`limit $0.50 a task` on Free) in place of `cap $25 a task`, which is your own cap for a provider you pay.
 
 ## `relay upgrade` at a terminal
 
@@ -106,7 +108,7 @@ It prints what the machine can read about your team: the header with your role a
 
 ## `relay agents list` and `relay agents add`
 
-`relay agents list` shows claude and codex, installed or not and signed in or not, with each plan's usage as %, and every CLI you declared in `meta.harnesses` or `~/.relay/agent/meta/harnesses.json`. `relay agents add` (or `add codex`) installs a missing one with npm after asking, then runs that agent's own login in your terminal; Relay only waits for it to finish and never sees the login. With nobody at the terminal it prints the commands to run and changes nothing. A bare `relay agents` still opens the sessions view.
+`relay agents list` shows claude and codex, installed or not and signed in or not, with each plan's usage as %, and every CLI you declared in `meta.harnesses` or `~/.relay/agent/meta/harnesses.json`. `relay agents add` (or `add codex`) installs a missing one with npm after asking, then runs that agent's own login in your terminal; Relay only waits for it to finish and never sees the login. Relay itself needs no Node.js, so on a computer without npm it says installing needs Node.js (nodejs.org) and runs nothing; first run offers to skip instead. With nobody at the terminal it prints the commands to run and changes nothing. A bare `relay agents` still opens the sessions view.
 
 ## Sign in first
 

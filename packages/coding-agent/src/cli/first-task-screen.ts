@@ -43,7 +43,10 @@ const COUNT_WORDS = ["Nothing", "One thing", "Two things", "Three things"] as co
 export function formatFirstTasks(name: string, found: FirstTaskSuggestions): string[] {
 	const { suggestions } = found;
 	if (suggestions.length === 0) {
-		return [describeNothingToSuggest(name, found.excluded), ...found.notes.map((note) => `  ${note}`)];
+		return [
+			describeNothingToSuggest(name, found.excluded, found.testsFound),
+			...found.notes.map((note) => `  ${note}`),
+		];
 	}
 	const lines = [`${COUNT_WORDS[suggestions.length] ?? "Things"} Relay could do first on ${name}:`, ""];
 	for (const [index, suggestion] of suggestions.entries()) {

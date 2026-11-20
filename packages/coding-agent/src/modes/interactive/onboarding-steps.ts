@@ -4,6 +4,7 @@ import { catalogUnavailableReason } from "../../core/model-registry.js";
 import { defaultModelPerProvider } from "../../core/model-resolver.js";
 import { PLAN_TASK_SHARE_PCT, PLAN_WEEK_RESERVE_PCT } from "../../core/plan-usage/budget.js";
 import type { OrgPolicy } from "../../core/queue/policy.js";
+import { isRelayModelProvider } from "../../core/relay-credits/gateway.js";
 import type { AuthSelectorProvider } from "./components/oauth-selector.js";
 
 /**
@@ -302,6 +303,31 @@ export function formatDollars(value: number): string {
 /** The status line's spend cap (D-81, amended 24 Oct 2026): "cap $25 a task", or nothing when there is none. */
 export function spendCapStatusLabel(perTaskUsd: number | undefined): string | undefined {
 	return perTaskUsd === undefined ? undefined : `cap ${formatDollars(perTaskUsd)} a task`;
+}
+
+/**
+ * The status line's limit for a task on Relay's own models (pricing v5, D-118; 20 Nov 2026): "limit $0.50 a task" on
+ * Free, "limit $5 a task" on Pro. It is the limit the gateway stops a task at, so it is never shown as "cap $25 a task",
+ * which is the person's own outer cap for a provider they pay.
+ */
+export function relayTaskLimitStatusLabel(limitUsd: number): string {
+	return `limit ${formatDollars(limitUsd)} a task`;
+}
+
+/**
+ * Which dollar figure the status line shows for a task (20 Nov 2026). On one of Relay's own models, while the site sends
+ * credits, the plan's task limit (`planLimitUsd`, read from `relay-credits/limits.ts`, never a number of its own here);
+ * otherwise the person's cap as before, and nothing in dollars on a Claude or ChatGPT plan (decision 4).
+ */
+export function taskSpendStatusLabel(input: {
+	provider: string | undefined;
+	creditsOn: boolean;
+	planLimitUsd: () => number;
+	onPlan: boolean;
+	capLabel: string | undefined;
+}): string | undefined {
+	if (input.creditsOn && isRelayModelProvider(input.provider)) return relayTaskLimitStatusLabel(input.planLimitUsd());
+	return input.onPlan ? undefined : input.capLabel;
 }
 
 /**

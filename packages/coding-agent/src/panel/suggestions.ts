@@ -51,7 +51,9 @@ export class TaskSuggestions {
 		const name = scope.file.repo.github ?? scope.key;
 		return {
 			name,
-			...(found.suggestions.length === 0 ? { empty: describeNothingToSuggest(name, found.excluded) } : {}),
+			...(found.suggestions.length === 0
+				? { empty: describeNothingToSuggest(name, found.excluded, found.testsFound) }
+				: {}),
 			suggestions: found.suggestions.map((suggestion) => ({
 				id: suggestion.id,
 				kind: suggestion.kind,

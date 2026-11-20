@@ -55,7 +55,10 @@ import { resolveModel } from "../core/queue/models.js";
 import { loadRouting } from "../core/queue/router.js";
 import { forgetLearningEntry, listLearning } from "../core/refinement/learning-store.js";
 import { getGlobalHarnessStateDir } from "../core/refinement/refinement.js";
+import { cachedPlan, PLAN_LABELS } from "../core/relay-account/plan.js";
+import { TASK_LIMIT_USD, taskLimitAdjustable, taskLimitUsd } from "../core/relay-credits/limits.js";
 import { createAgentSessionServices } from "../core/sdk.js";
+import { SettingsManager } from "../core/settings-manager.js";
 import { storeAnswer } from "../core/tasks/answers.js";
 import { type LoggedTaskEvent, taskViewFromRecords } from "../core/tasks/from-records.js";
 import type { PlanUsage } from "../core/tasks/view.js";
@@ -201,6 +204,21 @@ export function queueTaskPorts(
 			const { store } = await needRepo();
 			const task = await store.retryTask(view.id);
 			return { try: tryWord(task.attempts + 1) };
+		},
+		async raiseLimit(view, usd) {
+			const agentDir = getAgentDir();
+			const plan = cachedPlan(agentDir).plan.plan;
+			if (!taskLimitAdjustable(plan)) {
+				throw new Error(
+					`A task's limit on ${PLAN_LABELS[plan]} stays at $${TASK_LIMIT_USD[plan].toFixed(2)}. Run ${APP_NAME} retry ${view.id} to go on, or run it on your own Claude or ChatGPT plan (${APP_NAME} agents connects one).`,
+				);
+			}
+			const limit = taskLimitUsd(plan, usd);
+			const { store } = await needRepo();
+			// Both: the person's limit on one task (the gateway is told no more than it) and this task's own budget.
+			SettingsManager.create(cwd, agentDir).setCreditsTaskLimitUsd(limit);
+			await store.setBudgets(view.id, { usd: limit });
+			return limit;
 		},
 		async stopTask(view) {
 			const { dir, store } = await needRepo();

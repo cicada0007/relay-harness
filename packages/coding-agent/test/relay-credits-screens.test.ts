@@ -7,10 +7,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { relayRosterEntry, relayTaskEstimateUsd } from "@relay/ai";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { planLines } from "../src/cli/plan-command.js";
 import {
 	atZeroLines,
 	bonusLines,
 	creditsStatus,
+	planMonthStart,
 	plansV5Body,
 	runningLowLine,
 	taskRunRows,
@@ -223,7 +225,9 @@ describe("the screens' words", () => {
 				},
 			},
 		};
-		expect(plansV5Body(state, credits({ welcome: null }), 137).map(words)).toEqual([
+		expect(
+			plansV5Body(state, credits({ welcome: null }), 137, Date.parse("2027-01-20T12:00:00.000Z")).map(words),
+		).toEqual([
 			"                      Free            Pro ← you       Team",
 			"  price               $0              $15 · $12       $25 · $20 a seat",
 			"  credits a month     $1              $8              $12 a seat, pooled",
@@ -271,6 +275,128 @@ describe("the screens' words", () => {
 		// The running-low line goes by the same end.
 		const low = { ...read, balance: 0.8, byKind: { monthly: 0, gift: 0.8, topup: 0 } };
 		expect(words(runningLowLine(low, NOW))).toContain("Your bonus ends in 20 days.");
+	});
+
+	/* Fixed 20 Nov 2026: the month's start was the site's sandbox period, the calendar month for a trial and, on the
+	   billing day itself, a month early for a paid plan. */
+	const SANDBOX = {
+		periodStart: "2026-11-01T00:00:00.000Z",
+		usedMinutes: 0,
+		allowanceMinutes: 300,
+		packMinutes: 175,
+		overageCapMinutes: 500,
+		availableMinutes: 475,
+	};
+	const TODAY = Date.parse("2026-11-20T10:00:00.000Z");
+	const title = (state: PlanState, now: number) =>
+		plansV5Body(state, credits({ welcome: null, refillsOn: null }), 137, now)
+			.map(words)
+			.find((line) => line.startsWith("── "));
+
+	it("8 · relay plans: a trial's month starts the day the trial started, not the 1st", () => {
+		const trial: PlanState = {
+			freshness: "server",
+			plan: {
+				...FREE_PLAN,
+				plan: "pro",
+				source: "trial",
+				trialEndsAt: "2026-12-04T09:30:00.000Z",
+				sandbox: { ...SANDBOX, periodStart: "2026-11-01T00:00:00.000Z" },
+			},
+		};
+		expect(planMonthStart(trial.plan, undefined, TODAY)).toBe("2026-11-20T09:30:00.000Z");
+		expect(title(trial, TODAY)).toMatch(/^── Nov 20 · your Pro month started /u);
+	});
+
+	it("8 · relay plans: a paid month starts on its billing day, also on the billing day before the hour", () => {
+		const paid: PlanState = {
+			freshness: "server",
+			plan: {
+				...FREE_PLAN,
+				plan: "pro",
+				source: "personal",
+				renewsAt: "2026-12-20T15:00:00.000Z",
+				// What the site sent on the billing day before 15:00: a month early.
+				sandbox: { ...SANDBOX, periodStart: "2026-10-20T15:00:00.000Z" },
+			},
+		};
+		expect(title(paid, TODAY)).toMatch(/^── Nov 20 · your Pro month started /u);
+		expect(title(paid, Date.parse("2026-12-05T00:00:00.000Z"))).toMatch(/^── Nov 20 · /u);
+		// The day before the billing day, the month is still last month's.
+		expect(title(paid, Date.parse("2026-11-19T23:00:00.000Z"))).toMatch(/^── Oct 20 · /u);
+		// A month end held to a shorter month: renewing Mar 31, the month started Feb 28.
+		expect(
+			planMonthStart(
+				{ ...paid.plan, renewsAt: "2027-03-31T00:00:00.000Z" },
+				undefined,
+				Date.parse("2027-03-10T00:00:00.000Z"),
+			),
+		).toBe("2027-02-28T00:00:00.000Z");
+		// With no renewal date, the refill the site named; with neither, the site's period.
+		expect(
+			planMonthStart({ ...paid.plan, renewsAt: null }, credits({ refillsOn: "2026-12-20T00:00:00.000Z" }), TODAY),
+		).toBe("2026-11-20T00:00:00.000Z");
+		expect(planMonthStart({ ...paid.plan, renewsAt: null }, credits({ refillsOn: null }), TODAY)).toBe(
+			"2026-10-20T15:00:00.000Z",
+		);
+	});
+
+	it("relay plan: with credits, the month in cloud hours, top-up minutes and credits; without, as before", () => {
+		const trial: PlanState = {
+			freshness: "server",
+			plan: {
+				...FREE_PLAN,
+				plan: "pro",
+				source: "trial",
+				trialEndsAt: "2026-12-04T09:30:00.000Z",
+				limits: {
+					...FREE_PLAN.limits,
+					queueRepositories: null,
+					unattended: true,
+					router: true,
+					sandboxChecks: true,
+				},
+				sandbox: { ...SANDBOX, usedMinutes: 70 },
+			},
+		};
+		const lines = planLines(
+			trial,
+			credits({
+				balance: 37.4,
+				byKind: { monthly: 8, gift: 10, topup: 19.4 },
+				refillsOn: "2026-12-20T00:00:00.000Z",
+				soonestExpiry: { at: "2026-12-20T00:00:00.000Z", amount: 8 },
+			}),
+		);
+		const month = lines.slice(lines.indexOf("Cloud hours this month:"));
+		expect(month).toEqual([
+			"Cloud hours this month:",
+			"  used         1h 10m of 5h included · resets Dec 20",
+			"  top-ups      2h 55m of cloud time left from top-ups · never expires",
+			"When the month's hours and top-up time are gone, checks run on this machine and the run report says so.",
+			"",
+			"Credits: $37.40 (1 credit = $1), for Relay's models and cloud time past the month's hours",
+			"  this month   $8.00 · refills Dec 20 · doesn't roll over",
+			"  bonus        $10.00 · ends Dec 17 · used second",
+			"  top-ups      $19.40 · never expire · used last",
+			"",
+			"Billing:      relay downgrade",
+			"Top up:       relay topup",
+		]);
+		const text = lines.join("\n");
+		expect(text).not.toContain("Sandbox minutes");
+		expect(text).not.toContain("pack cap");
+		// The server sends no credits: the sandbox minutes, exactly as before.
+		const before = planLines(trial);
+		expect(before.slice(before.indexOf("Sandbox minutes this month:"))).toEqual([
+			"Sandbox minutes this month:",
+			"  used         70 of 300 included",
+			"  available    475, counting 175 pack minutes bought and not yet used",
+			"  pack cap     500 a month",
+			"When a month's minutes and packs are gone, checks run on this machine and the run report says so.",
+			"",
+			"Billing:      relay downgrade",
+		]);
 	});
 
 	it("item 22: What's new as three short lines under the banner", () => {

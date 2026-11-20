@@ -9,7 +9,9 @@
  * - **from the repo**: the reply called tools; "4 tool calls" counts them.
  * - **share**: what the reply used of that plan's 5-hour window, from the plan meter before and after; "under 1%"
  *   below one percent. Left out when the plan meter has no reading (an API key, or no plan read yet).
- * - **changed**: "nothing was changed" unless a tool that writes files ran; then how many writes.
+ * - **changed**: "nothing was changed" unless a tool that writes files ran; then how many files changed, counted as the
+ *   "1 file changed | +1 -1" line under the reply counts them (an edit through the Python kernel included), else how
+ *   many writes. Amended 20 Nov 2026: an edit made through `ipython` said "nothing was changed" above "1 file changed".
  */
 
 import { type Component, truncateToWidth } from "@relay/tui";
@@ -18,6 +20,7 @@ import { PlanUsageStore } from "../../../core/plan-usage/store.js";
 import type { PlanProvider } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
 import type { ChatAgentEvent, ChatSurface, ChatSurfaceHost, ChatSurfacePart } from "./chat-surface.js";
+import { type FileChangeSummary, mergeTurnFileChanges } from "./edit-summary.js";
 
 export interface AnswerFacts {
 	/** "claude", "codex", or the provider's own name. */
@@ -27,6 +30,8 @@ export interface AnswerFacts {
 	share?: { provider: PlanProvider; pct: number };
 	/** Tool calls that wrote files. */
 	writes: number;
+	/** Files the reply changed, as the change summary under it counts them. */
+	files?: number;
 }
 
 /** "answered from the repo by claude · 4 tool calls · under 1% of your Claude 5-hour window · nothing was changed". */
@@ -37,8 +42,13 @@ export function answerWords(facts: AnswerFacts): string {
 		const pct = facts.share.pct < 1 ? "under 1%" : `${Math.round(facts.share.pct)}%`;
 		parts.push(`${pct} of your ${facts.share.provider === "codex" ? "ChatGPT" : "Claude"} 5-hour window`);
 	}
+	const files = facts.files ?? 0;
 	parts.push(
-		facts.writes === 0 ? "nothing was changed" : `${facts.writes} ${facts.writes === 1 ? "edit" : "edits"} made`,
+		files > 0
+			? `${files} ${files === 1 ? "file" : "files"} changed`
+			: facts.writes === 0
+				? "nothing was changed"
+				: `${facts.writes} ${facts.writes === 1 ? "edit" : "edits"} made`,
 	);
 	return parts.join(" · ");
 }
@@ -84,15 +94,29 @@ export function answerLinePart(options: AnswerLinePartOptions = {}): ChatSurface
 				});
 			let tools = 0;
 			let writes = 0;
+			let changed = new Map<string, FileChangeSummary>();
 			let before: Partial<Record<PlanProvider, number | undefined>> = {};
 			return surface.onAgentEvent((event: ChatAgentEvent) => {
 				if (event.type === "agent_start") {
 					tools = 0;
 					writes = 0;
+					changed = new Map();
 					before = { claude: planPct("claude"), codex: planPct("codex") };
 				} else if (event.type === "tool_execution_end") {
 					tools += 1;
 					if (!event.isError && event.toolName && WRITING_TOOLS.has(event.toolName)) writes += 1;
+				} else if (event.type === "turn_end" && event.message && event.toolResults) {
+					// The same count as the change summary under the reply, so the two never disagree.
+					try {
+						mergeTurnFileChanges(
+							changed,
+							event.message as Parameters<typeof mergeTurnFileChanges>[1],
+							event.toolResults as Parameters<typeof mergeTurnFileChanges>[2],
+							host.cwd(),
+						);
+					} catch {
+						// A turn whose results cannot be read counts no files.
+					}
 				} else if (event.type === "agent_end") {
 					const last = [...(event.messages ?? [])].reverse().find((message) => message.role === "assistant");
 					if (!last) return;
@@ -105,7 +129,13 @@ export function answerLinePart(options: AnswerLinePartOptions = {}): ChatSurface
 							share = { provider: family.plan, pct: Math.max(0, after - (start ?? after)) };
 					}
 					host.appendToChat(
-						new AnswerLine({ by: family.by, toolCalls: tools, writes, ...(share ? { share } : {}) }),
+						new AnswerLine({
+							by: family.by,
+							toolCalls: tools,
+							writes,
+							...(changed.size > 0 ? { files: changed.size } : {}),
+							...(share ? { share } : {}),
+						}),
 					);
 				}
 			});

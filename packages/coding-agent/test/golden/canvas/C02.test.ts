@@ -57,6 +57,40 @@ describe("C02 · Asking about the code", () => {
 			"  answered from the repo by codex · 1 tool call · under 1% of your ChatGPT 5-hour window · 1 edit made",
 		);
 		expect(familyOf("anthropic").by).toBe("claude");
+	});
+
+	test("an edit through the Python kernel is a changed file, never 'nothing was changed' (20 Nov 2026)", () => {
+		// The e2e: "answered from the repo by relay · 8 tool calls · nothing was changed", then "1 file changed | +1 -1".
+		const chat: unknown[] = [];
+		const host = {
+			appendToChat: (component: unknown) => chat.push(component),
+			cwd: () => "/repo",
+		} as unknown as ChatSurfaceHost;
+		const surface = new ChatSurface();
+		surface.attach(host, [answerLinePart({ planPct: () => undefined })]);
+		surface.publishAgentEvent({ type: "agent_start" });
+		surface.publishAgentEvent({ type: "tool_execution_end", toolName: "ipython" });
+		surface.publishAgentEvent({
+			type: "turn_end",
+			message: { role: "assistant", content: [{ type: "toolCall", id: "c1", name: "ipython", arguments: {} }] },
+			toolResults: [
+				{
+					role: "toolResult",
+					toolCallId: "c1",
+					toolName: "ipython",
+					isError: false,
+					content: [],
+					details: { diffs: [{ path: "calc.py", oldStr: "return a + b\n", newStr: "return a % b\n" }] },
+				},
+			],
+		});
+		surface.publishAgentEvent({ type: "agent_end", messages: [{ role: "assistant", provider: "relay" }] });
+		expect(plainRows((chat[0] as AnswerLine).render(140))[1]).toBe(
+			"  answered from the repo by relay · 1 tool call · 1 file changed",
+		);
+	});
+
+	test("a provider that is not claude or codex is named as it is", () => {
 		expect(familyOf("openrouter").by).toBe("openrouter");
 	});
 

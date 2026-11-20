@@ -630,14 +630,20 @@ export function repoListRows(
 ): string[] {
 	const count = `${repos.length} git repo${repos.length === 1 ? "" : "s"} under ${where}, most recent first`;
 	const rows = [`${ink.green("●")} ${ink.text("Which repo should Relay work in?")}   ${ink.dim(count)}`, ""];
+	// 22 columns as drawn, wider for a longer path, so a path never runs into its branch (20 Nov 2026:
+	// "/private/tmp/e2e-u3/code/demo-calcmain · clean").
+	const pathColumn = Math.max(22, ...repos.map((repo) => visibleWidth(repo.path) + 2));
+	const nameColumn = Math.max(15, ...repos.map((repo) => visibleWidth(repo.name) + 2));
 	repos.forEach((repo, index) => {
 		if (index === selected && options.active !== false) {
 			const words = repo.detail.split(" ");
 			const detail = words.map((word) => (word === "·" ? ink.dim(word) : ink.dim(word))).join(" ");
-			const line = `  ${ink.green("❯")} ${ink.white(pad(repo.name, 15))}${ink.text(pad(repo.path, 22))}${detail}`;
+			const line = `  ${ink.green("❯")} ${ink.white(pad(repo.name, nameColumn))}${ink.text(pad(repo.path, pathColumn))}${detail}`;
 			rows.push(theme.bg("selectedBg", pad(line, Math.max(visibleWidth(line), width - 25))));
 		} else {
-			rows.push(`    ${ink.text(pad(repo.name, 15))}${ink.dim(`${pad(repo.path, 22)}${repo.detail}`)}`);
+			rows.push(
+				`    ${ink.text(pad(repo.name, nameColumn))}${ink.dim(`${pad(repo.path, pathColumn)}${repo.detail}`)}`,
+			);
 		}
 	});
 	rows.push(`    ${ink.dim("↑↓ move · enter pick · or cd into any repo and run relay there")}`);

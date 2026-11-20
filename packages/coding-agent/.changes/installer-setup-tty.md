@@ -1,0 +1,1 @@
+- Fixed "Set up now" right after `curl … | bash` on macOS: the sign-in screen that followed ignored every key, Ctrl+C included, because the installer started Relay on the `/dev/tty` alias, which the native build cannot read on macOS. It now starts Relay on the terminal's own device.

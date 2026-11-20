@@ -575,6 +575,53 @@ describe("C10, T15, P5 the honest stop card", () => {
 	});
 });
 
+describe("D-118 a stop on Relay's credits", () => {
+	/** The e2e of 20 Nov 2026: a task on Relay's models stopped at its $0.50 limit on Pro, its checks failing. */
+	const atLimit: TaskView = {
+		...issue214,
+		id: "t0003",
+		name: "t0003",
+		// Relay's own agent on Relay's models uses no plan's 5-hour window.
+		arms: [(({ usage5hPct: _window, ...arm }) => ({ ...arm, name: "relay" }))(issue214.arms[0]!)],
+		stop: {
+			cause: "It reached its $0.50 spend limit on Relay's models after $0.49. Nothing past the limit was charged, and its work is kept on relay/t0003.",
+			whose: "you",
+			kind: "spend-limit",
+			next: "relay retry t0003 --limit 1.50",
+			branch: "relay/t0003",
+		},
+	};
+
+	test("says go on with the higher limit on the credits: no proof failed, no 5-hour window, no queue budget", async () => {
+		const { card, calls } = shown((host) => new StopCard(host, atLimit, undefined));
+		const text = plain(card, 140).join("\n");
+		expect(text).toContain("$0.50 spend limit on Relay's models after $0.49");
+		expect(text).toContain("stopped at the spend limit · not verified");
+		expect(text).not.toContain("proof failed");
+		expect(text).not.toContain("5-hour window");
+		expect(text).not.toContain("queue budget");
+		expect(text).toContain("To go on");
+		expect(text).not.toContain("To get this proven");
+		expect(text).toMatch(/1\. Yes, go on with a \$1\.50 limit\s+on your Relay credits · \$1\.50 a task from now on/u);
+		card.handleKey("\r", EMPTY);
+		await flush();
+		expect(calls.verbs).toEqual(["retry t0003 --limit 1.50"]);
+	});
+
+	test("out of credits: top up and go on, at every width", () => {
+		const out: TaskView = {
+			...atLimit,
+			stop: { ...atLimit.stop!, kind: "out-of-credits", next: "relay topup && relay retry t0003" },
+		};
+		const boxedText = plain(shown((host) => new StopCard(host, out, undefined)).card, 140).join("\n");
+		expect(boxedText).toContain("Yes, top up and go on");
+		expect(boxedText).toContain("paused, out of credits · not verified");
+		const flatText = plain(shown((host) => new StopCard(host, out, undefined)).card, 139).join("\n");
+		expect(flatText).toContain("Top up and go on");
+		expect(flatText).not.toContain("5-hour window");
+	});
+});
+
 describe("C07, T12 the verifying card", () => {
 	test("each candidate's checks as they run, what is done of each, and the live line", () => {
 		const { card } = shown((host) => new VerifyCard(host, uploadLimitsVerifying, undefined));

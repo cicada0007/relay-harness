@@ -1,0 +1,1 @@
+- Fixed Relay's own models, and Amazon Bedrock with your own key, in the native build: the first request crashed the session worker inside Bun's HTTP/2 client, and the chat showed no answer and no error. The native build now talks to Bedrock over HTTP/1.1.

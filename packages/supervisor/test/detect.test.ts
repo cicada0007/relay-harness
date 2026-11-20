@@ -147,6 +147,29 @@ describe("detectProject", () => {
 		expect(chosen.setup).toBe("make install");
 	});
 
+	it("finds unittest tests in plain Python with no manifest, and beside a manifest without pytest (20 Nov 2026)", async () => {
+		// The e2e's demo-calc: calc.py, test_calc.py and a README saying "python3 -m unittest".
+		write("calc.py", "def add(a, b):\n    return a + b\n");
+		write("test_calc.py", "import unittest\n");
+		expect(await defaults()).toEqual({ test: "python3 -m unittest" });
+		expect((await detectProject(dir)).testFramework).toBe("unittest");
+
+		write("requirements.txt", "requests\n");
+		expect((await defaults()).test).toBe("python -m unittest");
+		write("uv.lock", "version = 1\n");
+		write("pyproject.toml", '[project]\nname = "calc"\n');
+		expect((await defaults()).test).toBe("uv run python -m unittest");
+	});
+
+	it("finds unittest tests in a tests package, and none without one", async () => {
+		write("calc.py", "x = 1\n");
+		write("tests/test_calc.py", "import unittest\n");
+		// Not a package: unittest's own discovery would not look in it.
+		expect((await defaults()).test).toBeUndefined();
+		write("tests/__init__.py", "");
+		expect((await defaults()).test).toBe("python3 -m unittest");
+	});
+
 	it("detects a uv project with pytest and ruff", async () => {
 		write("pyproject.toml", '[project]\ndependencies = ["pytest"]\n\n[tool.ruff]\nline-length = 100\n');
 		write("uv.lock", "version = 1\n");

@@ -834,6 +834,12 @@ export interface RunRequest {
 	 * the attempt's spend (D-48).
 	 */
 	onDeciderCost?: (costUsd: number) => void;
+	/**
+	 * Added 20 Nov 2026 (D-118): the whole task's spend budget, when this run works only a share of it (a meta-harness
+	 * arm, whose copy of the task carries its share in `budgets.usd`). Relay's gateway counts what the whole task spent,
+	 * so it is told this limit, and a stop at the limit names the one the person was shown.
+	 */
+	taskBudgetUsd?: number;
 }
 
 /** Why a run gave up on an attempt whose session was stuck (D-43). */

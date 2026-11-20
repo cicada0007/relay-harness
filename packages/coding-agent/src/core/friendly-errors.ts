@@ -10,6 +10,13 @@ import type { AssistantMessage } from "@relay/ai";
 import { APP_NAME, appendRotatingLog, getClientErrorLogPath } from "../config.js";
 import { CONNECT_HINT, providerDisplayName } from "./auth-guidance.js";
 import { type BlockerCode, providerBlocker } from "./counts/codes.js";
+import { gatewayRefusalOf, isRelayModelProvider } from "./relay-credits/gateway.js";
+
+/**
+ * The one line for a reply Relay's gateway refused for want of credits (20 Nov 2026): the generic "Your relay plan or
+ * credit has run out for now. Add credit with relay, …" named neither the credits nor the command that adds them.
+ */
+export const RELAY_OUT_OF_CREDITS_LINE = `Out of Relay credits · ${APP_NAME} topup adds more · your own plan or key still works`;
 
 /** What a person reads for each kind of provider failure. `name` is the provider as people know it. */
 export const FRIENDLY_PROVIDER_ERRORS: Partial<Record<BlockerCode, (name: string) => string>> = {
@@ -54,6 +61,10 @@ export function friendlyProviderError(message: AssistantMessage, contextWindow?:
 	if (message.stopReason !== "error") return undefined;
 	const text = message.errorMessage ?? "";
 	const recorded = message.diagnostics?.some((diagnostic) => diagnostic.type === "provider_stream_failure") === true;
+	// Relay's own models out of credits: the credits line, whatever words the refusal reached the session in.
+	if (isRelayModelProvider(message.provider) && gatewayRefusalOf(message)?.code === "out_of_credits") {
+		return RELAY_OUT_OF_CREDITS_LINE;
+	}
 	if (!recorded && !looksLikeRawError(text)) return undefined;
 	const code = providerBlocker(message, contextWindow);
 	const sentence = code ? FRIENDLY_PROVIDER_ERRORS[code] : undefined;

@@ -538,6 +538,8 @@ export class QueueTaskRunner implements TaskRunner {
 		// A person may change both while the session runs (see `applyControl`).
 		let turnBudget = task.budgets.turns;
 		let usdBudget = task.budgets.usd;
+		// D-118: the whole task's spend limit on Relay's models, once the session knows its model (below).
+		let relayTaskWide: number | undefined;
 		const remainingTurns = turnBudget - state.turns;
 		// D-46: a routed task runs on its route's model, and its subagents may use no other.
 		const modelSpec = task.route?.model ?? this.options.model;
@@ -587,7 +589,14 @@ export class QueueTaskRunner implements TaskRunner {
 				...(subagent ? { noBuiltinHerdrReporter: true } : {}),
 			});
 			// D-117: a call on a Relay model tells Relay's gateway the task and its spend limit, read at each call.
-			services.modelRegistry.setRelayTask({ id: task.id, attempt: request.attempt, limitUsd: () => usdBudget });
+			// A meta-harness arm works a share of the task's budget, but the gateway counts the whole task: it is told the
+			// task's limit (`relayTaskWide`, below), never less than the attempt's own.
+			services.modelRegistry.setRelayTask({
+				id: task.id,
+				attempt: request.attempt,
+				limitUsd: () =>
+					relayTaskWide !== undefined && usdBudget !== undefined ? Math.max(relayTaskWide, usdBudget) : usdBudget,
+			});
 			// A pinned model that cannot run stops the attempt; it never falls back to the default model. A subagent runs
 			// on the model its parent chose for it, which a routed task's session holds to its own (D-46).
 			const model =
@@ -669,6 +678,18 @@ export class QueueTaskRunner implements TaskRunner {
 		});
 		// The calls tell the gateway the same limit: `setRelayTask` (D-117) reads `usdBudget` at each call.
 		if (relayLimit !== undefined) usdBudget = relayLimit;
+		// The whole task's limit, the one the person was shown ("stops at $0.50 a task"): the attempt's own, unless it
+		// works a share of the task (`request.taskBudgetUsd`). The stop names this one, so a share of $0.40 is never said
+		// as the task's limit while its card said $0.50 (20 Nov 2026).
+		relayTaskWide =
+			relayLimit === undefined || request.taskBudgetUsd === undefined
+				? relayLimit
+				: relayTaskLimit({
+						provider: runtime.session.model?.provider,
+						taskBudget: request.taskBudgetUsd,
+						setting: runtime.services.settingsManager.getCreditsTaskLimitUsd(),
+						agentDir: this.agentDir,
+					});
 		const relayStop = (): Partial<SessionEnd> | undefined => {
 			if (relayLimit === undefined) return undefined;
 			const refusal = lastGatewayRefusal(runtime.session.messages);
@@ -687,7 +708,7 @@ export class QueueTaskRunner implements TaskRunner {
 						taskId: task.id,
 						branch: task.branch,
 						spent: refusal?.code === "task_limit" ? Math.max(refusal.details.spent ?? 0, spent()) : spent(),
-						limit: relayLimit,
+						limit: Math.max(relayLimit, relayTaskWide ?? relayLimit),
 						plan,
 					}),
 					stopNow: true,

@@ -261,9 +261,9 @@ export const TASK_VERB_SPECS: readonly CommandSpec[] = [
 	},
 	{
 		path: ["retry"],
-		usage: "retry <task> [--json]",
+		usage: "retry <task> [--limit <usd>] [--json]",
 		summary: "Run a stopped task again",
-		description: TASK_NAMES,
+		description: `${TASK_NAMES} --limit goes on from a task's spend limit on Relay's models with a higher one: your limit for each task from then on (paid plans).`,
 	},
 	{
 		path: ["resume"],

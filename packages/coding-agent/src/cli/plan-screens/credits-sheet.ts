@@ -17,8 +17,14 @@
  */
 
 import { APP_NAME } from "../../config.js";
-import { PLAN_LABELS, type PlanState, type RelayPlanName } from "../../core/relay-account/plan.js";
-import { dollars, minutesWords, PLAN_OFFERS, yearAsMonth } from "../../core/relay-account/plan-catalogue.js";
+import { PLAN_LABELS, type PlanState, type RelayPlan, type RelayPlanName } from "../../core/relay-account/plan.js";
+import {
+	dollars,
+	minutesWords,
+	PLAN_OFFERS,
+	TRIAL_DAYS,
+	yearAsMonth,
+} from "../../core/relay-account/plan-catalogue.js";
 import type { RelayCredits, WelcomeBonus } from "../../core/relay-credits/credits.js";
 import { usd } from "../../core/relay-credits/gateway.js";
 import type { TaskEstimate } from "../../core/relay-credits/limits.js";
@@ -301,6 +307,56 @@ export const topUpLines = {
 
 /* ── 8 · `relay plans` ────────────────────────────────────────────────────── */
 
+const DAY_MS = 86_400_000;
+
+/**
+ * The day the plan's current month started (fixed 20 Nov 2026): a trial's is the day the trial started, TRIAL_DAYS
+ * before it ends, never the 1st of the calendar month; a paid plan's is its billing day, the renewal (or the refill the
+ * site named) stepped back by whole months to the last one on or before today, counted in whole UTC days so a renewal
+ * later today never makes it a month early. Else the period the site sent with the cloud minutes.
+ */
+export function planMonthStart(plan: RelayPlan, credits: RelayCredits | undefined, now: number): string | undefined {
+	if (plan.source === "trial" && plan.trialEndsAt) {
+		const ends = Date.parse(plan.trialEndsAt);
+		if (Number.isFinite(ends)) return new Date(ends - TRIAL_DAYS * DAY_MS).toISOString();
+	}
+	if (plan.plan !== "free") {
+		const end = Date.parse(plan.renewsAt ?? credits?.refillsOn ?? "");
+		if (Number.isFinite(end) && end > now) {
+			const today = utcDay(now);
+			for (let back = 1; back <= 24; back++) {
+				const start = shiftMonths(new Date(end), -back);
+				if (utcDay(start.getTime()) <= today) return start.toISOString();
+			}
+		}
+	}
+	return plan.sandbox?.periodStart || undefined;
+}
+
+/** The start of the UTC day `at` falls in. */
+function utcDay(at: number): number {
+	const date = new Date(at);
+	return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+}
+
+/** The same day `months` months away, held to the month's last day (Jan 31 back from Mar 31 is Feb 28). */
+function shiftMonths(date: Date, months: number): Date {
+	const year = date.getUTCFullYear();
+	const month = date.getUTCMonth() + months;
+	const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+	return new Date(
+		Date.UTC(
+			year,
+			month,
+			Math.min(date.getUTCDate(), last),
+			date.getUTCHours(),
+			date.getUTCMinutes(),
+			date.getUTCSeconds(),
+			date.getUTCMilliseconds(),
+		),
+	);
+}
+
 /**
  * ProMonth's table: Free, Pro and Team side by side, the plan you are on marked, then this month's refill and top-ups.
  *
@@ -315,7 +371,7 @@ export const topUpLines = {
  *         This month   $8.00 of credits · 5 h cloud     resets Feb 17 · doesn't roll over
  *         Top-ups      $19.40                          never expires · used last
  */
-export function plansV5Body(state: PlanState, credits: RelayCredits, columns: number): Line[] {
+export function plansV5Body(state: PlanState, credits: RelayCredits, columns: number, now = Date.now()): Line[] {
 	const shown: RelayPlanName[] = ["free", "pro", "team"];
 	const current = state.plan.plan;
 	const youOn = shown.includes(current) ? current : undefined;
@@ -361,8 +417,9 @@ export function plansV5Body(state: PlanState, credits: RelayCredits, columns: nu
 		...rows.map((row) => line([run("dim", row.label)], shown.map(row.cells))),
 		[],
 	];
-	// This month: when it started and when it resets, from the plan's period or the refill the site named.
-	const started = state.plan.sandbox?.periodStart ? dayWords(state.plan.sandbox.periodStart) : undefined;
+	// This month: when it started and when it resets, from the plan's own dates or the refill the site named.
+	const startedAt = planMonthStart(state.plan, credits, now);
+	const started = startedAt ? dayWords(startedAt) : undefined;
 	const title = started
 		? `${started} · your ${PLAN_LABELS[current]} month started`
 		: `this month on ${PLAN_LABELS[current]}`;
