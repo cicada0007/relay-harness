@@ -10,6 +10,7 @@
 import { type Component, type Focusable, getKeybindings, matchesKey, visibleWidth, wrapTextWithAnsi } from "@relay/tui";
 import type { SignInRule } from "../../../core/relay-account/spend.js";
 import { brand } from "../onboarding-canvas.js";
+import { OWN_AI_PRIVACY, RELAY_MODELS_PRIVACY } from "../onboarding-steps.js";
 import { theme } from "../theme/theme.js";
 import { renderHairlineBox } from "./hairline-box.js";
 import { SIGN_IN_CHOICES, type SignInWay } from "./relay-sign-in.js";
@@ -172,8 +173,10 @@ export class SpendPanelComponent implements Component, Focusable {
 					point(`Every ${machine} in one place.`, "Keys, apps and secrets, from the browser."),
 				],
 				[
-					theme.fg("muted", `We see this ${machine}'s name and what each session cost,`),
-					theme.fg("muted", "never your code, prompts or files."),
+					// 20 Nov 2026: "never your code, prompts or files" holds only on the person's own AI.
+					theme.fg("muted", `We see this ${machine}'s name and what each session cost.`),
+					theme.fg("muted", OWN_AI_PRIVACY),
+					theme.fg("muted", RELAY_MODELS_PRIVACY),
 				],
 				[theme.fg("muted", "↑↓ choose · enter continue · ctrl+c quit")],
 			];
@@ -201,7 +204,7 @@ export class SpendPanelComponent implements Component, Focusable {
 			[
 				theme.fg(
 					"muted",
-					`One minute with GitHub. Your message is saved and goes out the moment you're back. We see this ${machine}'s name and what each session cost, never your code, prompts or files.`,
+					`One minute with GitHub. Your message is saved and goes out the moment you're back. We see this ${machine}'s name and what each session cost. ${OWN_AI_PRIVACY} ${RELAY_MODELS_PRIVACY}`,
 				),
 			],
 			[`${key("Enter")} Sign in with GitHub   ${theme.fg("muted", `${quietKey("Esc")} Not now, I'm just reading`)}`],

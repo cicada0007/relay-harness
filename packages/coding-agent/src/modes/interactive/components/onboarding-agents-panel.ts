@@ -40,6 +40,8 @@ import {
 	installAnsweredRow,
 	quickCheckHead,
 	relayHowTaskRunsRows,
+	relayModelsNeedCreditsFolded,
+	relayModelsNeedCreditsRow,
 	relayModelsReadyRow,
 	stepperRow,
 	vendorLoginHead,
@@ -123,6 +125,8 @@ class AgentsBody implements Component {
 				}),
 			);
 		}
+		// 20 Nov 2026: on for the account but no credits yet: Relay's models are offered, with what they need.
+		if (state.relayNeedsCredits) lines.push(relayModelsNeedCreditsRow());
 		lines.push("", agentsPromiseRow());
 		for (const name of AGENT_NAMES) {
 			if (state.stage === "asking" && state.current === name) lines.push(...this.question(name, width));
@@ -132,7 +136,13 @@ class AgentsBody implements Component {
 			const ready = connectedAgents(state);
 			lines.push("", quickCheckHead(), "");
 			if (ready.length === 0) {
-				lines.push(`  ${ink.dim("No agent connected. Relay's own chat still works on the AI you connect next.")}`);
+				lines.push(
+					`  ${ink.dim(
+						state.relayNeedsCredits
+							? `No agent connected. Relay's own models work once you add credits (${APP_NAME} topup), or on the AI you connect next.`
+							: "No agent connected. Relay's own chat still works on the AI you connect next.",
+					)}`,
+				);
 			}
 			for (const name of ready) {
 				const row = state.rows[name];
@@ -260,10 +270,12 @@ export function agentsFolded(state: AgentsState): string[] {
 	if (state.relayReady && ready.length === 0) {
 		return [ink.dim("✓ Relay's models · ready · runs on your Relay credits")];
 	}
-	return agentsFoldedRows(
+	const folded = agentsFoldedRows(
 		ready.map((name) => checkView(name, state.rows[name])),
 		ready,
 	);
+	// No credits yet: the way to Relay's models stays on screen above Connect AI and the steps after it.
+	return state.relayNeedsCredits ? [relayModelsNeedCreditsFolded(), ...folded] : folded;
 }
 
 export class OnboardingAgentsPanel extends Container implements Focusable {

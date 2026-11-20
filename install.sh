@@ -1530,9 +1530,9 @@ relay_block_draw() {
 		relay_block_notes
 		relay_emit ""
 		if [ "$relay_bd_form" = now ]; then
-			relay_emit "Set up now? $(relay_d "About 2 minutes: sign in, connect claude and codex, pick a repo.")  ${relay_c_ok}✓${relay_c_reset} 1. Set up now"
+			relay_emit "Set up now? $(relay_d "About 2 min: sign in, Relay's models or claude/codex, pick a repo.")  ${relay_c_ok}✓${relay_c_reset} 1. Set up now"
 		else
-			relay_emit "Set up now? $(relay_d "About 2 minutes: sign in, connect claude and codex, pick a repo.")  ${relay_c_ok}✓${relay_c_reset} 2. Later — run $relay_cmd any time"
+			relay_emit "Set up now? $(relay_d "About 2 min: sign in, Relay's models or claude/codex, pick a repo.")  ${relay_c_ok}✓${relay_c_reset} 2. Later — run $relay_cmd any time"
 		fi
 		return 0
 		;;
@@ -1578,7 +1578,7 @@ relay_block_notes() {
 # The question (O02): a green box 98 columns wide with the two choices, the keys under it, and on the right where the
 # answer is read from. A terminal narrower than the box gets the same rows without it.
 relay_question_rows() {
-	relay_qr_q="${relay_c_ask}?${relay_c_reset} ${relay_c_bold}${relay_c_white}Set up now?${relay_c_reset} $(relay_d "About 2 minutes: sign in, connect claude and codex, pick a repo.")"
+	relay_qr_q="${relay_c_ask}?${relay_c_reset} ${relay_c_bold}${relay_c_white}Set up now?${relay_c_reset} $(relay_d "About 2 min: sign in, Relay's models or claude/codex, pick a repo.")"
 	if [ "$relay_as_sel" = 1 ]; then
 		relay_qr_1="${relay_c_ok}❯ 1. Set up now${relay_c_reset}                    $(relay_d "continues right here · step 1 of 4 · about 2 min")"
 		relay_qr_2="  2. Later — run $relay_cmd any time   $(relay_d "nothing else changes; $relay_cmd starts setup when you run it")"

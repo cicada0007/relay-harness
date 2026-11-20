@@ -30,7 +30,7 @@ The installer draws inline, under the command, in at most 12 rows, and never cle
   read what this script does: relayevals.com/install.sh · nothing is sent to Relay during install
 
 ╭────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ ? Set up now? About 2 minutes: sign in, connect claude and codex, pick a repo.                 │
+│ ? Set up now? About 2 min: sign in, Relay's models or claude/codex, pick a repo.               │
 │                                                                                                │
 │ ❯ 1. Set up now                    continues right here · step 1 of 4 · about 2 min            │
 │   2. Later — run relay any time   nothing else changes; relay starts setup when you run it     │

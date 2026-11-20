@@ -12,7 +12,7 @@
 {"row":11,"text":"  PATH added to ~/.zshrc (1 line) · uninstall: relay uninstall","runs":[{"col":2,"text":"PATH added to ~/.zshrc (1 line) · uninstall: relay uninstall","role":"dim"}]},
 {"row":12,"text":"  new terminals will find relay; this one is ready too","runs":[{"col":2,"text":"new terminals will find relay; this one is ready too","role":"dim"}]},
 {"row":13,"text":"","runs":[]},
-{"row":14,"text":"Set up now? About 2 minutes: sign in, connect claude and codex, pick a repo.  ✓ 1. Set up now","runs":[{"col":0,"text":"Set up now?","role":"text"},{"col":12,"text":"About 2 minutes: sign in, connect claude and codex, pick a repo.","role":"dim"},{"col":78,"text":"✓","role":"green"},{"col":80,"text":"1. Set up now","role":"text"}]},
+{"row":14,"text":"Set up now? About 2 min: sign in, Relay's models or claude/codex, pick a repo.  ✓ 1. Set up now","runs":[{"col":0,"text":"Set up now?","role":"text"},{"col":12,"text":"About 2 min: sign in, Relay's models or claude/codex, pick a repo.","role":"dim"},{"col":80,"text":"✓","role":"green"},{"col":82,"text":"1. Set up now","role":"text"}]},
 {"row":15,"text":"","runs":[]},
 {"row":16,"text":"          ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·","runs":[{"col":10,"text":"·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·","role":"faint"}]},
 {"row":17,"text":"    ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·","runs":[{"col":4,"text":"·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·","role":"faint"}]},

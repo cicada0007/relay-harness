@@ -274,7 +274,7 @@ printf 'ANSWER %s\\n' "$relay_setup_answer"`,
 		);
 		check(answer.out.includes(`ANSWER ${expected}`), `"Set up now?" with ${label}: expected ${expected}\n${answer.out}`);
 		check(
-			answer.out.includes("Set up now? About 2 minutes: sign in, connect claude and codex, pick a repo.") &&
+			answer.out.includes("Set up now? About 2 min: sign in, Relay's models or claude/codex, pick a repo.") &&
 				answer.out.includes("1. Set up now") &&
 				answer.out.includes("2. Later — run relay any time"),
 			`"Set up now?": expected the O02 copy\n${answer.out}`,

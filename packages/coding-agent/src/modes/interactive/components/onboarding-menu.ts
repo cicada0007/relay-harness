@@ -11,9 +11,11 @@ import { type MotionMode, stageOfStep } from "../onboarding-stepper.js";
 import {
 	API_KEY_ROW,
 	firstRunWelcome,
-	NEVER_BILLS_FOR_MODELS,
 	ONBOARDING_STEPS,
 	type OnboardingStep,
+	OWN_AI_BILLING,
+	OWN_AI_PRIVACY,
+	RELAY_MODELS_PRIVACY,
 } from "../onboarding-steps.js";
 import { FoundAiQuestionComponent } from "./found-ai-question.js";
 import { keyText } from "./keybinding-hints.js";
@@ -34,8 +36,17 @@ function relayStepSubtitle(machine: MachineWord): string {
 /** Connect AI's title when the Relay account came first and carried the welcome. */
 export const CONNECT_AI_TITLE = "Connect AI";
 
-/** The line under Connect AI's title: what it uses, and who pays. */
-export const CONNECT_AI_SUBTITLE = `Use an AI you already have. ${NEVER_BILLS_FOR_MODELS}`;
+/**
+ * The line under Connect AI's title: what it uses, and who pays. It said "Relay never bills for models" until 20 Nov
+ * 2026, when Relay's own models (paid from credits) made that untrue; an AI of the person's own is still never billed by
+ * Relay.
+ */
+export const CONNECT_AI_SUBTITLE = `Use an AI you already have. ${OWN_AI_BILLING}`;
+
+/** Connect AI's line about Relay's own models, when they are on for the account but there are no credits yet. */
+export function relayModelsCreditsLine(command: string): string {
+	return `Or use Relay's own models, no key needed: add credits with ${command} topup.`;
+}
 
 /** The way to every provider, after the short list's three (D-81, amended 24 Oct 2026: "three choices plus Other…"). */
 export const OTHER_AI_ROW = { label: "Other…", detail: "every provider Relay supports" } as const;
@@ -254,7 +265,7 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 				header: stepBar,
 				getHeaderRows,
 				title: "Every AI provider",
-				subtitle: `Every provider Relay supports. ${NEVER_BILLS_FOR_MODELS}`,
+				subtitle: `Every provider Relay supports. ${OWN_AI_BILLING}`,
 				searchPlaceholder: "Search providers",
 				actions: [{ id: "short-list", label: "Back to the short list", detail: "Claude, ChatGPT, a key" }],
 				onSelectAction,
@@ -281,7 +292,8 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 		);
 		// The same sign-in screen as /account login, under the step bar. First (D-81), it carries the welcome and the four
 		// ways in; last (sign in first off), it is D-71's optional step.
-		const privacy = `We see this ${machineWord()}'s name and what each session cost. Never your code or your prompts.`;
+		// 20 Nov 2026: "Never your code or your prompts" is so only on the person's own AI, not on Relay's models.
+		const privacy = `We see this ${machineWord()}'s name and what each session cost. ${OWN_AI_PRIVACY} ${RELAY_MODELS_PRIVACY}`;
 		const relay = new RelaySignInComponent({ phase: "idle" }, options.onRelayAction, {
 			header: stepBar,
 			getHeaderRows,

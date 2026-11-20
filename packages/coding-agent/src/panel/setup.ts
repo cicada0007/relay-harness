@@ -33,7 +33,7 @@ import {
 	FIRST_RUN_API_KEY_PROVIDERS,
 	firstRunWelcome,
 	getRecommendedModels,
-	NEVER_BILLS_FOR_MODELS,
+	OWN_AI_BILLING,
 	RECOMMENDED_CONNECT_PROVIDERS,
 	SKIP_ROW,
 } from "../modes/interactive/onboarding-steps.js";
@@ -139,7 +139,7 @@ export async function readSetup(services: SetupServices): Promise<PanelSetup> {
 	];
 
 	return {
-		welcome: { title: firstRunWelcome(VERSION), note: NEVER_BILLS_FOR_MODELS },
+		welcome: { title: firstRunWelcome(VERSION), note: OWN_AI_BILLING },
 		rows: { apiKey: { ...API_KEY_ROW }, skip: { ...SKIP_ROW } },
 		steps,
 		complete: steps.every((step) => step.done || step.optional),

@@ -92,7 +92,7 @@ export function setupView(context: ViewContext): View {
 					{},
 					h("p", { class: "eyebrow" }, "Get started"),
 					h("h1", {}, setup.complete ? "Relay is set up on this machine" : "Set up Relay on this machine"),
-					// PLAN F1's welcome line: the version, and that Relay never bills for models.
+					// PLAN F1's welcome line: the version, and that Relay bills nothing for an AI of the person's own.
 					h("p", { class: "lede" }, `${setup.welcome.title}. ${setup.welcome.note}`),
 					h(
 						"p",
