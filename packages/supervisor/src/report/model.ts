@@ -64,14 +64,16 @@ export interface ReportData {
 /**
  * A command that is not a gate on this machine. failed: the blueprint names it and it failed here. deferred: setup's
  * guard put it off. left_out: setup left it out of the file when it failed, and it is listed only while a task is
- * queued to fix it or once it passed on such a task's branch (REPO-06).
+ * queued to fix it or once it passed on such a task's branch (REPO-06). failing_on_base: a test command that runs and
+ * fails its tests on the base, which is every task's check because no other command passes there (D-121): it is a
+ * check, and the line says the tests were failing before any task.
  */
 export interface NotGate {
 	field: "initialize" | "test" | "lint" | "build";
 	command: string;
 	/** What the setup record says about it. */
 	reason: string;
-	kind: "failed" | "deferred" | "left_out";
+	kind: "failed" | "deferred" | "left_out" | "failing_on_base";
 	/** The branch setup tried it on, when the record says: a task that builds on another starts from elsewhere. */
 	base?: string;
 	/** The queued task chosen to fix it (REPO-06). */

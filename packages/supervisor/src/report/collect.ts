@@ -11,7 +11,7 @@ import { loadBlueprintWithWarnings } from "../blueprint.js";
 import { commitsBetween, fileChangesBetween } from "../git.js";
 import { readPlanRecord } from "../plans.js";
 import { ROUTE_ROWS } from "../route.js";
-import { branchPassOf, readSetupRecord } from "../setup.js";
+import { branchPassOf, failingOnBaseGates, readSetupRecord } from "../setup.js";
 import { commandToFix } from "../store.js";
 import type { StopReason } from "../supervisor.js";
 import type { AttemptOutcome, AttemptRecord, GateResult, Task, TaskEvent } from "../types.js";
@@ -280,9 +280,22 @@ async function notGatesHere(repo: string, queueDir: string, tasks: readonly Task
 			const fixes = task.status === "queued" ? commandToFix(task.fixes) : undefined;
 			return fixes?.field === entry.field && fixes.command === entry.command;
 		});
+	// D-121: with no command passing on the base, a test command whose tests fail there is every task's check.
+	const failingGates = failingOnBaseGates(parsed.blueprint, record);
 	return [
 		...record.unverified.flatMap((entry): NotGate[] => {
 			const listed = inFile(entry);
+			if (listed && entry.field === "test" && failingGates.includes(entry.command)) {
+				return [
+					{
+						field: entry.field,
+						command: entry.command,
+						reason: entry.reason,
+						kind: "failing_on_base",
+						...(record.base ? { base: record.base } : {}),
+					},
+				];
+			}
 			const pass = branchPassOf(entry);
 			const fix = queuedFix(entry);
 			if (!listed && !pass && !fix) {

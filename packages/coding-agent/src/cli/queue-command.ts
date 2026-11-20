@@ -136,6 +136,7 @@ import {
 } from "../core/queue/contract.js";
 import {
 	attachedProcessAlive,
+	FAILED_WHEN_TRIED,
 	type PreparedBlueprint,
 	prepareBlueprint,
 	startUnattendedRun,
@@ -1692,6 +1693,10 @@ async function runForeground(
 		);
 		const blueprint = prepared.blueprint;
 		const gates = gateCommands(blueprint);
+		// D-121: main is red, and nothing else passes there, so the failing test command is every task's check.
+		if (prepared.failingOnBase && prepared.failingOnBase.length > 0) {
+			log(failingOnBaseRunLine(prepared.failingOnBase, queue.baseBranch));
+		}
 		// REPO-07: at the end of a setup that wrote the blueprint and ended with a gate, the one offer to commit it, asked
 		// only of a person at this terminal, before the first-task screen. A run the panel started has no one here, and the
 		// setup screen makes the offer instead. The offer is a courtesy, so nothing it runs into stops the run.
@@ -1862,6 +1867,10 @@ async function runForeground(
 			// on: a gate whose every failed test is one of them passes, and its proof lists them.
 			...(metaEnabled() && blueprint.allowedFailures && blueprint.allowedFailures.length > 0
 				? { allowedFailures: blueprint.allowedFailures }
+				: {}),
+			// D-121: the test checks whose tests fail on the base already, so a task that leaves them failing is told so.
+			...(prepared.failingOnBase && prepared.failingOnBase.length > 0
+				? { failingOnBase: { base: queue.baseBranch, commands: prepared.failingOnBase } }
 				: {}),
 		};
 		// D-98, round 3: while the meta-harness is on, every E2B machine of every task on this machine takes a slot of one
@@ -2640,13 +2649,27 @@ async function ensureBlueprint(
 	return prepareBlueprint({ identity, queueDir: dir, baseBranch, signal, log, advisor });
 }
 
+/**
+ * The run's line when the check of every task is a test command whose tests fail on the base (D-121): it says the
+ * tests were failing before any task, and what a task is held to.
+ */
+export function failingOnBaseRunLine(commands: readonly string[], baseBranch: string): string {
+	const named = commands.map((command) => `\`${command}\``).join(", ");
+	return `${named} ${commands.length === 1 ? "fails" : "fail"} on ${baseBranch} already, and no other test, lint or build command passes there, so every task is held to ${commands.length === 1 ? "it" : "them"}: a task is proven only when ${commands.length === 1 ? "it passes" : "they pass"} after its change`;
+}
+
 /** Why a queue cannot run without a gate, and, when one is only waiting to be verified, what verifies it. */
 export function noGatesMessage(prepared: Pick<PreparedBlueprint, "notYetVerified">): string {
 	if (prepared.notYetVerified.length === 0) {
 		return `${BLUEPRINT_PATH} has no test, lint or build command, so no task could be verified. Add one and run again.`;
 	}
+	// D-121: a command that failed is named with how, since one that runs and fails its tests would be a check: this one
+	// could not run here.
 	const waiting = prepared.notYetVerified
-		.map((command) => `${command.field} \`${command.command}\`${command.needsServices ? " (needs services)" : ""}`)
+		.map(
+			(command) =>
+				`${command.field} \`${command.command}\`${command.needsServices ? " (needs services)" : command.reason.startsWith(FAILED_WHEN_TRIED) ? ` (${command.reason})` : ""}`,
+		)
 		.join(", ");
 	// REPO-08: a command waiting for its services is not fixed in the file; it waits for them to come up here.
 	const services = prepared.notYetVerified.find((command) => command.needsServices);

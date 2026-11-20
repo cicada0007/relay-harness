@@ -700,6 +700,7 @@ export class MetaTaskRunner implements TaskRunner {
 			word: taskWord(queueTask),
 			baseline: profile.runnable.baseline,
 			allowed: commands.allowedFailures,
+			...(commands.failingOnBase ? { failingOnBase: commands.failingOnBase.commands } : {}),
 		});
 		if (red) {
 			log?.(`${task.id} stops before any agent starts: ${red.cause}`);

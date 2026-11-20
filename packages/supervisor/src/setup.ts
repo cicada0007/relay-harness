@@ -11,6 +11,7 @@ import { mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { type Blueprint, type DeferredCommand, SETUP_FIELDS, type SetupField } from "./blueprint.js";
 import { junitXmlFiles } from "./checks.js";
+import { failingTestNames, runTestCounts } from "./failing-tests.js";
 import { type CommandOptions, commandSucceeded, type GateRun, runCommand } from "./gates.js";
 import { type LintFindings, type LintPaths, parseLintFindings, repoPath } from "./lint-findings.js";
 import { parseJUnit, type TestRecord, type TestTotals, totalsOf } from "./report/junit.js";
@@ -277,6 +278,63 @@ export interface UnverifiedCommand extends DeferredCommand {
 	origin?: CommandOrigin;
 	/** The task branch it passed on, once the task chosen to fix it was verified (REPO-06). Still not a gate. */
 	passedOn?: BranchPass;
+	/**
+	 * D-121: a test command that ran on the base and failed tests there, as opposed to one that could not run at all.
+	 * While no command passes on the base, it is the check of every task (`verifiedBlueprint`).
+	 */
+	failsOnBase?: FailsOnBase;
+}
+
+/**
+ * A TEST COMMAND THAT RUNS, AND FAILS ON THE BASE (D-121).
+ *
+ * Setup tried it in a clean checkout of the base and it ran the tests, and some failed: main is red. That is not the
+ * command's fault, so it is not dropped. While no test, lint or build command passes on the base, it is the check of
+ * every task, and a task is proven only when it passes after the change: a task that fixes the red tests is proven
+ * when they go green, and one that leaves them red is not. A command that could not run at all (not found, timed out,
+ * no test result in its output) is no such command, and is still kept out of the gates (D-09).
+ */
+export interface FailsOnBase {
+	at: string;
+	/** The commit of the base it failed on. It is tried again only once the base has moved past it. */
+	commit?: string;
+}
+
+/** A unittest run's summary line when tests failed or errored: `FAILED (failures=1)`, `FAILED (errors=2, skipped=1)`. */
+const UNITTEST_FAILED = /^FAILED \((?:failures|errors)=\d+/mu;
+
+/**
+ * Whether a test step that did not pass ran the tests and some failed (D-121), rather than not running at all. It must
+ * have exited with a code other than the shell's "cannot run" (126) and "not found" (127), and say tests failed: in its
+ * JUnit output, or in its output the way the common runners print a failed test or their summary.
+ */
+export function failedTestsOnBase(step: SetupStep<string>): boolean {
+	if (step.field !== "test" || step.outcome !== "failed" || step.exitCode === null) return false;
+	if (step.exitCode === 0 || step.exitCode === 126 || step.exitCode === 127) return false;
+	if ((step.tests?.failed ?? 0) > 0 || (step.failing?.length ?? 0) > 0) return true;
+	const output = step.output ?? "";
+	return (
+		UNITTEST_FAILED.test(output) || failingTestNames(output) !== undefined || (runTestCounts(output)?.failed ?? 0) > 0
+	);
+}
+
+/** The failing-on-base mark an unverified entry holds, when it holds one that can be read: the record may be edited. */
+export function failsOnBaseOf(entry: UnverifiedCommand | undefined): FailsOnBase | undefined {
+	const mark: unknown = entry?.failsOnBase;
+	if (typeof mark !== "object" || mark === null) return undefined;
+	const { at, commit } = mark as Record<string, unknown>;
+	return typeof at === "string" && (commit === undefined || typeof commit === "string")
+		? (mark as FailsOnBase)
+		: undefined;
+}
+
+/** Whether the record says `command` ran on the base and failed tests there, the last time it was tried (D-121). */
+export function failsOnBase(record: SetupRecord, field: SetupField, command: string): boolean {
+	return (
+		field === "test" &&
+		!isVerified(record, field, command) &&
+		failsOnBaseOf(record.unverified.find((entry) => entry.field === field && entry.command === command)) !== undefined
+	);
 }
 
 /**
@@ -440,6 +498,7 @@ export function applySetupSteps(
 								...(step.lint ? { lint: step.lint } : {}),
 								...from,
 								...(pass ? { passedOn: commit ? { ...pass, baseCommit: commit } : pass } : {}),
+								...(failedTestsOnBase(step) ? { failsOnBase: { at, ...(commit ? { commit } : {}) } } : {}),
 							},
 						]),
 			],
@@ -548,9 +607,24 @@ export function verifiedBlueprint(blueprint: Blueprint, record: SetupRecord): Bl
 		lint: keep("lint"),
 		build: keep("build"),
 	};
+	// D-121: with no command that passes on the base, a test command that runs there and fails tests is every task's check.
+	if (kept.test.length + kept.lint.length + kept.build.length === 0) {
+		kept.test = failingOnBaseGates(blueprint, record);
+	}
 	const gates = new Set([...kept.test, ...kept.lint, ...kept.build]);
 	kept.junit = Object.fromEntries(Object.entries(blueprint.junit).filter(([command]) => gates.has(command)));
 	return kept;
+}
+
+/**
+ * The test commands in the file that run on the base and fail tests there, and that are the checks of every task because
+ * no command passes on the base (D-121). Empty when one does: then they are not gates, as any failing command is not.
+ */
+export function failingOnBaseGates(blueprint: Blueprint, record: SetupRecord): string[] {
+	const passing = (["test", "lint", "build"] as const).some((field) =>
+		blueprint[field].some((command) => isVerified(record, field, command)),
+	);
+	return passing ? [] : blueprint.test.filter((command) => failsOnBase(record, "test", command));
 }
 
 export function setupRecordPath(queueDir: string): string {
