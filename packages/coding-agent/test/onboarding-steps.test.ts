@@ -1,6 +1,7 @@
 import type { Api, Model } from "@relay/ai";
 import { describe, expect, it } from "vitest";
 import { defaultModelPerProvider } from "../src/core/model-resolver.js";
+import { taskLimitUsd } from "../src/core/relay-credits/limits.js";
 import type { AuthSelectorProvider } from "../src/modes/interactive/components/oauth-selector.js";
 import { onboardingConnectActions } from "../src/modes/interactive/components/onboarding-menu.js";
 import {
@@ -16,8 +17,10 @@ import {
 	previousOnboardingStep,
 	proposedSpendCap,
 	RECOMMENDED_CONNECT_PROVIDERS,
+	relayTaskLimitStatusLabel,
 	resumeOnboardingStep,
 	spendCapStatusLabel,
+	taskSpendStatusLabel,
 } from "../src/modes/interactive/onboarding-steps.js";
 
 function model(provider: string, id: string, overrides: Partial<Model<Api>> = {}): Model<Api> {
@@ -258,5 +261,30 @@ describe("the spend cap, set without asking", () => {
 		expect(spendCapStatusLabel(25)).toBe("cap $25 a task");
 		expect(spendCapStatusLabel(12.5)).toBe("cap $12.50 a task");
 		expect(spendCapStatusLabel(undefined)).toBeUndefined();
+	});
+
+	it("on Relay's own models with credits on, says the plan's task limit, never the $25 cap (pricing v5)", () => {
+		const cap = spendCapStatusLabel(FIRST_RUN_SPEND_CAP.perTaskUsd);
+		const label = (input: { provider: string | undefined; creditsOn: boolean; plan?: "free" | "pro" | "team" }) =>
+			taskSpendStatusLabel({
+				provider: input.provider,
+				creditsOn: input.creditsOn,
+				planLimitUsd: () => taskLimitUsd(input.plan ?? "free"),
+				onPlan: false,
+				capLabel: cap,
+			});
+		expect(label({ provider: "relay", creditsOn: true })).toBe("limit $0.50 a task");
+		expect(label({ provider: "relay", creditsOn: true, plan: "pro" })).toBe("limit $5 a task");
+		expect(label({ provider: "relay", creditsOn: true, plan: "team" })).toBe("limit $10 a task");
+		expect(relayTaskLimitStatusLabel(7.5)).toBe("limit $7.50 a task");
+		// Credits not sent for the account, or another provider: the person's own cap, as before.
+		expect(label({ provider: "relay", creditsOn: false })).toBe("cap $25 a task");
+		expect(label({ provider: "anthropic", creditsOn: true })).toBe("cap $25 a task");
+		expect(label({ provider: undefined, creditsOn: true })).toBe("cap $25 a task");
+		// On a Claude or ChatGPT plan nothing in dollars (decision 4), unless the chat runs on Relay's models.
+		const onPlan = (provider: string) =>
+			taskSpendStatusLabel({ provider, creditsOn: true, planLimitUsd: () => 0.5, onPlan: true, capLabel: cap });
+		expect(onPlan("anthropic")).toBeUndefined();
+		expect(onPlan("relay")).toBe("limit $0.50 a task");
 	});
 });

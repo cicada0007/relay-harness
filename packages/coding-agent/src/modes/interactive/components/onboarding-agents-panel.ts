@@ -119,7 +119,7 @@ class AgentsBody implements Component {
 					...(status.version ? { version: status.version } : {}),
 					signedIn: status.signedIn && status.notAccount !== true,
 					...(status.plan ? { plan: status.plan } : {}),
-					next: formatDetectedRow(name, status).next.replace(/^→ /u, ""),
+					next: formatDetectedRow(name, status, state.npmMissing === true).next.replace(/^→ /u, ""),
 				}),
 			);
 		}

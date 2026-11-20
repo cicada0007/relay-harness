@@ -33,6 +33,12 @@
  * changed, and `relay remote on` turns sync on at any time. The question
  * itself, what a no leaves behind and why nobody at a terminal is never asked
  * are all in `core/fleet/sync-offer.ts`. Sync stays off until somebody says yes.
+ *
+ * **Amendment, 20 Nov 2026 (pricing v5).** When relayevals.com sends credits for
+ * the account, the month is said in v5's words: cloud hours used of those
+ * included, the top-up minutes left, and the credits by kind (this month's,
+ * the bonus with its end, top-ups). Without credits the old sandbox-minutes
+ * section is printed unchanged.
  */
 
 import { parseArgs } from "node:util";
@@ -53,10 +59,14 @@ import {
 	type UpgradeTarget,
 	upgradePageUrl,
 } from "../core/relay-account/plan.js";
+import { minutesWords } from "../core/relay-account/plan-catalogue.js";
 import { signInFirstEnabled } from "../core/relay-account/sign-in-first.js";
 import { isRelayAccountLinked } from "../core/relay-account/store.js";
+import { cachedCredits, type RelayCredits } from "../core/relay-credits/credits.js";
+import { usd } from "../core/relay-credits/gateway.js";
 import { detectNoBrowser } from "../utils/headless.js";
 import { openUrl } from "../utils/open-url.js";
+import { dayWords } from "./plan-screens/credits-sheet.js";
 import { cliPaint, type Paint, paintLine, statusLine, whereWords } from "./plan-screens/paint.js";
 import { usageParts } from "./plan-screens/plans-sheet.js";
 import { checkoutLines, pickerLines } from "./plan-screens/upgrade-sheet.js";
@@ -84,7 +94,11 @@ export async function runPlanCommand(args: string[], options: PlanCommandOptions
 		log(JSON.stringify(planJson(state), null, 2));
 		return 0;
 	}
-	for (const line of planLines(state)) {
+	// Pricing v5: the credits the plan's answer carried, or the ones this machine last read for the account.
+	const credits = options.credits
+		? await options.credits()
+		: (state.plan.credits ?? cachedCredits(options.agentDir ?? getAgentDir())?.credits);
+	for (const line of planLines(state, credits ?? undefined)) {
 		log(line);
 	}
 	/* D-64's second moment. The trial begins on the server, the first time the account's plan is
@@ -103,6 +117,8 @@ export interface PlanCommandOptions extends SyncOfferOptions {
 	log?: (line: string) => void;
 	/** Reads the plan; tests pass a stand-in so nothing is asked over the network. */
 	plan?: (options: { refresh: boolean }) => Promise<PlanState>;
+	/** The account's credits (pricing v5); undefined while the site sends none. Tests pass a stand-in. */
+	credits?: () => Promise<RelayCredits | undefined>;
 }
 
 /**
@@ -135,7 +151,11 @@ export function planJson(state: PlanState): Record<string, unknown> {
 	};
 }
 
-export function planLines(state: PlanState): string[] {
+/**
+ * Every line `relay plan` prints. With `credits` (the site sends them: pricing v5) the month is said in cloud hours,
+ * top-up minutes and credits; without, in the sandbox minutes and packs it always was.
+ */
+export function planLines(state: PlanState, credits?: RelayCredits): string[] {
 	const { plan } = state;
 	const lines = [
 		`Plan: ${describePlan(state)}`,
@@ -150,6 +170,15 @@ export function planLines(state: PlanState): string[] {
 		`  models       ${plan.limits.router ? "a model for each task, with one model planning and reviewing" : `one model for every task (${PLAN_LABELS.pro} chooses per task)`}`,
 		`  checks       ${plan.limits.sandboxChecks ? "in Relay sandboxes, falling back to this machine" : `on this machine (${PLAN_LABELS.pro} runs them in Relay sandboxes)`}`,
 	);
+	if (credits) {
+		lines.push(...v5MonthLines(state, credits));
+		lines.push(
+			"",
+			plan.plan === "free" ? `Start Pro:    ${APP_NAME} upgrade` : `Billing:      ${APP_NAME} downgrade`,
+			`Top up:       ${APP_NAME} topup`,
+		);
+		return lines;
+	}
 	if (plan.sandbox) {
 		const { usedMinutes, allowanceMinutes, packMinutes, availableMinutes, overageCapMinutes } = plan.sandbox;
 		lines.push(
@@ -162,6 +191,49 @@ export function planLines(state: PlanState): string[] {
 		);
 	}
 	lines.push("", plan.plan === "free" ? `Start Pro:    ${APP_NAME} upgrade` : `Billing:      ${APP_NAME} downgrade`);
+	return lines;
+}
+
+/**
+ * Pricing v5's month (20 Nov 2026): the cloud hours used of those included, the top-up minutes left, and the credits by
+ * kind in the order they are spent. A credit is a dollar.
+ *
+ *     Cloud hours this month:
+ *       used         1h 10m of 5h included · resets Dec 20
+ *       top-ups      2h 55m of cloud time left from top-ups · never expires
+ *
+ *     Credits: $37.40 (1 credit = $1), for Relay's models and cloud time past the month's hours
+ *       this month   $8.00 · refills Dec 20 · doesn't roll over
+ *       bonus        $10.00 · ends Dec 4 · used second
+ *       top-ups      $19.40 · never expire · used last
+ */
+function v5MonthLines(state: PlanState, credits: RelayCredits): string[] {
+	const lines: string[] = [];
+	const sandbox = state.plan.sandbox;
+	const refills = credits.refillsOn ? dayWords(credits.refillsOn) : undefined;
+	if (sandbox) {
+		lines.push(
+			"",
+			"Cloud hours this month:",
+			`  used         ${minutesWords(sandbox.usedMinutes)} of ${minutesWords(sandbox.allowanceMinutes)} included${refills ? ` · resets ${refills}` : ""}`,
+			`  top-ups      ${minutesWords(sandbox.packMinutes)} of cloud time left from top-ups · never expires`,
+			"When the month's hours and top-up time are gone, checks run on this machine and the run report says so.",
+		);
+	}
+	lines.push(
+		"",
+		`Credits: ${usd(credits.balance)} (1 credit = $1), for Relay's models and cloud time past the month's hours`,
+		`  this month   ${usd(credits.byKind.monthly)}${refills ? ` · refills ${refills}` : ""} · doesn't roll over`,
+	);
+	if (credits.byKind.gift > 0 || credits.welcome) {
+		// The bonus's own end; else the next credits to end, unless that is only the month's refill.
+		const soonest = credits.soonestExpiry?.at;
+		const end = credits.welcome?.expiresAt ?? (soonest && soonest !== credits.refillsOn ? soonest : undefined);
+		lines.push(
+			`  bonus        ${usd(credits.byKind.gift)} · ${end ? `ends ${dayWords(end)}` : "good for 30 days"} · used second`,
+		);
+	}
+	lines.push(`  top-ups      ${usd(credits.byKind.topup)} · never expire · used last`);
 	return lines;
 }
 

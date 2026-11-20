@@ -732,6 +732,56 @@ describe("relay agents list|add", () => {
 		]);
 	});
 
+	it("add on a machine with no npm says it needs Node.js and runs nothing (20 Nov 2026)", async () => {
+		const printed: string[] = [];
+		const asked: string[] = [];
+		const { ports, calls } = agentsPorts({ claude: [CLAUDE_READY], codex: [CODEX_MISSING] });
+		const code = await runAgentsCommand(["add", "codex"], {
+			log: (line) => printed.push(line),
+			ports: { ...ports, npmFound: async () => false },
+			declared: async () => ({ agents: [], problems: [] }),
+			interactive: true,
+			relayModels: () => true,
+			ask: async (question) => {
+				asked.push(question);
+				return true;
+			},
+		});
+		expect(code).toBe(1);
+		expect(asked).toEqual([]);
+		expect(calls).toEqual([]);
+		expect(printed).toEqual([
+			"✗ codex needs Node.js to install, and npm isn't on this machine · get Node.js from nodejs.org, then relay agents add codex",
+			"Relay's own models need no agent: your tasks run on them meanwhile.",
+		]);
+		// With nobody at the terminal, Node.js comes first in what to run.
+		const steps: string[] = [];
+		await runAgentsCommand(["add", "codex"], {
+			log: (line) => steps.push(line),
+			ports: { ...ports, npmFound: async () => false },
+			declared: async () => ({ agents: [], problems: [] }),
+			interactive: false,
+		});
+		expect(steps.slice(0, 3)).toEqual([
+			"codex isn't connected. In a terminal, run:",
+			"  install Node.js from https://nodejs.org (it comes with npm)",
+			"  npm i -g @openai/codex",
+		]);
+		// npm vanishing mid-install is said the same way, never as "Executable not found".
+		const said: string[] = [];
+		await runAgentsCommand(["add", "codex"], {
+			log: (line) => said.push(line),
+			ports: { ...ports, install: async () => ({ ok: false, ms: 0, tail: 'Executable not found in $PATH: "npm"' }) },
+			declared: async () => ({ agents: [], problems: [] }),
+			interactive: true,
+			relayModels: () => false,
+			ask: async () => true,
+		});
+		expect(said).toEqual([
+			"✗ codex needs Node.js to install, and npm isn't on this machine · get Node.js from nodejs.org, then relay agents add codex",
+		]);
+	});
+
 	it("add when both are connected, and a no to the install", async () => {
 		const both = agentsPorts({ claude: [CLAUDE_READY], codex: [CODEX_READY] });
 		const printed: string[] = [];
