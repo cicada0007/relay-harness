@@ -1,8 +1,0 @@
-- Fixed the stop card of a task on Relay's models that reached its spend limit: it now names the limit the task card showed ("$0.50"), not a smaller share of it ("$0.40"), says "Go on with a $1.50 limit · on your Relay credits" and "To go on", marks the agent "stopped at the spend limit" instead of "proof failed", and no longer mentions a 5-hour window or `relay queue budget`, which could not raise the limit.
-- Added `relay retry <task> --limit <usd>`: goes on from a task's spend limit on Relay's models with a higher one, which then becomes your limit for each task (paid plans).
-- Fixed the proven card listing the proof command Relay had just run and seen pass (`python3 -m unittest`) under "Not verified".
-- Fixed the line under a chat reply saying "nothing was changed" right above "1 file changed" when the reply edited a file through the Python kernel; it now says "1 file changed".
-- Relay's own files in `.relay/` (its blueprint and .gitignore) no longer count as your uncommitted changes, so tasks stop asking about "2 uncommitted changes" after the first one.
-- First run: a long repository path no longer runs into its branch in Pick a repo, and "Relay's models · ready" is said once.
-- Python projects with `test_*.py` files and no pyproject or setup.cfg now get `python3 -m unittest` as their test command, and when no test command is found Relay says no tests were run instead of "setup found no failing tests".
-- Out of Relay credits in the chat now reads "Out of Relay credits · relay topup adds more · your own plan or key still works", and the status line shows the empty balance at once instead of the last one read.
