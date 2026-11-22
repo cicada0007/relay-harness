@@ -86,11 +86,14 @@ export const SIGN_IN_TO_RELAY_LINES = [
 	"Those stay with claude and codex, and Relay never sees them.",
 ] as const;
 
-/** The line under the stepper on #244's Connect AI and model screens, whose lists read Esc as "not now". */
-function connectHint(): string {
+/**
+ * The keys on #244's Connect AI and model screens, whose lists read Esc as "not now". Connect AI is the first thing first
+ * run asks after the sign-in (auto setup, 23 Nov 2026), so it has nothing to go back to; the model goes back to it.
+ */
+function connectKeys(step: OnboardingStep): string {
 	const backKey = keyText("app.modal.back", { primaryOnly: true });
 	const cancelKey = keyText("tui.select.cancel", { primaryOnly: true });
-	return `${backKey} back · ${cancelKey} not now · ctrl+c quit (nothing half-done is kept)`;
+	return `enter continue${step === "choose" ? ` · ${backKey} back` : ""} · ${cancelKey} not now · ctrl+c quit (nothing half-done is kept)`;
 }
 
 export interface OnboardingMenuOptions {
@@ -220,7 +223,6 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 		this.header = new OnboardingHeaderComponent({
 			version: options.version ?? VERSION,
 			getStage: () => stageOfStep(this.activeStep),
-			getHint: () => (this.activeStep === "connect" || this.activeStep === "choose" ? connectHint() : undefined),
 			showBanner: options.showBanner === true,
 			motion: options.motion ?? "full",
 			...(bodyRows ? { getRows: bodyRows } : {}),
@@ -392,6 +394,8 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 	private keysText(): string {
 		const body = this.activeBody as { keys?: () => string };
 		if (typeof body.keys === "function") return body.keys();
+		// Connect AI and the model, whose lists read Esc as "not now".
+		if (this.activeStep === "connect" || this.activeStep === "choose") return connectKeys(this.activeStep);
 		return firstRunKeys(true);
 	}
 

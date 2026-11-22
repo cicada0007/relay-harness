@@ -22,8 +22,6 @@ export interface OnboardingHeaderOptions {
 	version: string;
 	/** The stage the screen is on. */
 	getStage: () => FirstRunStage;
-	/** A line of keys under the welcome, for screens whose own lists say nothing of first run's keys. */
-	getHint?: () => string | undefined;
 	/** A fresh first run (not a resume): the banner plays on its first screen. */
 	showBanner: boolean;
 	motion: MotionMode;
@@ -100,8 +98,6 @@ export class OnboardingHeaderComponent implements Component {
 			}
 			lines.push("");
 		}
-		const hint = this.options.getHint?.();
-		if (hint) lines.push(...wrapTextWithAnsi(`  ${theme.fg("muted", hint)}`, safe), "");
 		return lines;
 	}
 }
