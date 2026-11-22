@@ -1,14 +1,14 @@
 /**
  * The top of every first-run screen (O03): on a fresh first run's first screen, the welcome banner (the capsule, 15
- * frames at 10 a second, any key skips it, settled after 1.5 s) with "Welcome to Relay" and what Relay does; then, on
- * every screen, the four-stage stepper with what is left on the right.
+ * frames at 10 a second, any key skips it, settled after 1.5 s) with "Welcome to Relay" and what Relay does. Since 23 Nov
+ * 2026 first run sets itself up (auto-setup.ts), so there is no stepper: no steps are left to count.
  *
  * The banner is never drawn on a resume or after the first stage, and gives way on a short terminal: under 34 rows the
  * capsule goes, under 26 the welcome folds into one line, so 80×24 still shows the sign-in in full.
  */
 
-import { type Component, visibleWidth, wrapTextWithAnsi } from "@relay/tui";
-import { stepperNote, stepperRow, welcomeBanner, welcomeRows } from "../onboarding-canvas.js";
+import { type Component, wrapTextWithAnsi } from "@relay/tui";
+import { welcomeBanner, welcomeRows } from "../onboarding-canvas.js";
 import {
 	BANNER_FRAME_MS,
 	BANNER_FRAMES,
@@ -22,10 +22,6 @@ export interface OnboardingHeaderOptions {
 	version: string;
 	/** The stage the screen is on. */
 	getStage: () => FirstRunStage;
-	/** In place of the time left: "your rules", "Setup done in 2m 10s". */
-	getNote?: () => string | undefined;
-	/** A line of keys under the stepper, for screens whose own lists say nothing of first run's keys. */
-	getHint?: () => string | undefined;
 	/** A fresh first run (not a resume): the banner plays on its first screen. */
 	showBanner: boolean;
 	motion: MotionMode;
@@ -102,16 +98,6 @@ export class OnboardingHeaderComponent implements Component {
 			}
 			lines.push("");
 		}
-		lines.push(...this.stepperLines(stage, safe));
-		const hint = this.options.getHint?.();
-		if (hint) lines.push(...wrapTextWithAnsi(`  ${theme.fg("muted", hint)}`, safe));
-		lines.push("");
 		return lines;
-	}
-
-	private stepperLines(stage: FirstRunStage, width: number): string[] {
-		const row = stepperRow(stage, this.options.getNote?.() ?? stepperNote(stage));
-		if (visibleWidth(row) <= width) return [row];
-		return wrapTextWithAnsi(row, width);
 	}
 }

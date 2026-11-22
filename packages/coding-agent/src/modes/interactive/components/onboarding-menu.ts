@@ -2,11 +2,9 @@ import type { Api, Model } from "@relay/ai";
 import { type Component, Container, type Focusable, getKeybindings, type TUI, visibleWidth } from "@relay/tui";
 import { VERSION } from "../../../config.js";
 import type { AuthStorage } from "../../../core/auth-storage.js";
-import type { FoundAi } from "../../../core/found-ai.js";
-import { foundAiLine } from "../../../core/found-ai.js";
 import type { ModelRegistry } from "../../../core/model-registry.js";
 import type { SignInProvider } from "../../../core/relay-account/device-login.js";
-import { firstRunKeys, keysRow } from "../onboarding-canvas.js";
+import { firstRunKeys, ink, keysRow } from "../onboarding-canvas.js";
 import { type MotionMode, stageOfStep } from "../onboarding-stepper.js";
 import {
 	API_KEY_ROW,
@@ -17,7 +15,6 @@ import {
 	OWN_AI_PRIVACY,
 	RELAY_MODELS_PRIVACY,
 } from "../onboarding-steps.js";
-import { FoundAiQuestionComponent } from "./found-ai-question.js";
 import { keyText } from "./keybinding-hints.js";
 import { getMenuPanelInnerWidth } from "./menu-panel.js";
 import { ModelSelectorComponent } from "./model-selector.js";
@@ -86,14 +83,17 @@ export function onboardingConnectActions(withClaudePlan: boolean): ReadonlyArray
 export const SIGN_IN_TO_RELAY_TITLE = "Sign in to Relay";
 export const SIGN_IN_TO_RELAY_LINES = [
 	"Your Relay account holds your plan and the GitHub app. It's separate from your Claude and ChatGPT logins.",
-	"Those stay with claude and codex (next step), and Relay never sees them.",
+	"Those stay with claude and codex, and Relay never sees them.",
 ] as const;
 
-/** The line under the stepper on #244's Connect AI and model screens, whose lists read Esc as "not now". */
-function connectHint(): string {
+/**
+ * The keys on #244's Connect AI and model screens, whose lists read Esc as "not now". Connect AI is the first thing first
+ * run asks after the sign-in (auto setup, 23 Nov 2026), so it has nothing to go back to; the model goes back to it.
+ */
+function connectKeys(step: OnboardingStep): string {
 	const backKey = keyText("app.modal.back", { primaryOnly: true });
 	const cancelKey = keyText("tui.select.cancel", { primaryOnly: true });
-	return `${backKey} back · ${cancelKey} not now · ctrl+c quit (nothing half-done is kept)`;
+	return `enter continue${step === "choose" ? ` · ${backKey} back` : ""} · ${cancelKey} not now · ctrl+c quit (nothing half-done is kept)`;
 }
 
 export interface OnboardingMenuOptions {
@@ -123,8 +123,6 @@ export interface OnboardingMenuOptions {
 	onApiKey: () => void;
 	/** The Claude Pro/Max row, first in the list; set only while that route is on. */
 	onClaudePlan?: () => void;
-	/** "Enter use it" on the AI this computer already has. */
-	onUseFound: (found: FoundAi) => void;
 	/** Set where no browser can be used: the sign-in lists put device codes first and say why (PROV-06). */
 	noBrowserSubtitle?: string;
 	/** A line under the welcome, on its own: the anonymous counts' one-time notice (D-72). */
@@ -144,8 +142,6 @@ export interface OnboardingMenuOptions {
 	/** A fresh first run (not a resume): the welcome banner plays on its first screen (O03). */
 	showBanner?: boolean;
 	motion?: MotionMode;
-	/** "Setup done in 2m 10s" and the like, in place of the stepper's time left. */
-	getStepperNote?: () => string | undefined;
 	/** Where Relay is, on the right of the keys row: "~ · relay 0.6.122", "~/code/scriptonia · main". */
 	getWhere?: () => string;
 	/**
@@ -155,8 +151,33 @@ export interface OnboardingMenuOptions {
 	inline?: boolean;
 }
 
-/** What Connect AI shows: the one question while looking or once something was found, or the short list. */
-type ConnectView = "question" | "list" | "all";
+/** What Connect AI shows: the short list, or every provider. */
+type ConnectView = "list" | "all";
+
+/**
+ * While first run sets itself up (auto-setup.ts): the header and one line saying what it is doing, with no question
+ * and no keys but quitting.
+ */
+class FirstRunWorkingBody implements Component, Focusable {
+	focused = false;
+
+	constructor(
+		private readonly header: Component,
+		private readonly line: string,
+	) {}
+
+	invalidate(): void {}
+
+	keys(): string {
+		return "ctrl+c quit";
+	}
+
+	render(width: number): string[] {
+		return [...this.header.render(width), `  ${ink.dim(this.line)}`];
+	}
+
+	handleInput(): void {}
+}
 
 /**
  * First run as one mounted overlay whose body is swapped per step, exactly as ConfigurationMenuComponent swaps tabs.
@@ -165,7 +186,6 @@ type ConnectView = "question" | "list" | "all";
  */
 export class OnboardingMenuComponent extends Container implements Focusable {
 	private readonly bodies: {
-		question: FoundAiQuestionComponent;
 		connect: OAuthSelectorComponent;
 		connectAll: OAuthSelectorComponent;
 		choose: ModelSelectorComponent;
@@ -176,8 +196,9 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 	/** The stepper and, on a fresh first run's first screen, the welcome banner (O03). */
 	readonly header: OnboardingHeaderComponent;
 	private activeStep: OnboardingStep;
-	private connectView: ConnectView = "question";
-	private found: FoundAi | undefined;
+	private connectView: ConnectView = "list";
+	/** Set while first run decides something by itself; any step opened after it takes its place. */
+	private working: FirstRunWorkingBody | undefined;
 	private showingAllModels = false;
 	private readonly completed = new Set<OnboardingStep>();
 	private _focused = false;
@@ -202,8 +223,6 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 		this.header = new OnboardingHeaderComponent({
 			version: options.version ?? VERSION,
 			getStage: () => stageOfStep(this.activeStep),
-			getNote: () => options.getStepperNote?.(),
-			getHint: () => (this.activeStep === "connect" || this.activeStep === "choose" ? connectHint() : undefined),
 			showBanner: options.showBanner === true,
 			motion: options.motion ?? "full",
 			...(bodyRows ? { getRows: bodyRows } : {}),
@@ -222,16 +241,6 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 		const connectTitle = signInFirst ? CONNECT_AI_TITLE : firstRunWelcome(VERSION);
 		const connectSubtitle = `${CONNECT_AI_SUBTITLE}${options.noBrowserSubtitle ? ` ${options.noBrowserSubtitle}` : ""}${options.welcomeNotice && !signInFirst ? `\n\n${options.welcomeNotice}` : ""}`;
 
-		const question = new FoundAiQuestionComponent({
-			header: stepBar,
-			title: connectTitle,
-			subtitle: connectSubtitle,
-			onUse: () => {
-				if (this.found) options.onUseFound(this.found);
-			},
-			onOther: () => this.showConnect("list"),
-			onCancel: options.onCancel,
-		});
 		const connect = new OAuthSelectorComponent(
 			"login",
 			options.authStorage,
@@ -326,17 +335,16 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 					openBrowser: options.relayOpenBrowser ?? true,
 				})
 			: undefined;
-		this.bodies = { question, connect, connectAll, choose, relay };
+		this.bodies = { connect, connectAll, choose, relay };
 		this.addChild(this.activeBody);
 	}
 
 	private get activeBody(): Component & Focusable {
+		if (this.working) return this.working;
 		const custom = this.stepBodies.get(this.activeStep);
 		if (custom) return custom;
-		if (this.activeStep === "connect") {
-			if (this.connectView === "question") return this.bodies.question;
+		if (this.activeStep === "connect")
 			return this.connectView === "all" ? this.bodies.connectAll : this.bodies.connect;
-		}
 		if (this.activeStep === "choose") return this.bodies.choose;
 		// The email way asks its address and code in place: the sign-in screen that has the input for them.
 		if (this.firstRunSignIn && this.firstRunSignIn.getState().phase !== "email") return this.firstRunSignIn;
@@ -386,6 +394,8 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 	private keysText(): string {
 		const body = this.activeBody as { keys?: () => string };
 		if (typeof body.keys === "function") return body.keys();
+		// Connect AI and the model, whose lists read Esc as "not now".
+		if (this.activeStep === "connect" || this.activeStep === "choose") return connectKeys(this.activeStep);
 		return firstRunKeys(true);
 	}
 
@@ -404,7 +414,7 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 		return this.activeStep;
 	}
 
-	/** What Connect AI shows: "question" (looking, or something found), "list" (three and Other…) or "all". */
+	/** What Connect AI shows: "list" (three and Other…) or "all". */
 	getConnectView(): ConnectView {
 		return this.connectView;
 	}
@@ -419,15 +429,24 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 	}
 
 	setActiveStep(step: OnboardingStep): void {
-		if (step === this.activeStep) return;
+		if (step === this.activeStep && !this.working) return;
 		this.swapBody(() => {
+			this.working = undefined;
 			this.activeStep = step;
+		});
+	}
+
+	/** First run is deciding something by itself (auto-setup.ts): one line under the header, nothing to answer. */
+	showWorking(line: string): void {
+		this.swapBody(() => {
+			this.working = new FirstRunWorkingBody(this.header, line);
 		});
 	}
 
 	/** Opens one of the redesign's own steps (agents, repo, prefs) on the screen the flow made for it. */
 	showStepBody(step: OnboardingStep, body: Component & Focusable): void {
 		this.swapBody(() => {
+			this.working = undefined;
 			this.stepBodies.set(step, body);
 			this.activeStep = step;
 		});
@@ -438,20 +457,6 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 		this.header.dispose();
 	}
 
-	/**
-	 * What looking at this computer found: an AI to offer in one question, or nothing, and the short list instead. Until
-	 * this is called Connect AI says it is looking.
-	 */
-	setFound(found: FoundAi | undefined): void {
-		this.found = found;
-		if (found) {
-			this.bodies.question.setState({ phase: "found", line: foundAiLine(found) });
-			if (this.connectView !== "question") this.options.requestRender();
-			return;
-		}
-		if (this.connectView === "question") this.showConnect("list");
-	}
-
 	private showConnect(view: ConnectView): void {
 		this.swapBody(() => {
 			this.connectView = view;
@@ -460,7 +465,7 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 
 	/** Tab: between the short list and every provider, or between the recommended models and every model. */
 	private toggleBreadth(): void {
-		if (this.activeStep === "connect" && this.connectView !== "question") {
+		if (this.activeStep === "connect") {
 			this.showConnect(this.connectView === "all" ? "list" : "all");
 			return;
 		}
@@ -520,6 +525,8 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 			this.header.skipBanner();
 			return;
 		}
+		// Deciding by itself: nothing to answer, and nothing to go back to.
+		if (this.working) return;
 		if (this.stepBodies.has(this.activeStep)) {
 			this.activeBody.handleInput?.(keyData);
 			return;
@@ -529,13 +536,9 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 			return;
 		}
 		if (kb.matches(keyData, "app.modal.back")) {
-			// Back from every provider, or from the short list to the question that offered something found.
+			// Back from every provider to the short list.
 			if (this.activeStep === "connect" && this.connectView === "all") {
 				this.showConnect("list");
-				return;
-			}
-			if (this.activeStep === "connect" && this.connectView === "list" && this.found) {
-				this.showConnect("question");
 				return;
 			}
 			this.options.onBack();

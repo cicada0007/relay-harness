@@ -8,66 +8,36 @@ import { isRelayModelProvider } from "../../core/relay-credits/gateway.js";
 import type { AuthSelectorProvider } from "./components/oauth-selector.js";
 
 /**
- * The decisions first-run onboarding walks a person through, in order. Since 24 Oct 2026 (D-81's amendment), the
- * fewest steps from `relay` to a first task:
+ * The steps first run can show, in order. Since 23 Nov 2026 (auto-setup.ts) it sets itself up, and a step is shown only
+ * when nothing can answer it for the person:
  *
- * 1. The Relay account ("relay"), first, with sign in first on (the default): "Sign in to start. It's free." and
- *    three ways in by name, Continue with GitHub, Google or Agent ID (↑↓ or 1–3, Enter). It is required since 12 Nov
- *    2026: there is no "Not now", Esc only stops a sign-in in flight, and Ctrl+C quits (`RelaySignInOptions.required`).
- * 2. Connect AI ("connect"): an AI this computer already has is found and offered in one question (core/found-ai.ts);
- *    otherwise three choices and Other….
- * 3. The model ("choose") only when one cannot be chosen for the person: the AI's recommended model is taken otherwise.
+ * 1. The Relay account ("relay"), on a machine not signed in, with sign in first on (the default): the sign-in starts
+ *    by itself and opens the browser, where the person approves it. It is required (`RelaySignInOptions.required`).
+ * 2. Connect AI ("connect"), only when this computer has no AI to use and Relay's models are not on for the account:
+ *    one list (Claude Pro/Max, ChatGPT, an API key, Other…).
+ * 3. The model ("choose"), only when one cannot be chosen for the AI connected.
  *
- * No spend-cap question and no last screen: the cap is set to $25 a task and $100 a day without asking, unless one is
- * set already, and shown in the status line ("cap $25 a task"); first run ends in the chat, on a first task.
+ * The agents (claude and codex), the repository and its rules are no steps any more: claude and codex are used when
+ * they are signed in, the repository is the folder Relay started in, and the rules keep their defaults. No spend-cap
+ * question: the cap is set without asking where one applies, and /settings changes it.
  *
- * With sign in first off (RELAY_SIGN_IN_FIRST=0), D-71's order stands: connect AI and the model first, then the
- * optional Relay account ("Later"), shown only to a machine not signed in.
- *
- * **Amendment, 30 Oct 2026 (the redesign's O03–O09).** First run is four stages on one stepper (onboarding-stepper.ts):
- * Sign in ("relay", required, no skip), Connect agents ("agents": claude and codex, each with its own login, then a
- * quick check; "connect" and "choose" follow only when Relay's own chat still has no AI), Pick a repo ("repo", with a
- * run of its proof commands on main, then "prefs": the rules written to .relay/config.toml and the one telemetry
- * notice), and the first task in the chat. No dollar cap is written for a plan sign-in (decision 4): a task's budget is
- * a % of the plan's 5-hour window; the $25/$100 cap stays only when the chat runs on an API key.
+ * With sign in first off (RELAY_SIGN_IN_FIRST=0) the Relay account is no step: D-71 asks for it after $20 of work.
  */
-export const ONBOARDING_STEPS = ["connect", "choose", "relay", "agents", "repo", "prefs"] as const;
+export const ONBOARDING_STEPS = ["relay", "connect", "choose"] as const;
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 
-/**
- * The steps this machine's first run walks. With sign in first (D-81, the default) a machine that is not signed in
- * starts with the Relay account; off, it ends with it; a machine signed in never sees it.
- */
+/** The steps this machine's first run can show: the Relay account first only when it is needed and asked for first. */
 export function onboardingSteps(signedInToRelay: boolean, signInFirst = false): OnboardingStep[] {
-	const middle: OnboardingStep[] = ["agents", "connect", "choose", "repo", "prefs"];
-	if (signedInToRelay) return middle;
-	return signInFirst ? ["relay", ...middle] : [...middle, "relay"];
-}
-
-/** The step after `step` in this run's order, if any. */
-export function nextOnboardingStep(
-	steps: ReadonlyArray<OnboardingStep>,
-	step: OnboardingStep,
-): OnboardingStep | undefined {
-	const index = steps.indexOf(step);
-	return index >= 0 ? steps[index + 1] : undefined;
-}
-
-/** The step before `step` in this run's order, if any. */
-export function previousOnboardingStep(
-	steps: ReadonlyArray<OnboardingStep>,
-	step: OnboardingStep,
-): OnboardingStep | undefined {
-	const index = steps.indexOf(step);
-	return index > 0 ? steps[index - 1] : undefined;
+	const rest: OnboardingStep[] = ["connect", "choose"];
+	return signedInToRelay || !signInFirst ? rest : ["relay", ...rest];
 }
 
 export interface OnboardingFlowOutcome {
-	/** Reached the end: connected (and signed in, or put off on purpose). */
+	/** Reached the end: an AI is set up (or was asked for and put off), and the machine is signed in. */
 	completed: boolean;
 	/**
-	 * Put off on purpose: Esc ("not now"). Settles first run as surely as finishing it does; only leaving part-way (the
-	 * terminal closed) brings it back at the same step.
+	 * Put off on purpose: Esc ("not now") on Connect AI. Settles first run as surely as finishing it does; only leaving
+	 * part-way (the terminal closed) brings it back.
 	 */
 	notNow: boolean;
 	/** Furthest step reached, so an abort says where the person gave up. */
@@ -76,39 +46,12 @@ export interface OnboardingFlowOutcome {
 	providerConnected: boolean;
 }
 
-export function isOnboardingStep(value: unknown): value is OnboardingStep {
-	return ONBOARDING_STEPS.some((step) => step === value);
-}
-
 /**
- * Where first run opens: the step it was left on, when that step still makes sense, else the first one it needs.
- *
- * Every step after "connect" needs a model provider; one signed out since opens on "connect" instead. With nothing
- * saved, a provider already there (a key in the environment, a sign-in from before) still opens on "connect", where
- * it is found and offered in one question. A step this run does not walk (the Relay account, on a machine signed in
- * since it was left there), or one from an older first run (its spend cap and last screen), opens on the next one it
- * does.
- *
- * With sign in first (D-81) the run starts with the Relay account, and opens there unless it was left on a later step.
+ * Where first run opens: the Relay account while it is needed, else the AI, which is decided again from what this
+ * computer has now. A step saved by an older first run (the agents, the repo, its rules, the spend cap) opens there too.
  */
-export function resumeOnboardingStep(
-	saved: string | undefined,
-	hasProvider: boolean,
-	steps: ReadonlyArray<OnboardingStep> = ONBOARDING_STEPS,
-): OnboardingStep {
-	const first = steps[0] ?? "agents";
-	if (first === "relay" && (saved === undefined || saved === "relay" || !isOnboardingStep(saved))) return "relay";
-	if (saved === undefined) return first;
-	// An older first run's spend cap or last screen came after the model: the repo is next when there is an AI.
-	if (!isOnboardingStep(saved)) {
-		if (!hasProvider) return steps.includes("agents") ? "agents" : "connect";
-		return steps.includes("repo") ? "repo" : steps.at(-1) === "relay" ? "relay" : "choose";
-	}
-	// A step this run does not walk (the Relay account, on a machine signed in since): its first.
-	if (!steps.includes(saved)) return first;
-	// The model needs an AI; the agents, the repo and its rules do not.
-	if (saved === "choose" && !hasProvider) return "connect";
-	return saved;
+export function resumeOnboardingStep(steps: ReadonlyArray<OnboardingStep> = ONBOARDING_STEPS): OnboardingStep {
+	return steps[0] === "relay" ? "relay" : "connect";
 }
 
 /** First run's welcome line (PLAN F1), in the terminal and in the panel's Get started. */
