@@ -8,7 +8,7 @@
 //   - the download's bar: %, MB/s and the seconds left, from the bytes on disk and the server's length;
 //   - the capsule: arrows that move with the frame, and a still ● under reduced motion (the spinner too);
 //   - the block: 11 rows in a wide terminal, 6 in a narrow one, each inside the terminal's width;
-//   - "Set up now?": 1 or Enter sets up now, 2, s or Esc leaves it for later, read from the terminal device;
+//   - no "Set up now?" (23 Nov 2026): in a terminal relay starts right away, whatever keys are waiting, and says so;
 //   - the count left for Relay: one line per install, the last 20 kept, Ctrl+C as INSTALL_CANCELLED, nothing at all
 //     under DO_NOT_TRACK=1 or with telemetry off in Relay's settings.
 import { spawnSync } from "node:child_process";
@@ -253,15 +253,13 @@ printf '%s' "$relay_frame_text"`);
 		check(block.out.includes("✓ Found macOS 15"), `${cols} columns: expected a done step\n${block.out}`);
 	}
 
-	// ── "Set up now?" (O02), read from the terminal device ──
-	for (const [label, bytes, expected] of [
-		["1", Buffer.from("1"), "now"],
-		["Enter", Buffer.from("\n"), "now"],
-		["2", Buffer.from("2"), "later"],
-		["s", Buffer.from("s"), "later"],
-		["Esc", Buffer.from([0x1b]), "later"],
+	// ── no "Set up now?" (23 Nov 2026): in a terminal relay starts right away, and no key is read ──
+	for (const [label, bytes] of [
+		["nothing typed", Buffer.from("")],
+		["2", Buffer.from("2")],
+		["Esc", Buffer.from([0x1b])],
 	]) {
-		const device = join(root, `keys-${label}`);
+		const device = join(root, `keys-${label.replace(/\s+/gu, "-")}`);
 		writeFileSync(device, bytes);
 		const answer = run(
 			`
@@ -272,13 +270,18 @@ relay_ask_setup
 printf 'ANSWER %s\\n' "$relay_setup_answer"`,
 			{ RELAY_INSTALLER_TTY: device, RELAY_INSTALL_HOLD: "0" },
 		);
-		check(answer.out.includes(`ANSWER ${expected}`), `"Set up now?" with ${label}: expected ${expected}\n${answer.out}`);
+		check(answer.out.includes("ANSWER now"), `no question, with ${label} typed: expected relay to start\n${answer.out}`);
 		check(
-			answer.out.includes("Set up now? About 2 min: sign in, Relay's models or claude/codex, pick a repo.") &&
-				answer.out.includes("1. Set up now") &&
-				answer.out.includes("2. Later — run relay any time"),
-			`"Set up now?": expected the O02 copy\n${answer.out}`,
+			answer.out.includes("Starting relay · approve the sign-in in your browser; it sets up the rest") &&
+				!answer.out.includes("Set up now?"),
+			`no question: expected the one line that says relay is starting\n${answer.out}`,
 		);
+	}
+	{
+		const later = run(`relay_live=1; relay_ask_setup; printf 'ANSWER %s\\n' "$relay_setup_answer"`, {
+			RELAY_INSTALL_SETUP: "later",
+		});
+		check(later.out.trim() === "ANSWER later", `RELAY_INSTALL_SETUP=later: expected later without asking\n${later.out}`);
 	}
 	// ── what relay's first run reads its keys from: never the /dev/tty alias when the terminal can be named ──
 	{

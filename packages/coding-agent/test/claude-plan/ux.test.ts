@@ -498,7 +498,6 @@ describe("first run", () => {
 			onSelectProvider: () => {},
 			onApiKey: () => {},
 			...(onClaudePlan ? { onClaudePlan } : {}),
-			onUseFound: () => {},
 			onSelectModel: () => {},
 			onRelayAction: () => {},
 			onBack: () => {},
@@ -506,7 +505,6 @@ describe("first run", () => {
 			onLeave: () => {},
 		});
 		// Nothing found on this computer: the short list.
-		built.setFound(undefined);
 		return built;
 	}
 

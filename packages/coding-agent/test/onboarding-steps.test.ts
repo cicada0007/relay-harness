@@ -11,10 +11,7 @@ import {
 	FIRST_RUN_SPEND_CAP,
 	getConnectProviderOptions,
 	getRecommendedModels,
-	nextOnboardingStep,
-	ONBOARDING_STEPS,
 	onboardingSteps,
-	previousOnboardingStep,
 	proposedSpendCap,
 	RECOMMENDED_CONNECT_PROVIDERS,
 	relayTaskLimitStatusLabel,
@@ -179,67 +176,19 @@ describe("getRecommendedModels", () => {
 	});
 });
 
-describe("resumeOnboardingStep", () => {
-	it("opens on the step first run was left on", () => {
-		for (const step of ONBOARDING_STEPS) {
-			expect(resumeOnboardingStep(step, true)).toBe(step);
-		}
+describe("the steps first run can show (auto setup, 23 Nov 2026)", () => {
+	it("signs a machine in first only with sign in first on and no Relay account; the AI and its model follow", () => {
+		expect(onboardingSteps(false, true)).toEqual(["relay", "connect", "choose"]);
+		expect(onboardingSteps(true, true)).toEqual(["connect", "choose"]);
+		// Sign in first off: D-71 asks for the account after $20 of work, never in first run.
+		expect(onboardingSteps(false)).toEqual(["connect", "choose"]);
+		expect(onboardingSteps(true)).toEqual(["connect", "choose"]);
 	});
 
-	it("with no AI any more, the model opens on Connect AI; the agents, the repo and its rules need none", () => {
-		expect(resumeOnboardingStep("choose", false)).toBe("connect");
-		expect(resumeOnboardingStep("connect", false)).toBe("connect");
-		for (const step of ["agents", "repo", "prefs"] as const) expect(resumeOnboardingStep(step, false)).toBe(step);
-	});
-
-	it("opens on the first step when nothing was saved", () => {
-		expect(resumeOnboardingStep(undefined, true)).toBe("connect");
-		expect(resumeOnboardingStep(undefined, false, onboardingSteps(true))).toBe("agents");
-	});
-
-	it("reads an older first run's spend cap or last screen as past the model: the repo is next", () => {
-		expect(resumeOnboardingStep("cap", true, onboardingSteps(false))).toBe("repo");
-		expect(resumeOnboardingStep("ready", true, onboardingSteps(true))).toBe("repo");
-		expect(resumeOnboardingStep("cap", false, onboardingSteps(true))).toBe("agents");
-	});
-
-	it("opens on the agents when it was left on the Relay account and the machine has signed in since", () => {
-		expect(resumeOnboardingStep("relay", true, onboardingSteps(false))).toBe("relay");
-		expect(resumeOnboardingStep("relay", true, onboardingSteps(true))).toBe("agents");
-		expect(resumeOnboardingStep("relay", false, onboardingSteps(true))).toBe("agents");
-	});
-});
-
-describe("onboardingSteps", () => {
-	it("with sign in first off, offers the Relay account last, only to a machine not signed in to Relay", () => {
-		expect(onboardingSteps(false)).toEqual(["agents", "connect", "choose", "repo", "prefs", "relay"]);
-		expect(onboardingSteps(true)).toEqual(["agents", "connect", "choose", "repo", "prefs"]);
-		const today = onboardingSteps(false);
-		expect(nextOnboardingStep(today, "prefs")).toBe("relay");
-		expect(nextOnboardingStep(today, "relay")).toBeUndefined();
-		expect(previousOnboardingStep(today, "relay")).toBe("prefs");
-	});
-
-	it("with sign in first (D-81), starts a machine not signed in with the Relay account, then the agents, the repo and its rules", () => {
-		expect(onboardingSteps(false, true)).toEqual(["relay", "agents", "connect", "choose", "repo", "prefs"]);
-		expect(onboardingSteps(true, true)).toEqual(["agents", "connect", "choose", "repo", "prefs"]);
-		const first = onboardingSteps(false, true);
-		expect(nextOnboardingStep(first, "relay")).toBe("agents");
-		expect(nextOnboardingStep(first, "choose")).toBe("repo");
-		expect(nextOnboardingStep(first, "prefs")).toBeUndefined();
-		expect(previousOnboardingStep(first, "relay")).toBeUndefined();
-	});
-
-	it("with sign in first, opens on signing in unless first run was left on a later step", () => {
-		const first = onboardingSteps(false, true);
-		expect(resumeOnboardingStep(undefined, false, first)).toBe("relay");
-		expect(resumeOnboardingStep(undefined, true, first)).toBe("relay");
-		expect(resumeOnboardingStep("relay", true, first)).toBe("relay");
-		expect(resumeOnboardingStep("account", true, first)).toBe("relay");
-		expect(resumeOnboardingStep("cap", true, first)).toBe("relay");
-		expect(resumeOnboardingStep("connect", false, first)).toBe("connect");
-		expect(resumeOnboardingStep("choose", true, first)).toBe("choose");
-		expect(resumeOnboardingStep("choose", false, first)).toBe("connect");
+	it("opens on signing in while it is needed, else on the AI, whatever an older first run saved", () => {
+		expect(resumeOnboardingStep(onboardingSteps(false, true))).toBe("relay");
+		expect(resumeOnboardingStep(onboardingSteps(true, true))).toBe("connect");
+		expect(resumeOnboardingStep(onboardingSteps(false))).toBe("connect");
 	});
 });
 

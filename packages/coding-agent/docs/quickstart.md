@@ -21,24 +21,15 @@ Both commands fetch versioned Relay release artifacts and install the `relay` co
 The installer draws inline, under the command, in at most 12 rows, and never clears your screen. It checks this machine (macOS 13 or later, or 64-bit Linux; Windows through WSL 2), downloads with a bar, %, MB/s and the seconds left, verifies the SHA-256 checksum (and the release signature once Relay's keys are pinned), installs Relay's native binary into `~/.relay/bin` (no Node.js, no npm, no sudo), and adds one PATH line to your shell profile:
 
 ```text
-  · · · · · · · · · · · · · →  Relay 0.6.122
-  ✓ relay 0.6.122 installed in 4.2s
-    ~/.relay/bin/relay · sha256 9f2c…e1a0 ✓ · signed by Relay ✓ · no sudo
-    PATH added to ~/.zshrc (1 line) · uninstall: relay uninstall
-    new terminals will find relay; this one is ready too
+✓ relay 0.6.122 installed in 4.2s
+  ~/.relay/bin/relay · sha256 9f2c…e1a0 ✓ · signed by Relay ✓
+  PATH added to ~/.zshrc (1 line) · uninstall: relay uninstall
+  new terminals will find relay; this one is ready too
 
-  read what this script does: relayevals.com/install.sh · nothing is sent to Relay during install
-
-╭────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ ? Set up now? About 2 min: sign in, Relay's models or claude/codex, pick a repo.               │
-│                                                                                                │
-│ ❯ 1. Set up now                    continues right here · step 1 of 4 · about 2 min            │
-│   2. Later — run relay any time   nothing else changes; relay starts setup when you run it     │
-╰────────────────────────────────────────────────────────────────────────────────────────────────╯
-enter continue · esc back · s skip · ctrl+c quit (nothing half-done is kept)     answer read from /dev/tty · works under curl | bash
+→ Starting relay · approve the sign-in in your browser; it sets up the rest
 ```
 
-"this one is ready too" shows when the shell that ran the installer already finds `relay`; otherwise the line says "new terminals will find relay; in this one, run exec $SHELL first" (the PATH line reaches new shells only, and "Set up now" starts relay by its full path either way). While it installs, the window title says "1 working", and "1 needs you" while "Set up now?" waits. "signed by Relay ✓" appears only when the release signature verified. "Set up now?" is read from your terminal, so it works under `curl | bash`: Enter or 1 sets up now, in the same terminal (the block becomes one line, "Set up now? … ✓ 1. Set up now", and setup starts under it); 2, s or Esc leaves it for later. `RELAY_INSTALL_SETUP=now` or `later` answers it ahead. The logo is Relay's capsule on a band of dots with one arrow running through it; the arrow moves only while work runs and stops where it is when the work is done; `RELAY_MOTION=reduced` (or the Mac's Reduce motion) draws it once and keeps it still. When a step fails, the step is named by what it was about to do ("✗ Verify checksum and signature stopped"), then what happened, whose it is (your network, Relay's release server, npm on this machine) and what to do next; the network steps try 3 times. Not in a terminal, or in CI, it prints plain `relay-install:` lines, asks nothing, leaves your PATH alone and prints the line to add (for GitHub Actions, `echo "$HOME/.relay/bin" >> "$GITHUB_PATH"`), and ends `done in 2.6s · exit 0`.
+There is no question: in a terminal, `relay` starts right under the summary, reading keys from your terminal, so it works under `curl | bash`. `RELAY_INSTALL_SETUP=later` installs without starting it ("→ Run relay to start"). "this one is ready too" shows when the shell that ran the installer already finds `relay`; otherwise the line says "new terminals will find relay; in this one, run exec $SHELL first" (the PATH line reaches new shells only, and the installer starts relay by its full path either way). While it installs, the window title says "1 working". "signed by Relay ✓" appears only when the release signature verified. The logo is Relay's capsule on a band of dots with one arrow running through it; the arrow moves only while work runs and stops where it is when the work is done; `RELAY_MOTION=reduced` (or the Mac's Reduce motion) draws it once and keeps it still. When a step fails, the step is named by what it was about to do ("✗ Verify checksum and signature stopped"), then what happened, whose it is (your network, Relay's release server, npm on this machine) and what to do next; the network steps try 3 times. Not in a terminal, or in CI, it prints plain `relay-install:` lines, asks nothing, leaves your PATH alone and prints the line to add (for GitHub Actions, `echo "$HOME/.relay/bin" >> "$GITHUB_PATH"`), and ends `done in 2.6s · exit 0`.
 
 Nothing is sent to Relay during install. The installer leaves its one anonymous count (installed, or the step that stopped it) for Relay, which sends it with its other counts only after it has shown you its notice; `relay telemetry show` prints exactly what is waiting, and `relay telemetry off` turns the counts off.
 
@@ -48,14 +39,7 @@ On the npm path, it installs Node.js only when it is missing or too old, and ask
 
 To remove Relay, run `relay uninstall`. It lists what it will remove (the app, which for the native binary is `~/.relay/bin/relay` and `~/.relay/versions`, its background service, the Python runtime Relay set up and the PATH lines Relay added), asks once whether to export your local history first and once whether to keep `~/.relay`, then says what it removed. It never touches your repositories, their `relay/*` branches, or a uv or Python you installed yourself.
 
-The first time you run `relay`, setup walks four stages in the same terminal, on one stepper (`● Sign in ○ Connect agents ○ Pick a repo ○ First task`):
-
-1. **Sign in** to your Relay account with GitHub, Google or Agent ID. It is required, and separate from your Claude and ChatGPT logins.
-2. **Connect agents**: Relay finds the claude and codex CLIs, installs one that is missing after asking (`npm i -g @openai/codex`), and runs each vendor's own login in your terminal when it is not signed in; Relay never sees those logins. A quick check reads each agent's model and plan usage.
-3. **Pick a repo**: the folder you started in, or a repo under ~/code, most recent first. Relay names its proof commands and can run them once on main in a clean copy (no AI). If main is red it says which tests fail and stops, unless you mark them as known failures. Your rules, budget (a % of each plan's 5-hour window, 20% of each week kept for you) and notifications go into the repo's `.relay/config.toml`, then Relay shows its one notice about anonymous counts.
-4. **First task**, in the chat: up to three starters with what each is likely to take. The plan names the proof commands step 3 found; the task runs on the model the chat is connected to, and waits for Relay's Python (one-time, about 230 MB) with a line saying the step if it is not ready yet. If the task's run ends before it starts the task, the chat says why.
-
-Ctrl+C leaves setup part-way; the next `relay` opens on the same step.
+The first time you run `relay`, it sets itself up. The one thing it asks of you is approving the sign-in in your browser, which opens by itself; everything else is decided for you (see [First Run](#first-run)).
 
 Then start Relay in the project directory you want it to work on:
 
@@ -79,38 +63,31 @@ Prefer a browser? `relay panel` opens a local page that walks through signing in
 
 ## First Run
 
-The first time you type `relay`, it takes three steps to a first task, in the chat:
+The first time you type `relay`, it sets itself up, usually in well under a minute:
 
 ```
-  Sign in to start. It's free.
-  ╭────────────────────────────────────────────╮
-  │ ❯ 1. Continue with GitHub                  │
-  │   2. Continue with Google                  │
-  │   3. Continue with Agent ID                │
-  ╰────────────────────────────────────────────╯
-  ↑↓ choose · enter continue · ctrl+c quit
-  Opened your browser · or use code RLAY-7Q2K at relayevals.com/device
-✓ Signed in as sathwik
-  Found Claude Max signed in on this computer.
-  Enter use it   o other AI
-✓ Connected: Claude Max · Claude Sonnet 5.5
-  Here are three things I can do in acme-api:
-  1  Fix the failing test in test/login.test.ts
-  2  Issue #12: dates show in UTC on the invoices page
-  3  The TODO in src/billing/round.ts
-  1–3 pick one   or just type what you want
+  Sign in to Relay · free
+  Approve it in your browser: one click with GitHub, Google or Agent ID. Relay sets up the rest.
+
+  Opening relayevals.com/device in your browser…
+  ╭───────────────────────────────────────────────────────────────────╮
+  │ code          RLAY-7Q2K   check it matches the page, then approve │
+  ╰───────────────────────────────────────────────────────────────────╯
+  ⠼ Waiting for approval in the browser 6s · code good for 14 more min · esc cancel
+
+✓ You have $10 in credits, for 30 days. Auto picks the model for each task.
+  Change any of this later: relay agents, /login, /model, /settings.
 ```
 
-1. **Your Relay account.** Relay needs a free Relay account to be used, so it asks for one first ([Plans](plans.md#sign-in-first)). The screen lists three ways in: **Continue with GitHub**, **Continue with Google** and **Continue with Agent ID**. ↑↓ or 1–3 picks one and Enter continues. Your browser opens relayevals.com/device with the code filled in and your choice shown first; on a machine with no browser (over SSH), open relayevals.com/device on any device and type the short code. There is no skip: Esc only stops a sign-in that is waiting on the browser, and Ctrl+C quits Relay. `relay login` signs in from the shell.
-2. **Connect AI.** Relay looks for an AI this computer already has: Claude Code signed in with your Claude Pro or Max plan, ChatGPT (Relay's own sign-in, or a Codex login), or a provider's API key in your environment. It asks one question: Enter uses it, `o` shows the others. Otherwise you see three choices, such as **Claude Pro/Max**, **ChatGPT** and **API key — bills your platform account**, then **Other…** for every provider. Relay never bills for models; this uses your own account.
-   - Claude Pro/Max is one step with no question: Relay gets Claude ready the first time (about 95 MB), uses the Claude account this computer is signed in with or opens Claude's sign-in page, and picks Claude Sonnet 5.5. Usage counts against your plan's limits. An Anthropic API key, Amazon Bedrock or OpenRouter also work ([providers.md](providers.md#claude-plan)).
-   - The model is chosen for you: the one Relay recommends for that AI. `/model` changes it.
-   - If a sign-in fails, the dialog stays open with the provider's error and offers **Use an API key instead**.
-3. **A first task.** Relay suggests three things it could do in the repository (tests that fail, small open issues, TODO notes), or, in an empty folder, sets the project up so it can test every change. Type a number to run it as a task here, in the chat: you see the plan first (Enter starts it, Esc leaves it in the queue), then a working line, then a receipt with what changed and the checks that passed. Or just type what you want.
+1. **Sign in.** Relay needs a free Relay account ([Plans](plans.md#sign-in-first)). The sign-in starts by itself: your browser opens relayevals.com/device with the code filled in, and one click there (GitHub, Google or Agent ID) approves it. On a machine with no browser (over SSH), open relayevals.com/device on any device and type the short code. There is no skip: Esc stops the wait and lists the ways in (Enter or 1–3 starts again), and Ctrl+C quits Relay. `relay login` signs in from the shell.
+2. **The AI, decided for you.** If Claude Code is signed in with your Claude Pro or Max plan, the chat uses it. Otherwise, when Relay's own models are on for your account (a new account gets $10 of credits for 30 days), the chat uses them and Auto picks the model for each task. Otherwise Relay uses ChatGPT signed in through Codex, or a provider's API key in your environment. Only when none of these is there does it ask, once, with **Connect AI**: **Claude Pro/Max**, **ChatGPT**, **API key — bills your platform account**, then **Other…** for every provider. Tasks use claude and codex whenever they are signed in.
+3. **The repository** is the folder you started `relay` in, when it is one; Relay never jumps to another one. Anywhere else, the chat opens all the same. Nothing slow runs before the chat: the test commands are found when a task needs them.
 
-There is no spend-cap question: Relay sets a cap of $25 a task and $100 a day on your AI account, unless you already set one, and the status line shows `cap $25 a task`. Change it under **/settings → Spending limit**, or with `relay policy --usd --day-usd`. A task still stops at 80 turns when that comes first.
+Then one line says what was set up (the credits are the ones your account has), and one line says where to change it: `relay agents` for claude and codex, `/login`, `/model` and `/settings`. In a repository, the chat then suggests up to three first tasks (tests that fail, small open issues, TODO notes); type a number to run one, or just type what you want.
 
-Signing in cannot be put off. After it, Esc ("not now") on Connect AI puts the rest of setup off, and it does not open again: `/connect` connects AI whenever you are ready. Ctrl+C, or closing the terminal, leaves setup part-way. The next `relay` opens it on the same step.
+There is no spend-cap question: where a dollar cap applies, Relay sets $25 a task and $100 a day, unless you already set one. Change it under **/settings → Spending limit**, or with `relay policy --usd --day-usd`.
+
+Esc ("not now") on Connect AI opens the chat with no AI yet: `/connect` connects one whenever you are ready. Ctrl+C, or closing the terminal, leaves setup part-way; the next `relay` opens it again.
 
 One word for one thing: **Connect AI** is a model provider (`/connect` inside `relay`, or `relay login claude` for a Claude plan); your **Relay account** is `relay login`. `/login` still works as another name for `/connect`.
 

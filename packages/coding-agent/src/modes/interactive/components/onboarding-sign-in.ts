@@ -8,6 +8,9 @@
  *
  * Signing in is required (decision 9): there is no "s skip" and no "Use without an account" row. The ways in still
  * have their own keys from before (g GitHub, G Google, a Agent ID, e email), for anyone who knows them.
+ *
+ * **Amendment, 23 Nov 2026 (auto-setup.ts).** First run starts the sign-in by itself: the browser opens on the page
+ * with the code in it, where one click approves it, and the ways in are listed here only after Esc stopped a wait.
  */
 
 import { type Component, type Focusable, getKeybindings } from "@relay/tui";
@@ -18,7 +21,6 @@ import {
 	ink,
 	signInChoiceKeys,
 	signInChoiceRows,
-	signInIntroRows,
 	signInWaitingKeys,
 	waitingRow,
 } from "../onboarding-canvas.js";
@@ -26,6 +28,14 @@ import type { RelaySignInAction, RelaySignInState } from "./relay-sign-in.js";
 import { SIGN_IN_CHOICES, SIGN_IN_WAYS } from "./relay-sign-in.js";
 
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+/** What the sign-in says above its code: the one thing first run asks of the person, and that it is free. */
+export function autoSignInRows(): string[] {
+	return [
+		`  ${ink.white("Sign in to Relay")} ${ink.dim("· free")}`,
+		`  ${ink.text("Approve it in your browser: one click with GitHub, Google or Agent ID. Relay sets up the rest.")}`,
+	];
+}
 
 /** "relayevals.com/device" for "https://relayevals.com/device": the page as a person types it. */
 export function shortPage(uri: string): string {
@@ -81,7 +91,7 @@ export class FirstRunSignInBody implements Component, Focusable {
 			lines.push(...signInChoiceRows(SIGN_IN_CHOICES, this.selected));
 			return lines;
 		}
-		lines.push(...signInIntroRows(), "");
+		lines.push(...autoSignInRows(), "");
 		if (state.phase === "starting") {
 			lines.push(`  ${ink.dim("Asking relayevals.com for a code…")}`);
 		} else if (state.phase === "waiting") {

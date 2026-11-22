@@ -2,7 +2,6 @@ import { setKeybindings, type TUI } from "@relay/tui";
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { VERSION } from "../src/config.js";
-import type { FoundAi } from "../src/core/found-ai.js";
 import { KeybindingsManager } from "../src/core/keybindings.js";
 import type { SignInProvider } from "../src/core/relay-account/device-login.js";
 import type { AuthSelectorProvider } from "../src/modes/interactive/components/oauth-selector.js";
@@ -30,7 +29,6 @@ describe("OnboardingMenuComponent", () => {
 			onSelectProvider?: (provider: AuthSelectorProvider) => void;
 			onApiKey?: () => void;
 			onClaudePlan?: () => void;
-			onUseFound?: (found: FoundAi) => void;
 			onRelayAction?: (action: RelaySignInAction, provider?: SignInProvider, text?: string) => void;
 			steps?: OnboardingStep[];
 			signInFirst?: boolean;
@@ -70,7 +68,6 @@ describe("OnboardingMenuComponent", () => {
 			onSelectProvider: options.onSelectProvider ?? (() => {}),
 			onApiKey: options.onApiKey ?? (() => {}),
 			...(options.onClaudePlan ? { onClaudePlan: options.onClaudePlan } : {}),
-			onUseFound: options.onUseFound ?? (() => {}),
 			onSelectModel: () => {},
 			onRelayAction: options.onRelayAction ?? (() => {}),
 			onBack: options.onBack ?? (() => {}),
@@ -94,10 +91,8 @@ describe("OnboardingMenuComponent", () => {
 
 	const flat = (menu: OnboardingMenuComponent): string => stripAnsi(menu.render(120).join("\n")).replace(/\s+/g, " ");
 
-	it("looks for an AI on this computer first, then opens a short list when there is none", async () => {
+	it("opens Connect AI on its short list: nothing was found to use, so there is no question about it", async () => {
 		const menu = await createMenu();
-		expect(flat(menu)).toContain("Looking for an AI on this computer…");
-		menu.setFound(undefined);
 		expect(menu.getConnectView()).toBe("list");
 		const output = flat(menu);
 		expect(output).toContain(`Welcome to Relay v${VERSION}`);
@@ -105,44 +100,43 @@ describe("OnboardingMenuComponent", () => {
 			"Use an AI you already have. This uses your own account, so Relay bills nothing for it.",
 		);
 		expect(output).not.toContain("never bills for models");
+		expect(output).not.toContain("Looking for an AI on this computer");
 		expect(output).toContain("Anthropic");
 		expect(output).not.toContain("Cerebras");
 		expect(output).not.toContain("paste an API key");
 	});
 
-	/* D-81, amended 24 Oct 2026: found, not chosen. One question, Enter uses it, o shows the other AIs. */
-	it("asks one question about the AI it found: Enter uses it, o shows the others, back returns", async () => {
-		const used: FoundAi[] = [];
-		const menu = await createMenu({ onUseFound: (found) => used.push(found) });
-		const found: FoundAi = { kind: "claude-plan", plan: "Max" };
-		menu.setFound(found);
-		expect(flat(menu)).toContain("Found Claude Max signed in on this computer.");
-		expect(flat(menu)).toContain("Enter use it o other AI");
-		menu.handleInput("\r");
-		expect(used).toEqual([found]);
-
-		menu.handleInput("o");
-		expect(menu.getConnectView()).toBe("list");
-		expect(flat(menu)).toContain("Anthropic");
-		menu.handleInput("\x1b[D");
-		expect(menu.getConnectView()).toBe("question");
-	});
-
-	it("shows the four-stage stepper (O03) on every step, with where it is and what is left", async () => {
-		const first = await createMenu({ steps: onboardingSteps(false, true), signInFirst: true, initialStep: "relay" });
-		expect(flat(first)).toContain("● Sign in ○ Connect agents ○ Pick a repo ○ First task step 1 of 4 · about 2 min");
+	it("has no stepper any more (auto setup): while first run decides by itself it says so, and takes no keys", async () => {
+		const back = vi.fn();
+		const first = await createMenu({
+			steps: onboardingSteps(false, true),
+			signInFirst: true,
+			initialStep: "relay",
+			onBack: back,
+		});
+		expect(flat(first)).not.toContain("step 1 of 4");
+		expect(flat(first)).not.toContain("Connect agents");
+		first.showWorking("✓ Signed in as octocat. Getting Relay ready…");
+		expect(flat(first)).toContain("✓ Signed in as octocat. Getting Relay ready…");
+		expect(flat(first)).toContain("ctrl+c quit");
+		first.handleInput("\x1b");
+		first.handleInput("\r");
+		expect(back).not.toHaveBeenCalled();
+		expect(flat(first)).toContain("Getting Relay ready…");
+		// A step that asks takes its place.
+		first.setActiveStep("connect");
+		expect(flat(first)).not.toContain("Getting Relay ready…");
+		expect(flat(first)).toContain("Anthropic");
 		const connect = await createMenu({ steps: onboardingSteps(false, true), signInFirst: true });
-		expect(flat(connect)).toContain(
-			"✓ Sign in ● Connect agents ○ Pick a repo ○ First task step 2 of 4 · about 1 min",
-		);
+		expect(flat(connect)).not.toContain("step 2 of 4");
 		expect(flat(connect)).toContain("not now");
 		expect(flat(connect)).not.toContain("spend cap");
 	});
 
-	it("keeps Connect agents lit while the model is chosen", async () => {
+	it("marks the AI's steps complete as first run goes through them", async () => {
 		const menu = await createMenu({ steps: onboardingSteps(false) });
 		menu.setActiveStep("choose");
-		expect(flat(menu)).toContain("● Connect agents");
+		expect(menu.getActiveStep()).toBe("choose");
 		menu.markStepComplete("connect");
 		expect(menu.isStepComplete("connect")).toBe(true);
 	});
@@ -173,7 +167,6 @@ describe("OnboardingMenuComponent", () => {
 				requestRender: () => {},
 				onSelectProvider: () => {},
 				onApiKey: () => {},
-				onUseFound: () => {},
 				onSelectModel: () => {},
 				onRelayAction: (action) => picked.push(action),
 				onBack: () => {},
@@ -197,8 +190,9 @@ describe("OnboardingMenuComponent", () => {
 		}
 	});
 
-	/* D-81, amended 24 Oct 2026: the first screen, four ways in, each with its key. */
-	it("signs in first with the founder's words and four ways in, each on its own key", async () => {
+	/* D-81, amended 24 Oct 2026: the first screen, four ways in, each with its key. Since 23 Nov 2026 first run starts the
+	   sign-in by itself, so the ways in are listed when a wait was stopped (the screen's idle state). */
+	it("lists the four ways in once a wait was stopped, each on its own key", async () => {
 		const picked: Array<[RelaySignInAction, SignInProvider | undefined]> = [];
 		const menu = await createMenu({
 			steps: onboardingSteps(false, true),
@@ -214,7 +208,7 @@ describe("OnboardingMenuComponent", () => {
 		expect(output).toContain("  3. Continue with Agent ID");
 		expect(output).toContain("↑↓ choose · enter continue · ctrl+c quit");
 		expect(output).not.toContain("esc back");
-		expect(output).toContain("● Sign in   ○ Connect agents   ○ Pick a repo   ○ First task");
+		expect(output).not.toContain("Connect agents");
 		expect(output).not.toContain("$20");
 		menu.handleInput("\r");
 		menu.handleInput("G");
@@ -338,7 +332,6 @@ describe("OnboardingMenuComponent", () => {
 		const onSelectProvider = vi.fn();
 		const onApiKey = vi.fn();
 		const menu = await createMenu({ onSelectProvider, onApiKey });
-		menu.setFound(undefined);
 		const lines = stripAnsi(menu.render(120).join("\n")).split("\n");
 		const row = (text: string) => lines.findIndex((line) => line.trim().startsWith(text));
 		expect(row("Anthropic")).toBeGreaterThan(-1);
@@ -365,7 +358,6 @@ describe("OnboardingMenuComponent", () => {
 	it("leads with Claude Pro/Max while its route is on", async () => {
 		const onClaudePlan = vi.fn();
 		const menu = await createMenu({ onClaudePlan });
-		menu.setFound(undefined);
 		const lines = stripAnsi(menu.render(120).join("\n")).split("\n");
 		const row = (text: string) => lines.findIndex((line) => line.trim().startsWith(text));
 		expect(row("Claude Pro/Max")).toBeGreaterThan(-1);
@@ -378,7 +370,6 @@ describe("OnboardingMenuComponent", () => {
 		const onCancel = vi.fn();
 		const onLeave = vi.fn();
 		const menu = await createMenu({ onCancel, onLeave });
-		menu.setFound(undefined);
 		menu.handleInput("\x03");
 		expect(onLeave).toHaveBeenCalledTimes(1);
 		expect(onCancel).not.toHaveBeenCalled();
@@ -400,7 +391,6 @@ describe("OnboardingMenuComponent", () => {
 
 	it("widens to every provider on Tab, and back again", async () => {
 		const menu = await createMenu();
-		menu.setFound(undefined);
 		menu.handleInput("\t");
 		expect(flat(menu)).toContain("Cerebras");
 		menu.handleInput("\t");
@@ -424,7 +414,6 @@ describe("OnboardingMenuComponent", () => {
 
 	it("still renders when the terminal is short, and fits the first list", async () => {
 		const short = await createMenu({ getRows: () => 12 });
-		short.setFound(undefined);
 		expect(short.render(80).length).toBeGreaterThan(0);
 		// The newest lines stay at the bottom with the keys row last (O03–O08); the top gives way.
 		expect(short.render(80)).toHaveLength(12);
@@ -436,14 +425,12 @@ describe("OnboardingMenuComponent", () => {
 				{ id: "github-copilot", name: "GitHub Copilot", authType: "oauth" },
 			],
 		});
-		menu.setFound(undefined);
 		menu.render(96);
 		expect(menu.render(96).length).toBeLessThanOrEqual(20);
 	});
 
 	it("inline (O03), is as tall as its rows: not padded to the screen, the keys row last", async () => {
 		const tall = await createMenu({ getRows: () => 60, inline: true });
-		tall.setFound(undefined);
 		const rows = tall.render(96);
 		expect(rows.length).toBeLessThan(60);
 		// At most the one blank row first run starts under, never the screen's height in blank rows.
