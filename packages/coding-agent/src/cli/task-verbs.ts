@@ -20,6 +20,7 @@ import { parseArgs } from "node:util";
 import type { TaskLogEntry } from "@relay/supervisor";
 import { PlainStatusLog, type PlainTaskRow } from "@relay/tui";
 import { APP_NAME } from "../config.js";
+import { isNoTaskLimit, NO_TASK_LIMIT_USD } from "../core/relay-credits/limits.js";
 import type { TaskAnswer } from "../core/tasks/answers.js";
 import type { PlanUsage, TaskView } from "../core/tasks/view.js";
 import type { TaskLogLine } from "./task-log.js";
@@ -160,8 +161,9 @@ export interface TaskVerbPorts {
 	retry(view: TaskView): Promise<{ try: string }>;
 	/**
 	 * Added 20 Nov 2026 (D-118): `relay retry <task> --limit <usd>` for a task stopped at its spend limit on Relay's
-	 * models. Raises the person's limit on one task (`credits.taskLimitUsd`) and this task's budget to `usd`, and
-	 * returns the limit that now holds. Throws when the plan's limit is not the person's to change (Free).
+	 * models. Since 23 Nov 2026 it gives this task alone its own limit (`Task.relayLimitUsd`), `NO_TASK_LIMIT_USD` for
+	 * `--no-limit`, and raises its budget to match; other tasks keep the plan's. Returns the limit that now holds. Throws
+	 * when the plan's limit is not the person's to change (Free).
 	 */
 	raiseLimit?(view: TaskView, usd: number): Promise<number>;
 	/**
@@ -191,9 +193,11 @@ export interface TaskVerbPorts {
 	sleep(ms: number): Promise<void>;
 }
 
-/** What `relay retry --limit` says before the retry: the limit that holds now, for this task and the ones after. */
-function limitLine(limit: number): string {
-	return `Spend limit on one task is now $${limit.toFixed(2)} on Relay's models, for this task and the ones after it.`;
+/** What `relay retry --limit` or `--no-limit` says before the retry: the limit that holds now, for this task only. */
+function limitLine(view: TaskView, limit: number): string {
+	return isNoTaskLimit(limit)
+		? `${view.name} has no spend limit on Relay's models now; your credits still stop it at zero. Other tasks keep theirs.`
+		: `${view.name}'s spend limit on Relay's models is now $${limit.toFixed(2)}. Other tasks keep theirs.`;
 }
 
 /** Runs one verb. Returns the exit code; a mistake the person can fix is thrown as an Error with the fix in it. */
@@ -205,10 +209,13 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 		args,
 		strict: true,
 		allowPositionals: true,
-		options: { json: { type: "boolean" }, limit: { type: "string" } },
+		options: { json: { type: "boolean" }, limit: { type: "string" }, "no-limit": { type: "boolean" } },
 	});
 	const json = values.json === true;
 	if (values.limit !== undefined && verb !== "retry") throw new Error("--limit goes with retry only.");
+	if (values["no-limit"] === true && verb !== "retry") throw new Error("--no-limit goes with retry only.");
+	if (values["no-limit"] === true && values.limit !== undefined)
+		throw new Error("Give --limit or --no-limit, not both.");
 	// Rows and log lines never wrap (T23): at a terminal they are cut at its width. Sentences and --json are not.
 	const rows = !json && (ROW_VERBS as readonly string[]).includes(verb);
 	const ports: TaskVerbPorts = rows ? { ...given, print: (line) => given.print(toWidth(line, given.width)) } : given;
@@ -345,7 +352,7 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 			return 0;
 		}
 		case "retry": {
-			const view = await oneTask(ports, positionals, "retry <task> [--limit <usd>] [--json]");
+			const view = await oneTask(ports, positionals, "retry <task> [--limit <usd> | --no-limit] [--json]");
 			if (view.state !== "stopped") {
 				throw new Error(
 					view.state === "proven"
@@ -361,8 +368,8 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 			}
 			// D-118: going on with a higher limit, as the spend-limit stop offers (20 Nov 2026).
 			let limit: number | undefined;
-			if (values.limit !== undefined) {
-				const usd = Number(values.limit.replace(/^[$]/u, ""));
+			if (values.limit !== undefined || values["no-limit"] === true) {
+				const usd = values["no-limit"] === true ? NO_TASK_LIMIT_USD : Number(values.limit?.replace(/^[$]/u, ""));
 				if (!Number.isFinite(usd) || usd <= 0) throw new Error("--limit takes an amount in dollars, like 10.00.");
 				if (view.stop?.kind !== "spend-limit" || !ports.raiseLimit) {
 					throw new Error(
@@ -383,7 +390,7 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 					...(run ? { run } : {}),
 				});
 			} else if (run) {
-				if (limit !== undefined) ports.print(limitLine(limit));
+				if (limit !== undefined) ports.print(limitLine(view, limit));
 				const where =
 					run === "already-running"
 						? "the run already working this repo's queue took it"
@@ -392,7 +399,7 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 					`Started ${view.name} again for its ${retried.try} · ${where} · /watch ${view.name}  ${view.title}`,
 				);
 			} else {
-				if (limit !== undefined) ports.print(limitLine(limit));
+				if (limit !== undefined) ports.print(limitLine(view, limit));
 				ports.print(`${view.name} is back in the queue for its ${retried.try}  ${view.title}`);
 			}
 			return 0;

@@ -6,7 +6,7 @@
  * Every task on Relay's models has one, so nobody gets a surprise bill (v5's table, "Spend limit on one task"):
  *
  *     Free         $0.50          fixed: "A Free task reaches $0.50 → the task stops, work is kept, Relay says why"
- *     Pro          $5             adjustable: `credits.taskLimitUsd` in the global settings
+ *     Pro          $5             adjustable: `credits.taskLimitUsd` in the global settings, "off" for none
  *     Team         $10            adjustable the same way
  *     Enterprise   $10            "set by you": the same setting; $10 until it is set
  *
@@ -43,12 +43,62 @@ export function taskLimitAdjustable(plan: RelayPlanName): boolean {
 export const TASK_LIMIT_MAX_USD = 100;
 
 /**
- * The spend limit for a task on this plan: Free's $0.50, or the person's `credits.taskLimitUsd` on a paid plan (between
- * $0.50 and $100), else the plan's own.
+ * NO LIMIT ON A TASK (23 Nov 2026), on a paid plan only: `credits.taskLimitUsd` set to "off", or "no limit" from a task's
+ * stop. relayevals.com's gateway has no word for "no limit" on Pro and Team: a call that names none is held to the plan's
+ * $5 or $10. It takes any limit up to $10,000 (`taskLimitCents`, `apps/web/lib/models/gateway.ts`), so "no limit" is
+ * sent as that, the most it takes, and is said as "no limit". The credits still stop a task at zero.
  */
-export function taskLimitUsd(plan: RelayPlanName, setting?: number): number {
-	if (!taskLimitAdjustable(plan) || setting === undefined || !Number.isFinite(setting)) return TASK_LIMIT_USD[plan];
+export const NO_TASK_LIMIT_USD = 10_000;
+
+/** What `credits.taskLimitUsd` may hold: dollars, or "off" for no limit on a paid plan. */
+export type TaskLimitSetting = number | "off";
+
+/** `credits.taskLimitUsd` as written: a positive number, or "off"/"none" (any case); anything else is unset. */
+export function readTaskLimitSetting(value: unknown): TaskLimitSetting | undefined {
+	if (typeof value === "number") return Number.isFinite(value) && value > 0 ? value : undefined;
+	if (typeof value === "string" && /^(off|none)$/iu.test(value.trim())) return "off";
+	return undefined;
+}
+
+/** Whether a limit is no limit: the gateway's ceiling, or above it. */
+export function isNoTaskLimit(usd: number): boolean {
+	return usd >= NO_TASK_LIMIT_USD;
+}
+
+/** "$5.00", or "no limit". */
+export function taskLimitWords(usd: number): string {
+	return isNoTaskLimit(usd) ? "no limit" : `$${Math.max(0, usd).toFixed(2)}`;
+}
+
+/**
+ * The spend limit for a task on this plan: Free's $0.50, or the person's `credits.taskLimitUsd` on a paid plan (between
+ * $0.50 and $100, or "off": no limit, `NO_TASK_LIMIT_USD`), else the plan's own.
+ */
+export function taskLimitUsd(plan: RelayPlanName, setting?: TaskLimitSetting): number {
+	if (!taskLimitAdjustable(plan) || setting === undefined) return TASK_LIMIT_USD[plan];
+	if (setting === "off") return NO_TASK_LIMIT_USD;
+	if (!Number.isFinite(setting)) return TASK_LIMIT_USD[plan];
 	return Math.min(TASK_LIMIT_MAX_USD, Math.max(TASK_LIMIT_USD.free, Math.round(setting * 100) / 100));
+}
+
+/**
+ * The limit a person gives one task from its stop (`relay retry --limit`, the stop's keys), on a paid plan: between
+ * $0.50 and $100, or `NO_TASK_LIMIT_USD` for no limit. It holds for that task only, above the plan's limit too.
+ */
+export function oneTaskLimitUsd(usd: number): number {
+	if (isNoTaskLimit(usd)) return NO_TASK_LIMIT_USD;
+	return Math.min(TASK_LIMIT_MAX_USD, Math.max(TASK_LIMIT_USD.free, Math.round(usd * 100) / 100));
+}
+
+/**
+ * The status line while a task works on Relay's models (23 Nov 2026): what it spent so far against its limit, "task
+ * $1.80 of $5", or "task $1.80 · no limit".
+ */
+export function taskSpendWords(spentUsd: number, limitUsd: number): string {
+	const spent = `$${Math.max(0, spentUsd).toFixed(2)}`;
+	if (isNoTaskLimit(limitUsd)) return `task ${spent} · no limit`;
+	const limit = Number.isInteger(limitUsd) ? `$${limitUsd}` : `$${limitUsd.toFixed(2)}`;
+	return `task ${spent} of ${limit}`;
 }
 
 /** The default for "ask first when the estimate is over": v5's $1. */

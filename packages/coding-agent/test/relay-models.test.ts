@@ -4,7 +4,7 @@
  * combination line and what a gateway error does to a queue task. No paid call: the fake gateway answers on 127.0.0.1.
  */
 
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -65,7 +65,7 @@ const PRODUCER = `producer:${"a".repeat(64)}`;
 type On = Extract<RelayModelsState, { on: true }>;
 const onState = (plan: "free" | "pro"): On => ({
 	on: true,
-	models: mergeRoster(undefined, plan),
+	models: mergeRoster(undefined),
 	plan,
 	source: "built-in",
 });
@@ -123,12 +123,28 @@ describe("when Relay models are offered", () => {
 		expect(state.on && state.models.map((model) => model.slug)).toHaveLength(10);
 	});
 
-	it("Free plans may use small and standard models only", () => {
-		signIn("free");
-		const state = relayModelsState({ agentDir }) as On;
-		expect(state.models.filter((model) => !model.allowed).map((model) => model.slug)).toEqual([
-			"kimi-k3.1",
-			"kimi-k3",
+	it("every plan may use every model, Free's the Kimi K3 models too (23 Nov 2026)", () => {
+		for (const plan of ["free", "pro"] as const) {
+			signIn(plan);
+			const state = relayModelsState({ agentDir }) as On;
+			expect(state.plan).toBe(plan);
+			expect(state.models.filter((model) => !model.allowed)).toEqual([]);
+			expect(state.models.map((model) => model.slug)).toContain("kimi-k3.1");
+		}
+	});
+
+	it("a model the gateway says this account may not use stays left out, as an older site says it", () => {
+		const offers = mergeRoster({
+			models: [
+				{ slug: "glm-5", tier: "standard", allowed: true },
+				{ slug: "kimi-k3.1", tier: "frontier", allowed: false },
+				{ slug: "kimi-k3", tier: "frontier" },
+			],
+		});
+		expect(offers.map((offer) => [offer.slug, offer.allowed])).toEqual([
+			["kimi-k3.1", false],
+			["kimi-k3", true],
+			["glm-5", true],
 		]);
 	});
 
@@ -209,12 +225,32 @@ describe("Relay models in the model registry", () => {
 		});
 	});
 
-	it("say why a Free plan cannot use a frontier model, and never offer it", () => {
+	it("offer every model on Free, Kimi K3.1 too (23 Nov 2026)", () => {
 		signIn("free");
 		const models = registry();
-		expect(models.getUnavailableReason({ provider: "relay", id: "kimi-k3.1" })).toMatch(
-			/Free plans use small and standard/u,
+		expect(models.getUnavailableReason({ provider: "relay", id: "kimi-k3.1" })).toBeUndefined();
+		expect(models.getAvailable().some((model) => model.id === "kimi-k3.1")).toBe(true);
+		expect(models.getAvailable().some((model) => model.id === "glm-5")).toBe(true);
+	});
+
+	it("say why a model the gateway refuses this account cannot be used, and never offer it", () => {
+		signIn("free");
+		writeFileSync(
+			relayRosterCachePath(agentDir),
+			`${JSON.stringify({
+				server: SERVER,
+				producerId: PRODUCER,
+				fetchedAt: new Date().toISOString(),
+				answer: {
+					models: [
+						{ slug: "glm-5", tier: "standard", allowed: true },
+						{ slug: "kimi-k3.1", tier: "frontier", allowed: false },
+					],
+				},
+			})}\n`,
 		);
+		const models = registry();
+		expect(models.getUnavailableReason({ provider: "relay", id: "kimi-k3.1" })).toMatch(/not open to this account/u);
 		expect(models.getAvailable().some((model) => model.id === "kimi-k3.1")).toBe(false);
 		expect(models.getAvailable().some((model) => model.id === "glm-5")).toBe(true);
 	});
@@ -298,14 +334,21 @@ describe("auto's picks on Relay models (D-119)", () => {
 		expect(relayChatModel(pro)).toBe("relay/glm-4.7");
 	});
 
-	it("on Free, no frontier: GLM-4.7 writes a hard task, MiniMax M2.5 tries again, DeepSeek V3.2 reviews, GLM-5 plans", () => {
+	it("on Free, the same picks as Pro: Kimi K3.1 writes hard tasks and plans, easy and medium keep GLM-4.7", () => {
 		const free = onState("free");
+		const pro = onState("pro");
 		expect(relayTaskPicks(free, "hard")).toEqual({
-			coder: "relay/glm-4.7",
-			retry: "relay/minimax-m2.5",
-			reviewer: "relay/deepseek-v3.2",
+			coder: "relay/kimi-k3.1",
+			retry: "relay/glm-4.7",
+			reviewer: "relay/glm-5",
 		});
-		expect(relayPlanner(free)).toBe("relay/glm-5");
+		expect(relayPlanner(free)).toBe("relay/kimi-k3.1");
+		for (const difficulty of ["easy", "medium", "hard"] as const) {
+			expect(relayTaskPicks(free, difficulty)).toEqual(relayTaskPicks(pro, difficulty));
+		}
+		expect(relayTaskPicks(free, "easy")?.coder).toBe("relay/glm-4.7");
+		expect(relayTaskPicks(free, "medium")?.coder).toBe("relay/glm-4.7");
+		expect(relayModelsTable()).not.toHaveProperty("free");
 	});
 
 	it("DeepSeek V3.2 and Nemotron 3 Super never write code, whatever the table or the plan says", () => {
@@ -496,10 +539,10 @@ describe("the router on Relay models", () => {
 		);
 	});
 
-	it("a hard task on Free: GLM-4.7, then MiniMax M2.5", () => {
+	it("a hard task on Free: Kimi K3.1, then GLM-4.7, as on Pro (23 Nov 2026)", () => {
 		expect(plan("hard", onState("free")).arms.map((arm) => arm.auto?.model)).toEqual([
+			"relay/kimi-k3.1",
 			"relay/glm-4.7",
-			"relay/minimax-m2.5",
 		]);
 	});
 
@@ -604,9 +647,9 @@ describe("a gateway error on a queue task", () => {
 		).toBeUndefined();
 	});
 
-	it("a plan's tier stops the run with the work kept, saying what to do", () => {
+	it("a tier an older site still refuses stops the run with the work kept, saying what to do", () => {
 		expect(lastModelFailure([failed(403, { error: "tier", tier: "frontier" })])?.providerLimit?.what).toBe(
-			"the task's Relay model needs a paid plan",
+			"Relay's site does not open the task's Relay model to this account yet",
 		);
 	});
 

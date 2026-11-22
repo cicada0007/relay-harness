@@ -19,22 +19,38 @@ import type { TaskStop } from "@relay/supervisor";
 import { APP_NAME, getAgentDir } from "../../config.js";
 import { cachedPlan, PLAN_LABELS, type RelayPlanName } from "../relay-account/plan.js";
 import { isRelayModelProvider, usd } from "./gateway.js";
-import { TASK_LIMIT_MAX_USD, taskLimitAdjustable, taskLimitUsd } from "./limits.js";
+import {
+	isNoTaskLimit,
+	oneTaskLimitUsd,
+	readTaskLimitSetting,
+	TASK_LIMIT_MAX_USD,
+	type TaskLimitSetting,
+	taskLimitAdjustable,
+	taskLimitUsd,
+	taskLimitWords,
+} from "./limits.js";
 
 /**
  * The spend limit of a task whose session runs on `provider`: undefined unless it is one of Relay's models, else the
- * plan's limit (`setting` is `credits.taskLimitUsd`), or `taskBudget` when that is lower.
+ * task's own limit from its stop (`taskLimit`, `Task.relayLimitUsd`, a paid plan only), else the plan's limit (`setting`
+ * is `credits.taskLimitUsd`); or `taskBudget` when that is lower.
  */
 export function relayTaskLimit(input: {
 	provider: string | undefined;
 	taskBudget: number | undefined;
-	setting?: number;
+	setting?: TaskLimitSetting;
+	/** The task's own limit, given from its stop (23 Nov 2026). Free's $0.50 holds whatever it says. */
+	taskLimit?: number;
 	plan?: RelayPlanName;
 	agentDir?: string;
 }): number | undefined {
 	if (!isRelayModelProvider(input.provider)) return undefined;
 	const plan = input.plan ?? cachedPlan(input.agentDir ?? getAgentDir()).plan.plan;
-	const limit = taskLimitUsd(plan, input.setting);
+	const own =
+		input.taskLimit !== undefined && Number.isFinite(input.taskLimit) && taskLimitAdjustable(plan)
+			? oneTaskLimitUsd(input.taskLimit)
+			: undefined;
+	const limit = own ?? taskLimitUsd(plan, input.setting);
 	return input.taskBudget !== undefined && Number.isFinite(input.taskBudget) && input.taskBudget < limit
 		? input.taskBudget
 		: limit;
@@ -47,13 +63,12 @@ export function relayTaskLimit(input: {
 export function planTaskLimitUsd(agentDir: string = getAgentDir(), now: number = Date.now()): number {
 	const kept = planLimitMemo.get(agentDir);
 	if (kept && now - kept.at < 30_000) return kept.limit;
-	let setting: number | undefined;
+	let setting: TaskLimitSetting | undefined;
 	try {
 		const settings = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8")) as {
 			credits?: { taskLimitUsd?: unknown };
 		};
-		const value = settings.credits?.taskLimitUsd;
-		setting = typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+		setting = readTaskLimitSetting(settings.credits?.taskLimitUsd);
 	} catch {
 		setting = undefined;
 	}
@@ -66,11 +81,15 @@ const planLimitMemo = new Map<string, { at: number; limit: number }>();
 
 /** The limit to go on with: twice this one on a plan whose limit is the person's, another $0.50 on Free; at most $100. */
 export function higherLimit(limit: number, plan: RelayPlanName): number {
-	if (!taskLimitAdjustable(plan)) return limit;
+	if (!taskLimitAdjustable(plan) || isNoTaskLimit(limit)) return limit;
 	return Math.min(TASK_LIMIT_MAX_USD, Math.max(limit * 2, limit + 1));
 }
 
-/** The stop for a task that reached its limit: what was spent, where the work is, and how to go on. */
+/**
+ * The stop for a task that reached its limit: what was spent, where the work is, and how to go on (23 Nov 2026): on a
+ * paid plan, go on with the same limit, raise this task's (twice it, `next`), or take this task's limit off; on Free,
+ * go on for another $0.50, which stays Free's limit. Every plan may also run it on the person's own plan.
+ */
 export function spendLimitStop(input: {
 	taskId: string;
 	branch: string;
@@ -82,14 +101,24 @@ export function spendLimitStop(input: {
 	const more = higherLimit(limit, plan);
 	const onFree = !taskLimitAdjustable(plan);
 	const spent = Math.max(input.spent, 0);
+	const own = `run it on your own Claude or ChatGPT plan for nothing (${APP_NAME} agents connects one)`;
+	const goOn = onFree
+		? `Go on for another ${usd(limit)}, or ${own}. ${PLAN_LABELS.free} stops each task at ${usd(limit)}; Pro and Team can raise it or take it off.`
+		: more > limit
+			? `Go on with the same limit, raise this task's to ${usd(more)}, or take its limit off; or ${own}.`
+			: `Go on with the same limit, or take its limit off; or ${own}.`;
 	return {
-		cause: `It reached its ${usd(limit)} spend limit on Relay's models${onFree ? ` (${PLAN_LABELS.free})` : ""} after ${usd(spent)}. Nothing past the limit was charged, and its work is kept on ${input.branch}. Go on ${onFree ? `for another ${usd(limit)}` : `with a ${usd(more)} limit (your limit for each task from then on)`}, or run it on your own Claude or ChatGPT plan for nothing (${APP_NAME} agents connects one).`,
+		cause: `It reached its ${taskLimitWords(limit)} spend limit on Relay's models${onFree ? ` (${PLAN_LABELS.free})` : ""} after ${usd(spent)}. Nothing past the limit was charged, and its work is kept on ${input.branch}. ${goOn}`,
 		whose: "you",
 		kind: "spend-limit",
-		// 20 Nov 2026: `relay retry --limit` raises the limit itself. `relay queue budget` could not: a task's own budget
-		// above the plan's limit is never used on Relay's models, so the retry stopped again at once.
-		next: onFree ? `${APP_NAME} retry ${taskId}` : `${APP_NAME} retry ${taskId} --limit ${more.toFixed(2)}`,
+		// `relay retry --limit` gives this task its own limit (23 Nov 2026; it set every task's before). `relay queue budget`
+		// cannot: a task's budget above the plan's limit is never used on Relay's models.
+		next:
+			onFree || more <= limit
+				? `${APP_NAME} retry ${taskId}`
+				: `${APP_NAME} retry ${taskId} --limit ${more.toFixed(2)}`,
 		branch: input.branch,
+		limit: { usd: limit, adjustable: !onFree },
 	};
 }
 

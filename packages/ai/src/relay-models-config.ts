@@ -9,7 +9,7 @@ import type { RelayRosterEntry } from "./relay-models.js";
 export interface RelayModelsConfig {
 	/** The live roster, when it was read; the built-in one otherwise. */
 	roster?: readonly RelayRosterEntry[];
-	/** Whether this account may use a model (a Free plan: small and standard only). Unset: every model that is on. */
+	/** Whether this account may use a model, as the gateway said (its per-model `allowed`). Unset: every model that is on. */
 	allowed?: (entry: RelayRosterEntry) => boolean;
 }
 

@@ -27,19 +27,23 @@ import {
 } from "../../core/relay-account/plan-catalogue.js";
 import type { RelayCredits, WelcomeBonus } from "../../core/relay-credits/credits.js";
 import { usd } from "../../core/relay-credits/gateway.js";
-import type { TaskEstimate } from "../../core/relay-credits/limits.js";
+import { isNoTaskLimit, type TaskEstimate } from "../../core/relay-credits/limits.js";
 import { type Line, type Run, run, trimEnd, width } from "./paint.js";
 
 /* ── v5's plans, as `relay plans` compares them ───────────────────────────── */
 
-/** v5 §2: what each plan includes every month. Copied from the pricing plan; the site decides and enforces them. */
+/**
+ * v5 §2: what each plan includes every month. Copied from the pricing plan (Pro $12 and Team $15 a seat since 23 Nov
+ * 2026, every Relay model on every plan); the site decides and enforces them, and on Pro the person's own column says
+ * what the site said this month's credits were (`creditsCell`).
+ */
 export const V5_MONTHLY: Readonly<
 	Record<RelayPlanName, { credits: string; cloud: string; models: string; queue: string; unattended: boolean }>
 > = {
-	free: { credits: "$1", cloud: "2 h", models: "small, std", queue: "1", unattended: false },
-	pro: { credits: "$8", cloud: "5 h", models: "all", queue: "any number", unattended: true },
+	free: { credits: "$1", cloud: "2 h", models: "all", queue: "1", unattended: false },
+	pro: { credits: "$12", cloud: "5 h", models: "all", queue: "any number", unattended: true },
 	team: {
-		credits: "$12 a seat, pooled",
+		credits: "$15 a seat, pooled",
 		cloud: "10 h a seat, pooled",
 		models: "all",
 		queue: "any number",
@@ -247,11 +251,17 @@ export function taskRunRows(input: TaskRunInput): Line[] {
 	const cost = input.asks ? `${usd(estimate.lowUsd)}–${usd(estimate.highUsd)}` : usd(estimate.usd);
 	return [
 		[...label("Model"), run("text", model), run("dim", "about "), run(input.asks ? "amber" : "green", cost)],
-		[
-			...label("Limit"),
-			run("text", `stops at ${usd(input.limit)} a task on ${PLAN_LABELS[input.plan]}`),
-			run("dim", " · your work is kept"),
-		],
+		isNoTaskLimit(input.limit)
+			? [
+					...label("Limit"),
+					run("text", `none on ${PLAN_LABELS[input.plan]}`),
+					run("dim", " · your credits stop it at zero, your work kept"),
+				]
+			: [
+					...label("Limit"),
+					run("text", `stops at ${usd(input.limit)} a task on ${PLAN_LABELS[input.plan]}`),
+					run("dim", " · your work is kept"),
+				],
 		[
 			run("text", "    "),
 			run(
@@ -364,17 +374,29 @@ function shiftMonths(date: Date, months: number): Date {
 }
 
 /**
+ * The "credits a month" cell: on Pro, for the person on it, what the site said this month included, when it said; else
+ * the pricing plan's amount. Team's site amount is the pool, not a seat's, so it is not read here.
+ */
+function creditsCell(plan: RelayPlanName, youOn: RelayPlanName | undefined, credits: RelayCredits): string {
+	const included = credits.includedThisMonth;
+	if (plan === "pro" && youOn === "pro" && included > 0) {
+		return Number.isInteger(included) ? `$${included}` : usd(included);
+	}
+	return V5_MONTHLY[plan].credits;
+}
+
+/**
  * ProMonth's table: Free, Pro and Team side by side, the plan you are on marked, then this month's refill and top-ups.
  *
  *                           Free          Pro ← you       Team
  *       price               $0            $15 · $12       $25 · $20 a seat
- *       credits a month     $1            $8              $12 a seat, pooled
+ *       credits a month     $1            $12             $15 a seat, pooled
  *       …
  *
  *     ── Jan 17 · your Pro month started ─────────────────
  *
  *     ✓ Refilled.
- *         This month   $8.00 of credits · 5 h cloud     resets Feb 17 · doesn't roll over
+ *         This month   $12.00 of credits · 5 h cloud    resets Feb 17 · doesn't roll over
  *         Top-ups      $19.40                          never expires · used last
  */
 export function plansV5Body(state: PlanState, credits: RelayCredits, columns: number, now = Date.now()): Line[] {
@@ -392,7 +414,10 @@ export function plansV5Body(state: PlanState, credits: RelayCredits, columns: nu
 	};
 	const rows: { label: string; cells: (plan: RelayPlanName) => Line }[] = [
 		{ label: "price", cells: (plan) => [run(plan === youOn ? "green" : "text", priceOf(plan))] },
-		{ label: "credits a month", cells: (plan) => [run(plan === youOn ? "green" : "text", V5_MONTHLY[plan].credits)] },
+		{
+			label: "credits a month",
+			cells: (plan) => [run(plan === youOn ? "green" : "text", creditsCell(plan, youOn, credits))],
+		},
 		{ label: "cloud a month", cells: (plan) => [run(plan === youOn ? "green" : "text", V5_MONTHLY[plan].cloud)] },
 		{ label: "Relay's models", cells: (plan) => [run(plan === youOn ? "green" : "text", V5_MONTHLY[plan].models)] },
 		{

@@ -17,7 +17,7 @@ export interface RelayCredits {
 	/** Everything spendable now, in dollars. */
 	readonly balance: number;
 	readonly byKind: { readonly monthly: number; readonly gift: number; readonly topup: number };
-	/** The month's credits this period included (Free $1 when earned, Pro $8, Team $12 a seat). */
+	/** The month's credits this period included (Free $1 when earned, Pro $12, Team $15 a seat). */
 	readonly includedThisMonth: number;
 	/** When the month's credits refill, when the site says. */
 	readonly refillsOn: string | null;

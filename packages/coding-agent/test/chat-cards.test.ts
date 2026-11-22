@@ -592,7 +592,7 @@ describe("D-118 a stop on Relay's credits", () => {
 		},
 	};
 
-	test("says go on with the higher limit on the credits: no proof failed, no 5-hour window, no queue budget", async () => {
+	test("says go on on the credits: no proof failed, no 5-hour window, no queue budget; one key each way", async () => {
 		const { card, calls } = shown((host) => new StopCard(host, atLimit, undefined));
 		const text = plain(card, 140).join("\n");
 		expect(text).toContain("$0.50 spend limit on Relay's models after $0.49");
@@ -602,10 +602,48 @@ describe("D-118 a stop on Relay's credits", () => {
 		expect(text).not.toContain("queue budget");
 		expect(text).toContain("To go on");
 		expect(text).not.toContain("To get this proven");
-		expect(text).toMatch(/1\. Yes, go on with a \$1\.50 limit\s+on your Relay credits · \$1\.50 a task from now on/u);
+		// 23 Nov 2026: one row of keys at every width: go on, raise this task's limit, take it off, or not now.
+		expect(text).toMatch(/\? Go on with t0003\?\s+G go on at \$0\.50\s+r raise to \$1\.50\s+o no limit\s+n not now/u);
+		expect(plain(shown((host) => new StopCard(host, atLimit, undefined)).card, 80).join("\n")).toContain(
+			"G go on at $0.50",
+		);
 		card.handleKey("\r", EMPTY);
 		await flush();
-		expect(calls.verbs).toEqual(["retry t0003 --limit 1.50"]);
+		expect(calls.verbs).toEqual(["retry t0003"]);
+	});
+
+	test("r raises this task's limit and o takes it off, each one key (23 Nov 2026)", async () => {
+		const raise = shown((host) => new StopCard(host, atLimit, undefined));
+		plain(raise.card, 120);
+		raise.card.handleKey("r", EMPTY);
+		await flush();
+		expect(raise.calls.verbs).toEqual(["retry t0003 --limit 1.50"]);
+		const off = shown((host) => new StopCard(host, atLimit, undefined));
+		plain(off.card, 120);
+		off.card.handleKey("o", EMPTY);
+		await flush();
+		expect(off.calls.verbs).toEqual(["retry t0003 --no-limit"]);
+	});
+
+	test("on Free the limit stays $0.50: go on for another $0.50, and the row says Pro and Team can raise it", async () => {
+		const free: TaskView = {
+			...atLimit,
+			stop: {
+				...atLimit.stop!,
+				cause: "It reached its $0.50 spend limit on Relay's models (Free) after $0.50.",
+				next: "relay retry t0003",
+				limit: { usd: 0.5, adjustable: false },
+			},
+		};
+		const { card, calls } = shown((host) => new StopCard(host, free, undefined));
+		const text = plain(card, 140).join("\n");
+		expect(text).toContain("G go on for another $0.50");
+		expect(text).toContain("Free stops each task at $0.50; Pro and Team can raise it or take it off");
+		expect(text).not.toContain("raise to");
+		expect(text).not.toContain("no limit");
+		card.handleKey("G", EMPTY);
+		await flush();
+		expect(calls.verbs).toEqual(["retry t0003"]);
 	});
 
 	test("out of credits: top up and go on, at every width", () => {

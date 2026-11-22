@@ -374,6 +374,11 @@ export interface StopView {
 	changedIn?: string;
 	/** The engine's sentences about the failures: "All three started failing with the lockfile change: …". */
 	notes?: string[];
+	/**
+	 * Added 23 Nov 2026, for `spend-limit`: the limit it stopped at, and whether the plan lets the person raise or remove
+	 * it. The stop card's keys follow it.
+	 */
+	limit?: { usd: number; adjustable: boolean };
 }
 
 /** A task as every screen shows it. */
@@ -446,6 +451,11 @@ export interface TaskView {
 	verifyingSince?: number;
 	/** Added 30 Oct 2026 (results). The snapshot the checks run on a clean copy of: T12 "clean copy of snap_9f2c". */
 	snapshot?: string;
+	/**
+	 * Added 23 Nov 2026: while the task runs on Relay's models, what its latest attempt has spent and the limit it stops
+	 * at, in dollars, from the attempt's progress. The status line's "task $1.80 of $5". Unset on any other model.
+	 */
+	relaySpend?: { usd: number; limitUsd: number };
 }
 
 /**

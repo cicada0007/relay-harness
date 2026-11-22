@@ -305,14 +305,14 @@ export function relayModelsState(
 	if (kept?.cache.answer && kept.cache.answer.models.length > 0) {
 		return {
 			on: true,
-			models: mergeRoster(kept.cache.answer, plan),
+			models: mergeRoster(kept.cache.answer),
 			plan,
 			source: "live",
 			...(kept.cache.answer.balance !== undefined ? { balance: kept.cache.answer.balance } : {}),
 		};
 	}
 	if (flag === "1") {
-		return { on: true, models: mergeRoster(undefined, plan), plan, source: "built-in" };
+		return { on: true, models: mergeRoster(undefined), plan, source: "built-in" };
 	}
 	return { on: false, why: "Relay's model service has not answered this machine yet" };
 }
@@ -331,22 +331,18 @@ export function relayModelsReadiness(state: RelayModelsState, creditsBalance?: n
 	return balance !== undefined && balance <= 0 ? "needs-credits" : "ready";
 }
 
-/** Free plans may use small and standard models; every paid plan all of them (pricing v5, section 2). */
-export function planAllows(plan: RelayPlanName, tier: RelayModelTier): boolean {
-	return plan !== "free" || tier !== "frontier";
-}
-
 /**
  * The live roster over the built-in one: each live model keeps what the built-in entry knows of it (family, context
  * window, output limit, list price) and takes the live label, tier, price and permission. Without a live roster, the
- * built-in models that are on, allowed by the plan's rule.
+ * built-in models that are on.
+ *
+ * Every plan may use every model (23 Nov 2026: Free used no frontier model before). A model is left out of what this
+ * account may use only when the gateway's answer says `allowed: false` for it, so an older site that still holds Free
+ * to small and standard models is honoured.
  */
-export function mergeRoster(live: RelayRosterAnswer | undefined, plan: RelayPlanName): RelayModelOffer[] {
+export function mergeRoster(live: RelayRosterAnswer | undefined): RelayModelOffer[] {
 	if (!live) {
-		return RELAY_ROSTER.filter((entry) => entry.on).map((entry) => ({
-			...entry,
-			allowed: planAllows(plan, entry.tier),
-		}));
+		return RELAY_ROSTER.filter((entry) => entry.on).map((entry) => ({ ...entry, allowed: true }));
 	}
 	const offers: RelayModelOffer[] = [];
 	for (const model of live.models) {
@@ -369,7 +365,7 @@ export function mergeRoster(live: RelayRosterAnswer | undefined, plan: RelayPlan
 			contextWindow: known?.contextWindow ?? 128_000,
 			maxTokens: known?.maxTokens ?? 16_384,
 			on: true,
-			allowed: model.allowed ?? planAllows(plan, tier),
+			allowed: model.allowed ?? true,
 			// A model this version's roster does not know reviews and helps until the roster says it may write.
 			writesCode: model.writesCode ?? known?.writesCode ?? false,
 		});

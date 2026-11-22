@@ -596,6 +596,8 @@ export class QueueTaskRunner implements TaskRunner {
 				attempt: request.attempt,
 				limitUsd: () =>
 					relayTaskWide !== undefined && usdBudget !== undefined ? Math.max(relayTaskWide, usdBudget) : usdBudget,
+				// 23 Nov 2026: a limit the person gave this task from its stop is sent as it is, above the plan's too.
+				...(task.relayLimitUsd !== undefined ? { ownLimit: true } : {}),
 			});
 			// A pinned model that cannot run stops the attempt; it never falls back to the default model. A subagent runs
 			// on the model its parent chose for it, which a routed task's session holds to its own (D-46).
@@ -674,6 +676,7 @@ export class QueueTaskRunner implements TaskRunner {
 			provider: runtime.session.model?.provider,
 			taskBudget: usdBudget,
 			setting: runtime.services.settingsManager.getCreditsTaskLimitUsd(),
+			...(task.relayLimitUsd !== undefined ? { taskLimit: task.relayLimitUsd } : {}),
 			agentDir: this.agentDir,
 		});
 		// The calls tell the gateway the same limit: `setRelayTask` (D-117) reads `usdBudget` at each call.
@@ -688,6 +691,7 @@ export class QueueTaskRunner implements TaskRunner {
 						provider: runtime.session.model?.provider,
 						taskBudget: request.taskBudgetUsd,
 						setting: runtime.services.settingsManager.getCreditsTaskLimitUsd(),
+						...(task.relayLimitUsd !== undefined ? { taskLimit: task.relayLimitUsd } : {}),
 						agentDir: this.agentDir,
 					});
 		const relayStop = (): Partial<SessionEnd> | undefined => {
@@ -928,12 +932,16 @@ export class QueueTaskRunner implements TaskRunner {
 					}
 					const changed = worktree && state.lastState ? !sameWorktree(worktree, state.lastState) : undefined;
 					state.lastState = worktree ?? state.lastState;
+					// 23 Nov 2026: on Relay's models, the limit the stop would name, for the chat's "task $1.80 of $5".
+					const shownLimit =
+						relayLimit === undefined ? undefined : Math.max(relayLimit, relayTaskWide ?? relayLimit);
 					request.onProgress?.({
 						turn,
 						costUsd,
 						...(tokens ? { tokens } : {}),
 						toolCalls,
 						...(changed === undefined ? {} : { changed }),
+						...(shownLimit === undefined ? {} : { relayLimitUsd: shownLimit }),
 					});
 				})
 				.catch((error: unknown) => {

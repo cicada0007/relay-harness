@@ -3331,3 +3331,17 @@ The final check of a long request: GLM-5, never of a family that wrote the kept 
 **Decision: no message tells a person to add a command the file has.** "Add one and run again" is said only when the file has no test, lint or build command. When one is in the file and could not run, the refusal names it with how it failed: "Not yet verified: test \`…\` (failed when tried: exit 127)".
 
 **Not done.** The first-run onboarding's own proof step (`.relay/config.toml` `[proof]`, `known_failures`) is not changed: it already showed the command. Checked with real `python3 -m unittest` runs in a temporary repository and the supervisor with a scripted agent; not with a live model.
+
+### D-122 Every Relay model on every plan, the task's spend on the status line, and its limit raised or taken off in one key (23 Nov 2026)
+
+**Context.** The founder's pricing decision of 23 Nov 2026: Free may use every Relay model (it had no frontier model, D-117), Pro includes $12 of credits a month (was $8) and Team $15 a seat (was $12). A task on Relay's models said its limit ("limit $5 a task") but not what it had spent until it stopped, and a stop at the limit on a paid plan offered only one way on: a doubled limit that became every task's (`credits.taskLimitUsd`).
+
+**Decision: one table and one roster on every plan.** `planAllows` and Free's own row of auto's table (`relay.arch` `router.relayModels.free`) are gone: Free writes hard tasks and plans long requests on Kimi K3.1, and easy and medium work keep their cheaper picks (the founder chose per-task picks over "always the best model"). The gateway's per-model `allowed: false` is still honoured, so a site that still holds Free to small and standard models works; its `tier` refusal says the site does not open the model to this account yet.
+
+**Decision: the status line says what the running task spent.** Each turn's `attempt.progress` carries the task's limit on Relay's models (`AttemptProgress.relayLimitUsd`); the board reads the latest attempt's (`TaskView.relaySpend`), and the status line says `task $1.80 of $5` while a task of this repository runs on them, then the plan's limit again.
+
+**Decision: a stop at the limit goes on in one key, and a raise is this task's only.** The stop card asks in one row of keys at every width: `G` go on with the same limit (each try has its own, D-120); on Pro, Team and Enterprise `r` twice this task's limit and `o` no limit for this task. `relay retry --limit` and `--no-limit` set `Task.relayLimitUsd`, which holds for that task above the plan's limit and is sent to the gateway as it is (`RelayTaskContext.ownLimit`); other tasks keep the plan's. `credits.taskLimitUsd` takes `"off"`. Free keeps $0.50, and its stop says Pro and Team can raise it.
+
+**Decision: "no limit" is the gateway's ceiling.** relayevals.com's gateway takes `x-relay-task-limit-usd` up to $10,000 and has no word for none on Pro and Team (a call without the header is held to the plan's $5 or $10). So no limit is sent as `10000.00` (`NO_TASK_LIMIT_USD`) and said as "no limit"; the credits still stop a task at zero. Should the site add an explicit "none", the client changes in one place.
+
+**Not done.** The first run's preferences panel still says a limit in dollars (another lane's file); with `"off"` set before first run it would say $10000. Checked with the stand-in gateway in tests, not against relayevals.com.

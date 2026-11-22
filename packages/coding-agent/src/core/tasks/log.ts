@@ -315,6 +315,7 @@ export function stopViewOf(stop: TaskStop | undefined, reason?: string): StopVie
 		...(stop.branches && stop.branches.length > 0 ? { branches: stop.branches.map((each) => ({ ...each })) } : {}),
 		...(stop.missing ? { missing: stop.missing } : {}),
 		...(stop.mainRed ? { mainRed: { ...stop.mainRed, failing: [...stop.mainRed.failing] } } : {}),
+		...(stop.limit ? { limit: { ...stop.limit } } : {}),
 	};
 }
 

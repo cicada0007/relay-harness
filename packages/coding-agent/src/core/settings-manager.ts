@@ -12,6 +12,7 @@ import {
 	type ProjectTrustScope,
 	trustProjectCode,
 } from "./project-trust.js";
+import { readTaskLimitSetting, type TaskLimitSetting } from "./relay-credits/limits.js";
 
 const RECENT_MODELS_LIMIT = 20;
 export const DEFAULT_IDLE_EVICTION_MINUTES = 90;
@@ -255,8 +256,11 @@ export interface Settings {
  * person's, so a repository's settings cannot raise what a task may spend.
  */
 export interface CreditsSettings {
-	/** The spend limit on one task, in dollars, on Pro, Team and Enterprise ($5, $10, $10 unless set). Free's is $0.50. */
-	taskLimitUsd?: number;
+	/**
+	 * The spend limit on one task, in dollars, on Pro, Team and Enterprise ($5, $10, $10 unless set), or "off" for no
+	 * limit (23 Nov 2026). Free's is $0.50.
+	 */
+	taskLimitUsd?: number | "off";
 	/** A task whose estimate is over this many dollars asks before it starts. Default: 1. */
 	askOverUsd?: number;
 }
@@ -1096,9 +1100,8 @@ export class SettingsManager {
 	 * starts one attempt, and the next one in its plan only after the one before it failed Relay's own checks.
 	 */
 	/** `credits.taskLimitUsd` (D-118): the person's own spend limit on one task, from the global settings only. */
-	getCreditsTaskLimitUsd(): number | undefined {
-		const value = this.globalSettings.credits?.taskLimitUsd;
-		return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+	getCreditsTaskLimitUsd(): TaskLimitSetting | undefined {
+		return readTaskLimitSetting(this.globalSettings.credits?.taskLimitUsd);
 	}
 
 	/** `credits.askOverUsd` (D-118): ask before a task whose estimate is over this, from the global settings only. */
@@ -1108,7 +1111,7 @@ export class SettingsManager {
 	}
 
 	/** Sets `credits.taskLimitUsd` in the global settings: "continue with a higher limit" (D-118). */
-	setCreditsTaskLimitUsd(value: number): void {
+	setCreditsTaskLimitUsd(value: TaskLimitSetting): void {
 		this.globalSettings.credits = { ...this.globalSettings.credits, taskLimitUsd: value };
 		this.markModified("credits", "taskLimitUsd");
 		this.save();

@@ -590,9 +590,25 @@ describe("relay open, merge, diff, retry and stop", () => {
 		expect(await runTaskVerb("retry", ["214", "--limit", "1.50"], state.ports)).toBe(0);
 		expect(raised).toEqual([["214", 1.5]]);
 		expect(state.printed).toEqual([
-			"Spend limit on one task is now $1.50 on Relay's models, for this task and the ones after it.",
+			"#214's spend limit on Relay's models is now $1.50. Other tasks keep theirs.",
 			"#214 is back in the queue for its second try  Login loops on Safari",
 		]);
+		// 23 Nov 2026: --no-limit takes this task's limit off (the gateway's ceiling, said as no limit).
+		state.printed.length = 0;
+		expect(await runTaskVerb("retry", ["214", "--no-limit"], state.ports)).toBe(0);
+		expect(raised).toEqual([
+			["214", 1.5],
+			["214", 10_000],
+		]);
+		expect(state.printed[0]).toBe(
+			"#214 has no spend limit on Relay's models now; your credits still stop it at zero. Other tasks keep theirs.",
+		);
+		await expect(runTaskVerb("retry", ["214", "--limit", "2", "--no-limit"], state.ports)).rejects.toThrow(
+			"Give --limit or --no-limit, not both.",
+		);
+		await expect(runTaskVerb("stop", ["214", "--no-limit"], state.ports)).rejects.toThrow(
+			"--no-limit goes with retry only.",
+		);
 		// Only a spend-limit stop has a limit to raise.
 		const other = fake({ boards: [BOARD] });
 		other.ports.raiseLimit = state.ports.raiseLimit;

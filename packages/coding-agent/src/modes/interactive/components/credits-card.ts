@@ -24,7 +24,13 @@ import type { TaskDifficulty } from "../../../core/meta/types.js";
 import { cachedPlan, type RelayPlanName } from "../../../core/relay-account/plan.js";
 import { cachedCredits } from "../../../core/relay-credits/credits.js";
 import { isRelayModelProvider } from "../../../core/relay-credits/gateway.js";
-import { askOverUsd, asksFirst, estimateRange, taskLimitUsd } from "../../../core/relay-credits/limits.js";
+import {
+	askOverUsd,
+	asksFirst,
+	estimateRange,
+	type TaskLimitSetting,
+	taskLimitUsd,
+} from "../../../core/relay-credits/limits.js";
 import { relayTaskPicks } from "../../../core/relay-models/picks.js";
 import { type RelayModelOffer, type RelayModelsState, relayModelsState } from "../../../core/relay-models/roster.js";
 import { SettingsManager } from "../../../core/settings-manager.js";
@@ -58,7 +64,7 @@ export interface CreditsGateInput {
 	refillsOn?: string;
 	plan: RelayPlanName;
 	cloud: boolean;
-	taskLimitSetting?: number;
+	taskLimitSetting?: TaskLimitSetting;
 	askOverSetting?: number;
 	/** The agents of the person's own that are signed in: "claude" → "Claude". */
 	ownPlans?: readonly { agent: string; name: string }[];

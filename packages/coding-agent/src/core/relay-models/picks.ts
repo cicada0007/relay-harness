@@ -12,7 +12,9 @@
  *     easy task                             GLM-4.7     MiniMax M2.5      Kimi K2.5
  *     medium task                           GLM-4.7     MiniMax M2.5      DeepSeek V3.2 (Kimi K2.5 for a refactor)
  *     hard task, planning a long request    Kimi K3.1   GLM-4.7           GLM-5 (DeepSeek V3.2 for GLM's own code)
- *     hard task on Free (no frontier)       GLM-4.7     MiniMax M2.5      DeepSeek V3.2; GLM-5 plans
+ *
+ * The same table on every plan (23 Nov 2026): Free writes hard tasks and plans long requests on Kimi K3.1 too, and keeps
+ * the cheaper picks for easy and medium work. Free used to have its own hard row with no frontier model.
  *
  *     * only after the first fails a check (D-116); with `meta.race` on, a hard task's two start at once.
  *
@@ -25,8 +27,9 @@
  *   GLM, MiniMax, DeepSeek, NVIDIA): the table's list is walked in order for the first that is not.
  * - **Some models never write code.** DeepSeek V3.2 and Nemotron 3 Super edited the exam's test files in 10 of 24 projects
  *   each, so they only review and do read-only helper work (`writesCode`).
- * - **What this account may use.** A model the plan does not include (Free: no frontier) or the roster does not list is
- *   replaced by the next model of its tier from another family, then by a cheaper tier; never a dearer one.
+ * - **What this account may use.** A model the gateway says this account may not use (`allowed: false`), or the roster
+ *   does not list, is replaced by the next model of its tier from another family, then by a cheaper tier; never a
+ *   dearer one.
  * - **Learned, once there is evidence.** Once a model has at least the router's minimum samples of a kind and difficulty
  *   of task on this machine, the coder may be swapped for the model that verified more often there; between two that
  *   verified equally often, the cheaper. Never from fewer samples than the minimum (`relay-models/learn.ts`).
@@ -127,9 +130,9 @@ export function familyOf(state: OnState, name: string): RelayModelFamily | undef
 	return state.models.find((offer) => offer.slug === bare)?.family;
 }
 
-/** The table's row for a task this hard on this plan: Free's own row where it has one. */
-function rowFor(table: RelayModelsTable, difficulty: TaskDifficulty, plan: string) {
-	return (plan === "free" ? table.free?.[difficulty] : undefined) ?? table.picks[difficulty];
+/** The table's row for a task this hard: the same on every plan. */
+function rowFor(table: RelayModelsTable, difficulty: TaskDifficulty) {
+	return table.picks[difficulty];
 }
 
 /** The row's reviewers for a task of this kind: the kind's own list where the row has one (a refactor's, D-119). */
@@ -149,7 +152,7 @@ export function relayTaskPicks(
 	kind?: TaskKind,
 ): RelayTaskPicks | undefined {
 	if (!table) return undefined;
-	const row = rowFor(table, difficulty, state.plan);
+	const row = rowFor(table, difficulty);
 	const tableCoder = usableInPlace(state, row.coder, { writes: true });
 	if (!tableCoder) return undefined;
 	const cheaper = cachedCheaper(state, tableCoder, difficulty);
@@ -222,7 +225,7 @@ export function relayReviewerFor(
 ): string | undefined {
 	if (!table) return undefined;
 	const family = familyOf(state, codeModel);
-	const order = reviewersFor(rowFor(table, difficulty, state.plan), kind);
+	const order = reviewersFor(rowFor(table, difficulty), kind);
 	const offer = otherFamily(state, order, new Set(family ? [family] : []));
 	return offer ? relayName(offer.slug) : undefined;
 }
