@@ -33,8 +33,8 @@ export const RELAY_MODELS_DEFAULT_SLUG = "glm-4.7";
 export const RELAY_MODELS_MARKUP = 1.25;
 
 /**
- * Size classes. Free plans may use small and standard only (pricing v5, section 2). A model that cannot be called falls
- * back to the next model of the same tier, never to a dearer tier.
+ * Size classes. Every plan may use every tier (23 Nov 2026; Free used small and standard only before). A model that cannot
+ * be called falls back to the next model of the same tier, never to a dearer tier.
  */
 export type RelayModelTier = "frontier" | "standard" | "small";
 
@@ -536,7 +536,8 @@ export function relayModelsErrorLine(details: RelayModelsErrorDetails): string {
 			return `You are out of Relay credits${left}. Add credits with relay topup.${refill} Your own plans and keys still work.`;
 		}
 		case "tier":
-			return `${model} needs a paid plan${details.tier ? ` (${details.tier} models)` : ""}. See relay plans, or pick a small or standard model.`;
+			// Every plan has every model since 23 Nov 2026: only a site not yet updated still refuses a tier.
+			return `Relay's site does not open ${model} to this account yet${details.tier ? ` (${details.tier} models)` : ""}. See relay plans, or pick another model with /model.`;
 		case "task_limit":
 			return details.spent !== undefined && details.limit !== undefined
 				? `This task reached its spend limit: ${usd(details.spent)} of ${usd(details.limit)}. Raise the limit to go on.`

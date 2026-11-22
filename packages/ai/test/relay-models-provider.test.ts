@@ -89,7 +89,13 @@ describe("the Relay provider", () => {
 			line: /out of Relay credits \(\$0\.00 left\).*relay topup.*2026-12-01/u,
 			kind: "quota",
 		},
-		{ status: 403, body: { error: "tier", tier: "frontier" }, code: "tier", line: /paid plan/u, kind: "quota" },
+		{
+			status: 403,
+			body: { error: "tier", tier: "frontier" },
+			code: "tier",
+			line: /does not open .* to this account yet/u,
+			kind: "quota",
+		},
 		{
 			status: 403,
 			body: { error: "task_limit", spent: 0.5, limit: 0.5 },

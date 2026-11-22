@@ -5,8 +5,8 @@ import type { RelayArch } from "./schema.js";
 export const RELAY_ARCH: RelayArch = {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 27,
-	"hash": "427769498bd0716806c5682a334443277bd69fbb7c0f2ef2298de132ec11fbe8",
+	"version": 28,
+	"hash": "acec830ec4d0b76c1e0c7ae278f2e479c93b7908731af8cee2c63a9383066d0c",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -959,16 +959,6 @@ export const RELAY_ARCH: RelayArch = {
 					"reviewer": [
 						"glm-5",
 						"deepseek-v3.2"
-					]
-				}
-			},
-			"free": {
-				"hard": {
-					"coder": "glm-4.7",
-					"retry": "minimax-m2.5",
-					"reviewer": [
-						"deepseek-v3.2",
-						"kimi-k2.5"
 					]
 				}
 			},

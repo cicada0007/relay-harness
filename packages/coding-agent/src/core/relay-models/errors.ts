@@ -21,9 +21,10 @@ import type { ProviderLimit } from "@relay/supervisor";
 import { APP_NAME } from "../../config.js";
 
 const HOLDS: Partial<Record<RelayModelsErrorCode, { what: string; nextStep: string }>> = {
+	// Every plan has every model since 23 Nov 2026: only a site not yet updated still refuses a tier.
 	tier: {
-		what: "the task's Relay model needs a paid plan",
-		nextStep: `See \`${APP_NAME} plans\`, or set a small or standard model with /model`,
+		what: "Relay's site does not open the task's Relay model to this account yet",
+		nextStep: `See \`${APP_NAME} plans\`, or set another model with /model`,
 	},
 	signed_out: {
 		what: "Relay models need this machine signed in to Relay",

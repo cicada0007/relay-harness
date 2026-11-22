@@ -243,6 +243,8 @@ export function taskViewFromRecords(records: TaskRecords): TaskView {
 	}
 	const phase = state === "running" || state === "needs-answer" ? (phaseOf(events) ?? logged?.phase) : undefined;
 	if (phase) view.phase = phase;
+	const relaySpend = state === "running" || state === "needs-answer" ? relaySpendOf(events) : undefined;
+	if (relaySpend) view.relaySpend = relaySpend;
 	if (route && typeof route.kind === "string" && typeof route.difficulty === "string") {
 		view.profile = { kind: route.kind, difficulty: route.difficulty };
 	}
@@ -511,6 +513,30 @@ function stopOf(task: Task, kept: boolean): StopView | undefined {
 		cause: task.parkedReason ?? task.lastFailure ?? "stopped",
 		...(kept ? { branch: bestAttemptBranch(task.id) } : {}),
 	};
+}
+
+/**
+ * What the latest attempt has spent on Relay's models and the limit it stops at (23 Nov 2026): each `attempt.progress`
+ * since the attempt started that names a Relay limit, the latest of each agent (arm) added up. Undefined when the
+ * attempt does not run on Relay's models, or has not finished a turn yet.
+ */
+function relaySpendOf(events: readonly LoggedTaskEvent[]): { usd: number; limitUsd: number } | undefined {
+	const since = events.slice(lastIndex(events, "attempt.started") + 1);
+	const byArm = new Map<string, number>();
+	let limitUsd: number | undefined;
+	for (const event of since) {
+		if (event.type !== "attempt.progress") continue;
+		const limit = event.relayLimitUsd;
+		const cost = event.costUsd;
+		if (typeof limit !== "number" || !Number.isFinite(limit) || typeof cost !== "number" || !Number.isFinite(cost))
+			continue;
+		byArm.set(typeof event.arm === "string" ? event.arm : "", cost);
+		limitUsd = Math.max(limitUsd ?? 0, limit);
+	}
+	if (limitUsd === undefined) return undefined;
+	let usd = 0;
+	for (const cost of byArm.values()) usd += cost;
+	return { usd, limitUsd };
 }
 
 function lastIndex(events: readonly LoggedTaskEvent[], type: string): number {

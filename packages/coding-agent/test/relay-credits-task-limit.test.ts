@@ -16,10 +16,20 @@ import { bedrockProviderModule } from "../../ai/src/bedrock-provider.js";
 import { type FakeAnswer, type FakeGateway, startFakeGateway } from "../../ai/test/relay-gateway-fake.js";
 import type { ToolDefinition } from "../src/core/extensions/types.js";
 import { QueueTaskRunner } from "../src/core/queue/task-runner.js";
+import { parsePlan, writePlanCache } from "../src/core/relay-account/plan.js";
+import { saveRelayAccount } from "../src/core/relay-account/store.js";
 import { gatewayRefusalOf, RELAY_TASK_LIMIT_HEADER } from "../src/core/relay-credits/gateway.js";
-import { relayTaskLimit, spendLimitStop } from "../src/core/relay-credits/task-limit.js";
+import {
+	NO_TASK_LIMIT_USD,
+	readTaskLimitSetting,
+	taskLimitUsd,
+	taskLimitWords,
+	taskSpendWords,
+} from "../src/core/relay-credits/limits.js";
+import { higherLimit, planTaskLimitUsd, relayTaskLimit, spendLimitStop } from "../src/core/relay-credits/task-limit.js";
 import { relayTaskHeaders, relayTaskKey } from "../src/core/relay-models/registry.js";
 import { taskViewFromRecords } from "../src/core/tasks/from-records.js";
+import { relaySpendStatusLabel } from "../src/modes/interactive/relay-spend-status.js";
 
 function git(cwd: string, ...args: string[]): string {
 	return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -76,19 +86,99 @@ describe("the gateway's refusals", () => {
 		expect(relayTaskLimit({ provider: "relay", taskBudget: undefined, plan: "pro", setting: 12 })).toBe(12);
 		// Free's $0.50 is not the person's to change.
 		expect(relayTaskLimit({ provider: "relay", taskBudget: undefined, plan: "free", setting: 12 })).toBe(0.5);
+		// 23 Nov 2026: "off" on a paid plan is no limit, sent as the gateway's ceiling; Free keeps $0.50.
+		expect(relayTaskLimit({ provider: "relay", taskBudget: undefined, plan: "pro", setting: "off" })).toBe(
+			NO_TASK_LIMIT_USD,
+		);
+		expect(relayTaskLimit({ provider: "relay", taskBudget: undefined, plan: "free", setting: "off" })).toBe(0.5);
+	});
+
+	it("a task given its own limit from its stop keeps it above the plan's, on a paid plan only (23 Nov 2026)", () => {
+		expect(relayTaskLimit({ provider: "relay", taskBudget: undefined, plan: "pro", taskLimit: 10 })).toBe(10);
+		expect(relayTaskLimit({ provider: "relay", taskBudget: 10, plan: "pro", taskLimit: 10, setting: 3 })).toBe(10);
+		expect(
+			relayTaskLimit({ provider: "relay", taskBudget: undefined, plan: "team", taskLimit: NO_TASK_LIMIT_USD }),
+		).toBe(NO_TASK_LIMIT_USD);
+		// A share of the task (a meta-harness arm's budget) still holds below it.
+		expect(relayTaskLimit({ provider: "relay", taskBudget: 4, plan: "pro", taskLimit: 10 })).toBe(4);
+		expect(relayTaskLimit({ provider: "relay", taskBudget: undefined, plan: "free", taskLimit: 10 })).toBe(0.5);
+		// The gateway is told the task's own limit, not the plan's, once the person gave it one.
+		expect(relayTaskHeaders({ id: "t0001", limitUsd: () => 10, ownLimit: true }, 5)).toEqual({
+			"x-relay-task": "t0001",
+			[RELAY_TASK_LIMIT_HEADER]: "10.00",
+		});
+		expect(relayTaskHeaders({ id: "t0001", limitUsd: () => NO_TASK_LIMIT_USD, ownLimit: true }, 5)).toEqual({
+			"x-relay-task": "t0001",
+			[RELAY_TASK_LIMIT_HEADER]: "10000.00",
+		});
+		expect(relayTaskHeaders({ id: "t0001", limitUsd: () => 10 }, 5)).toEqual({
+			"x-relay-task": "t0001",
+			[RELAY_TASK_LIMIT_HEADER]: "5.00",
+		});
+	});
+
+	it("reads credits.taskLimitUsd as dollars or off, and says no limit as no limit", () => {
+		expect(readTaskLimitSetting(7.5)).toBe(7.5);
+		expect(readTaskLimitSetting("off")).toBe("off");
+		expect(readTaskLimitSetting(" None ")).toBe("off");
+		expect(readTaskLimitSetting(0)).toBeUndefined();
+		expect(readTaskLimitSetting("lots")).toBeUndefined();
+		expect(taskLimitUsd("pro", "off")).toBe(NO_TASK_LIMIT_USD);
+		expect(taskLimitUsd("team", 5000)).toBe(100);
+		expect(taskLimitWords(NO_TASK_LIMIT_USD)).toBe("no limit");
+		expect(taskLimitWords(5)).toBe("$5.00");
+		expect(taskSpendWords(1.8, 5)).toBe("task $1.80 of $5");
+		expect(taskSpendWords(0.123, 0.5)).toBe("task $0.12 of $0.50");
+		expect(taskSpendWords(12, NO_TASK_LIMIT_USD)).toBe("task $12.00 · no limit");
+		expect(higherLimit(NO_TASK_LIMIT_USD, "pro")).toBe(NO_TASK_LIMIT_USD);
+	});
+
+	it("reads the setting's off from the global settings for every call", () => {
+		const dir = mkdtempSync(join(tmpdir(), "relay-limit-off-"));
+		try {
+			writeFileSync(join(dir, "settings.json"), JSON.stringify({ credits: { taskLimitUsd: "off" } }));
+			saveRelayAccount(
+				{
+					server: "https://relayevals.example",
+					producerId: "producer:test",
+					token: "account-token",
+					githubLogin: "someone",
+					linkedAt: "2026-11-23",
+				},
+				join(dir, "relay-account", "account.json"),
+			);
+			const plan = parsePlan({ plan: "pro" });
+			if (!plan) throw new Error("plan");
+			writePlanCache(
+				{
+					server: "https://relayevals.example",
+					producerId: "producer:test",
+					fetchedAt: new Date().toISOString(),
+					plan,
+				},
+				join(dir, "plan.json"),
+			);
+			expect(planTaskLimitUsd(dir, Date.now())).toBe(NO_TASK_LIMIT_USD);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 
 	it("words the stop with what was spent, where the work is and how to go on", () => {
 		const free = spendLimitStop({ taskId: "t0001", branch: "relay/t0001", spent: 0.5, limit: 0.5, plan: "free" });
 		expect(free.cause).toBe(
-			"It reached its $0.50 spend limit on Relay's models (Free) after $0.50. Nothing past the limit was charged, and its work is kept on relay/t0001. Go on for another $0.50, or run it on your own Claude or ChatGPT plan for nothing (relay agents connects one).",
+			"It reached its $0.50 spend limit on Relay's models (Free) after $0.50. Nothing past the limit was charged, and its work is kept on relay/t0001. Go on for another $0.50, or run it on your own Claude or ChatGPT plan for nothing (relay agents connects one). Free stops each task at $0.50; Pro and Team can raise it or take it off.",
 		);
 		expect(free.next).toBe("relay retry t0001");
+		expect(free.limit).toEqual({ usd: 0.5, adjustable: false });
 		const pro = spendLimitStop({ taskId: "t0002", branch: "relay/t0002", spent: 5.1, limit: 5, plan: "pro" });
-		// 20 Nov 2026: `relay retry --limit` raises the limit; `relay queue budget` could not (a task's own budget above
-		// the plan's limit is never used on Relay's models).
+		// `relay retry --limit` gives this task its own limit (23 Nov 2026); `relay queue budget` could not (a task's own
+		// budget above the plan's limit is never used on Relay's models).
 		expect(pro.next).toBe("relay retry t0002 --limit 10.00");
-		expect(pro.cause).toContain("Go on with a $10.00 limit (your limit for each task from then on)");
+		expect(pro.cause).toContain(
+			"Go on with the same limit, raise this task's to $10.00, or take its limit off; or run it on your own Claude or ChatGPT plan",
+		);
+		expect(pro.limit).toEqual({ usd: 5, adjustable: true });
 		expect(pro.next).not.toContain("queue budget");
 	});
 });
@@ -392,6 +482,111 @@ describe("a Free task on Relay's models", () => {
 		expect(new Set(limitHeaders())).toEqual(new Set(["0.50"]));
 		expect(task?.stop?.cause).toContain("It reached its $0.50 spend limit on Relay's models (Free) after $0.49.");
 		expect(task?.stop?.cause).not.toContain("$0.40");
+	});
+
+	// 23 Nov 2026: the chat's status line says "task $0.12 of $0.50" while a task works on Relay's models.
+	it("says its spend and limit as it works, so the status line reads task $x of $0.50", async () => {
+		gateway.answer = (_slug, nth) =>
+			nth < 2
+				? { kind: "tool", name: "write_file", args: { path: `step-${nth}.txt` }, input: 48_000, output: 1_900 }
+				: { kind: "text", text: "done" };
+		const { task: added } = await store.addTask({ title: "Spend", brief: "Spend", budgets: { turns: 10 } });
+		const inner = runner();
+		const progress: Array<{ costUsd: number; relayLimitUsd?: number }> = [];
+		const watched: Pick<QueueTaskRunner, "run"> = {
+			run: (request) =>
+				inner.run({
+					...request,
+					onProgress: (update) => {
+						progress.push(update);
+						request.onProgress?.(update);
+					},
+				}),
+		};
+		await runSupervisor({
+			repo,
+			store,
+			runner: watched as QueueTaskRunner,
+			commands: { initialize: [], maintenance: [], gates: ["false"] },
+			worktreesDir,
+		});
+		expect(progress.length).toBeGreaterThan(0);
+		expect(new Set(progress.map((each) => each.relayLimitUsd))).toEqual(new Set([0.5]));
+		const last = progress.at(-1)!;
+		expect(last.costUsd).toBeGreaterThan(0);
+		// The board reads the run log's progress while the task runs.
+		const [task] = (await store.read()).tasks;
+		const events = [
+			{ type: "attempt.started", taskId: added.id, attempt: 1 },
+			...progress.map((update) => ({ type: "attempt.progress", taskId: added.id, attempt: 1, ...update })),
+		];
+		const view = taskViewFromRecords({ task: { ...task!, status: "running" }, repo: { name: "repo" }, events });
+		expect(view.relaySpend).toEqual({ usd: last.costUsd, limitUsd: 0.5 });
+		expect(relaySpendStatusLabel([view], "limit $0.50 a task", () => 0.5)).toBe(
+			`task $${last.costUsd.toFixed(2)} of $0.50`,
+		);
+		// Once it is not running, the line goes back to the plan's limit.
+		const ended = taskViewFromRecords({ task: task!, repo: { name: "repo" }, events });
+		expect(ended.relaySpend).toBeUndefined();
+		expect(relaySpendStatusLabel([ended], "limit $0.50 a task", () => 0.5)).toBe("limit $0.50 a task");
+	});
+
+	/** This machine's plan as the site last said it, for the account the suite signed in. */
+	function onPlan(plan: "pro" | "team"): void {
+		const parsed = parsePlan({ plan });
+		if (!parsed) throw new Error("plan");
+		writePlanCache(
+			{
+				server: "http://127.0.0.1:9",
+				producerId: "producer:test",
+				fetchedAt: new Date().toISOString(),
+				plan: parsed,
+			},
+			join(agentDir, "plan.json"),
+		);
+	}
+
+	it("on Pro, a task given its own limit from its stop tells the gateway that limit, above the plan's", async () => {
+		onPlan("pro");
+		gateway.answer = (_slug, nth) =>
+			nth === 0
+				? { kind: "tool", name: "write_file", args: { path: "first.txt" }, input: 1_000 }
+				: { kind: "error", status: 403, body: { code: "task_limit", spent: 20, limit: 20 } };
+		const { task: added } = await store.addTask({ title: "Raised", brief: "Raised", budgets: { turns: 10 } });
+		await store.setRelayLimit(added.id, 20);
+		await runSupervisor({
+			repo,
+			store,
+			runner: runner(),
+			commands: { initialize: [], maintenance: [], gates: ["false"] },
+			worktreesDir,
+		});
+		const [task] = (await store.read()).tasks;
+		expect(new Set(limitHeaders())).toEqual(new Set(["20.00"]));
+		expect(task?.stop).toMatchObject({ kind: "spend-limit", limit: { usd: 20, adjustable: true } });
+		expect(task?.stop?.next).toBe(`relay retry ${task?.id} --limit 40.00`);
+	});
+
+	it("on Team, credits.taskLimitUsd off is no limit: the gateway is told the most it takes", async () => {
+		onPlan("team");
+		writeFileSync(
+			join(agentDir, "settings.json"),
+			JSON.stringify({ retry: { enabled: false }, credits: { taskLimitUsd: "off" } }),
+		);
+		gateway.answer = (_slug, nth) =>
+			nth === 0
+				? { kind: "tool", name: "write_file", args: { path: "first.txt" }, input: 1_000 }
+				: { kind: "text", text: "done" };
+		await store.addTask({ title: "No limit", brief: "No limit", budgets: { turns: 10 } });
+		await runSupervisor({
+			repo,
+			store,
+			runner: runner(),
+			commands: { initialize: [], maintenance: [], gates: ["false"] },
+			worktreesDir,
+		});
+		expect(limitHeaders().length).toBeGreaterThan(0);
+		expect(new Set(limitHeaders())).toEqual(new Set(["10000.00"]));
 	});
 
 	it("stops on out_of_credits with nothing charged and the work kept", async () => {

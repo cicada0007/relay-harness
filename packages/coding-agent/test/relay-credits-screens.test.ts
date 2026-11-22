@@ -196,6 +196,13 @@ describe("the screens' words", () => {
 		expect(words(rows[3]!)).toBe(
 			"    Likely more than its $5.00 limit: it stops there with its work kept. Your own Claude or ChatGPT plan runs it for nothing.",
 		);
+		// 23 Nov 2026: with the limit off on a paid plan, the card says there is none, and no "likely more" line.
+		const none = taskRunRows({ model: "GLM-4.7", estimate: big, limit: 10_000, plan: "pro", asks: true, askOver: 1 });
+		expect(none.map(words)).toEqual([
+			"    Model   GLM-4.7                     about $3.13–$9.38",
+			"    Limit   none on Pro · your credits stop it at zero, your work kept",
+			"    An estimate, from the task's size and the model's price. Over $1.00, so Relay asks first.",
+		]);
 	});
 
 	it("the limits: Free $0.50, Pro $5, Team $10, a paid plan's own setting", () => {
@@ -205,6 +212,8 @@ describe("the screens' words", () => {
 		expect(taskLimitUsd("pro", 7.5)).toBe(7.5);
 		expect(taskLimitUsd("pro", 5000)).toBe(100);
 		expect(taskLimitUsd("free", 7.5)).toBe(0.5);
+		expect(taskLimitUsd("pro", "off")).toBe(10_000);
+		expect(taskLimitUsd("free", "off")).toBe(0.5);
 	});
 
 	it("8 · relay plans: the table and this month's refill and top-ups", () => {
@@ -225,14 +234,14 @@ describe("the screens' words", () => {
 				},
 			},
 		};
-		expect(
-			plansV5Body(state, credits({ welcome: null }), 137, Date.parse("2027-01-20T12:00:00.000Z")).map(words),
-		).toEqual([
+		// 23 Nov 2026: Pro includes $12 a month and Team $15 a seat, and every plan has every Relay model.
+		const month = credits({ welcome: null, includedThisMonth: 12, byKind: { monthly: 12, gift: 0, topup: 19.4 } });
+		expect(plansV5Body(state, month, 137, Date.parse("2027-01-20T12:00:00.000Z")).map(words)).toEqual([
 			"                      Free            Pro ← you       Team",
 			"  price               $0              $15 · $12       $25 · $20 a seat",
-			"  credits a month     $1              $8              $12 a seat, pooled",
+			"  credits a month     $1              $12             $15 a seat, pooled",
 			"  cloud a month       2 h             5 h             10 h a seat, pooled",
-			"  Relay's models      small, std      all             all",
+			"  Relay's models      all             all             all",
 			"  repos in the queue  1               any number      any number",
 			"  unattended runs     no              ✓               ✓",
 			"  own plan or key     free            free            free",
@@ -240,9 +249,19 @@ describe("the screens' words", () => {
 			`── Jan 17 · your Pro month started ${"─".repeat(74)}`,
 			"",
 			"✓ Refilled.",
-			"    This month   $8.00 of credits · 5h cloud        resets Feb 17 · doesn't roll over",
+			"    This month   $12.00 of credits · 5h cloud       resets Feb 17 · doesn't roll over",
 			"    Top-ups      $19.40                             never expires · used last",
 		]);
+		// The person's own Pro column says what the site said this month included; another plan's, the pricing's.
+		const said = plansV5Body(state, credits({ welcome: null, includedThisMonth: 13 }), 137, NOW).map(words);
+		expect(said[2]).toBe("  credits a month     $1              $13             $15 a seat, pooled");
+		const free = plansV5Body(
+			{ ...state, plan: { ...state.plan, plan: "free" } },
+			credits({ welcome: null }),
+			137,
+			NOW,
+		);
+		expect(free.map(words)[2]).toBe("  credits a month     $1              $12             $15 a seat, pooled");
 	});
 
 	// 20 Nov 2026: "bonus $9.97 · ends Nov 20" for a bonus that ends Dec 19. Nov 20 was `soonest_expiry`, the month's.
@@ -412,7 +431,7 @@ describe("the screens' words", () => {
 describe("the task card's gate", () => {
 	const roster = (plan: "free" | "pro", live?: Parameters<typeof mergeRoster>[0]): RelayModelsState => ({
 		on: true,
-		models: mergeRoster(live, plan),
+		models: mergeRoster(live),
 		plan,
 		source: live ? "live" : "built-in",
 	});

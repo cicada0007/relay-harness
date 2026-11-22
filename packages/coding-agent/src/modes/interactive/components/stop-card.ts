@@ -23,6 +23,8 @@
 import { taskRef } from "../../../cli/task-words.js";
 import { APP_NAME } from "../../../config.js";
 import { getNotifyHub, type NotifyResult, type TaskTransition } from "../../../core/notify/index.js";
+import { PLAN_LABELS } from "../../../core/relay-account/plan.js";
+import { isNoTaskLimit } from "../../../core/relay-credits/limits.js";
 import type { ArmView, StopWhose, TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
 import {
@@ -127,6 +129,72 @@ function retryWords(view: TaskView, missing: string | undefined): { label: strin
 	return { label: missing ? `Add ${missing} and retry` : "Retry", detail: "up to 25% of a 5-hour window again" };
 }
 
+/** "$5", "$0.50": a limit as the stop's keys say it. */
+function shortDollars(usd: number): string {
+	return Number.isInteger(usd) ? `$${usd}` : `$${usd.toFixed(2)}`;
+}
+
+/**
+ * A stop at the task's spend limit on Relay's models (23 Nov 2026): one row of keys at every width, each one key.
+ *
+ *     ? Go on with fix-login?   G go on at $5   r raise to $10   o no limit   n not now
+ *
+ * On a paid plan, G goes on with the same limit (each try has its own, D-120), r gives this task twice it and o takes
+ * this task's limit off (`relay retry --limit`, `--no-limit`: this task only). On Free the limit stays $0.50: G goes on
+ * for another $0.50, and the row says Pro and Team can raise it. The cause above says the person's own plan runs it for
+ * nothing.
+ */
+export function spendLimitMenu(view: TaskView): CardMenu {
+	const ref = taskRef(view);
+	const stop = view.stop;
+	const retry = (args: string): CardChoice["action"] => ({ kind: "verbs", steps: [{ verb: "retry", args }] });
+	const limit = stop?.limit?.usd ?? Number(/its \$(\d+(?:\.\d+)?)/u.exec(stop?.cause ?? "")?.[1] ?? Number.NaN);
+	const adjustable = stop?.limit?.adjustable ?? /--limit\s/u.test(stop?.next ?? "");
+	const at = Number.isFinite(limit) && !isNoTaskLimit(limit) ? shortDollars(limit) : undefined;
+	const raised = raisedLimit(view);
+	const raisedShort = raised ? shortDollars(Number(raised.slice(1))) : undefined;
+	const choices: CardChoice[] = [
+		{
+			key: "G",
+			label: adjustable ? (at ? `go on at ${at}` : "go on") : at ? `go on for another ${at}` : "go on",
+			action: retry(ref),
+			done: `→ ${APP_NAME} retry ${ref}`,
+		},
+	];
+	if (adjustable && raised && raisedShort) {
+		choices.push({
+			key: "r",
+			label: `raise to ${raisedShort}`,
+			action: retry(`${ref} --limit ${Number(raised.slice(1)).toFixed(2)}`),
+			done: `→ ${APP_NAME} retry ${ref} --limit ${Number(raised.slice(1)).toFixed(2)}`,
+		});
+	}
+	if (adjustable && at) {
+		choices.push({
+			key: "o",
+			label: "no limit",
+			action: retry(`${ref} --no-limit`),
+			done: `→ ${APP_NAME} retry ${ref} --no-limit`,
+		});
+	}
+	choices.push({
+		key: "n",
+		label: "not now",
+		action: { kind: "later" },
+		done: "Left as it is. It stays in Needs you.",
+	});
+	return {
+		style: "keys",
+		title: `Go on with ${view.name}?`,
+		choices,
+		...(adjustable
+			? {}
+			: {
+					trailer: `${PLAN_LABELS.free} stops each task at ${at ?? "$0.50"}; Pro and Team can raise it or take it off`,
+				}),
+	};
+}
+
 /** One agent's end, as C10's row says it: "proof failed ✗" and why. */
 function verdictOf(arm: ArmView, credits?: "spend-limit" | "out-of-credits"): { verdict: string; failed: boolean } {
 	const ended = arm.ended;
@@ -227,6 +295,7 @@ export class StopCard extends ChatCard {
 			: { kind: "verbs", steps: [{ verb: "retry", args: ref }] };
 		const closest = this.closest();
 		const checkout: CardChoice["action"] = { kind: "prefill", text: `!git switch ${closest ?? view.branch}` };
+		if (stop?.kind === "spend-limit") return spendLimitMenu(view);
 		if (stop?.kind === "needs-package" && stop.package) {
 			const cost = costWords(view);
 			return {

@@ -56,9 +56,8 @@ import { loadRouting } from "../core/queue/router.js";
 import { forgetLearningEntry, listLearning } from "../core/refinement/learning-store.js";
 import { getGlobalHarnessStateDir } from "../core/refinement/refinement.js";
 import { cachedPlan, PLAN_LABELS } from "../core/relay-account/plan.js";
-import { TASK_LIMIT_USD, taskLimitAdjustable, taskLimitUsd } from "../core/relay-credits/limits.js";
+import { oneTaskLimitUsd, TASK_LIMIT_USD, taskLimitAdjustable } from "../core/relay-credits/limits.js";
 import { createAgentSessionServices } from "../core/sdk.js";
-import { SettingsManager } from "../core/settings-manager.js";
 import { storeAnswer } from "../core/tasks/answers.js";
 import { type LoggedTaskEvent, taskViewFromRecords } from "../core/tasks/from-records.js";
 import type { PlanUsage } from "../core/tasks/view.js";
@@ -213,11 +212,14 @@ export function queueTaskPorts(
 					`A task's limit on ${PLAN_LABELS[plan]} stays at $${TASK_LIMIT_USD[plan].toFixed(2)}. Run ${APP_NAME} retry ${view.id} to go on, or run it on your own Claude or ChatGPT plan (${APP_NAME} agents connects one).`,
 				);
 			}
-			const limit = taskLimitUsd(plan, usd);
+			// 23 Nov 2026: this task's own limit (the gateway is told it, above the plan's too); every other task keeps the
+			// plan's. Its budget is raised to match, so the queue's own spend budget does not stop it first.
+			const limit = oneTaskLimitUsd(usd);
 			const { store } = await needRepo();
-			// Both: the person's limit on one task (the gateway is told no more than it) and this task's own budget.
-			SettingsManager.create(cwd, agentDir).setCreditsTaskLimitUsd(limit);
-			await store.setBudgets(view.id, { usd: limit });
+			await store.setRelayLimit(view.id, limit);
+			const task = (await store.read()).tasks.find((each) => each.id === view.id);
+			if (task?.budgets.usd !== undefined && task.budgets.usd < limit)
+				await store.setBudgets(view.id, { usd: limit });
 			return limit;
 		},
 		async stopTask(view) {

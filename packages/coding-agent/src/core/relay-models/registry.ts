@@ -30,6 +30,11 @@ export interface RelayTaskContext {
 	 * total per `x-relay-task`, so each try sends its own key (`relayTaskKey`) and its limit holds for that try.
 	 */
 	attempt?: number;
+	/**
+	 * Added 23 Nov 2026: the person gave this task its own limit from its stop (`Task.relayLimitUsd`, a paid plan), so
+	 * `limitUsd` is sent as it is, above the plan's limit too, rather than held to the plan's.
+	 */
+	ownLimit?: boolean;
 }
 
 /**
@@ -83,14 +88,15 @@ export function configureRelayProvider(state: RelayModelsState): void {
 	configureRelayModels({ roster: state.models, allowed: (entry) => allowed.has(entry.slug) });
 }
 
-/** Why this account cannot use a model of its roster, in one line; undefined when it can. */
+/**
+ * Why this account cannot use a model of its roster, in one line; undefined when it can. Every plan may use every model
+ * (23 Nov 2026), so only the gateway's own `allowed: false` for a model leaves it out.
+ */
 export function relayUnavailableReason(state: RelayModelsState, id: string): string | undefined {
 	if (!state.on) return undefined;
 	const offer = state.models.find((each) => each.slug === id);
 	if (!offer || offer.allowed) return undefined;
-	return state.plan === "free"
-		? `is a ${offer.tier} model, and Free plans use small and standard Relay models (see ${APP_NAME} plans)`
-		: `is not part of this account's plan (see ${APP_NAME} plans)`;
+	return `is not open to this account right now, Relay's site says (see ${APP_NAME} plans)`;
 }
 
 /** The account's token and Relay's headers for one call, or why there are none. */
@@ -114,13 +120,17 @@ export function relayRequestAuth(
  * whole request), per try (`relayTaskKey`), and its spend limit, so the gateway counts the call against that limit.
  *
  * D-118: the limit is never above the plan's (Free $0.50, Pro $5, Team and Enterprise $10, or the person's
- * `credits.taskLimitUsd`, `planLimit`): a task with no budget of its own, or a larger one, is sent the plan's.
+ * `credits.taskLimitUsd`, `planLimit`): a task with no budget of its own, or a larger one, is sent the plan's. Since 23
+ * Nov 2026 a task the person gave its own limit from its stop (`ownLimit`) is sent that limit; the gateway still holds
+ * Free to $0.50 whatever it is told.
  */
 export function relayTaskHeaders(task: RelayTaskContext | undefined, planLimit?: number): Record<string, string> {
 	if (!task) return {};
 	const headers: Record<string, string> = { "x-relay-task": relayTaskKey(task.id, task.attempt) };
 	const own = task.limitUsd?.();
-	const limits = [own, planLimit].filter((value): value is number => value !== undefined && Number.isFinite(value));
+	const limits = [own, task.ownLimit && own !== undefined ? undefined : planLimit].filter(
+		(value): value is number => value !== undefined && Number.isFinite(value),
+	);
 	if (limits.length > 0) headers[RELAY_TASK_LIMIT_HEADER] = Math.min(...limits).toFixed(2);
 	return headers;
 }

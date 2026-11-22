@@ -481,6 +481,7 @@ import type { ClientPromptStashStore, PromptStash, PromptStashState } from "./pr
 import { PythonWarmup } from "./python-ready.js";
 import { QueueSelection, type QueueSelectionItem } from "./queue-selection.js";
 import { RelaySignInDriver } from "./relay-sign-in-flow.js";
+import { relaySpendStatusLabel } from "./relay-spend-status.js";
 import { setRelayWelcome } from "./relay-welcome.js";
 import { SpendGateController } from "./spend-gate.js";
 import { resolveDisplayOptions } from "./theme/display.js";
@@ -8330,15 +8331,20 @@ export class InteractiveMode {
 		// every folder. "cap $25 a task" is for the person's own provider only.
 		const model = this.getCurrentModel();
 		const provider = model?.provider;
-		const cap = taskSpendStatusLabel({
-			provider,
-			ownConnected:
-				model !== undefined && !isRelayModelProvider(provider) && this.modelRegistry.hasConfiguredAuth(model),
-			relayModelsOn: () => this.relayModelsOnForStatus(),
-			planLimitUsd: () => planTaskLimitUsd(),
-			onPlan: this.budgetOnPlan(),
-			capLabel: this.spendCapLabel,
-		});
+		// 23 Nov 2026: while a task runs on Relay's models, what it has spent against its limit ("task $1.80 of $5").
+		const cap = relaySpendStatusLabel(
+			this.taskBoard?.views,
+			taskSpendStatusLabel({
+				provider,
+				ownConnected:
+					model !== undefined && !isRelayModelProvider(provider) && this.modelRegistry.hasConfiguredAuth(model),
+				relayModelsOn: () => this.relayModelsOnForStatus(),
+				planLimitUsd: () => planTaskLimitUsd(),
+				onPlan: this.budgetOnPlan(),
+				capLabel: this.spendCapLabel,
+			}),
+			() => planTaskLimitUsd(),
+		);
 		// The way back to the agents view (←) still works; T00's bottom rows do not spell it.
 		void agentsHint;
 		return [depthLabel, cap].filter((label): label is string => label !== undefined).join(" · ");

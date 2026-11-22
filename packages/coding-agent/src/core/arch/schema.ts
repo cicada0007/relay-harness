@@ -592,11 +592,6 @@ export const RelayArchSchema = Type.Object(
 						Type.Object(
 							{
 								picks: RelayModelsRows,
-								free: Type.Optional(
-									Type.Partial(RelayModelsRows, {
-										description: "Free plans' own rows, where they differ: Free plans use no frontier model.",
-									}),
-								),
 								planner: Type.Array(RelaySlug, {
 									minItems: 1,
 									description: "Who plans a long request into pieces: the first this account may use.",

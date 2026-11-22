@@ -255,6 +255,12 @@ export interface Task {
 	 * a task no meta-harness verifier checked, and from queue files written before it existed.
 	 */
 	requirements?: RequirementsProof;
+	/**
+	 * Added 23 Nov 2026: this task's own spend limit on Relay's models, in US dollars, that a person gave it from its stop
+	 * (raised, or 10,000 for no limit) on a paid plan. It holds for this task in place of the plan's limit, and for no
+	 * other task. Absent from every other task.
+	 */
+	relayLimitUsd?: number;
 	createdAt: number;
 	updatedAt: number;
 	startedAt?: number;
@@ -353,6 +359,11 @@ export interface TaskStop {
 	missing?: string;
 	/** For `red-main`: the test command, the commit it failed on, and the tests that failed there. */
 	mainRed?: { command: string; commit?: string; failing: string[] };
+	/**
+	 * Added 23 Nov 2026, for `spend-limit`: the limit it stopped at, in dollars, and whether the plan lets the person raise
+	 * or remove it (a paid plan; Free's $0.50 stays).
+	 */
+	limit?: { usd: number; adjustable: boolean };
 }
 
 /**
@@ -776,6 +787,11 @@ export interface AttemptProgress {
 	turn: number;
 	/** What the attempt has spent on models so far, in US dollars, counting what it spent before a resume. */
 	costUsd: number;
+	/**
+	 * Added 23 Nov 2026: the task's spend limit on Relay's models, when it runs on them, so the chat's status line says
+	 * "task $1.80 of $5" while it works. Absent on any other model.
+	 */
+	relayLimitUsd?: number;
 	/**
 	 * The tokens the attempt has used so far, by bucket, counting those before a resume. Absent when it resumed from a
 	 * checkpoint that did not record them.

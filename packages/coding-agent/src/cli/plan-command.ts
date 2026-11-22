@@ -204,7 +204,7 @@ export function planLines(state: PlanState, credits?: RelayCredits): string[] {
  *       top-ups      2h 55m of cloud time left from top-ups · never expires
  *
  *     Credits: $37.40 (1 credit = $1), for Relay's models; cloud time comes with the plan and top-ups
- *       this month   $8.00 · refills Dec 20 · doesn't roll over
+ *       this month   $12.00 · refills Dec 20 · doesn't roll over
  *       bonus        $10.00 · ends Dec 4 · used second
  *       top-ups      $19.40 · never expire · used last
  */

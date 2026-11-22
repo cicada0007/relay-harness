@@ -432,6 +432,23 @@ export class QueueStore {
 	}
 
 	/**
+	 * Added 23 Nov 2026: gives a task its own spend limit on Relay's models (`Task.relayLimitUsd`), from its stop. It holds
+	 * from the task's next attempt.
+	 */
+	async setRelayLimit(id: string, usd: number, now = Date.now()): Promise<Task> {
+		if (!(Number.isFinite(usd) && usd > 0)) {
+			throw new Error("The spend limit must be a positive number of US dollars.");
+		}
+		return this.update(
+			id,
+			(task) => {
+				task.relayLimitUsd = usd;
+			},
+			now,
+		);
+	}
+
+	/**
 	 * Splits a waiting task into parts that run one after another, each a new task with the original's priority and
 	 * budgets. The first part builds on what the original built on, and anything that built on the original builds on the
 	 * last part instead, beside whatever else it built on (D-97). The original is removed. Returns the parts in order.
