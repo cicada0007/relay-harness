@@ -1,5 +1,0 @@
-- Every Relay model is on every plan: Free can now use Kimi K3.1 and Kimi K3 in `/model`, and auto writes hard tasks and plans long requests on Kimi K3.1 on Free too. Easy and medium work keep their cheaper picks. A model relayevals.com still says this account may not use stays out of the list.
-- `relay plans` shows Pro's monthly credits as $12 and Team's as $15 a seat, and "all" of Relay's models on every plan. On Pro your own column says what relayevals.com said this month included.
-- While a task runs on Relay's models, the status line shows what it has spent against its limit, such as `task $1.80 of $5`, updated after each turn, and goes back to the plan's limit when it ends.
-- A task stopped at its spend limit goes on with one key: `G` goes on with the same limit; on Pro and Team, `r` doubles this task's limit and `o` takes it off for this task. Free keeps $0.50 a task and says so. `relay retry <task> --limit <usd>` now changes that task's limit only, and `relay retry <task> --no-limit` takes it off.
-- `credits.taskLimitUsd` takes `"off"` on a paid plan for no spend limit on a task (your credits still stop it at zero).

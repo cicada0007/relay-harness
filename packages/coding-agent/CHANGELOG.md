@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.6.136] - 2026-11-22
+
+- Changed first run to set itself up: the Relay sign-in starts by itself and opens the browser, and after one approval there Relay picks the AI with no question (claude when it is signed in, else Relay's own models, else ChatGPT or a key found on this computer), uses the folder it was started in, and opens the chat.
+- Changed the end of first run to one line saying what was set up, with the credits the account has ("You have $10 in credits, for 30 days. Auto picks the model for each task."), and where to change it: relay agents, /login, /model, /settings.
+- Removed the installer's "Set up now?" question: in a terminal, relay starts right after the install (`RELAY_INSTALL_SETUP=later` still skips it).
+- Removed first run's stepper and its Connect agents, Pick a repo, rules and found-AI screens; Connect AI is shown, as one list, only when there is no AI to use.
+- Every Relay model is on every plan: Free can now use Kimi K3.1 and Kimi K3 in `/model`, and auto writes hard tasks and plans long requests on Kimi K3.1 on Free too. Easy and medium work keep their cheaper picks. A model relayevals.com still says this account may not use stays out of the list.
+- `relay plans` shows Pro's monthly credits as $12 and Team's as $15 a seat, and "all" of Relay's models on every plan. On Pro your own column says what relayevals.com said this month included.
+- While a task runs on Relay's models, the status line shows what it has spent against its limit, such as `task $1.80 of $5`, updated after each turn, and goes back to the plan's limit when it ends.
+- A task stopped at its spend limit goes on with one key: `G` goes on with the same limit; on Pro and Team, `r` doubles this task's limit and `o` takes it off for this task. Free keeps $0.50 a task and says so. `relay retry <task> --limit <usd>` now changes that task's limit only, and `relay retry <task> --no-limit` takes it off.
+- `credits.taskLimitUsd` takes `"off"` on a paid plan for no spend limit on a task (your credits still stop it at zero).
+
 ## [0.6.135] - 2026-11-20
 
 - Changed first run to name Relay's own models: the installer asks "Set up now? About 2 min: sign in, Relay's models or claude/codex, pick a repo.", and the welcome says Relay "works with Relay's own models or your claude or codex".
