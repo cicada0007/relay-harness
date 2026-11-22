@@ -1,4 +1,0 @@
-- Changed first run to set itself up: the Relay sign-in starts by itself and opens the browser, and after one approval there Relay picks the AI with no question (claude when it is signed in, else Relay's own models, else ChatGPT or a key found on this computer), uses the folder it was started in, and opens the chat.
-- Changed the end of first run to one line saying what was set up, with the credits the account has ("You have $10 in credits, for 30 days. Auto picks the model for each task."), and where to change it: relay agents, /login, /model, /settings.
-- Removed the installer's "Set up now?" question: in a terminal, relay starts right after the install (`RELAY_INSTALL_SETUP=later` still skips it).
-- Removed first run's stepper and its Connect agents, Pick a repo, rules and found-AI screens; Connect AI is shown, as one list, only when there is no AI to use.
