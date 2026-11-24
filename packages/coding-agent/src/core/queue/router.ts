@@ -171,7 +171,7 @@ export async function loadRouting(options: {
 		oneModel: new Set(Object.values(tiers)).size === 1,
 		routerWithoutPlan: !routerAvailable,
 		ignoredTiers,
-		priceWarnings: tierPriceWarnings(tiers, registry),
+		priceWarnings: tierPriceWarnings(tiers, registry, auto),
 		registry,
 		async replaceDecider(refused, refusal) {
 			const name = modelName(refused);
@@ -206,8 +206,16 @@ export async function loadRouting(options: {
  * Tiers ordered against their prices: the Decider should be the dearest model and the fast tier the cheapest. Workers do
  * most of the work, so a strong tier dearer than the Decider makes a run cost more while the Decider's share of spend
  * looks small. Models without a price are not compared.
+ *
+ * Only tiers the person set are compared (24 Nov 2026): a customer on Relay's models, who set none, was told to "swap
+ * models.tiers.fast and models.tiers.strong", settings they never wrote, about Relay's own picks.
  */
-export function tierPriceWarnings(tiers: ModelPolicy["tiers"], registry: ModelRegistry): string[] {
+export function tierPriceWarnings(
+	tiers: ModelPolicy["tiers"],
+	registry: ModelRegistry,
+	auto: readonly ModelTier[] = [],
+): string[] {
+	const picked = (left: ModelTier, right: ModelTier) => !(auto.includes(left) && auto.includes(right));
 	const price = (name: string): Model<Api>["cost"] | undefined => {
 		try {
 			const cost = resolveModel(registry, name).cost;
@@ -225,12 +233,12 @@ export function tierPriceWarnings(tiers: ModelPolicy["tiers"], registry: ModelRe
 	const decider = price(tiers.decider);
 	const strong = price(tiers.strong);
 	const fast = price(tiers.fast);
-	if (strong && decider && dearer(strong, decider)) {
+	if (strong && decider && picked("strong", "decider") && dearer(strong, decider)) {
 		warnings.push(
 			`the strong model, ${tiers.strong} (${perMillion(strong)}), costs more than the planner, ${tiers.decider} (${perMillion(decider)}). Most of the work runs on the strong model, so this run costs more than it needs to, and the planner's share of spend understates that. Put the dearer model on models.tiers.decider`,
 		);
 	}
-	if (fast && strong && dearer(fast, strong)) {
+	if (fast && strong && picked("fast", "strong") && dearer(fast, strong)) {
 		warnings.push(
 			`the fast model, ${tiers.fast} (${perMillion(fast)}), costs more than the strong model, ${tiers.strong} (${perMillion(strong)}), so small tasks cost more than large ones. Swap models.tiers.fast and models.tiers.strong`,
 		);

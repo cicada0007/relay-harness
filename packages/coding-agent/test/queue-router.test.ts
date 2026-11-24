@@ -36,7 +36,13 @@ import {
 	type Routing,
 	tierPriceWarnings,
 } from "../src/core/queue/router.js";
-import { goalObjective, QueueTaskRunner, resolveModel, taskText } from "../src/core/queue/task-runner.js";
+import {
+	goalObjective,
+	QueueTaskRunner,
+	requestCheckErrorWords,
+	resolveModel,
+	taskText,
+} from "../src/core/queue/task-runner.js";
 import { InMemorySettingsStorage, type Settings, SettingsManager } from "../src/core/settings-manager.js";
 import { createHarness } from "./suite/harness.js";
 
@@ -300,6 +306,19 @@ describe("relay queue routing (D-46, D-47)", () => {
 			expect(tierPriceWarnings({ decider: p("frontier"), strong: p("quick"), fast: p("work") }, registry)).toEqual([
 				"the fast model, faux-priced/work ($2.5 in and $15 out per million tokens), costs more than the strong model, faux-priced/quick ($1 in and $6 out per million tokens), so small tasks cost more than large ones. Swap models.tiers.fast and models.tiers.strong",
 			]);
+			// 24 Nov 2026: tiers Relay picked itself are not the person's to swap, so they are not compared.
+			expect(
+				tierPriceWarnings({ decider: p("frontier"), strong: p("quick"), fast: p("work") }, registry, [
+					"strong",
+					"fast",
+				]),
+			).toEqual([]);
+			expect(
+				tierPriceWarnings({ decider: p("frontier"), strong: p("quick"), fast: p("work") }, registry, ["fast"]),
+			).toHaveLength(1);
+			expect(requestCheckErrorWords("its answer failed the check twice: The answer holds no JSON object.")).toBe(
+				"its model did not answer in a form Relay could read; the task is still held to Relay's other checks",
+			);
 			// The faux-route models carry no price, so nothing is compared.
 			expect(
 				tierPriceWarnings({ decider: name("fast"), strong: p("frontier"), fast: p("quick") }, registry),
