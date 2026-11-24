@@ -4284,6 +4284,8 @@ export class InteractiveMode {
 		});
 
 		setRegisteredThemes(this.uiServices.getThemes());
+		// Relay's own commands are there before the catalog loads, so "/" never opens on nothing (24 Nov 2026).
+		this.setupAutocompleteProvider();
 		await this.refreshConnectionCatalog();
 		this.setupAutocompleteProvider();
 
@@ -4319,16 +4321,20 @@ export class InteractiveMode {
 
 	private async refreshConnectionCatalog(): Promise<void> {
 		this.invalidateConnectionModelRefresh();
+		// A model list that fails to load (a Claude too old to answer, a service down) keeps the one already here,
+		// and never stops the commands from loading: "/" showed no list when it threw (24 Nov 2026).
 		const [state, commands, modelCatalog, resources] = await Promise.all([
 			this.agentConnection.getState(),
 			this.agentConnection.getCommands().catch(() => []),
-			this.agentConnection.getModelCatalog(),
+			this.agentConnection.getModelCatalog().catch(() => undefined),
 			this.agentConnection.getResourceSnapshot(),
 		]);
 		this.applyConnectionStateSnapshot(state);
 		this.connectionCommands = commands;
-		this.applyConnectionModelCatalog(modelCatalog);
-		this.connectionModelsFetchedAt = Date.now();
+		if (modelCatalog) {
+			this.applyConnectionModelCatalog(modelCatalog);
+			this.connectionModelsFetchedAt = Date.now();
+		}
 		this.connectionResourceSnapshot = resources;
 	}
 
