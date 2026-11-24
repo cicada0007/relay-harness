@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.6.137] - 2026-11-24
+
+- Fixed Claude Pro/Max saying Claude was signed out, or "had a problem answering", when Claude was only too old to run: Relay now says "Claude needs an update. Run `relay update` to get the newer Claude this Relay uses." (or, for your own Claude Code set with `claude.executable`, "Your Claude Code needs an update: run `claude update`."). This covers chat, one-off calls such as compaction, the connection check, `relay login claude` and /login, and the reply is no longer retried or treated as a sign-in problem.
+- Changed Claude Pro/Max to Claude Agent SDK 0.3.331 (Claude Code 2.1.331). The first Claude reply after updating Relay downloads it once (about 165 MB on a Mac with Apple silicon).
+- Fixed `/effort` and `/thinking`: pressing Enter on either put `/model` in the prompt and the next Enter opened the model menu, so neither reached the thinking levels on any model. They now open the levels. `/fast`, `/scoped-models` and the other older names that run a verb of a command run that verb too.
+- Fixed `/effort` on Relay's models, which always said "Current model does not support thinking". Kimi K3.1, GLM-4.7, GLM-5, DeepSeek V3.2, Kimi K2.5 and Nemotron 3 Super now offer off and high: off answers with no reasoning, and high reasons first. These are the two settings Amazon Bedrock was measured to change on them. Relay's default level, medium, runs them at high, so GLM-4.7 and the other four now reason by default where they did not before; `/effort off` runs them as before. Kimi K3 and the MiniMax models reason the same whatever is set, so `/effort` says that and names the models where it works. Your level carries over when you switch between models that take one, and tasks that Auto runs on Relay's models use it too.
+- `/model` has an effort row under the chat's model, showing its level, and `/help` mentions `/effort` on the `/model` line.
+- Fixed `/` showing no command list. One suggestion lookup that failed or never answered, or a model list that failed to load at startup, left `/` showing nothing for the rest of the chat. The list now opens every time.
+
 ## [0.6.136] - 2026-11-22
 
 - Changed first run to set itself up: the Relay sign-in starts by itself and opens the browser, and after one approval there Relay picks the AI with no question (claude when it is signed in, else Relay's own models, else ChatGPT or a key found on this computer), uses the folder it was started in, and opens the chat.
