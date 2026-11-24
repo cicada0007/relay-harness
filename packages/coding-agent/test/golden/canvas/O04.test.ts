@@ -2,6 +2,7 @@
 
 import chalk from "chalk";
 import { beforeAll, describe, expect, it } from "vitest";
+import { deviceCodeRows } from "../../../src/modes/interactive/onboarding-canvas.js";
 import { setRelayWelcome } from "../../../src/modes/interactive/relay-welcome.js";
 import { initTheme } from "../../../src/modes/interactive/theme/theme.js";
 import { goldenBlock } from "./canvas-golden.js";
@@ -101,5 +102,13 @@ describe("O04's keys do what the hint says", () => {
 		body.handleInput("G");
 		body.handleInput("\r");
 		expect(actions.slice(-2)).toEqual(["sign-in:google", "sign-in:google"]);
+	});
+
+	it("with no browser here, says any browser on any device works and the terminal goes on by itself (24 Nov 2026)", () => {
+		const rows = deviceCodeRows({ page: "relayevals.com/device", code: "RLAY-YVPQ-EVC9", opened: false }).map((row) =>
+			row.replace(/\x1b\[[0-9;]*m/gu, ""),
+		);
+		expect(rows[0]).toBe("  Open relayevals.com/device in any browser, on this computer or your phone");
+		expect(rows.at(-1)).toBe("  sign in on that page, type the code and approve; this terminal goes on by itself");
 	});
 });

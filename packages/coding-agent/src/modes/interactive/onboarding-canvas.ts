@@ -395,7 +395,9 @@ export function deviceCodeRows(view: DeviceCodeView): string[] {
 	// 69 wide as drawn; a longer code widens the box rather than breaking it.
 	const boxWidth = Math.max(69, 14 + visibleWidth(view.code) + 3 + 39 + 4);
 	return [
-		`${G2}${ink.text(view.opened ? "Opening " : "Open ")}${ink.text(view.page)} ${ink.text(view.opened ? "in your browser…" : "in a browser")}`,
+		// 24 Nov 2026: with no browser here, "Open relayevals.com/device in a browser" left the founder asking "where to
+		// approve, in Brave or somewhere?". Any browser on any device works, and the terminal goes on by itself.
+		`${G2}${ink.text(view.opened ? "Opening " : "Open ")}${ink.text(view.page)} ${ink.text(view.opened ? "in your browser…" : "in any browser, on this computer or your phone")}`,
 		...boxRows(
 			boxWidth,
 			[
@@ -408,7 +410,9 @@ export function deviceCodeRows(view: DeviceCodeView): string[] {
 			2,
 		),
 		`${G2}${ink.dim("c copy link · enter open again")}`,
-		`${G2}${ink.dim(`browser on another machine? open ${view.page} there and type the code`)}`,
+		view.opened
+			? `${G2}${ink.dim(`browser on another machine? open ${view.page} there and type the code`)}`
+			: `${G2}${ink.dim("sign in on that page, type the code and approve; this terminal goes on by itself")}`,
 	];
 }
 
