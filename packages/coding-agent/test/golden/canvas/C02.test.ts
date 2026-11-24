@@ -8,6 +8,7 @@
  */
 
 import { beforeAll, describe, expect, test } from "vitest";
+import { isGeneratedPath } from "@relay/supervisor";
 import { AnswerLine, answerLinePart, familyOf } from "../../../src/modes/interactive/components/answer-line.js";
 import { AssistantMessageComponent } from "../../../src/modes/interactive/components/assistant-message.js";
 import { ChatSurface, type ChatSurfaceHost } from "../../../src/modes/interactive/components/chat-surface.js";
@@ -88,6 +89,39 @@ describe("C02 · Asking about the code", () => {
 		expect(plainRows((chat[0] as AnswerLine).render(140))[1]).toBe(
 			"  answered from the repo by relay · 1 tool call · 1 file changed",
 		);
+	});
+
+	test("an edit no tool reported is still a changed file, and files a run leaves behind are not (24 Nov 2026)", () => {
+		// A customer's chat: GLM-4.7 fixed calc.py with `open("calc.py", "w").write(...)` through ipython, no diff
+		// display, and the line said "nothing was changed".
+		const chat: unknown[] = [];
+		const host = {
+			appendToChat: (component: unknown) => chat.push(component),
+			cwd: () => "/repo",
+		} as unknown as ChatSurfaceHost;
+		const surface = new ChatSurface();
+		let since: string[] = [];
+		surface.attach(host, [
+			answerLinePart({ planPct: () => undefined, gitChanges: () => ({ since: () => since }) }),
+		]);
+		surface.publishAgentEvent({ type: "agent_start" });
+		for (let call = 0; call < 11; call += 1) surface.publishAgentEvent({ type: "tool_execution_end", toolName: "ipython" });
+		since = ["calc.py"];
+		surface.publishAgentEvent({ type: "agent_end", messages: [{ role: "assistant", provider: "relay" }] });
+		expect(plainRows((chat[0] as AnswerLine).render(140))[1]).toBe(
+			"  answered from the repo by relay · 11 tool calls · 1 file changed",
+		);
+
+		// A reply that only answered, with no tool calls, changed nothing whatever the worktree holds.
+		surface.publishAgentEvent({ type: "agent_start" });
+		surface.publishAgentEvent({ type: "agent_end", messages: [{ role: "assistant", provider: "relay" }] });
+		expect(plainRows((chat[1] as AnswerLine).render(140))[1]).toBe("  answered by relay · nothing was changed");
+
+		expect(isGeneratedPath("__pycache__/calc.cpython-310.pyc")).toBe(true);
+		expect(isGeneratedPath("pkg/sub/__pycache__/x.pyc")).toBe(true);
+		expect(isGeneratedPath(".pytest_cache/v/cache/nodeids")).toBe(true);
+		expect(isGeneratedPath("calc.py")).toBe(false);
+		expect(isGeneratedPath("docs/pycache-notes.md")).toBe(false);
 	});
 
 	test("a provider that is not claude or codex is named as it is", () => {

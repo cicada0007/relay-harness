@@ -12,10 +12,14 @@
  * - **changed**: "nothing was changed" unless a tool that writes files ran; then how many files changed, counted as the
  *   "1 file changed | +1 -1" line under the reply counts them (an edit through the Python kernel included), else how
  *   many writes. Amended 20 Nov 2026: an edit made through `ipython` said "nothing was changed" above "1 file changed".
+ *   Amended 24 Nov 2026: Relay's models edit with plain Python (`open(...).write(...)`), which no tool reports, and the
+ *   line said "nothing was changed" under a reply that had fixed calc.py. The files are now also compared with git
+ *   against the worktree as it stood when the reply began; files a run leaves behind (`__pycache__`) are not counted.
  * - **out of credits** (20 Nov 2026): a reply Relay's gateway refused for want of credits answered nothing, so the line
  *   is "not sent · out of credits" under the credits line, not "answered by relay · nothing was changed".
  */
 
+import { isGeneratedPath } from "@relay/supervisor";
 import { type Component, truncateToWidth } from "@relay/tui";
 import { getAgentDir } from "../../../config.js";
 import { isOutOfRelayCredits } from "../../../core/friendly-errors.js";
@@ -24,6 +28,7 @@ import type { PlanProvider } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
 import type { ChatAgentEvent, ChatSurface, ChatSurfaceHost, ChatSurfacePart } from "./chat-surface.js";
 import { type FileChangeSummary, mergeTurnFileChanges } from "./edit-summary.js";
+import { changedSince, type TurnSnapshot, takeTurnSnapshot } from "./turn-snapshot.js";
 
 export interface AnswerFacts {
 	/** "claude", "codex", or the provider's own name. */
@@ -89,6 +94,24 @@ export class AnswerLine implements Component {
 export interface AnswerLinePartOptions {
 	/** The plan meter's 5-hour share for a provider now; the real store unless given. */
 	planPct?: (provider: PlanProvider) => number | undefined;
+	/** The files changed in `cwd` since the reply began, by git; the real snapshot unless given (tests). */
+	gitChanges?: (cwd: string) => { since: () => string[] } | undefined;
+}
+
+/** The worktree at `cwd` as git sees it now, and later the files that differ from it, generated ones left out. */
+function gitChangesSince(cwd: string): { since: () => string[] } | undefined {
+	const snapshot: TurnSnapshot | undefined = takeTurnSnapshot(cwd);
+	if (!snapshot) return undefined;
+	return {
+		since: () => {
+			try {
+				const { changed, created } = changedSince(snapshot);
+				return [...new Set([...changed, ...created])].filter((path) => !isGeneratedPath(path));
+			} catch {
+				return [];
+			}
+		},
+	};
 }
 
 /** Puts the answer line under each reply of the chat's own agent. */
@@ -103,6 +126,8 @@ export function answerLinePart(options: AnswerLinePartOptions = {}): ChatSurface
 					store ??= new PlanUsageStore(getAgentDir());
 					return store.latest(provider)?.fiveHourPct;
 				});
+			const gitChanges = options.gitChanges ?? gitChangesSince;
+			let sinceStart: { since: () => string[] } | undefined;
 			let tools = 0;
 			let writes = 0;
 			let changed = new Map<string, FileChangeSummary>();
@@ -112,6 +137,11 @@ export function answerLinePart(options: AnswerLinePartOptions = {}): ChatSurface
 					tools = 0;
 					writes = 0;
 					changed = new Map();
+					try {
+						sinceStart = gitChanges(host.cwd());
+					} catch {
+						sinceStart = undefined;
+					}
 					before = { claude: planPct("claude"), codex: planPct("codex") };
 				} else if (event.type === "tool_execution_end") {
 					tools += 1;
@@ -139,13 +169,16 @@ export function answerLinePart(options: AnswerLinePartOptions = {}): ChatSurface
 						if (after !== undefined)
 							share = { provider: family.plan, pct: Math.max(0, after - (start ?? after)) };
 					}
+					// Edits no tool reported (plain Python writes, shell redirects) are still changes.
+					const files = Math.max(changed.size, tools > 0 ? (sinceStart?.since().length ?? 0) : 0);
+					sinceStart = undefined;
 					host.appendToChat(
 						new AnswerLine({
 							by: family.by,
 							...(isOutOfRelayCredits(last) ? { outOfCredits: true } : {}),
 							toolCalls: tools,
 							writes,
-							...(changed.size > 0 ? { files: changed.size } : {}),
+							...(files > 0 ? { files } : {}),
 							...(share ? { share } : {}),
 						}),
 					);
