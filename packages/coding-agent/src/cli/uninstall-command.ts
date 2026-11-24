@@ -76,7 +76,11 @@ export interface UninstallPlan {
 	runtimePieces: string[];
 }
 
-/** Every PATH line install.sh added to these profiles: its comment, the export line after it and the blank before. */
+/**
+ * Every PATH line install.sh added to these profiles: its comment, the export line after it and the blank before. In
+ * ~/.bashrc install.sh puts it at the very top, above Debian's and Ubuntu's interactive-only check, followed by a
+ * blank line; there the blank after it is install.sh's too.
+ */
 export function findRelayPathLines(files: readonly string[]): RelayPathLine[] {
 	const found: RelayPathLine[] = [];
 	for (const file of files) {
@@ -92,7 +96,9 @@ export function findRelayPathLines(files: readonly string[]): RelayPathLine[] {
 			const exportLine = lines[index + 1]!;
 			if (!/^export PATH=".*:\$PATH"\s*$/u.test(exportLine)) continue;
 			const blank = index > 0 && lines[index - 1] === "" ? "\n" : "";
-			found.push({ file, text: `${blank}${lines[index]}\n${exportLine}\n` });
+			// At the top: the blank line after it, when more of the file follows (the last "" is the final newline).
+			const after = index === 0 && lines[index + 2] === "" && lines.length > index + 3 ? "\n" : "";
+			found.push({ file, text: `${blank}${lines[index]}\n${exportLine}\n${after}` });
 		}
 	}
 	return found;

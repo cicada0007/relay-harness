@@ -15,6 +15,7 @@ import {
 	detectInstalledApp,
 	findRelayPathLines,
 	planUninstall,
+	removeTextFromFile,
 	runUninstallCommand,
 	type UninstallContext,
 } from "../src/cli/uninstall-command.js";
@@ -248,6 +249,18 @@ describe("findRelayPathLines", () => {
 			RELAY_PATH("/a/bin"),
 			'\n# Relay npm folder\nexport PATH="/b/bin:$PATH"\n',
 		]);
+	});
+
+	it("takes the line install.sh put at the top of ~/.bashrc, and the blank line after it, leaving the rest as it was", () => {
+		const original = "# ~/.bashrc\ncase $- in\n    *i*) ;;\n      *) return;;\nesac\n";
+		const line = '# Relay native binary\nexport PATH="/h/.relay/bin:$PATH"\n';
+		write(join(home, ".bashrc"), `${line}\n${original}`);
+		write(join(home, ".profile"), line);
+		const found = findRelayPathLines([join(home, ".bashrc"), join(home, ".profile")]);
+		expect(found.map((entry) => entry.text)).toEqual([`${line}\n`, line]);
+		for (const entry of found) removeTextFromFile(entry.file, entry.text);
+		expect(readFileSync(join(home, ".bashrc"), "utf8")).toBe(original);
+		expect(readFileSync(join(home, ".profile"), "utf8")).toBe("");
 	});
 });
 
