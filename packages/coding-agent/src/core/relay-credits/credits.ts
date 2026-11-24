@@ -132,6 +132,9 @@ function writeCreditsCache(cache: CreditsCache, path: string): void {
 	}
 }
 
+/** Two reads of the balance this close together are taken to be of the same moment, give or take a spend. */
+const READ_TOGETHER_MS = 10 * 60_000;
+
 export interface CreditsState {
 	readonly credits: RelayCredits;
 	/** When the numbers were read from the site. */
@@ -155,6 +158,23 @@ export function cachedCredits(agentDir: string = getAgentDir(), now: number = Da
 		cache.producerId === account.producerId &&
 		now - Date.parse(cache.fetchedAt) <= CREDITS_GRACE_MS;
 	if (usable && cache.credits !== null) {
+		// 24 Nov 2026: a customer's balance read $10.00, $9.80, then $9.90. The two copies are stamped when their answers
+		// came back, not when the site read the balance, so a slow plan answer asked before a spend could land after the
+		// credits' and win with the older, higher balance. Spends only lower it: read close together, the lower is the
+		// newer. A top-up shows at the next read of the credits, a minute later at most while the chat is open.
+		if (
+			fromPlan &&
+			planState.checkedAt &&
+			Math.abs(Date.parse(planState.checkedAt) - Date.parse(cache.fetchedAt)) <= READ_TOGETHER_MS
+		) {
+			if (fromPlan.balance < cache.credits.balance) {
+				return {
+					credits: { ...cache.credits, balance: fromPlan.balance, byKind: fromPlan.byKind },
+					checkedAt: planState.checkedAt,
+				};
+			}
+			return { credits: cache.credits, checkedAt: cache.fetchedAt };
+		}
 		// The plan asked later than the credits did: its balance is the newer one.
 		if (fromPlan && planState.checkedAt && Date.parse(planState.checkedAt) > Date.parse(cache.fetchedAt)) {
 			return {
