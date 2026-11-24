@@ -308,6 +308,9 @@ export async function runRepoFirstRun(options: {
 		github: installUrl !== undefined,
 		saved: written.written,
 		usage,
+		// Neither claude nor codex is signed in: Relay's own agent works on Relay's models (24 Nov 2026).
+		relayModels: !agents.some((agent) => agent.installed && agent.signedIn),
+		keepsAwake: process.platform === "darwin",
 	};
 	const screen = new InlineScreen(options.write, () => options.size().rows);
 	const started = Date.now();

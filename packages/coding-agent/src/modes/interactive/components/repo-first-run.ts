@@ -87,6 +87,14 @@ export interface RepoFirstRunData {
 	usage: ReadonlyArray<PlanUsage | undefined>;
 	/** A spinner frame for what is running. */
 	spinner?: string;
+	/**
+	 * 24 Nov 2026: no claude or codex is signed in here, so Relay's own agent works on Relay's models, paid from credits.
+	 * A customer with neither read "Relay drives the official claude and codex CLIs you already use", 5-hour windows and
+	 * "no API bill", and nothing about the models that would do the work.
+	 */
+	relayModels?: boolean;
+	/** Whether Relay can keep this machine awake (a Mac); a Linux box or a container is not promised it. */
+	keepsAwake?: boolean;
 }
 
 const SECTION = 17;
@@ -154,28 +162,32 @@ export function renderRepoFirstRun(data: RepoFirstRunData, width: number, rows: 
 		"",
 		`${ink.white(`relay ${majorMinor(data.version)}`)}  ${ink.dim(`first run in ${data.repoName}`)}`,
 		...hanging(
-			"Relay drives the official claude and codex CLIs you already use, signed in as you.",
+			data.relayModels
+				? "Relay's own agent works here on Relay's models, paid from your credits. Add claude or codex any time to use the plans you have."
+				: "Relay drives the official claude and codex CLIs you already use, signed in as you.",
 			width,
 			0,
 			ink.dim,
 		),
 		"",
 	];
-	data.agents.forEach((agent, index) => {
-		lines.push(index === 0 ? section(1, "Agents", agentRow(agent)) : `${" ".repeat(SECTION)}${agentRow(agent)}`);
+	const agentRows = data.relayModels
+		? [`${ink.green("✓")} ${ink.text(`${"relay".padEnd(11)}Relay's models · paid from your credits · auto picks one per task`)}`]
+		: [];
+	agentRows.push(...data.agents.map(agentRow));
+	agentRows.forEach((row, index) => {
+		lines.push(index === 0 ? section(1, "Agents", row) : `${" ".repeat(SECTION)}${row}`);
 	});
+	const loginWords = data.relayModels
+		? "On Relay's models your code and prompts go via Relay to Amazon Bedrock. Relay keeps no text."
+		: "Relay never reads, stores or proxies your logins. These runs share limits with Claude Code, claude.ai and ChatGPT. No API keys to set, no API bill.";
 	const logins =
-		room >= 78
+		room >= 78 && !data.relayModels
 			? [
 					"Relay never reads, stores or proxies your logins. These runs share limits with",
 					"Claude Code, claude.ai and ChatGPT. No API keys to set, no API bill.",
 				].map(ink.dim)
-			: hanging(
-					"Relay never reads, stores or proxies your logins. These runs share limits with Claude Code, claude.ai and ChatGPT. No API keys to set, no API bill.",
-					room,
-					0,
-					ink.dim,
-				);
+			: hanging(loginWords, room, 0, ink.dim);
 	lines.push(...under(logins), "");
 	const proof =
 		data.proof.commands.length > 0
@@ -198,8 +210,16 @@ export function renderRepoFirstRun(data: RepoFirstRunData, width: number, rows: 
 		...under(hanging("anything outside this is parked as a question; other work keeps going", room, 0, ink.dim)),
 		"",
 	);
-	const budget = budgetLines();
-	lines.push(section(4, "Budget", budget.share), ...under([budget.reserve, budget.never]), "");
+	if (data.relayModels) {
+		lines.push(
+			section(4, "Budget", ink.text("a task stops at its credit limit, shown on the status line")),
+			...under([ink.dim("never buys more credits or falls back to a weaker model without asking")]),
+			"",
+		);
+	} else {
+		const budget = budgetLines();
+		lines.push(section(4, "Budget", budget.share), ...under([budget.reserve, budget.never]), "");
+	}
 	if (data.snapshot) {
 		const snapshot = data.snapshot;
 		const head = `${ink.text(`${data.repoName}@${snapshot.commit ?? "…"}`)}   ${ink.dim(snapshotStatus(snapshot))}`;
@@ -224,7 +244,9 @@ export function renderRepoFirstRun(data: RepoFirstRunData, width: number, rows: 
 			"",
 			"",
 			...hanging(
-				"Saved to .relay/config, commit it to share with your team. Keep the laptop plugged in; Relay keeps it awake.",
+				data.keepsAwake === false
+					? "Saved to .relay/config, commit it to share with your team."
+					: "Saved to .relay/config, commit it to share with your team. Keep the laptop plugged in; Relay keeps it awake.",
 				width,
 				0,
 				ink.dim,
