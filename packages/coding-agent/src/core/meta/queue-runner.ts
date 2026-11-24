@@ -1183,9 +1183,7 @@ export class MetaTaskRunner implements TaskRunner {
 			});
 			if (!report.passed) {
 				const failed = report.runs.at(-1);
-				return failed
-					? `\`${failed.command}\` ${runEnding(failed)}`
-					: "a command failed";
+				return failed ? `\`${failed.command}\` ${runEnding(failed)}` : "a command failed";
 			}
 		}
 		return undefined;

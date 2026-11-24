@@ -1,7 +1,14 @@
 import { pushBranch } from "./git.js";
 import { createPullRequest, ENV_CREDENTIAL_HELPER, markPullRequestReady } from "./github.js";
 import { shortTitle } from "./report/format.js";
-import { type GateResult, gateResultPassed, type PublishContext, type PullRequestRef, type Task, type TaskPublisher } from "./types.js";
+import {
+	type GateResult,
+	gateResultPassed,
+	type PublishContext,
+	type PullRequestRef,
+	type Task,
+	type TaskPublisher,
+} from "./types.js";
 
 export interface GitHubPublisherOptions {
 	/** Main checkout that owns the task branches. */

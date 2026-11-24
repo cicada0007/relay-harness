@@ -201,7 +201,6 @@ export {
 	type TodoNote,
 } from "./first-task.js";
 export { hasOwnGate, taskCommands, workflowChecks } from "./fix-command.js";
-export { GENERATED_PATHSPECS, isGeneratedPath } from "./generated-paths.js";
 export {
 	type CommandOptions,
 	commandSucceeded,
@@ -213,6 +212,7 @@ export {
 	runEnding,
 	runGates,
 } from "./gates.js";
+export { GENERATED_PATHSPECS, isGeneratedPath } from "./generated-paths.js";
 export {
 	addDetachedWorktree,
 	baseCommit,

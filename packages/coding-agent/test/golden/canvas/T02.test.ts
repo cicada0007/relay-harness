@@ -124,7 +124,12 @@ describe("T02 for a customer on Relay's models (24 Nov 2026)", () => {
 		expect(text).toContain("go via Relay to Amazon Bedrock. Relay keeps no text.");
 		expect(text).toContain("a task stops at its credit limit, shown on the status line");
 		expect(text).toContain("Saved to .relay/config, commit it to share with your team.");
-		for (const gone of ["drives the official claude and codex", "5-hour window", "no API bill", "Keep the laptop plugged in"]) {
+		for (const gone of [
+			"drives the official claude and codex",
+			"5-hour window",
+			"no API bill",
+			"Keep the laptop plugged in",
+		]) {
 			expect(text).not.toContain(gone);
 		}
 	});

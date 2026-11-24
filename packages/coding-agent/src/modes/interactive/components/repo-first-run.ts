@@ -172,7 +172,9 @@ export function renderRepoFirstRun(data: RepoFirstRunData, width: number, rows: 
 		"",
 	];
 	const agentRows = data.relayModels
-		? [`${ink.green("✓")} ${ink.text(`${"relay".padEnd(11)}Relay's models · paid from your credits · auto picks one per task`)}`]
+		? [
+				`${ink.green("✓")} ${ink.text(`${"relay".padEnd(11)}Relay's models · paid from your credits · auto picks one per task`)}`,
+			]
 		: [];
 	agentRows.push(...data.agents.map(agentRow));
 	agentRows.forEach((row, index) => {

@@ -25,6 +25,7 @@ import {
 import type { RunReview, TaskReview } from "./consult.js";
 import type { DependencyCache } from "./dependency-cache.js";
 import type { RunEventLog } from "./events.js";
+import { ranNoTests } from "./failing-tests.js";
 import { hasOwnGate, taskCommands } from "./fix-command.js";
 import { type GateReport, type GateRun, runEnding, runGates } from "./gates.js";
 import {
@@ -110,7 +111,6 @@ import {
 	type TokenBuckets,
 	type UnprovenRequirement,
 } from "./types.js";
-import { ranNoTests } from "./failing-tests.js";
 import { branchBaseOf, type TaskBase, taskBase } from "./upstreams.js";
 import { andList, outcomeWord, tryWord } from "./words.js";
 

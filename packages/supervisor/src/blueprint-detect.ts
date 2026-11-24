@@ -479,9 +479,7 @@ function proposedStep(step: SetupStep, from: ProposedCommand): SetupStep {
 }
 
 function describeFailure(run: GateRun, base: string): string {
-	const how = run.timedOut
-		? `timed out after ${Math.round(run.durationMs / 1000)}s`
-		: runEnding(run);
+	const how = run.timedOut ? `timed out after ${Math.round(run.durationMs / 1000)}s` : runEnding(run);
 	const last = run.output.trim().split("\n").at(-1)?.trim();
 	return `${how} in a clean checkout of ${base}${last ? ` (${last.slice(0, 160)})` : ""}.`;
 }

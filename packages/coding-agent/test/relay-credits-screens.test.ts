@@ -658,15 +658,35 @@ describe("relay topup and relay plans, with a stand-in site", () => {
 		const at = (minute: number) => new Date(Date.parse("2026-11-24T19:00:00.000Z") + minute * 60_000).toISOString();
 		const planWith = (balance: number) =>
 			planToWire(parsePlan({ plan: "free", source: "personal", credits: { balance } })!);
-		write("credits.json", { server: "https://site.test", producerId: "producer:1", fetchedAt: at(0), credits: { balance: 9.8 } });
-		write("plan.json", { server: "https://site.test", producerId: "producer:1", fetchedAt: at(1), plan: planWith(9.9) });
+		write("credits.json", {
+			server: "https://site.test",
+			producerId: "producer:1",
+			fetchedAt: at(0),
+			credits: { balance: 9.8 },
+		});
+		write("plan.json", {
+			server: "https://site.test",
+			producerId: "producer:1",
+			fetchedAt: at(1),
+			plan: planWith(9.9),
+		});
 		const now = Date.parse(at(2));
 		expect(cachedCredits(home, now)?.credits.balance).toBe(9.8);
 		// Read close together the other way round, the lower still shows.
-		write("plan.json", { server: "https://site.test", producerId: "producer:1", fetchedAt: at(1), plan: planWith(9.7) });
+		write("plan.json", {
+			server: "https://site.test",
+			producerId: "producer:1",
+			fetchedAt: at(1),
+			plan: planWith(9.7),
+		});
 		expect(cachedCredits(home, now)?.credits.balance).toBe(9.7);
 		// A plan read long after the credits is the newer one, a top-up included.
-		write("plan.json", { server: "https://site.test", producerId: "producer:1", fetchedAt: at(30), plan: planWith(34.8) });
+		write("plan.json", {
+			server: "https://site.test",
+			producerId: "producer:1",
+			fetchedAt: at(30),
+			plan: planWith(34.8),
+		});
 		expect(cachedCredits(home, Date.parse(at(31)))?.credits.balance).toBe(34.8);
 	});
 

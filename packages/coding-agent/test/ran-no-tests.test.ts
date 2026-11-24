@@ -7,7 +7,8 @@
 import { commandSucceeded, gateResultPassed, ranNoTests, runEnding } from "@relay/supervisor";
 import { describe, expect, test } from "vitest";
 
-const UNITTEST_EMPTY = "\n----------------------------------------------------------------------\nRan 0 tests in 0.000s\n\nOK\n";
+const UNITTEST_EMPTY =
+	"\n----------------------------------------------------------------------\nRan 0 tests in 0.000s\n\nOK\n";
 
 describe("a test run that ran no tests", () => {
 	test("is read from each runner's own words", () => {
@@ -27,7 +28,13 @@ describe("a test run that ran no tests", () => {
 	});
 
 	test("does not pass, and says it ran no tests", () => {
-		const run = { command: "python3 -m unittest", exitCode: 0, timedOut: false, durationMs: 5, output: UNITTEST_EMPTY };
+		const run = {
+			command: "python3 -m unittest",
+			exitCode: 0,
+			timedOut: false,
+			durationMs: 5,
+			output: UNITTEST_EMPTY,
+		};
 		expect(commandSucceeded(run)).toBe(false);
 		expect(runEnding(run)).toBe("ran no tests");
 		expect(commandSucceeded({ ...run, output: "Ran 1 test in 0.001s\n\nOK\n" })).toBe(true);

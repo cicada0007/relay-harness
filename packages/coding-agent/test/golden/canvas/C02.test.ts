@@ -7,12 +7,12 @@
  * code block carries no line numbers, so Relay draws the code four columns in without them.
  */
 
-import { beforeAll, describe, expect, test } from "vitest";
 import { isGeneratedPath } from "@relay/supervisor";
+import { beforeAll, describe, expect, test } from "vitest";
 import {
 	AnswerLine,
 	answerLinePart,
-	CheckLine,
+	type CheckLine,
 	checkWords,
 	familyOf,
 } from "../../../src/modes/interactive/components/answer-line.js";
@@ -115,7 +115,8 @@ describe("C02 · Asking about the code", () => {
 			}),
 		]);
 		surface.publishAgentEvent({ type: "agent_start" });
-		for (let call = 0; call < 11; call += 1) surface.publishAgentEvent({ type: "tool_execution_end", toolName: "ipython" });
+		for (let call = 0; call < 11; call += 1)
+			surface.publishAgentEvent({ type: "tool_execution_end", toolName: "ipython" });
 		since = ["calc.py"];
 		surface.publishAgentEvent({ type: "agent_end", messages: [{ role: "assistant", provider: "relay" }] });
 		expect(plainRows((chat[0] as AnswerLine).render(140))[1]).toBe(
@@ -166,9 +167,15 @@ describe("C02 · Asking about the code", () => {
 			"  ✗ Relay ran `python3 -m pytest`: 2 failed, 2 passed · test_text.py::test_punctuation, test_text.py::test_spaces",
 		);
 
-		expect(checkWords("python3 -m pytest", { command: "", exitCode: 0, timedOut: false, durationMs: 1, output: "4 passed in 0.01s" }).text).toBe(
-			"✓ Relay ran `python3 -m pytest`: 4 passed",
-		);
+		expect(
+			checkWords("python3 -m pytest", {
+				command: "",
+				exitCode: 0,
+				timedOut: false,
+				durationMs: 1,
+				output: "4 passed in 0.01s",
+			}).text,
+		).toBe("✓ Relay ran `python3 -m pytest`: 4 passed");
 		expect(
 			checkWords("python3 -m unittest", {
 				command: "",

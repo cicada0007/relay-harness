@@ -758,7 +758,10 @@ async function pytestStyleOrigin(dir: string, files: readonly string[]): Promise
 	}
 	for (const file of candidates.slice(0, MAX_STYLE_FILES)) {
 		const text = (await readText(join(dir, file))) ?? "";
-		if (/^(?:async\s+)?def\s+test\w*\s*\(/mu.test(text) || /^\s*(?:import\s+pytest|from\s+pytest\s+import)\b/mu.test(text)) {
+		if (
+			/^(?:async\s+)?def\s+test\w*\s*\(/mu.test(text) ||
+			/^\s*(?:import\s+pytest|from\s+pytest\s+import)\b/mu.test(text)
+		) {
 			return file;
 		}
 	}

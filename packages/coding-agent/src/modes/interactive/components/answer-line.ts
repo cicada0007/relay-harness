@@ -142,7 +142,8 @@ export function checkWords(
 	const head = `Relay ran \`${command}\``;
 	if (!run && stopped) return { text: `Relay stopped \`${command}\`: a new message came first`, tone: "muted" };
 	if (!run) return { text: `Relay is running \`${command}\` to check this reply…`, tone: "muted" };
-	if (run.timedOut) return { text: `${head}: timed out after ${Math.round(CHECK_TIMEOUT_MS / 60_000)} min`, tone: "error" };
+	if (run.timedOut)
+		return { text: `${head}: timed out after ${Math.round(CHECK_TIMEOUT_MS / 60_000)} min`, tone: "error" };
 	if (run.exitCode === 0 && ranNoTests(run.output)) return { text: `${head}: it ran no tests`, tone: "error" };
 	const counts = runTestCounts(run.output);
 	const tally = counts
