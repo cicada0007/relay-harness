@@ -50,9 +50,11 @@ import {
 import { claudeReadingFromEvent } from "../plan-usage/claude.js";
 import { reportPlanReading } from "../plan-usage/store.js";
 import {
+	ClaudeCodeStderrTail,
 	type ClaudePlanError,
 	classifyClaudePlanResult,
 	classifyRateLimitEvent,
+	claudeCodeExitError,
 	claudePlanErrorToStreamFailure,
 } from "./errors.js";
 import {
@@ -384,6 +386,9 @@ function sameInput(a: Record<string, unknown>, b: Record<string, unknown>): bool
 	}
 }
 
+/** How long an exit waits for the rest of the CLI's stderr. */
+const STDERR_SETTLE_MS = 500;
+
 export class SdkConversation {
 	readonly sessionId: string;
 	private _state: SdkConversationState = "starting";
@@ -400,6 +405,10 @@ export class SdkConversation {
 	private turnActive = false;
 	private closing: Promise<void> | undefined;
 	private exitError: string | undefined;
+	/** What the CLI wrote to stderr lately: a refusal to start (a version too old) is said only there. */
+	private readonly stderrTail: ClaudeCodeStderrTail;
+	/** Resolves once the CLI's stderr has ended, so an exit is explained with everything it printed. */
+	private stderrEnded: Promise<void> | undefined;
 	private _lastTurn: ClaudePlanTurnRecord | undefined;
 	private readonly stateListeners = new Set<(state: SdkConversationState) => void>();
 	/** Diagnostics: how many times the CLI's own requests were folded into one Relay turn. */
@@ -443,8 +452,8 @@ export class SdkConversation {
 			this.turns.push({ leafUuid: options.resume.leafUuid, promptsBefore: [], deliveredBefore: [] });
 		}
 		this.hostedToolNames = new Set(options.tools.map((tool) => tool.name));
-		const spawnProcess =
-			options.spawnClaudeCodeProcess ?? ((spawnOptions) => spawnClaudeProcessGroup(spawnOptions, options.stderr));
+		this.stderrTail = new ClaudeCodeStderrTail(options.stderr);
+		const spawnProcess = options.spawnClaudeCodeProcess ?? ((spawnOptions) => spawnClaudeProcessGroup(spawnOptions));
 		this.port = options.runtime.startConversation({
 			model: options.model,
 			systemPrompt: options.systemPrompt,
@@ -452,6 +461,8 @@ export class SdkConversation {
 			env: options.env,
 			...(options.thinking ? { thinking: options.thinking } : {}),
 			...(options.effort ? { effort: options.effort } : {}),
+			// The spawned child's stderr feeds the tail, which forwards to options.stderr; the SDK gets the callback only where
+			// it did before (with a spawner of Relay's own it never reads the child's stderr itself).
 			...(options.stderr ? { stderr: options.stderr } : {}),
 			...(options.pathToClaudeCodeExecutable
 				? { pathToClaudeCodeExecutable: options.pathToClaudeCodeExecutable }
@@ -483,6 +494,14 @@ export class SdkConversation {
 			spawnClaudeCodeProcess: (spawnOptions) => {
 				const child = spawnProcess(spawnOptions);
 				this.process = trackClaudeProcess(child as typeof child & { pid?: number });
+				const stderr = (child as { stderr?: NodeJS.ReadableStream | null }).stderr;
+				if (stderr) {
+					stderr.on("data", (chunk: Buffer | string) => this.stderrTail.write(chunk.toString()));
+					this.stderrEnded = new Promise<void>((resolve) => {
+						stderr.once("end", () => resolve());
+						stderr.once("close", () => resolve());
+					});
+				}
 				return child;
 			},
 		});
@@ -627,6 +646,10 @@ export class SdkConversation {
 			}
 		} catch (error) {
 			this.exitError = error instanceof Error ? error.message : String(error);
+			// The exit can be seen before the last of stderr is read; a refusal to start is said only there.
+			if (this.stderrEnded) {
+				await Promise.race([this.stderrEnded, new Promise((resolve) => setTimeout(resolve, STDERR_SETTLE_MS))]);
+			}
 		}
 		this.frames.end();
 		if (!this.turnActive) void this.close("Claude Code exited");
@@ -827,7 +850,8 @@ export class SdkConversation {
 				if (next === "ended" || next === "timeout") {
 					await finishRequest().catch(() => undefined);
 					void this.close("Claude Code exited");
-					if (this.resumePending && requests === 0) {
+					// A Claude Code too old to start refuses every transcript alike: say so, never reseed.
+					if (this.resumePending && requests === 0 && !this.updateRequired()) {
 						return {
 							resumeFailed: "resume-failed",
 							message: this.exitError ?? "Claude Code exited before accepting the resumed transcript.",
@@ -883,7 +907,10 @@ export class SdkConversation {
 						await finishRequest();
 						if (mapperError) throw mapperError;
 						const result = frame as SdkResultMessage;
-						const refused = this.resumePending && requests === 0 ? resumeRefusal(result) : undefined;
+						const refused =
+							this.resumePending && requests === 0 && result.startup_failure_reason !== "cli_version_too_old"
+								? resumeRefusal(result)
+								: undefined;
 						this.resumePending = false;
 						if (refused) {
 							this.setState("idle");
@@ -1009,10 +1036,12 @@ export class SdkConversation {
 		output: AssistantMessage,
 		stream: AssistantMessageEventStream,
 		model: Model<any>,
-		error: ClaudePlanError,
+		reported: ClaudePlanError,
 		requests = 0,
 	): AssistantMessage {
-		if (error.kind === "aborted") return this.finishAborted(output, stream, false);
+		if (reported.kind === "aborted") return this.finishAborted(output, stream, false);
+		// The CLI stopped with nothing typed to say (it exited, or a control request failed): what it printed decides.
+		const error = reported.kind === "unknown" ? (this.updateRequired() ?? reported) : reported;
 		this.ensureStarted(stream, output);
 		clearAnthropicStreamScratch(output);
 		if (requests > 0) this.foldCliInternals(output, requests);
@@ -1025,6 +1054,11 @@ export class SdkConversation {
 		stream.push({ type: "error", reason: stopReason, error: output });
 		stream.end();
 		return output;
+	}
+
+	/** The version_too_old error when what the CLI printed or exited with says it is too old to run, else undefined. */
+	private updateRequired(): ClaudePlanError | undefined {
+		return claudeCodeExitError(this.stderrTail.text(), this.exitError);
 	}
 
 	/** interrupt(), then drain up to the drain timeout for the turn's `result`; close the process if it never comes. */

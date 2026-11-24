@@ -186,7 +186,7 @@ export function runtimeInstallFiles(platform: string): { packageJson: object; lo
 /**
  * The npm arguments for an install into `dir`. `npm ci` rather than `npm install <spec>`: it installs exactly the
  * shipped lockfile, refuses when package.json and the lock disagree, never rewrites the lock, and checks every tarball
- * against the lock's sha512. A throwaway `cache` keeps the ~95 MB download out of the person's ~/.npm.
+ * against the lock's sha512. A throwaway `cache` keeps the ~165 MB download out of the person's ~/.npm.
  */
 export function runtimeNpmArgs(dir: string, cacheDir: string): string[] {
 	return [

@@ -1,11 +1,16 @@
 import { type AssistantMessage, classifyStreamFailure, isContextOverflow, StreamFailureError } from "@relay/ai";
 import { describe, expect, it } from "vitest";
 import {
+	ClaudeCodeStderrTail,
 	type ClaudePlanError,
 	classifyClaudePlanResult,
 	classifyRateLimitEvent,
+	claudeCodeExitError,
+	claudeCodeUpdateMessage,
 	claudePlanErrorToStopReason,
 	claudePlanErrorToStreamFailure,
+	isClaudeCodeUpdateRequired,
+	noteClaudeCodeSource,
 } from "../../src/core/claude-plan/errors.js";
 import type {
 	SdkAssistantMessage,
@@ -14,6 +19,7 @@ import type {
 	SdkResultMessage,
 	SdkTerminalReason,
 } from "../../src/core/claude-plan/port.js";
+import { friendlyProviderError } from "../../src/core/friendly-errors.js";
 import { modelRefusal } from "../../src/core/model-team.js";
 import {
 	CLAUDE_PLAN_SESSION_LOCKED,
@@ -261,11 +267,9 @@ describe("classifyClaudePlanResult: the spike's observed failures", () => {
 				api_error: "claude_code_version_too_old",
 			}),
 		);
-		expect(byKind).toMatchObject({
-			kind: "version_too_old",
-			status: 400,
-			providerErrorType: "claude_code_version_too_old",
-		});
+		expect(byKind).toMatchObject({ kind: "version_too_old", providerErrorType: "claude_code_version_too_old" });
+		// No HTTP status rides along: nothing downstream may read it as a sign-in failure.
+		expect(byKind?.status).toBeUndefined();
 		const byText = classifyClaudePlanResult(
 			terminal("api_error", 400),
 			apiError("unknown", "API Error: 400 claude_code_version_too_old: Claude Code 2.1.200 is below the minimum"),
@@ -273,11 +277,68 @@ describe("classifyClaudePlanResult: the spike's observed failures", () => {
 		expect(byText?.kind).toBe("version_too_old");
 		const failure = claudePlanErrorToStreamFailure(byKind!);
 		expect(failure.info).toMatchObject({ kind: "invalid_request", providerErrorType: "claude_code_version_too_old" });
-		expect(failure.message).toContain("This model requires a newer client.");
-		expect(failure.message).toContain("Update Relay");
+		expect(failure.info.status).toBeUndefined();
+		expect(failure.message).toBe(
+			"Claude needs an update. Run `relay update` to get the newer Claude this Relay uses.",
+		);
+	});
+
+	it("version too old even when the API answers 401 or 403 and the CLI says to log in: never signed out", () => {
+		for (const [status, error, text] of [
+			[
+				401,
+				"authentication_failed",
+				"API Error: 401 Claude Code 2.1.286 is older than the minimum version required by your organization's policy · Please run /login",
+			],
+			[
+				403,
+				"authentication_failed",
+				"Claude Code 2.1.286 does not support this model; version 2.1.293 or newer is required",
+			],
+		] as const) {
+			const err = classifyClaudePlanResult(terminal("api_error", status), apiError(error, text));
+			expect(err).toMatchObject({ kind: "version_too_old", providerErrorType: "claude_code_version_too_old" });
+			const message = failedMessage(err!);
+			const failure = claudePlanErrorToStreamFailure(err!);
+			expect(failure.info.kind).not.toBe("auth");
+			expect(failure.info.status).toBeUndefined();
+			expect(message.errorMessage).not.toMatch(/sign|log ?in|401|403/i);
+			// The chat shows the update as it is, never "did not accept your sign-in" or "/model".
+			expect(friendlyProviderError(message)).toBe(message.errorMessage);
+			expect(classifyStreamFailure(message.errorMessage)).not.toBe("auth");
+		}
+	});
+
+	it("the CLI's typed startup failure: cli_version_too_old, even with no wording Relay knows", () => {
+		const err = classifyClaudePlanResult(
+			result({
+				subtype: "error_during_execution",
+				terminal_reason: undefined,
+				errors: ["Claude Code can't start."],
+				startup_failure_reason: "cli_version_too_old",
+			}),
+		);
+		expect(err).toMatchObject({ kind: "version_too_old", message: "Claude Code can't start." });
+	});
+
+	it("names the fix for whose Claude Code it is: Relay's own, or the person's", () => {
+		try {
+			expect(claudeCodeUpdateMessage("own")).toBe("Your Claude Code needs an update: run `claude update`.");
+			noteClaudeCodeSource("own");
+			const failure = claudePlanErrorToStreamFailure({ kind: "version_too_old", message: "needs an update" });
+			expect(failure.message).toBe("Your Claude Code needs an update: run `claude update`.");
+		} finally {
+			noteClaudeCodeSource("bundled");
+		}
+		expect(claudeCodeUpdateMessage()).toBe(
+			"Claude needs an update. Run `relay update` to get the newer Claude this Relay uses.",
+		);
 	});
 
 	it("an unrecognisable 400 stays invalid_request verbatim", () => {
+		expect(friendlyProviderError(failedMessage({ kind: "invalid_request", message: "x", status: 400 }))).toBe(
+			"Claude could not use this request. Type /model to try another model.",
+		);
 		const err = classifyClaudePlanResult(
 			terminal("api_error", 400),
 			apiError("invalid_request", "API Error: 400 Third-party apps now draw from your extra usage"),
@@ -376,5 +437,59 @@ describe("classifyRateLimitEvent", () => {
 
 	it("ignores other frames", () => {
 		expect(classifyRateLimitEvent({ type: "assistant" })).toBeUndefined();
+	});
+});
+
+/** Claude Code 2.1.286's own words when it is below Anthropic's minimum (`strings` on the binary, 24 Nov 2026). */
+const CLI_UPDATE_REFUSAL = [
+	"It looks like your version of Claude Code (2.1.286) needs an update.",
+	"A newer version (2.1.300 or higher) is required to continue.",
+	"",
+	"To update, please run:",
+	"    claude update",
+].join("\n");
+
+describe("Claude Code too old to run: its refusal to start", () => {
+	it("recognises every wording the CLI and the API use, and nothing else", () => {
+		for (const text of [
+			CLI_UPDATE_REFUSAL,
+			"Version 2.1.300 or higher is required. Run `claude update` to update.",
+			"Claude Code 2.1.286 is older than the minimum version required by your organization (2.1.300).",
+			"Claude Code 2.1.286 does not support this model; version 2.1.293 or newer is required",
+			"claude_code_version_too_old",
+		]) {
+			expect(isClaudeCodeUpdateRequired(text), text).toBe(true);
+		}
+		for (const text of [
+			"Not logged in · Please run /login",
+			"Claude Code process exited with code 1",
+			"API Error: 400 Third-party apps now draw from your extra usage",
+			undefined,
+		]) {
+			expect(isClaudeCodeUpdateRequired(text), String(text)).toBe(false);
+		}
+	});
+
+	it("an exit explained by stderr is version_too_old with the CLI's own first line", () => {
+		expect(claudeCodeExitError(CLI_UPDATE_REFUSAL, "Claude Code process exited with code 1")).toEqual({
+			kind: "version_too_old",
+			message: "It looks like your version of Claude Code (2.1.286) needs an update.",
+			providerErrorType: "claude_code_version_too_old",
+		});
+		// The SDK's own spawn puts stderr in its exit error.
+		expect(claudeCodeExitError(`Claude Code process exited with code 1. stderr: ${CLI_UPDATE_REFUSAL}`)?.kind).toBe(
+			"version_too_old",
+		);
+		expect(claudeCodeExitError("", "Claude Code process exited with code 1")).toBeUndefined();
+	});
+
+	it("the stderr tail keeps the last few KB and forwards every chunk", () => {
+		const forwarded: string[] = [];
+		const tail = new ClaudeCodeStderrTail((data) => forwarded.push(data));
+		tail.write("x".repeat(10_000));
+		tail.write(CLI_UPDATE_REFUSAL);
+		expect(tail.text().length).toBe(4096);
+		expect(tail.text().endsWith(CLI_UPDATE_REFUSAL)).toBe(true);
+		expect(forwarded).toHaveLength(2);
 	});
 });

@@ -26,6 +26,8 @@ export interface SignInState {
 	signedIn: boolean;
 	/** An agent CLI that is not on this machine. */
 	missing?: boolean;
+	/** An agent too old to run: the command that updates it ("claude update"). Whether it is signed in is unknown. */
+	updateCommand?: string;
 }
 
 export interface SignIns {
@@ -49,6 +51,7 @@ const label = (text: string): string => text.padEnd(LABEL);
 function agentWords(name: AgentName, state: SignInState | undefined): string {
 	if (!state) return "looking…";
 	if (state.missing) return `✗ not installed · installs ${name} (asks first), then its own login`;
+	if (state.updateCommand) return `✗ needs an update · run ${state.updateCommand}`;
 	if (!state.signedIn) return `✗ not signed in · runs ${name}'s own login here; Relay never sees it`;
 	return `✓ ${state.detail ? (state.detail === "API key" ? "API key" : `${state.detail} plan`) : "signed in"}`;
 }

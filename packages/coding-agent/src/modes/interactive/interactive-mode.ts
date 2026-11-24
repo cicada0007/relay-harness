@@ -12642,6 +12642,7 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 				return {
 					signedIn: status.signedIn,
 					...(status.installed ? {} : { missing: true }),
+					...(status.updateRequired ? { updateCommand: status.updateCommand ?? `${name} update` } : {}),
 					...(detail ? { detail } : {}),
 				};
 			}),
@@ -12719,6 +12720,11 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 				);
 				return;
 			}
+		}
+		if (status?.updateRequired) {
+			// Too old to run: a sign-in would fail the same way, so the one fix is said instead.
+			this.showWarning(status.updateRequired);
+			return;
 		}
 		try {
 			await ports.login(name);

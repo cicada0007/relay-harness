@@ -33,6 +33,12 @@ import type { AuthSaveResult, AuthStorage, ExternalCredential } from "../auth-st
 import type { ProviderCheck } from "../provider-check.js";
 import { buildClaudePlanEnv } from "./env.js";
 import {
+	type ClaudeCodeSource,
+	claudeCodeExitError,
+	claudeCodeUpdateMessage,
+	isClaudeCodeUpdateRequired,
+} from "./errors.js";
+import {
 	CLAUDE_PLAN_LOGIN_COMMAND,
 	CLAUDE_PLAN_PROVIDER,
 	claudePlanSwitch,
@@ -72,7 +78,9 @@ export type ClaudePlanAuthErrorCode =
 	| "not_signed_in"
 	| "wrong_credential"
 	| "login_failed"
-	| "no_terminal";
+	| "no_terminal"
+	/** Claude Code refused to run: it is below the minimum version Anthropic requires. Never a sign-in problem. */
+	| "update_required";
 
 export class ClaudePlanAuthError extends Error {
 	readonly code: ClaudePlanAuthErrorCode;
@@ -252,25 +260,31 @@ export function claudePlanSignedInLine(subscriptionType: string | undefined): st
 	return plan ? `Signed in with your Claude ${plan} plan.` : "Signed in with your Claude account.";
 }
 
-/** Approximate download per platform for the pinned runtime (npm tarballs of 0.3.286, measured 2 Oct 2026). */
+/**
+ * Approximate download per platform for the pinned runtime: the SDK's and the platform binary's npm tarballs, in MiB,
+ * rounded to 5 (0.3.331, measured 24 Nov 2026; 0.3.286 was 95–105).
+ */
 const RUNTIME_DOWNLOAD_MB: Readonly<Record<string, number>> = {
-	"darwin-arm64": 95,
-	"darwin-x64": 100,
-	"linux-x64": 105,
-	"linux-arm64": 105,
-	"linux-x64-musl": 105,
-	"linux-arm64-musl": 105,
-	"win32-x64": 105,
-	"win32-arm64": 105,
+	"darwin-arm64": 165,
+	"darwin-x64": 175,
+	"linux-x64": 180,
+	"linux-arm64": 180,
+	"linux-x64-musl": 170,
+	"linux-arm64-musl": 170,
+	"win32-x64": 180,
+	"win32-arm64": 175,
 };
 
-/** The one line said while Claude is downloaded, the first time only: "Getting Claude ready (one-time, about 95 MB)…". */
+/** Said for a platform the table does not name. */
+const RUNTIME_DOWNLOAD_MB_DEFAULT = 180;
+
+/** The one line said while Claude is downloaded, the first time only: "Getting Claude ready (one-time, about 165 MB)…". */
 export function claudePlanInstallLine(request: Pick<RuntimeInstallRequest, "platform">): string {
-	return `Getting Claude ready (one-time, about ${RUNTIME_DOWNLOAD_MB[request.platform] ?? 100} MB)…`;
+	return `Getting Claude ready (one-time, about ${RUNTIME_DOWNLOAD_MB[request.platform] ?? RUNTIME_DOWNLOAD_MB_DEFAULT} MB)…`;
 }
 
-/** The pinned runtime on disk once installed (0.3.286 on macOS arm64, measured 30 Oct 2026). */
-const RUNTIME_DISK_MB = 220;
+/** The pinned runtime on disk once installed (0.3.331 on macOS arm64, measured 24 Nov 2026; 0.3.286 was 220). */
+const RUNTIME_DISK_MB = 370;
 
 /**
  * What a person is asked before Claude Pro/Max downloads Claude's runtime and may open the browser (first-run fixes,
@@ -286,7 +300,7 @@ export function claudePlanConfirmLines(request: Pick<RuntimeInstallRequest, "pla
 	}
 	return [
 		"Claude Pro/Max runs through Claude's own runtime, which isn't on this computer yet.",
-		`One-time download: about ${RUNTIME_DOWNLOAD_MB[request.platform] ?? 100} MB (about ${RUNTIME_DISK_MB} MB on disk), usually under a minute.`,
+		`One-time download: about ${RUNTIME_DOWNLOAD_MB[request.platform] ?? RUNTIME_DOWNLOAD_MB_DEFAULT} MB (about ${RUNTIME_DISK_MB} MB on disk), usually under a minute.`,
 		"Then, if Claude isn't signed in here, Claude's sign-in page opens in your browser.",
 	];
 }
@@ -389,11 +403,18 @@ function childEnv(parentEnv: NodeJS.ProcessEnv | undefined): Record<string, stri
 
 export interface ClaudeAuthCommandOptions {
 	agentDir?: string;
+	/** Whose Claude Code `binary` is, so a refusal for being too old names the fix that works (errors.ts). */
+	source?: ClaudeCodeSource;
 	/** The flag and the parent environment the child's allowlist is copied from. Defaults to process.env. */
 	env?: NodeJS.ProcessEnv;
 	runCommand?: ClaudeCommandRunner;
 	timeoutMs?: number;
 	signal?: AbortSignal;
+}
+
+/** Whose Claude Code a resolved binary is: Relay's own pinned one, or the person's (`claude.executable`). */
+export function sourceOf(executable: Pick<ClaudeCodeExecutable, "source">): ClaudeCodeSource {
+	return executable.source === "override" ? "own" : "bundled";
 }
 
 /** `<binary> auth status --json`, within 5 s, in the scrubbed environment. */
@@ -415,6 +436,10 @@ export async function readClaudeAuthStatus(
 		);
 	}
 	const status = parseClaudeAuthStatus(result.stdout);
+	if (!status && isClaudeCodeUpdateRequired(`${result.stderr}\n${result.stdout}`)) {
+		// Claude Code below Anthropic's minimum exits 1 for every subcommand: too old, not signed out.
+		throw new ClaudePlanAuthError("update_required", claudeCodeUpdateMessage(options.source));
+	}
 	if (!status) {
 		// The output may name the account, so none of it is repeated here.
 		throw new ClaudePlanAuthError(
@@ -543,6 +568,7 @@ export async function signInToClaudePlan(options: ClaudePlanSignInOptions): Prom
 	const commandOptions: ClaudeAuthCommandOptions = {
 		agentDir,
 		env,
+		source: sourceOf(executable),
 		runCommand: options.runCommand,
 		...(options.signal ? { signal: options.signal } : {}),
 	};
@@ -774,20 +800,30 @@ export async function checkClaudePlanConnection(
 			const status = await readClaudeAuthStatus(found.executable.path, {
 				agentDir,
 				env,
+				source: sourceOf(found.executable),
 				runCommand: options.runCommand,
 				signal: controller.signal,
 			});
 			return status.loggedIn ? claudePlanCredentialProblem(status) : CLAUDE_NOT_SIGNED_IN;
 		};
 		if (!found.runtime) return authStatus();
-		const init = await (options.initialize ?? initializeClaudeCodeWithSdk)({
-			runtime: found.runtime,
-			executable: found.executable,
-			env: childEnv(env),
-			cwd: ensureWorkspace(agentDir),
-			flagEnv: env,
-			signal: controller.signal,
-		});
+		let init: ClaudePlanInitialization;
+		try {
+			init = await (options.initialize ?? initializeClaudeCodeWithSdk)({
+				runtime: found.runtime,
+				executable: found.executable,
+				env: childEnv(env),
+				cwd: ensureWorkspace(agentDir),
+				flagEnv: env,
+				signal: controller.signal,
+			});
+		} catch (error) {
+			// Claude Code that refuses to start for being too old: the SDK's exit error carries what it printed.
+			if (claudeCodeExitError(error instanceof Error ? error.message : String(error))) {
+				return claudeCodeUpdateMessage(sourceOf(found.executable));
+			}
+			throw error;
+		}
 		const account = classifyClaudePlanAccount(init.account);
 		if (account.kind === "signed_in") return undefined;
 		if (account.kind === "refused") return account.message;

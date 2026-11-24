@@ -59,6 +59,7 @@ import {
 	stageOfStep,
 } from "../src/modes/interactive/onboarding-stepper.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
+import { writeStubClaude } from "./claude-plan/stub-claude.js";
 
 const dirs: string[] = [];
 function scratch(): string {
@@ -263,6 +264,29 @@ describe("connect your agents (O05, O06)", () => {
 			provider: "claude",
 			fiveHourPct: 12,
 			weekPct: 30,
+		});
+	});
+
+	it("a claude too old to run reads as needing an update, never as not signed in, and offers no login", async () => {
+		const bin = scratch();
+		writeStubClaude(bin, { state: "tooOld" });
+		const agentDir = scratch();
+		const ports = defaultAgentsPorts({
+			env: { PATH: `${bin}:/usr/bin:/bin`, HOME: agentDir },
+			agentDir,
+			runInTerminal: async () => 0,
+			runOnTerminal: async () => 0,
+		});
+		const status = await ports.detect("claude");
+		expect(status).toMatchObject({
+			installed: true,
+			signedIn: false,
+			updateRequired: "Your Claude Code needs an update: run `claude update`.",
+			updateCommand: "claude update",
+		});
+		expect(formatDetectedRow("claude", status)).toEqual({
+			cells: ["claude  ", "✓ installed 2.1.286", "✗ needs an update"],
+			next: "→ run claude update",
 		});
 	});
 

@@ -218,7 +218,7 @@ describe("/login", () => {
 		flag(true);
 		const authStorage = AuthStorage.inMemory();
 		const signIn = vi.fn<typeof signInToClaudePlan>(async (options) => {
-			options.progress?.("Getting Claude ready (one-time, about 95 MB)…");
+			options.progress?.("Getting Claude ready (one-time, about 165 MB)…");
 			options.progress?.("✓ Claude is ready.");
 			options.authStorage.set(CLAUDE_PLAN_PROVIDER, { ...CLAUDE_PLAN_CREDENTIAL });
 			return connected("max", { installed: true });
@@ -651,7 +651,7 @@ describe("relay login claude", () => {
 			log: (line) => logs.push(line),
 			error: (line) => logs.push(`error: ${line}`),
 			signIn: async (options) => {
-				options.progress?.("Getting Claude ready (one-time, about 95 MB)…");
+				options.progress?.("Getting Claude ready (one-time, about 165 MB)…");
 				options.progress?.("✓ Claude is ready.");
 				options.authStorage.set(CLAUDE_PLAN_PROVIDER, { ...CLAUDE_PLAN_CREDENTIAL });
 				return connected("max", { installed: true });
@@ -661,7 +661,7 @@ describe("relay login claude", () => {
 		expect(code).toBe(0);
 		expect(logs).toEqual([
 			CLAUDE_PLAN_LOGIN_LABEL,
-			"Getting Claude ready (one-time, about 95 MB)…",
+			"Getting Claude ready (one-time, about 165 MB)…",
 			"✓ Claude is ready.",
 			"Signed in with your Claude Max plan. Using Claude Sonnet 5.5.",
 		]);

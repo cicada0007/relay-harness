@@ -67,6 +67,17 @@ export function isOutOfRelayCredits(message: {
 	);
 }
 
+/** Whether a reply ended because Claude Code is below the version Anthropic requires (claude-plan/errors.ts). */
+function isClaudeCodeUpdateFailure(message: AssistantMessage): boolean {
+	return (
+		message.diagnostics?.some(
+			(diagnostic) =>
+				diagnostic.type === "provider_stream_failure" &&
+				diagnostic.details?.providerErrorType === "claude_code_version_too_old",
+		) === true
+	);
+}
+
 /**
  * The sentence to show for a turn that ended on the provider's error, or undefined to show the message as it is (not an
  * error, a message already in plain words, or a kind with no sentence).
@@ -78,6 +89,9 @@ export function friendlyProviderError(message: AssistantMessage, contextWindow?:
 	// Relay's own models out of credits: the credits line, whatever words the refusal reached the session in.
 	if (isOutOfRelayCredits(message)) return RELAY_OUT_OF_CREDITS_LINE;
 	if (!recorded && !looksLikeRawError(text)) return undefined;
+	// Claude Code too old to run: the message already is the sentence, with the one fix (update); never "sign in again"
+	// or "/model".
+	if (isClaudeCodeUpdateFailure(message)) return text;
 	const code = providerBlocker(message, contextWindow);
 	const sentence = code ? FRIENDLY_PROVIDER_ERRORS[code] : undefined;
 	return sentence?.(providerDisplayName(message.provider));

@@ -26,6 +26,7 @@ import {
 	mapAnthropicStreamEvents,
 	recordStreamFailure,
 	type SimpleStreamOptions,
+	StreamFailureError,
 	streamFailureFromStopReason,
 } from "@relay/ai";
 import { serializeConversation } from "../compaction/utils.js";
@@ -35,6 +36,7 @@ import {
 	type ClaudePlanError,
 	classifyClaudePlanResult,
 	classifyRateLimitEvent,
+	claudeCodeExitError,
 	claudePlanErrorToStreamFailure,
 } from "./errors.js";
 import type { ClaudePlanStreamDeps } from "./live.js";
@@ -161,6 +163,7 @@ export function streamClaudePlanOneShot(
 
 	(async () => {
 		const output = emptyClaudePlanOutput(model);
+		const state: TurnState = {};
 		try {
 			const prompt = buildOneShotPrompt(context.messages);
 			const { runtime } = await deps.loadRuntime(signal);
@@ -183,7 +186,6 @@ export function streamClaudePlanOneShot(
 			});
 			stream.push({ type: "start", partial: output });
 
-			const state: TurnState = {};
 			await mapAnthropicStreamEvents(firstRequestEvents(messages, state), output, stream, model);
 			if (signal?.aborted) throw new ClaudePlanAbortError();
 
@@ -198,7 +200,17 @@ export function streamClaudePlanOneShot(
 
 			stream.push({ type: "done", reason: output.stopReason, message: output });
 			stream.end();
-		} catch (error) {
+		} catch (thrown) {
+			// Claude Code that exits at once because it is too old to run: the typed result it wrote first
+			// (startup_failure_reason), or the SDK's exit error, which carries its stderr.
+			const typed = state.result ? classifyClaudePlanResult(state.result, state.lastAssistant) : undefined;
+			const tooOld =
+				thrown instanceof StreamFailureError || thrown instanceof ClaudePlanAbortError
+					? undefined
+					: typed?.kind === "version_too_old"
+						? typed
+						: claudeCodeExitError(thrown instanceof Error ? thrown.message : String(thrown));
+			const error = tooOld ? claudePlanErrorToStreamFailure(tooOld) : thrown;
 			clearAnthropicStreamScratch(output);
 			const aborted = signal?.aborted === true || error instanceof ClaudePlanAbortError;
 			output.stopReason = aborted ? "aborted" : "error";

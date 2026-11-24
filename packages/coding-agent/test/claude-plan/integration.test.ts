@@ -131,8 +131,8 @@ describe("per-session stream settings", () => {
 		expect(said.sort()).toEqual([
 			"default start",
 			"headless start",
-			"interactive start: Getting Claude ready (one-time, about 95 MB)…",
-			"interactive start: Getting Claude ready (one-time, about 95 MB)…",
+			"interactive start: Getting Claude ready (one-time, about 165 MB)…",
+			"interactive start: Getting Claude ready (one-time, about 165 MB)…",
 		]);
 
 		// Disposed: the session's settings are gone and its calls fall back to the default.

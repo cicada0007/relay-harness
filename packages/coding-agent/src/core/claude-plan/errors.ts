@@ -51,9 +51,87 @@ interface ApiErrorFields {
 
 const NOT_LOGGED_IN = /not logged in/i;
 const PROMPT_TOO_LONG = /prompt is too long/i;
-/** Anthropic's "claude_code_version_too_old" refusal. Unverified offline: matched on the kind and on its wording. */
+/**
+ * Claude Code below the minimum version Anthropic requires, in every wording seen: the API's
+ * "claude_code_version_too_old" refusal, and the CLI's own refusal to start (`strings` on the 2.1.286 binary, 24 Nov
+ * 2026): "It looks like your version of Claude Code (X) needs an update." / "A newer version (Y or higher) is required
+ * to continue." / "Version Y or higher is required. Run `claude update` to update." / "… is older than the minimum
+ * version required by your organization (…" / "Claude Code X does not support this model; version Y or newer is
+ * required". The CLI exits 1 for every subcommand, `auth status` included, so it reads as anything but this unless
+ * matched here.
+ */
 const VERSION_TOO_OLD =
-	/claude_code_version_too_old|version_too_old|below (?:a|the) (?:required )?minimum(?: required)? version|requires? a newer (?:version of )?claude code|update claude code/i;
+	/claude_code_version_too_old|cli_version_too_old|version_too_old|needs an update|or higher\)? is required|or newer is required|older than the minimum version|below (?:a|the) (?:required )?minimum(?: required)? version|requires? a newer (?:version of )?claude code|update claude code|run `?claude update/i;
+
+/** Whether Claude Code's or the API's words say this Claude Code is too old to run. */
+export function isClaudeCodeUpdateRequired(text: string | undefined): boolean {
+	return text !== undefined && VERSION_TOO_OLD.test(text);
+}
+
+/**
+ * Which Claude Code is in use: the one in Relay's own pinned runtime, which only a newer Relay replaces, or the person's
+ * own (the `claude.executable` override, or `claude` on the PATH), which `claude update` updates.
+ */
+export type ClaudeCodeSource = "bundled" | "own";
+
+let claudeCodeSource: ClaudeCodeSource = "bundled";
+
+/** Records which Claude Code this process runs, so an update refusal names the one fix that works for it. */
+export function noteClaudeCodeSource(source: ClaudeCodeSource): void {
+	claudeCodeSource = source;
+}
+
+/**
+ * What to say when Claude Code is too old to run: what happened and the one fix. Relay's own Claude is replaced by
+ * updating Relay; the person's own is updated with `claude update`. Never a sign-in, never a retry.
+ */
+export function claudeCodeUpdateMessage(source: ClaudeCodeSource = claudeCodeSource): string {
+	return source === "own"
+		? "Your Claude Code needs an update: run `claude update`."
+		: `Claude needs an update. Run \`${APP_NAME} update\` to get the newer Claude this Relay uses.`;
+}
+
+/** The first line that says the version is too old, for the diagnostic: Claude Code's own words. */
+function updateRequiredLine(text: string): string {
+	const line = text
+		.split("\n")
+		.map((each) => each.trim())
+		.find((each) => VERSION_TOO_OLD.test(each));
+	return (line ?? text.trim()).slice(0, 300);
+}
+
+/**
+ * The version_too_old error for a Claude Code process that stopped before or during a turn, read from what it said:
+ * its stderr (the refusal is printed there before it exits 1) and the SDK's exit message. Undefined when nothing in it
+ * says the version is too old.
+ */
+export function claudeCodeExitError(...said: ReadonlyArray<string | undefined>): ClaudePlanError | undefined {
+	const text = said.filter((each): each is string => typeof each === "string" && each !== "").join("\n");
+	if (!isClaudeCodeUpdateRequired(text)) return undefined;
+	return {
+		kind: "version_too_old",
+		message: updateRequiredLine(text),
+		providerErrorType: "claude_code_version_too_old",
+	};
+}
+
+const STDERR_TAIL_CHARS = 4096;
+
+/** The last few KB a Claude Code process wrote to stderr, kept to explain an exit; forwards every chunk to `forward`. */
+export class ClaudeCodeStderrTail {
+	private tail = "";
+
+	constructor(private readonly forward?: (data: string) => void) {}
+
+	readonly write = (data: string): void => {
+		this.tail = (this.tail + data).slice(-STDERR_TAIL_CHARS);
+		this.forward?.(data);
+	};
+
+	text(): string {
+		return this.tail;
+	}
+}
 /** A plan or spend allowance used up, as opposed to a short-term request rate limit. */
 const USAGE_LIMIT =
 	/hit your (?:[\w-]+ )*limit|usage limit reached|spend limit reached|out of (?:extra )?usage|limit reached[^.]*resets|usage_not_included/i;
@@ -135,8 +213,18 @@ export function classifyClaudePlanResult(
 	const base = { message, providerErrorType, ...statusField, ...terminal };
 
 	if (result.stop_reason === "refusal") return { ...base, kind: "refusal" };
-	if (apiError === "claude_code_version_too_old" || VERSION_TOO_OLD.test(message)) {
-		return { ...base, kind: "version_too_old", providerErrorType: "claude_code_version_too_old" };
+	if (
+		apiError === "claude_code_version_too_old" ||
+		result.startup_failure_reason === "cli_version_too_old" ||
+		VERSION_TOO_OLD.test(message)
+	) {
+		// Never a sign-in problem, whatever status the API answered with: no 401 reaches the auth-failure check.
+		return {
+			...terminal,
+			message: updateRequiredLine(message),
+			kind: "version_too_old",
+			providerErrorType: "claude_code_version_too_old",
+		};
 	}
 	if (terminalReason === "prompt_too_long" || PROMPT_TOO_LONG.test(message)) {
 		return { ...base, kind: "prompt_too_long", status: status ?? 400 };
@@ -223,8 +311,6 @@ function streamFailureKind(err: ClaudePlanError): StreamFailureKind {
 
 function detailFor(err: ClaudePlanError): string | undefined {
 	switch (err.kind) {
-		case "version_too_old":
-			return `${err.message} Update Relay to get a newer Claude.`;
 		case "refusal":
 		case "aborted":
 			return undefined;
@@ -240,23 +326,28 @@ function detailFor(err: ClaudePlanError): string | undefined {
  */
 export function claudePlanErrorToStreamFailure(err: ClaudePlanError): StreamFailureError {
 	const kind = streamFailureKind(err);
+	// A Claude Code too old to run carries no HTTP status: whatever the API answered, it is never read as a sign-in.
+	const status = err.kind === "version_too_old" ? undefined : err.status;
 	const info = {
 		kind,
 		...(err.providerErrorType ? { providerErrorType: err.providerErrorType } : {}),
-		...(err.status !== undefined ? { status: err.status } : {}),
+		...(status !== undefined ? { status } : {}),
 		...(err.retryAt !== undefined ? { retryAt: err.retryAt } : {}),
 	};
 	// streamFailureMessage("unknown") would hide the CLI's words behind "Provider stream failed"; keep them. A signed-out
 	// Claude gets one plain sentence and the fix instead of "Provider authentication failed (…, 401)" and the CLI's own
-	// "Please run /login"; the 401 stays in the diagnostic, which is what the session's auth-failure check reads.
+	// "Please run /login"; the 401 stays in the diagnostic, which is what the session's auth-failure check reads. A Claude
+	// Code too old to run gets the one fix (update) and no status, so nothing reads it as signed out or retries it.
 	const message =
 		err.kind === "aborted"
 			? "Request was aborted"
 			: err.kind === "not_logged_in"
 				? CLAUDE_PLAN_SIGNED_OUT_MESSAGE
-				: kind === "unknown"
-					? err.message
-					: streamFailureMessage(info, detailFor(err));
+				: err.kind === "version_too_old"
+					? claudeCodeUpdateMessage()
+					: kind === "unknown"
+						? err.message
+						: streamFailureMessage(info, detailFor(err));
 	return new StreamFailureError(message, info);
 }
 

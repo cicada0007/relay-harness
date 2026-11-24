@@ -17,6 +17,8 @@ describe("Claude Code minimum versions", () => {
 			"claude-fable-5-1": "2.1.251",
 			"claude-opus-5-5": "2.1.280",
 			"claude-sonnet-5-5": "2.1.284",
+			"claude-haiku-5-5": "2.1.293",
+			"claude-fable-5-2": "2.1.321",
 		});
 	});
 

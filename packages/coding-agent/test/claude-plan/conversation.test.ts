@@ -21,6 +21,7 @@ import { deleteClaudePlanTranscripts } from "../../src/core/claude-plan/cleanup.
 import { type ClaudePlanLiveDeps, streamClaudePlanLive } from "../../src/core/claude-plan/conversation.js";
 import type { ClaudePlanConversationEvent } from "../../src/core/claude-plan/conversation-events.js";
 import { lineageHashOf, lineageStep, readClaudePlanState } from "../../src/core/claude-plan/lineage.js";
+import type { ClaudeRuntime, ConversationPort } from "../../src/core/claude-plan/port.js";
 import {
 	type ClaudeProcessSpawner,
 	killProcessTree,
@@ -40,11 +41,13 @@ import type {
 	SdkResultMessage,
 } from "../../src/core/claude-plan/sdk-types.js";
 import { claudeTranscriptHasEntry, findClaudeTranscript } from "../../src/core/claude-plan/transcripts.js";
+import { friendlyProviderError } from "../../src/core/friendly-errors.js";
 import { COMPACTION_SUMMARY_PREFIX, COMPACTION_SUMMARY_SUFFIX } from "../../src/core/messages.js";
 import { deleteSessionFile } from "../../src/core/session-file-actions.js";
 import { SessionManager } from "../../src/core/session-manager.js";
 import { FakeClaudeRuntime, type FakeConversationPort, type FakeStep } from "./fakes/fake-port.js";
 import { buildResult, buildSdkTurn, type ScriptedReply } from "./fakes/frames.js";
+import { CLAUDE_CODE_UPDATE_REFUSAL } from "./stub-claude.js";
 
 const require = createRequire(import.meta.url);
 const SESSION = "relay-session-1";
@@ -759,6 +762,92 @@ describe("claude-plan live conversation (turn pump)", () => {
 
 		await registry.close(SESSION);
 		expect(order).toEqual(["kill SIGKILL", "close input (parked call settled: false)"]);
+	});
+
+	it("a Claude Code too old to start asks for an update, from its stderr or its typed result: never signed out", async () => {
+		/** A child that prints the refusal to stderr and exits 1, the way Claude Code below the minimum does. */
+		function refusingRuntime(frames: SdkMessage[], printed: string): ClaudeRuntime {
+			return {
+				runOnce: () => {
+					throw new Error("not used");
+				},
+				startConversation(options): ConversationPort {
+					// The conversation spawns its child through its own spawner (`spawner` below), as the SDK would.
+					options.spawnClaudeCodeProcess?.({
+						command: "claude",
+						args: [],
+						env: {},
+						signal: new AbortController().signal,
+					});
+					let closed = false;
+					return {
+						messages: (async function* () {
+							yield* frames;
+							// What the spawned child printed arrives on its stderr; the SDK's exit error says no more.
+							spawned.stderr.end(printed);
+							throw new Error("Claude Code process exited with code 1");
+						})(),
+						send: () => undefined,
+						interrupt: async () => undefined,
+						setModel: async () => undefined,
+						applyFlagSettings: async () => undefined,
+						close: () => {
+							closed = true;
+						},
+						get closed() {
+							return closed;
+						},
+					};
+				},
+			};
+		}
+		let spawned = { stderr: new PassThrough() };
+		const spawner = () => {
+			const stderr = new PassThrough();
+			spawned = { stderr };
+			return Object.assign(new EventEmitter(), {
+				stdin: new PassThrough(),
+				stdout: new PassThrough(),
+				stderr,
+				killed: false,
+				exitCode: 1 as number | null,
+				signalCode: null as NodeJS.Signals | null,
+				kill: () => true,
+			}) as unknown as ReturnType<ClaudeProcessSpawner>;
+		};
+		const startupFailure = resultFrame({
+			subtype: "error_during_execution",
+			errors: ["Claude Code can't start."],
+			startup_failure_reason: "cli_version_too_old",
+			terminal_reason: undefined,
+		});
+		for (const runtime of [refusingRuntime([], CLAUDE_CODE_UPDATE_REFUSAL), refusingRuntime([startupFailure], "")]) {
+			const registry = new ClaudePlanConversationRegistry();
+			const message = await streamClaudePlanLive(
+				MODEL,
+				context(user("hi")),
+				{ sessionId: SESSION },
+				{
+					loadRuntime: async () => ({ runtime }),
+					workspaceDir: () => "/tmp/rl-q/claude-plan-workspace",
+					buildEnv: () => ({ CLAUDE_AGENT_SDK_MCP_NO_PREFIX: "1" }),
+					registry,
+					lockDir: LOCK_DIR,
+					hasTranscript: () => true,
+					onConversationEvent: () => undefined,
+					spawnClaudeCodeProcess: spawner,
+				},
+			).result();
+			expect(message.stopReason).toBe("error");
+			expect(message.errorMessage).toBe(
+				"Claude needs an update. Run `relay update` to get the newer Claude this Relay uses.",
+			);
+			const details = message.diagnostics?.find((each) => each.type === "provider_stream_failure")?.details;
+			expect(details).toMatchObject({ kind: "invalid_request", providerErrorType: "claude_code_version_too_old" });
+			expect(details).not.toHaveProperty("status");
+			expect(friendlyProviderError(message)).toBe(message.errorMessage);
+			await registry.closeAll();
+		}
 	});
 
 	it("closeClaudePlanConversation closes a session's conversation in the process-wide registry", async () => {

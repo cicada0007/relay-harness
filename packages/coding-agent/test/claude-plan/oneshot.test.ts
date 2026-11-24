@@ -20,7 +20,7 @@ import { emitClaudePlanConversationEvent } from "../../src/core/claude-plan/conv
 import type { ClaudePlanStreamDeps, StreamClaudePlanLive } from "../../src/core/claude-plan/live.js";
 import { sideQuestionSessionId } from "../../src/core/claude-plan/live.js";
 import { buildOneShotPrompt } from "../../src/core/claude-plan/oneshot.js";
-import type { SdkMessage, SdkUserContentBlock } from "../../src/core/claude-plan/port.js";
+import type { ClaudeRuntime, SdkMessage, SdkUserContentBlock } from "../../src/core/claude-plan/port.js";
 import { ClaudePlanRuntimeError } from "../../src/core/claude-plan/runtime.js";
 import {
 	type ClaudePlanStreamFn,
@@ -31,6 +31,7 @@ import { claudePlanThinking } from "../../src/core/claude-plan/thinking.js";
 import { generateBranchSummary } from "../../src/core/compaction/branch-summarization.js";
 import { generateSummary } from "../../src/core/compaction/compaction.js";
 import { SUMMARIZATION_SYSTEM_PROMPT } from "../../src/core/compaction/utils.js";
+import { friendlyProviderError } from "../../src/core/friendly-errors.js";
 import type { ModelRegistry } from "../../src/core/model-registry.js";
 import { consultDecider } from "../../src/core/queue/decider.js";
 import { askViability, type ViabilityQuestion } from "../../src/core/queue/unstick.js";
@@ -40,6 +41,7 @@ import { startSideQuestion } from "../../src/core/side-question.js";
 import { AGENT_STATUS_SYSTEM_PROMPT } from "../../src/modes/daemon/daemon-session-summarizer.js";
 import { FakeClaudeRuntime } from "./fakes/fake-port.js";
 import { buildResult, buildSdkTurn, type ScriptedReply } from "./fakes/frames.js";
+import { CLAUDE_CODE_UPDATE_REFUSAL } from "./stub-claude.js";
 
 const SOURCE = "claude-plan-oneshot-test";
 const API = "claude-agent-sdk";
@@ -392,6 +394,51 @@ describe("one-shot output and failures", () => {
 		result.terminal_reason = "aborted_streaming";
 		const h = harness([messages]);
 		expect((await h.streamFn(MODEL, { messages: [user("q")] }).result()).stopReason).toBe("aborted");
+	});
+
+	it("a Claude Code too old to start asks for an update: never signed out, never a retry", async () => {
+		const exiting = (frames: SdkMessage[], exit: string): ClaudeRuntime => ({
+			startConversation: () => {
+				throw new Error("not used");
+			},
+			runOnce: () =>
+				(async function* () {
+					yield* frames;
+					throw new Error(exit);
+				})(),
+		});
+		const startupFailure = {
+			...buildResult({ content: [] }, { sessionId: "s" }),
+			subtype: "error_during_execution",
+			is_error: true,
+			errors: ["Claude Code can't start."],
+			startup_failure_reason: "cli_version_too_old",
+		} as SdkMessage;
+		for (const runtime of [
+			// The SDK's own spawn puts the CLI's stderr in its exit error.
+			exiting([], `Claude Code process exited with code 1. stderr: ${CLAUDE_CODE_UPDATE_REFUSAL}`),
+			// CLAUDE_CODE_STARTUP_FAILURE_RESULTS: the typed result first, then the bare exit.
+			exiting([startupFailure], "Claude Code process exited with code 1"),
+		]) {
+			const h = harness([]);
+			h.deps.loadRuntime = async () => ({ runtime });
+			const result = await h.streamFn(MODEL, { messages: [user("q")] }).result();
+			expect(result.stopReason).toBe("error");
+			expect(result.errorMessage).toBe(
+				"Claude needs an update. Run `relay update` to get the newer Claude this Relay uses.",
+			);
+			expect(result.diagnostics?.[0]?.details).toMatchObject({
+				kind: "invalid_request",
+				providerErrorType: "claude_code_version_too_old",
+			});
+			expect(result.diagnostics?.[0]?.details).not.toHaveProperty("status");
+			expect(friendlyProviderError(result)).toBe(result.errorMessage);
+		}
+		// An exit that says nothing about the version stays what it was.
+		const h = harness([]);
+		h.deps.loadRuntime = async () => ({ runtime: exiting([], "Claude Code process exited with code 1") });
+		const plain = await h.streamFn(MODEL, { messages: [user("q")] }).result();
+		expect(plain.errorMessage).toContain("Claude Code process exited with code 1");
 	});
 
 	it("reports a runtime that cannot load as an error, in the stream", async () => {
