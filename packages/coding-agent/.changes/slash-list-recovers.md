@@ -1,4 +1,1 @@
----
-type: fix
----
-Typing `/` opens the command list again after a lookup fails. One suggestion lookup that threw or never answered, or a model list that failed to load at startup, used to leave `/` showing nothing for the rest of the chat.
+- Fixed `/` showing no command list. One suggestion lookup that failed or never answered, or a model list that failed to load at startup, left `/` showing nothing for the rest of the chat. The list now opens every time.
