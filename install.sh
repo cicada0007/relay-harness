@@ -1461,6 +1461,15 @@ relay_path_step() {
 	relay_pl_5="Add $relay_ps_where to PATH in $relay_profile_display"
 	relay_path_paren=
 	if original_relay_path=$(resolve_relay_with_original_path) && [ "$original_relay_path" -ef "$relay_installed_bin" ]; then
+		# An earlier installer's line at the end of ~/.bashrc is found by this terminal but not by `ssh host relay`,
+		# `bash -lc relay` or cron: in a terminal, it moves to the top. Nothing else changes.
+		if [ "$relay_live" = 1 ] && profile=$(detect_shell_profile) && [ "$profile" = "${HOME:-/nonexistent}/.bashrc" ] &&
+			[ -f "$profile" ] && relay_ap_has_block_in "$profile" &&
+			[ "$(sed -n 2p "$profile")" != "$(relay_path_line)" ]; then
+			relay_add_path_lines "$profile"
+			relay_path_step_wrote
+			return 0
+		fi
 		relay_step_set 5 done "PATH already finds $relay_cmd" " · nothing changed"
 		[ "$relay_plain" = 1 ] && relay_say "PATH already finds $relay_cmd · nothing changed"
 		relay_path_head="PATH already finds $relay_cmd"
@@ -1492,19 +1501,28 @@ relay_path_step() {
 		relay_path_paren="(add the line below)"
 		return 0
 	fi
-	if shell_profile_has_relay_path "$profile"; then
+	relay_add_path_lines "$profile"
+	if [ "$relay_ap_count" = 0 ]; then
 		relay_step_set 5 done "PATH line already in $relay_profile_display"
 		relay_path_head="PATH line already in $relay_profile_display"
 		return 0
 	fi
-	mkdir -p "$(dirname "$profile")"
-	{
-		printf '\n# %s\n' "$relay_path_comment"
-		printf '%s\n' "$(relay_path_line)"
-	} >>"$profile"
-	relay_step_set 5 done "Added $relay_ps_where to PATH in $relay_profile_display" " · 1 line"
-	relay_path_head="PATH added to $relay_profile_display"
-	relay_path_paren="(1 line)"
+	relay_path_step_wrote
+}
+
+# Step 5's line and the summary's PATH row once relay_add_path_lines changed a file.
+relay_path_step_wrote() {
+	if [ "$relay_ap_verb" = Moved ]; then
+		relay_step_set 5 done "Moved the PATH line to the top of $relay_ap_changed" " · so every bash finds $relay_cmd"
+		relay_path_head="PATH line moved to the top of $relay_ap_changed"
+		relay_path_paren=
+		return 0
+	fi
+	relay_ap_lines="1 line"
+	[ "$relay_ap_count" -gt 1 ] && relay_ap_lines="$relay_ap_count lines"
+	relay_step_set 5 done "Added $relay_ps_where to PATH in $relay_ap_changed" " · $relay_ap_lines"
+	relay_path_head="PATH added to $relay_ap_changed"
+	relay_path_paren="($relay_ap_lines)"
 }
 
 # ── The summary the block collapses to (O01), and what comes next (O03) ──
@@ -3694,15 +3712,13 @@ configure_relay_path_quietly() {
 		print_relay_path_manual_instructions
 		return 0
 	}
-	if shell_profile_has_relay_path "$profile"; then
+	relay_add_path_lines "$profile"
+	if [ "$relay_ap_count" = 0 ]; then
 		relay_step_done "Your PATH line for Relay is already in $(relay_display_path "$profile")"
+	elif [ "$relay_ap_verb" = Moved ]; then
+		relay_step_done "Moved your PATH line for Relay to the top of $relay_ap_changed"
 	else
-		mkdir -p "$(dirname "$profile")"
-		{
-			printf '\n# %s\n' "$relay_path_comment"
-			printf '%s\n' "$(relay_path_line)"
-		} >>"$profile"
-		relay_step_done "Added Relay to your PATH in $(relay_display_path "$profile")"
+		relay_step_done "Added Relay to your PATH in $relay_ap_changed"
 	fi
 	print_retired_alias_note
 	print_relay_claude_plan_reminder
@@ -3756,9 +3772,127 @@ shell_profile_has_relay_path() {
 	[ -f "$profile" ] && grep -F "$relay_path_bin" "$profile" >/dev/null 2>&1
 }
 
+# Writes the PATH line ("# <comment>" then the export) where the shell reads it, once. Leaves which files changed in
+# relay_ap_changed ("~/.bashrc and ~/.profile"), how many in relay_ap_count (0: it was all there already), and
+# relay_ap_verb: "Added", or "Moved" when the only change was moving an earlier line to the top of ~/.bashrc.
+#
+# bash: Debian's and Ubuntu's ~/.bashrc begin with "case $- in *i*) ;; *) return;; esac", so a line at its end never
+# runs for `ssh host relay`, `bash -lc relay`, cron or CI. The line goes at the top of ~/.bashrc instead, above that
+# check (an earlier installer's line at the end is moved there), and into the file bash reads for login shells
+# (~/.bash_profile, else ~/.bash_login, else ~/.profile) unless that file reads ~/.bashrc itself. ~/.bash_profile is
+# never created: bash would stop reading ~/.profile. zsh and every other shell: appended to the profile, as before.
+#   $1 the profile
+relay_add_path_lines() {
+	relay_ap_changed=
+	relay_ap_count=0
+	relay_ap_verb=Added
+	relay_ap_comment="# $relay_path_comment"
+	relay_ap_export=$(relay_path_line)
+	if [ -n "${HOME:-}" ] && [ "$1" = "$HOME/.bashrc" ]; then
+		relay_add_path_bashrc "$1"
+		relay_add_path_bash_login
+		return 0
+	fi
+	shell_profile_has_relay_path "$1" && return 0
+	mkdir -p "$(dirname "$1")"
+	printf '\n%s\n%s\n' "$relay_ap_comment" "$relay_ap_export" >>"$1"
+	relay_ap_note "$1"
+}
+
+relay_ap_note() {
+	relay_ap_count=$((relay_ap_count + 1))
+	relay_ap_changed="${relay_ap_changed:+$relay_ap_changed and }$(relay_display_path "$1")"
+}
+
+# The line at the top of ~/.bashrc, then a blank line, then the file as it was.   $1 ~/.bashrc
+relay_add_path_bashrc() {
+	if [ -f "$1" ] && [ "$(sed -n 1p "$1")" = "$relay_ap_comment" ] && [ "$(sed -n 2p "$1")" = "$relay_ap_export" ]; then
+		return 0
+	fi
+	relay_ap_moved=0
+	if shell_profile_has_relay_path "$1"; then
+		# The person's own line for this folder stays as it is; only the installer's own (its comment, then its export)
+		# moves to the top.
+		relay_ap_has_block "$1" || return 0
+		relay_ap_moved=1
+	fi
+	relay_ap_tmp="$1.relay-path.$$"
+	{
+		printf '%s\n%s\n' "$relay_ap_comment" "$relay_ap_export"
+		if [ -s "$1" ]; then
+			printf '\n'
+			relay_ap_without_block "$1"
+		fi
+	} >"$relay_ap_tmp" || {
+		rm -f "$relay_ap_tmp"
+		return 1
+	}
+	# Written through, not renamed over: a ~/.bashrc that is a link to a dotfiles repository stays a link.
+	cat "$relay_ap_tmp" >"$1"
+	rm -f "$relay_ap_tmp"
+	[ "$relay_ap_moved" = 1 ] && relay_ap_verb=Moved
+	relay_ap_note "$1"
+}
+
+# relay_ap_has_block, for a caller that has not set the comment and the line yet.   $1 the file
+relay_ap_has_block_in() {
+	relay_ap_comment="# $relay_path_comment"
+	relay_ap_export=$(relay_path_line)
+	relay_ap_has_block "$1"
+}
+
+# Whether the file holds the installer's own block for this folder: its comment line, then its export line.
+relay_ap_has_block() {
+	relay_ap_c="$relay_ap_comment" relay_ap_e="$relay_ap_export" awk '
+		prev == ENVIRON["relay_ap_c"] && $0 == ENVIRON["relay_ap_e"] { found = 1 }
+		{ prev = $0 }
+		END { exit found ? 0 : 1 }
+	' "$1"
+}
+
+# The file without the installer's own block for this folder (and the blank line above it).
+relay_ap_without_block() {
+	relay_ap_c="$relay_ap_comment" relay_ap_e="$relay_ap_export" awk '
+		{ line[NR] = $0 }
+		END {
+			for (i = 1; i < NR; i++) {
+				if (line[i] == ENVIRON["relay_ap_c"] && line[i + 1] == ENVIRON["relay_ap_e"]) {
+					drop[i] = 1; drop[i + 1] = 1
+					if (i > 1 && line[i - 1] == "") drop[i - 1] = 1
+				}
+			}
+			for (i = 1; i <= NR; i++) if (!drop[i]) print line[i]
+		}
+	' "$1"
+}
+
+# Login shells (`bash -l`, a new Terminal tab on a Mac) read the first of these that exists, and not ~/.bashrc.
+relay_add_path_bash_login() {
+	relay_ap_login=
+	for relay_ap_try in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+		if [ -f "$relay_ap_try" ]; then
+			relay_ap_login="$relay_ap_try"
+			break
+		fi
+	done
+	if [ -z "$relay_ap_login" ]; then
+		# None: ~/.profile, which bash reads only when there is no ~/.bash_profile or ~/.bash_login.
+		relay_ap_login="$HOME/.profile"
+		printf '%s\n%s\n' "$relay_ap_comment" "$relay_ap_export" >"$relay_ap_login"
+		relay_ap_verb=Added
+		relay_ap_note "$relay_ap_login"
+		return 0
+	fi
+	shell_profile_has_relay_path "$relay_ap_login" && return 0
+	# It reads ~/.bashrc (Debian's and Ubuntu's ~/.profile do), whose first line is now this one.
+	grep -E '^[^#]*(\.|source)[[:space:]]+[^#]*\.bashrc' "$relay_ap_login" >/dev/null 2>&1 && return 0
+	printf '\n%s\n%s\n' "$relay_ap_comment" "$relay_ap_export" >>"$relay_ap_login"
+	relay_ap_verb=Added
+	relay_ap_note "$relay_ap_login"
+}
+
 prompt_add_relay_path() {
 	profile="$1"
-	path_line=$(relay_path_line)
 
 	if ! relay_prompt_yes_no \
 		"Add $relay_path_label to your PATH?" \
@@ -3772,15 +3906,11 @@ prompt_add_relay_path() {
 		return 0
 	fi
 
-	mkdir -p "$(dirname "$profile")"
-	{
-		printf '\n# %s\n' "$relay_path_comment"
-		printf '%s\n' "$path_line"
-	} >>"$profile"
+	relay_add_path_lines "$profile"
 	if [ "$relay_screen_enabled" = 1 ]; then
 		relay_screen "Relay installed" "" "Run: $(relay_source_profile_command "$profile")" ""
 	else
-		printf 'Added %s to %s.\n' "$relay_path_bin" "$profile"
+		printf 'Added %s to %s.\n' "$relay_path_bin" "${relay_ap_changed:-$profile}"
 		printf 'Restart your shell or run: %s\n' "$(relay_source_profile_command "$profile")"
 	fi
 }
