@@ -38,6 +38,8 @@ function seedHome(options: { relayInstalledUv: boolean }): void {
 	write(join(home, ".relay", "agent", "settings.json"), "{}\n");
 	write(join(home, ".relay", "agent", "sessions", "a.jsonl"), "{}\n");
 	write(join(home, ".relay", "agent", "kernel-venv", "bin", "python"), "#!/bin/sh\n");
+	write(join(home, ".relay", "agent", "uv", "bin", "uv"), "uv\n");
+	write(join(home, ".relay", "agent", "uv", "python", "cpython-3.11-linux-x86_64-gnu", "bin", "python3.11"), "py\n");
 	write(join(home, ".relay", "agent", "bin", "rg"), "#!/bin/sh\n");
 	write(join(home, ".relay", "agent", "runtimes", "claude-agent-sdk", "x"), "x\n");
 	write(join(home, ".local", "bin", "uv"), "uv\n");
@@ -128,6 +130,7 @@ describe("relay uninstall", () => {
 		expect(lines).toContain("the app (relay-worker in ~/.relay/npm-global)");
 		expect(lines).toContain("the background service, stopped cleanly (only Relay's own)");
 		expect(lines).toContain("its environment in ~/.relay/agent/kernel-venv");
+		expect(lines).toContain("uv and Python in ~/.relay/agent/uv");
 		expect(lines).toContain("uv (~/.local/bin/uv, ~/.local/bin/uvx, ~/.local/bin/env)");
 		expect(lines).toContain("the line uv added to ~/.zshrc and ~/.profile");
 		expect(lines).toContain("the PATH line Relay added to ~/.zshrc");
@@ -186,7 +189,7 @@ describe("relay uninstall", () => {
 		await expect(runUninstallCommand([], ctx)).resolves.toBe(0);
 		expect(readFileSync(join(home, ".relay", "agent", "sessions", "a.jsonl"), "utf8")).toBe("{}\n");
 		expect(existsSync(join(home, ".relay", "agent", "settings.json"))).toBe(true);
-		for (const gone of ["kernel-venv", "bin", "runtimes"]) {
+		for (const gone of ["kernel-venv", "uv", "bin", "runtimes"]) {
 			expect(existsSync(join(home, ".relay", "agent", gone))).toBe(false);
 		}
 		expect(existsSync(installRecordPath(home))).toBe(false);

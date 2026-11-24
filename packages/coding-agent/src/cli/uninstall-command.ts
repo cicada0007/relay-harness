@@ -4,10 +4,10 @@
  * stayed behind.
  *
  * It lists exactly what it will remove: the app, the background service (stopped cleanly, and only Relay's own), the
- * Python runtime Relay set up (its environment, and uv and Python only when Relay installed them, as
- * `~/.relay/installed-by-relay.json` records) and the PATH lines Relay added. It asks once whether to export the local
- * history first and once whether to keep ~/.relay, removes, then says what it removed. It never touches a repository,
- * the `relay/*` branches, or a uv or Python the person installed.
+ * Python runtime Relay set up (its environment, Relay's own uv and Python in ~/.relay/agent/uv, and the uv and Python an
+ * earlier Relay put outside ~/.relay only as `~/.relay/installed-by-relay.json` records them) and the PATH lines Relay
+ * added. It asks once whether to export the local history first and once whether to keep ~/.relay, removes, then says
+ * what it removed. It never touches a repository, the `relay/*` branches, or a uv or Python the person installed.
  */
 
 import { spawnSync } from "node:child_process";
@@ -65,6 +65,8 @@ export interface UninstallPlan {
 	app: InstalledApp;
 	/** Folders of Relay's Python runtime that exist. */
 	pythonEnvironments: string[];
+	/** Relay's own uv folders that exist: uv, the Python it installed and its cache. */
+	kernelUv: string[];
 	/** uv files, the lines uv added, its cache and the Python installs, when Relay installed uv. */
 	uv?: { files: string[]; profileLines: RelayPathLine[]; cacheDir?: string; python: string[] };
 	pathLines: RelayPathLine[];
@@ -139,6 +141,11 @@ export function planUninstall(context: UninstallContext): UninstallPlan {
 		path.join(context.home, ...CONFIG_DIR_NAME.split("/"), "kernel-venv"),
 		path.join(dataHome, ...CONFIG_DIR_NAME.replace(/^\./u, "").split("/"), "kernel-venv"),
 	].filter((dir, index, all) => all.indexOf(dir) === index && existsSync(dir));
+	const kernelUv = [
+		path.join(context.agentDir, "uv"),
+		path.join(context.home, ...CONFIG_DIR_NAME.split("/"), "uv"),
+		path.join(dataHome, ...CONFIG_DIR_NAME.replace(/^\./u, "").split("/"), "uv"),
+	].filter((dir, index, all) => all.indexOf(dir) === index && existsSync(dir));
 
 	const record = readInstallRecord(context.home);
 	const uv = record.uv
@@ -167,6 +174,7 @@ export function planUninstall(context: UninstallContext): UninstallPlan {
 		relayDir,
 		app: context.app,
 		pythonEnvironments,
+		kernelUv,
 		uv:
 			uv && (uv.files.length > 0 || uv.profileLines.length > 0 || uv.cacheDir || uv.python.length > 0)
 				? uv
@@ -190,6 +198,7 @@ export function describePlan(plan: UninstallPlan, home: string): string[] {
 	);
 	lines.push("  · the background service, stopped cleanly (only Relay's own)");
 	const python: string[] = plan.pythonEnvironments.map((dir) => `its environment in ${show(dir)}`);
+	for (const dir of plan.kernelUv) python.push(`uv and Python in ${show(dir)}`);
 	if (plan.uv) {
 		if (plan.uv.files.length > 0) python.push(`uv (${plan.uv.files.map(show).join(", ")})`);
 		if (plan.uv.python.length > 0)
@@ -247,6 +256,7 @@ export async function runUninstall(
 	else failed.push(`the background service: ${service.failed.join("; ")}`);
 
 	for (const dir of plan.pythonEnvironments) remove(dir, `the Python environment in ${show(dir)}`);
+	for (const dir of plan.kernelUv) remove(dir, `uv and Python in ${show(dir)}`);
 	if (plan.uv) {
 		for (const file of plan.uv.files) remove(file, show(file));
 		for (const dir of plan.uv.python) remove(dir, `the Python in ${show(dir)}`);

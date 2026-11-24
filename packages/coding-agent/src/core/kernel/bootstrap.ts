@@ -9,18 +9,6 @@ import { createInterface } from "node:readline/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { CONFIG_DIR_NAME, getPackageDir } from "../../config.js";
-import {
-	addedText,
-	displayHomePath,
-	joinWords,
-	listFolder,
-	readInstallRecord,
-	shellProfileFiles,
-	snapshotFiles,
-	updateInstallRecord,
-	uvCacheDir,
-	uvInstallerFiles,
-} from "../install-record.js";
 import type { PythonSkillRuntimeInfo } from "../skills.js";
 
 const BOOTSTRAP_SCHEMA = 10;
@@ -54,6 +42,9 @@ export const DEFAULT_RLM_EXTRA_UV_ARGS = DEFAULT_RLM_EXTRA_PACKAGES.map((pkg) =>
 export const DEFAULT_RLM_EXTRA_IMPORT_NAMES = DEFAULT_RLM_EXTRA_PACKAGES.map((pkg) => pkg.importName);
 export const DEFAULT_RLM_EXTRA_IMPORT_LABELS = DEFAULT_RLM_EXTRA_PACKAGES.map((pkg) => pkg.promptLabel);
 const UV_INSTALL_COMMAND = "curl -LsSf https://astral.sh/uv/install.sh | sh";
+// The uv Relay installs for itself, pinned so the flags and variables below are the ones it was checked against.
+const RELAY_UV_VERSION = "0.13.9";
+const RELAY_UV_INSTALLER_URL = `https://astral.sh/uv/${RELAY_UV_VERSION}/install.sh`;
 const REQUIRED_HARNESS_METHODS = [
 	"create_memory",
 	"update_memory",
@@ -398,10 +389,41 @@ async function resolveWritableKernelVenvDir(): Promise<string> {
 	}
 }
 
-function run(command: string, args: string[], options: { stdio?: "ignore" | "inherit" } = {}): Promise<void> {
+/**
+ * Relay's own uv folder: uv itself (`bin/`), the Python it installs (`python/`) and uv's cache (`cache/`). It sits
+ * beside the kernel venv, so everything the kernel needs stays under ~/.relay/agent and nothing goes on the person's
+ * PATH or into their shell files (25 Nov 2026).
+ */
+export function getKernelUvDir(venv: string = getKernelVenvDir()): string {
+	if (process.env.RELAY_KERNEL_VENV) return path.join(os.homedir(), ...CONFIG_DIR_NAME.split("/"), "uv");
+	return path.join(path.dirname(venv), "uv");
+}
+
+interface Uv {
+	bin: string;
+	env: NodeJS.ProcessEnv;
+}
+
+/** The environment every uv call runs with: Python, its links and the cache all go to Relay's uv folder. */
+function relayUvEnv(uvDir: string): NodeJS.ProcessEnv {
+	return {
+		...process.env,
+		UV_PYTHON_INSTALL_DIR: path.join(uvDir, "python"),
+		UV_PYTHON_BIN_DIR: path.join(uvDir, "python-bin"),
+		UV_PYTHON_INSTALL_BIN: "0",
+		UV_PYTHON_PREFERENCE: "only-managed",
+		UV_CACHE_DIR: path.join(uvDir, "cache"),
+	};
+}
+
+function run(
+	command: string,
+	args: string[],
+	options: { stdio?: "ignore" | "inherit"; env?: NodeJS.ProcessEnv } = {},
+): Promise<void> {
 	return new Promise((resolve, reject) => {
 		const child = spawn(command, args, {
-			env: process.env,
+			env: options.env ?? process.env,
 			stdio: options.stdio ?? "ignore",
 		});
 		child.on("error", reject);
@@ -542,114 +564,72 @@ async function findExecutable(name: string): Promise<string | null> {
 	return null;
 }
 
-async function ensureUv(options: EnsureKernelPythonOptions): Promise<string> {
-	const fromPath = await findExecutable("uv");
-	if (fromPath) return fromPath;
+function runUv(uv: Uv, args: string[]): Promise<void> {
+	return run(uv.bin, args, { env: uv.env });
+}
 
-	const localUv = path.join(os.homedir(), ".local", "bin", process.platform === "win32" ? "uv.exe" : "uv");
-	if (await isExecutable(localUv)) return localUv;
+/**
+ * The uv to build the kernel with. Relay's own copy first; else a uv already on PATH (the person's, or the one an
+ * earlier Relay put in ~/.local/bin), which writes nothing outside Relay's folder because every call carries
+ * `relayUvEnv`; else uv's installer, run into Relay's folder with its PATH and shell-file edits off.
+ */
+async function ensureUv(options: EnsureKernelPythonOptions, uvDir: string): Promise<Uv> {
+	const env = relayUvEnv(uvDir);
+	const exe = process.platform === "win32" ? "uv.exe" : "uv";
+	const relayUv = path.join(uvDir, "bin", exe);
+	if (await isExecutable(relayUv)) return { bin: relayUv, env };
+
+	const fromPath = await findExecutable("uv");
+	if (fromPath) return { bin: fromPath, env };
+
+	const localUv = path.join(os.homedir(), ".local", "bin", exe);
+	if (await isExecutable(localUv)) return { bin: localUv, env };
 
 	// Inside Relay (onProgress set) the runtime is prepared on first use without asking (24 Oct 2026); RELAY_INSTALL_UV=0
 	// still refuses. The bare command-line setup asks first.
 	const shouldInstallUv =
 		process.env.RELAY_INSTALL_UV === "1" ||
-		(options.onProgress ? process.env.RELAY_INSTALL_UV !== "0" : await confirmUvInstall());
+		(options.onProgress ? process.env.RELAY_INSTALL_UV !== "0" : await confirmUvInstall(uvDir));
 	if (!shouldInstallUv) {
 		throw new Error(
 			`uv is required to set up the Python kernel. Install uv yourself: ${UV_INSTALL_COMMAND}, ` +
-				"or set RELAY_INSTALL_UV=1 to let relay run that installer.",
+				`or set RELAY_INSTALL_UV=1 to let relay install uv in ${uvDir}.`,
 		);
 	}
 
 	reportProgress(options, "› installing uv (one-time)…");
-	const home = os.homedir();
-	const profilesBefore = snapshotFiles(shellProfileFiles(home));
-	const filesBefore = new Set(uvInstallerFiles(home).filter((file) => existsSync(file)));
-	const cacheExisted = existsSync(uvCacheDir(home));
+	const binDir = path.dirname(relayUv);
 	try {
-		await run("sh", ["-c", UV_INSTALL_COMMAND], { stdio: options.onProgress ? "ignore" : "inherit" });
-		recordUvInstall(options, home, profilesBefore, filesBefore, cacheExisted);
+		await mkdir(binDir, { recursive: true });
+		// UV_UNMANAGED_INSTALL puts uv and uvx in that folder only: no PATH change, no shell-file line, no receipt.
+		await run("sh", ["-c", `curl -LsSf ${RELAY_UV_INSTALLER_URL} | sh`], {
+			stdio: options.onProgress ? "ignore" : "inherit",
+			env: {
+				...process.env,
+				UV_UNMANAGED_INSTALL: binDir,
+				UV_NO_MODIFY_PATH: "1",
+				INSTALLER_NO_MODIFY_PATH: "1",
+			},
+		});
 	} catch (error) {
 		throw new Error(
 			`couldn't install uv from astral.sh; install it yourself: ${UV_INSTALL_COMMAND}, then re-run relay. ${errorMessage(error)}`,
 		);
 	}
 
-	if (await isExecutable(localUv)) return localUv;
-	const installedFromPath = await findExecutable("uv");
-	if (installedFromPath) return installedFromPath;
-	throw new Error("uv install completed but binary not found at ~/.local/bin/uv");
+	if (await isExecutable(relayUv)) return { bin: relayUv, env };
+	throw new Error(`uv's installer finished but uv is not at ${relayUv}; install it yourself: ${UV_INSTALL_COMMAND}`);
 }
 
-/**
- * Writes down what uv's installer just created and added, so `relay uninstall` can take exactly that out, and says
- * which shell profiles it changed (uv's installer edits them without saying so).
- */
-function recordUvInstall(
-	options: EnsureKernelPythonOptions,
-	home: string,
-	profilesBefore: ReturnType<typeof snapshotFiles>,
-	filesBefore: ReadonlySet<string>,
-	cacheExisted: boolean,
-): void {
-	const profileLines = addedText(profilesBefore, snapshotFiles([...profilesBefore.keys()]));
-	const files = uvInstallerFiles(home).filter((file) => !filesBefore.has(file) && existsSync(file));
-	try {
-		updateInstallRecord((record) => {
-			record.uv = {
-				installedAt: new Date().toISOString(),
-				files,
-				profileLines,
-				...(cacheExisted ? {} : { cacheDir: uvCacheDir(home) }),
-			};
-		}, home);
-	} catch {
-		// Without the record, uninstall leaves uv alone, which is the safe side.
-	}
-	if (profileLines.length > 0) {
-		const names = joinWords(profileLines.map((line) => displayHomePath(line.file, home)));
-		reportProgress(options, `› uv added a line to ${names} so new terminals find it`);
-	}
-}
-
-/** The folder uv keeps its Python installs in, or undefined when uv cannot say. */
-function uvPythonDir(uv: string): Promise<string | undefined> {
-	return new Promise((resolve) => {
-		const child = spawn(uv, ["python", "dir"], { env: process.env, stdio: ["ignore", "pipe", "ignore"] });
-		let out = "";
-		child.stdout.on("data", (chunk: Buffer) => {
-			out += chunk.toString("utf8");
-		});
-		child.on("error", () => resolve(undefined));
-		child.on("exit", (code) => resolve(code === 0 && out.trim() ? out.trim() : undefined));
-	});
-}
-
-/** Runs `uv python install`, and records the Python folders it created when Relay installed that uv. */
-async function installPythonRecorded(uv: string): Promise<void> {
-	const relayUv = readInstallRecord().uv !== undefined;
-	const dir = relayUv ? await uvPythonDir(uv) : undefined;
-	const before = new Set(dir ? listFolder(dir) : []);
-	await run(uv, ["python", "install", PYTHON_VERSION]);
-	if (!dir) return;
-	const created = listFolder(dir).filter((entry) => !before.has(entry) && !path.basename(entry).startsWith("."));
-	if (created.length === 0) return;
-	try {
-		updateInstallRecord((record) => {
-			record.python = [...new Set([...(record.python ?? []), ...created])];
-		});
-	} catch {
-		// Without the record, uninstall leaves this Python alone.
-	}
-}
-
-async function confirmUvInstall(): Promise<boolean> {
+async function confirmUvInstall(uvDir: string): Promise<boolean> {
 	if (process.env.RELAY_INSTALL_UV === "0") return false;
 	if (!stdin.isTTY || !stderr.isTTY) return false;
 
 	const rl = createInterface({ input: stdin, output: stderr });
 	try {
-		const answer = (await rl.question("Relay needs uv to set up Python. Install uv from astral.sh now? [Y/n] "))
+		const answer = (
+			await rl.question(`Relay needs uv to set up Python. Install uv from astral.sh in ${uvDir} now? [Y/n] `)
+		)
 			.trim()
 			.toLowerCase();
 		return answer !== "n" && answer !== "no";
@@ -838,20 +818,20 @@ async function bootstrapVenv(
 	options: EnsureKernelPythonOptions,
 ): Promise<void> {
 	await mkdir(path.dirname(venv), { recursive: true });
-	const uv = await ensureUv(options);
+	const uv = await ensureUv(options, getKernelUvDir(venv));
 	const python = path.join(venv, "bin", "python");
 
 	reportPhase(options, `downloading Python ${PYTHON_VERSION}`);
-	await installPythonRecorded(uv);
+	await runUv(uv, ["python", "install", PYTHON_VERSION]);
 	reportPhase(options, "creating the environment");
-	await run(uv, ["venv", venv, "--python", PYTHON_VERSION, "--seed"]);
+	await runUv(uv, ["venv", venv, "--python", PYTHON_VERSION, "--seed"]);
 	// Third-party packages come only from the hash-pinned lock. The runtime itself
 	// comes only from the bundled source, with --no-deps so nothing is resolved by name.
 	reportPhase(options, `installing ${DEFAULT_RLM_EXTRA_PACKAGES.length} packages (pandas, numpy, …)`);
-	await run(uv, ["pip", "install", "--python", python, "--require-hashes", "-r", runtime.lockFile]);
+	await runUv(uv, ["pip", "install", "--python", python, "--require-hashes", "-r", runtime.lockFile]);
 	reportPhase(options, "installing Relay's Python runtime");
 	try {
-		await run(uv, ["pip", "install", "--python", python, "--no-deps", runtime.dir]);
+		await runUv(uv, ["pip", "install", "--python", python, "--no-deps", runtime.dir]);
 	} catch (error) {
 		throw bundledRuntimeError(
 			`Relay's bundled Python runtime at ${runtime.dir} failed to install: ${errorMessage(error)}.`,
@@ -861,7 +841,7 @@ async function bootstrapVenv(
 }
 
 async function syncPythonSkills(
-	uv: string,
+	uv: Uv,
 	venv: string,
 	python: string,
 	runtime: RuntimeSource,
@@ -924,7 +904,7 @@ async function syncPythonSkills(
 			: [];
 
 		try {
-			await run(uv, [
+			await runUv(uv, [
 				"pip",
 				"install",
 				"--python",
@@ -1015,7 +995,8 @@ async function ensureKernelPythonUncached(
 	try {
 		if (await kernelReady(python, venv, runtimeIdentity, pythonSkills)) return python;
 		if (await kernelBaseReady(python, venv, runtimeIdentity)) {
-			await syncPythonSkills(await ensureUv(options), venv, python, runtime, runtimeIdentity, pythonSkills, options);
+			const uv = await ensureUv(options, getKernelUvDir(venv));
+			await syncPythonSkills(uv, venv, python, runtime, runtimeIdentity, pythonSkills, options);
 			return python;
 		}
 
