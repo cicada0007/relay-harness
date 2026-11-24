@@ -242,6 +242,23 @@ describe("InteractiveMode /effort", () => {
 			);
 		});
 
+		// 24 Nov 2026, in E2B: with nothing connected, /effort said "unknown has no thinking levels".
+		it("says there is no chat model yet when the model is the placeholder named unknown", () => {
+			const context = makeContext({
+				connectionState: { thinkingLevel: "off", availableThinkingLevels: ["off"] },
+				getCurrentModel: () => ({
+					...testModel("unknown", "unknown", "unknown"),
+					reasoning: false,
+				}),
+			});
+
+			interactiveModePrototype.handleEffortCommand.call(context, "");
+
+			expect(context.showStatus).toHaveBeenCalledWith(
+				"No chat model yet. Pick one with /model chat; then /effort sets how hard it thinks.",
+			);
+		});
+
 		// 24 Nov 2026: Relay's models answered "Current model does not support thinking" to every /effort.
 		it("says a Relay model with no setting thinks at its own level, and names the Relay models where /effort works", () => {
 			const context = makeContext({

@@ -10556,7 +10556,10 @@ export class InteractiveMode {
 	 */
 	private noThinkingLevelsMessage(): string {
 		const model = this.getCurrentModel();
-		if (!model) return "No chat model yet. Pick one with /model chat; then /effort sets how hard it thinks.";
+		// The agent's placeholder before any model is chosen is called "unknown" (packages/agent/src/agent.ts).
+		if (!model || model.provider === "unknown") {
+			return "No chat model yet. Pick one with /model chat; then /effort sets how hard it thinks.";
+		}
 		if (model.provider === RELAY_MODELS_PROVIDER) {
 			const state = relayModelsState({ agentDir: getAgentDir() });
 			return relayEffortUnavailableLine(model.id, state.on ? state.models : []);
