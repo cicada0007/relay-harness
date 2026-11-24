@@ -23,7 +23,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { promisify } from "node:util";
-import type { QueueCommands } from "@relay/supervisor";
+import { GENERATED_PATHSPECS, type QueueCommands } from "@relay/supervisor";
 import type { AutonomousGateRun, AutonomousGateRunner } from "../autonomous.js";
 import type { KernelPythonSkill } from "../kernel/bootstrap.js";
 import type { KernelChildProcess, KernelLauncher } from "../kernel/shared.js";
@@ -477,7 +477,12 @@ export async function worktreeTree(worktree: string): Promise<string> {
 	const env = { ...process.env, GIT_INDEX_FILE: index };
 	try {
 		await execFileAsync("git", ["read-tree", "HEAD"], { cwd: worktree, env });
-		await execFileAsync("git", ["add", "-A"], { cwd: worktree, env, maxBuffer: MAX_GIT_BYTES });
+		// Files running code leaves behind (`__pycache__`) are not the attempt's work (24 Nov 2026).
+		await execFileAsync("git", ["add", "-A", "--", ".", ...GENERATED_PATHSPECS], {
+			cwd: worktree,
+			env,
+			maxBuffer: MAX_GIT_BYTES,
+		});
 		const { stdout } = await execFileAsync("git", ["write-tree"], { cwd: worktree, env });
 		return stdout.trim();
 	} finally {
