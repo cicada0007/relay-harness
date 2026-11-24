@@ -4178,7 +4178,7 @@ confirm_kernel_runtime_setup() {
 
 	if relay_prompt_yes_no \
 		"Prepare Python runtime now?" \
-		"Installs uv, Python 3.11, and the Relay runtime." \
+		"Installs uv, Python 3.11 and the Relay runtime in ~/.relay." \
 		"Prepare? [Y/n]"; then
 		relay_bootstrap_kernel_on_install=1
 		return
