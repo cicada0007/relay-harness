@@ -164,7 +164,7 @@ export const SLASH_COMMAND_GROUPS: ReadonlyArray<SlashCommandGroup> = [
 			{
 				name: "model",
 				args: "[chat|claude|codex] [model]",
-				description: "See and switch the model for chat and each agent",
+				description: "Chat and agent models; /effort sets how hard they think",
 			},
 			{ name: "usage", description: "How full this chat is" },
 		],

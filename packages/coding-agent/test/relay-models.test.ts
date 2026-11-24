@@ -9,9 +9,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	type AssistantMessage,
+	clampThinkingLevel,
 	type FauxProviderRegistration,
 	type FauxResponseFactory,
 	fauxAssistantMessage,
+	getSupportedThinkingLevels,
 	registerFauxProvider,
 	relayModelsErrorFrom,
 	setBedrockProviderModule,
@@ -48,7 +50,7 @@ import {
 	relayReviewerFor,
 	relayTaskPicks,
 } from "../src/core/relay-models/picks.js";
-import { relayTaskHeaders } from "../src/core/relay-models/registry.js";
+import { relayEffortUnavailableLine, relayTaskHeaders } from "../src/core/relay-models/registry.js";
 import {
 	mergeRoster,
 	parseRelayRoster,
@@ -303,6 +305,94 @@ describe("Relay models in the model registry", () => {
 				"x-relay-task-limit-usd": "5.00",
 				"x-relay-machine": PRODUCER,
 			});
+		} finally {
+			await gateway.close();
+		}
+	});
+});
+
+// 24 Nov 2026: /effort on Relay's models, with the levels measured on Bedrock to change how hard each thinks.
+describe("how hard a Relay model thinks", () => {
+	it("offers off and high where Bedrock's reasoning_effort changes the reasoning, and nothing where it does not", () => {
+		signIn();
+		const models = registry();
+		const levels = (id: string) => {
+			const model = models.find("relay", id);
+			if (!model) throw new Error(id);
+			return { reasoning: model.reasoning, levels: getSupportedThinkingLevels(model) };
+		};
+		for (const id of ["kimi-k3.1", "glm-4.7", "deepseek-v3.2", "kimi-k2.5", "glm-5", "nemotron-super-3"]) {
+			expect(levels(id), id).toEqual({ reasoning: true, levels: ["off", "high"] });
+		}
+		for (const id of ["kimi-k3", "minimax-m2.5", "minimax-m2", "minimax-m2.1"]) {
+			expect(levels(id), id).toEqual({ reasoning: false, levels: ["off"] });
+		}
+	});
+
+	it("keeps a chosen level across the models that take one, and the default medium thinks at high", () => {
+		signIn();
+		const models = registry();
+		const glm = models.find("relay", "glm-4.7")!;
+		const kimi = models.find("relay", "kimi-k3.1")!;
+		const minimax = models.find("relay", "minimax-m2.5")!;
+		expect(clampThinkingLevel(glm, "off")).toBe("off");
+		expect(clampThinkingLevel(kimi, "high")).toBe("high");
+		expect(clampThinkingLevel(glm, "medium")).toBe("high");
+		expect(clampThinkingLevel(glm, "xhigh")).toBe("high");
+		expect(clampThinkingLevel(minimax, "high")).toBe("off");
+	});
+
+	it("keeps the measured setting for a model the live roster lists, and none for one this version does not know", () => {
+		const offers = mergeRoster({
+			models: [
+				{ slug: "glm-4.7", tier: "standard" },
+				{ slug: "qwen3-coder-next", tier: "standard" },
+			],
+		});
+		expect(offers.find((offer) => offer.slug === "glm-4.7")?.reasoning?.levels).toEqual({
+			off: "none",
+			high: "high",
+		});
+		expect(offers.find((offer) => offer.slug === "qwen3-coder-next")?.reasoning).toBeUndefined();
+	});
+
+	it("says a model with no setting thinks at its own level, and names the Relay models where /effort works", () => {
+		const line = relayEffortUnavailableLine("minimax-m2.5", onState("pro").models);
+		expect(line).toBe(
+			"MiniMax M2.5 thinks at its own fixed level: Amazon Bedrock has no setting that changes how hard it thinks. " +
+				"Relay models where /effort works: Kimi K3.1, GLM-4.7, DeepSeek V3.2, Kimi K2.5, GLM-5, Nemotron 3 Super. " +
+				"Switch with /model chat.",
+		);
+		expect(relayEffortUnavailableLine("someday-model", onState("pro").models)).toMatch(
+			/^someday-model has no setting Relay knows for how hard it thinks\. Relay models where \/effort works: Kimi K3\.1/u,
+		);
+	});
+
+	it("reaches the gateway as reasoning_effort when the session asks for a level", async () => {
+		signIn();
+		const gateway = await startFakeGateway();
+		process.env.RELAY_MODELS_URL = gateway.base;
+		process.env.AWS_BEDROCK_FORCE_HTTP1 = "1";
+		setBedrockProviderModule(bedrockProviderModule);
+		try {
+			const models = registry();
+			const ask = async (id: string, reasoning: "off" | "high") => {
+				const model = models.find("relay", id)!;
+				const auth = await models.getApiKeyAndHeaders(model);
+				if (!auth.ok) throw new Error(auth.error);
+				await streamSimple(
+					model,
+					{ messages: [{ role: "user", content: "hi", timestamp: 1 }] },
+					{ apiKey: auth.apiKey, reasoning, ...(auth.headers ? { headers: auth.headers } : {}) },
+				).result();
+			};
+			await ask("glm-4.7", "high");
+			await ask("glm-4.7", "off");
+			await ask("minimax-m2.5", "high");
+			const sent = gateway.requests.map(
+				(each) => (each.body as { additionalModelRequestFields?: unknown }).additionalModelRequestFields,
+			);
+			expect(sent).toEqual([{ reasoning_effort: "high" }, { reasoning_effort: "none" }, undefined]);
 		} finally {
 			await gateway.close();
 		}

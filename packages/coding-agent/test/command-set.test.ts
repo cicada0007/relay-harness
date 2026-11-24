@@ -93,6 +93,21 @@ describe("/model: the chat's model and each agent's, with the plan each pays wit
 		]);
 	});
 
+	it("shows how hard the chat's model thinks under it, so /effort is found where the model is", () => {
+		expect(
+			modelRows({
+				chat: "glm-4.7 · relay",
+				effort: "high · how hard the chat's model thinks (off, high) · also /effort",
+				agents: {},
+			}).map((row) => [row.id, row.line]),
+		).toEqual([
+			["chat", "chat            glm-4.7 · relay"],
+			["effort", "effort          high · how hard the chat's model thinks (off, high) · also /effort"],
+			["claude", "claude          default (what claude is set to)"],
+			["codex", "codex           default (what codex is set to)"],
+		]);
+	});
+
 	it("offers each agent its own setting first, its short names, then the catalogue's models", () => {
 		const claude = agentModelChoices("claude").map((choice) => choice.value);
 		expect(claude.slice(0, 4)).toEqual(["default", "opus", "sonnet", "haiku"]);

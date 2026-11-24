@@ -110,6 +110,11 @@ export interface BedrockOptions extends StreamOptions {
 	 * cache). Unset: decided from the model id, as before (Claude 3.5 Haiku, 3.7 Sonnet and 4.x and later).
 	 */
 	promptCaching?: boolean;
+	/**
+	 * Converse `additionalModelRequestFields` the caller has worked out itself (Relay's models: `reasoning_effort`, from the
+	 * roster). Sent as given, in place of the ones this provider builds for Claude's thinking.
+	 */
+	additionalModelRequestFields?: Record<string, unknown>;
 }
 
 type Block = (TextContent | ThinkingContent | ToolCall) & { index?: number; partialJson?: string };
@@ -247,7 +252,8 @@ export const streamBedrock: StreamFunction<"bedrock-converse-stream", BedrockOpt
 						!supportsAlwaysOnAdaptiveThinking(model.id, model.name) && { temperature: options.temperature }),
 				},
 				toolConfig: convertToolConfig(context.tools, options.toolChoice),
-				additionalModelRequestFields: buildAdditionalModelRequestFields(model, options),
+				additionalModelRequestFields:
+					options.additionalModelRequestFields ?? buildAdditionalModelRequestFields(model, options),
 				...(options.requestMetadata !== undefined && { requestMetadata: options.requestMetadata }),
 			};
 			const nextCommandInput = await options?.onPayload?.(commandInput, model);

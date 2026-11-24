@@ -329,17 +329,26 @@ describe("the command set a bare slash answers with (decision 20)", () => {
 			},
 		]);
 
+		// An older name with a verb shows /model's row but completes with its verb, so Enter runs it (24 Nov 2026: Enter on
+		// /effort or /thinking inserted "/model " and waited, so neither reached the thinking levels).
 		const scoped = await provider.getSuggestions(["/scoped-models"], 0, 14, { signal });
 		expect(scoped?.items).toEqual([
 			{
-				value: "model",
+				value: "model shortlist",
 				label: "model",
-				description: "See and switch the model for chat and each agent",
-				argumentHint: "[chat|claude|codex] [model]",
+				description: "Chat and agent models; /effort sets how hard they think",
 				sourceTag: "also /scoped-models",
-				takesArgument: true,
 			},
 		]);
+		for (const name of ["effort", "thinking"]) {
+			const typed = `/${name}`;
+			const items = (await provider.getSuggestions([typed], 0, typed.length, { signal }))?.items;
+			expect(items).toEqual([expect.objectContaining({ value: "model thinking", label: "model" })]);
+			expect(items?.[0]?.takesArgument).toBeUndefined();
+			expect(provider.applyCompletion([typed], 0, typed.length, items![0]!, typed).lines).toEqual([
+				"/model thinking ",
+			]);
+		}
 
 		const skill = await provider.getSuggestions(["/skill"], 0, 6, { signal });
 		expect(skill).toBeNull();
@@ -628,7 +637,7 @@ describe("/help", () => {
 		expect(output).toMatch(/\/resume \[chat\]\s+Pick a past chat in this repo and continue it/);
 		expect(output).toMatch(/\/why <task>\s+Why this agent, and what was proven\s+relay why/);
 		expect(output).toMatch(/\/login\s+Sign in to Relay, connect Claude, ChatGPT or an API key\s+relay login/);
-		expect(output).toMatch(/\/model \[chat\|claude\|codex\] \[model\]\s+See and switch the model/);
+		expect(output).toMatch(/\/model \[chat\|claude\|codex\] \[model\]\s+Chat and agent models; \/effort sets/);
 		expect(output).toMatch(/\/doctor\s+Check Relay's setup and say how to fix what is wrong\s+relay doctor/);
 		// Commands with no customer value are off the page; one line says they still run.
 		for (const name of ["/goal", "/unattended", "/memory", "/rlm-max-depth", "/mcp", "/account", "/queue"]) {

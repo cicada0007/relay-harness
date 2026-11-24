@@ -9,9 +9,13 @@ import {
 	type Model,
 	RELAY_MODELS_API,
 	RELAY_MODELS_PROVIDER,
+	RELAY_ROSTER,
 	relayEntryCacheReadPrice,
 	relayEntryPrice,
+	relayModelLabel,
 	relayModelsBaseUrl,
+	relayRosterEntry,
+	relayThinkingLevelMap,
 } from "@relay/ai";
 import { APP_NAME } from "../../config.js";
 import { loadRelayAccount, relayAccountPath } from "../relay-account/store.js";
@@ -63,13 +67,16 @@ export function relayRegistryModels(state: RelayModelsState, env: NodeJS.Process
 		const price = relayEntryPrice(offer);
 		// A cached token at its published cache price where the model caches; else at the input price, an upper bound.
 		const cacheRead = relayEntryCacheReadPrice(offer) ?? price.input;
+		const thinkingLevelMap = relayThinkingLevelMap(offer);
 		return {
 			id: offer.slug,
 			name: offer.label,
 			api: RELAY_MODELS_API,
 			provider: RELAY_MODELS_PROVIDER,
 			baseUrl,
-			reasoning: false,
+			// Where Bedrock lets a caller set how hard it thinks, /effort offers the levels measured to differ (24 Nov 2026).
+			reasoning: thinkingLevelMap !== undefined,
+			...(thinkingLevelMap ? { thinkingLevelMap } : {}),
 			input: ["text"],
 			cost: { input: price.input, output: price.output, cacheRead, cacheWrite: price.input },
 			contextWindow: offer.contextWindow,
@@ -138,4 +145,20 @@ export function relayTaskHeaders(task: RelayTaskContext | undefined, planLimit?:
 /** The offers of a tier this account may use, best first. */
 export function allowedOffers(state: RelayModelsState): RelayModelOffer[] {
 	return state.on ? state.models.filter((offer) => offer.allowed) : [];
+}
+
+/**
+ * What /effort says on a Relay model whose reasoning cannot be set (24 Nov 2026), in place of "Current model does not
+ * support thinking": that it thinks at its own fixed level, and which Relay models let a person choose.
+ */
+export function relayEffortUnavailableLine(id: string, offers: ReadonlyArray<RelayModelOffer> = []): string {
+	const roster = offers.length > 0 ? offers : RELAY_ROSTER.filter((entry) => entry.on);
+	const label = relayModelLabel(id, roster.length > 0 ? roster : RELAY_ROSTER);
+	const known = relayRosterEntry(id, roster) ?? relayRosterEntry(id);
+	const fixed = known
+		? `${label} thinks at its own fixed level: Amazon Bedrock has no setting that changes how hard it thinks.`
+		: `${label} has no setting Relay knows for how hard it thinks.`;
+	const choosable = roster.filter((entry) => entry.reasoning).map((entry) => entry.label);
+	if (choosable.length === 0) return fixed;
+	return `${fixed} Relay models where /effort works: ${choosable.join(", ")}. Switch with /model chat.`;
 }

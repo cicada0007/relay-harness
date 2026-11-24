@@ -185,6 +185,73 @@ describe("the Relay provider", () => {
 		expect(gateway.requests.map((each) => each.slug)).toEqual(["kimi-k3.1", "glm-4.7"]);
 	});
 
+	// 24 Nov 2026: /effort reaches Relay's models as Bedrock's `reasoning_effort`, measured per model (relay-models.ts).
+	describe("how hard the model thinks", () => {
+		const fieldsOf = (index = 0) =>
+			(gateway.requests[index]?.body as { additionalModelRequestFields?: unknown } | undefined)
+				?.additionalModelRequestFields;
+
+		it("sends reasoning_effort high for high and none for off, on a model that takes the setting", async () => {
+			await streamSimpleRelayModels(model(gateway.base, "glm-4.7"), context, {
+				apiKey: "t",
+				reasoning: "high",
+			}).result();
+			await streamSimpleRelayModels(model(gateway.base, "glm-4.7"), context, {
+				apiKey: "t",
+				reasoning: "off",
+			}).result();
+			await streamSimpleRelayModels(model(gateway.base, "kimi-k3.1"), context, {
+				apiKey: "t",
+				reasoning: "high",
+			}).result();
+			expect(fieldsOf(0)).toEqual({ reasoning_effort: "high" });
+			expect(fieldsOf(1)).toEqual({ reasoning_effort: "none" });
+			expect(fieldsOf(2)).toEqual({ reasoning_effort: "high" });
+		});
+
+		it("sends a level the model does not offer as the nearest it does, upward first", async () => {
+			await streamSimpleRelayModels(model(gateway.base, "nemotron-super-3"), context, {
+				apiKey: "t",
+				reasoning: "medium",
+			}).result();
+			await streamSimpleRelayModels(model(gateway.base, "deepseek-v3.2"), context, {
+				apiKey: "t",
+				reasoning: "max",
+			}).result();
+			expect(fieldsOf(0)).toEqual({ reasoning_effort: "high" });
+			expect(fieldsOf(1)).toEqual({ reasoning_effort: "high" });
+		});
+
+		it("sends no field when no level is asked, or the model takes no setting", async () => {
+			await streamSimpleRelayModels(model(gateway.base, "glm-4.7"), context, { apiKey: "t" }).result();
+			for (const slug of ["kimi-k3", "minimax-m2.5", "minimax-m2", "minimax-m2.1"]) {
+				await streamSimpleRelayModels(model(gateway.base, slug), context, {
+					apiKey: "t",
+					reasoning: "high",
+				}).result();
+			}
+			await streamRelayModels(model(gateway.base, "glm-4.7"), context, { apiKey: "t" }).result();
+			expect(gateway.requests).toHaveLength(6);
+			for (let index = 0; index < 6; index++) expect(fieldsOf(index)).toBeUndefined();
+		});
+
+		it("gives a fallback of the tier its own setting for the level, or none when it takes none", async () => {
+			gateway.answer = (slug) =>
+				slug === "kimi-k3.1" || slug === "glm-4.7"
+					? { kind: "error", status: 503, body: { error: "model_unavailable" } }
+					: { kind: "text", text: `from ${slug}` };
+			const reply = await streamSimpleRelayModels(model(gateway.base, "kimi-k3.1"), context, {
+				apiKey: "t",
+				reasoning: "high",
+			}).result();
+			expect(gateway.requests.map((each) => each.slug)).toEqual(["kimi-k3.1", "glm-4.7", "minimax-m2.5"]);
+			expect(reply.responseModel).toBe("minimax-m2.5");
+			expect(fieldsOf(0)).toEqual({ reasoning_effort: "high" });
+			expect(fieldsOf(1)).toEqual({ reasoning_effort: "high" });
+			expect(fieldsOf(2)).toBeUndefined();
+		});
+	});
+
 	it("sends a test's Bedrock id in place of the slug only when the test mapping names one", async () => {
 		process.env.RELAY_MODELS_TEST_BEDROCK_IDS = JSON.stringify({ "glm-4.7": "zai.glm-4.7" });
 		await streamRelayModels(model(gateway.base), context, { apiKey: "t" }).result();

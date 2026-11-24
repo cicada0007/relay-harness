@@ -263,6 +263,27 @@ const SLASH_COMMAND_SELECT_LIST_LAYOUT: SelectListLayoutOptions = {
 const MIN_BOXED_EDITOR_WIDTH = 8;
 
 const ATTACHMENT_AUTOCOMPLETE_DEBOUNCE_MS = 20;
+
+/** How long a new autocomplete request waits for the one before it, which was already aborted. */
+const PREVIOUS_AUTOCOMPLETE_WAIT_MS = 150;
+
+/** Waits for `task` or `ms`, whichever comes first, and never throws: a request that failed is not this one's failure. */
+async function waitAtMost(task: Promise<unknown>, ms: number): Promise<void> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		await Promise.race([
+			task.then(
+				() => undefined,
+				() => undefined,
+			),
+			new Promise<void>((resolve) => {
+				timer = setTimeout(resolve, ms);
+			}),
+		]);
+	} finally {
+		if (timer !== undefined) clearTimeout(timer);
+	}
+}
 let autocompleteAnchorId = 0;
 
 export class Editor implements Component, Focusable {
@@ -2349,7 +2370,10 @@ export class Editor implements Component, Focusable {
 	): Promise<void> {
 		const previousTask = this.autocompleteRequestTask;
 		this.autocompleteRequestTask = (async () => {
-			await previousTask;
+			// A request waits for the one before it, but never for long and never for its failure (24 Nov 2026):
+			// one lookup that threw or never answered used to fail every request after it, so "/" stopped opening
+			// the command list for the rest of the chat. The one before was already aborted; its answer is ignored.
+			await waitAtMost(previousTask, PREVIOUS_AUTOCOMPLETE_WAIT_MS);
 			if (startToken !== this.autocompleteStartToken || !this.autocompleteProvider) {
 				return;
 			}
@@ -2361,7 +2385,16 @@ export class Editor implements Component, Focusable {
 			const snapshotLine = this.state.cursorLine;
 			const snapshotCol = this.state.cursorCol;
 
-			await this.runAutocompleteRequest(requestId, controller, snapshotText, snapshotLine, snapshotCol, options);
+			try {
+				await this.runAutocompleteRequest(requestId, controller, snapshotText, snapshotLine, snapshotCol, options);
+			} catch {
+				// A lookup that failed offers nothing: the list closes, and the next keystroke asks again.
+				if (requestId === this.autocompleteRequestId) {
+					this.autocompleteAbort = undefined;
+					this.cancelAutocomplete();
+					this.tui.requestRender();
+				}
+			}
 		})();
 		await this.autocompleteRequestTask;
 	}

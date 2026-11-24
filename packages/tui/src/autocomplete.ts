@@ -284,6 +284,8 @@ interface SlashCommandCandidate {
 	group?: string;
 	offSurface?: boolean;
 	isAlias?: boolean;
+	/** The command's own row, for one row per command: an older name with a verb completes further than the row. */
+	rowKey?: string;
 }
 
 /**
@@ -535,15 +537,19 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 			const aliasFor = "aliasFor" in cmd && cmd.aliasFor ? cmd.aliasFor : undefined;
 			const target = aliasFor ? this.findSlashCommand(aliasFor) : undefined;
 			if (target) {
+				// An older name that carries a verb inserts it too (24 Nov 2026): Enter on "/effort" inserted "/model "
+				// and waited, so /effort and /thinking opened the model menu, never the thinking levels.
+				const own = "completion" in cmd && cmd.completion ? cmd.completion : undefined;
 				candidates.push({
-					value: target.completion ?? target.name,
+					value: own ?? target.completion ?? target.name,
 					label: target.name,
 					searchText: name,
 					description: target.description,
-					...(target.argumentHint ? { argumentHint: target.argumentHint } : {}),
-					takesArgument: target.takesArgument === true,
+					...(target.argumentHint && !own ? { argumentHint: target.argumentHint } : {}),
+					takesArgument: own ? cmd.takesArgument === true : target.takesArgument === true,
 					sourceTag: `also /${name}`,
 					isAlias: true,
+					rowKey: `${target.completion ?? target.name} ${target.name}`,
 				});
 				continue;
 			}
@@ -592,7 +598,7 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 		const seen = new Set<string>();
 		const deduped: SlashCommandCandidate[] = [];
 		for (const candidate of candidates) {
-			const key = `${candidate.value} ${candidate.label}`;
+			const key = candidate.rowKey ?? `${candidate.value} ${candidate.label}`;
 			if (seen.has(key)) continue;
 			seen.add(key);
 			deduped.push(candidate);

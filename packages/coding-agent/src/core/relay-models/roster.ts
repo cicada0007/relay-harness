@@ -368,6 +368,8 @@ export function mergeRoster(live: RelayRosterAnswer | undefined): RelayModelOffe
 			allowed: model.allowed ?? true,
 			// A model this version's roster does not know reviews and helps until the roster says it may write.
 			writesCode: model.writesCode ?? known?.writesCode ?? false,
+			// How hard it thinks is this version's measurement: a model it does not know takes no setting.
+			...(known?.reasoning ? { reasoning: known.reasoning } : {}),
 		});
 	}
 	// Best first within each tier, as the built-in roster orders them; models it does not know go last.
