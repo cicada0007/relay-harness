@@ -207,6 +207,7 @@ import {
 } from "../../core/relay-credits/credits.js";
 import { isRelayModelProvider } from "../../core/relay-credits/gateway.js";
 import { planTaskLimitUsd } from "../../core/relay-credits/task-limit.js";
+import { relayEffortUnavailableLine } from "../../core/relay-models/registry.js";
 import {
 	type RelayModelsReadiness,
 	relayModelsKnownOn,
@@ -10542,10 +10543,33 @@ export class InteractiveMode {
 			});
 	}
 
+	/**
+	 * What /effort says when the chat's model has no levels to set (24 Nov 2026), in place of "Current model does not
+	 * support thinking": a Relay model whose reasoning Bedrock does not let a caller set thinks at its own level, and the
+	 * line names the Relay models where /effort works.
+	 */
+	private noThinkingLevelsMessage(): string {
+		const model = this.getCurrentModel();
+		if (!model) return "No chat model yet. Pick one with /model chat; then /effort sets how hard it thinks.";
+		if (model.provider === RELAY_MODELS_PROVIDER) {
+			const state = relayModelsState({ agentDir: getAgentDir() });
+			return relayEffortUnavailableLine(model.id, state.on ? state.models : []);
+		}
+		return `${model.name || model.id} has no thinking levels, so there is no effort to set. /model chat picks a model that has them.`;
+	}
+
+	/** The /model menu's effort row: the chat's level, or that its model has none to set. */
+	private effortRowFact(): string {
+		const levels = this.getAvailableThinkingLevels();
+		if (levels.length === 0) return "fixed for this model · Enter says which models let you choose";
+		const current = this.connectionState?.thinkingLevel ?? levels[0];
+		return `${current} · how hard the chat's model thinks (${levels.join(", ")}) · also /effort`;
+	}
+
 	private handleEffortCommand(arg: string): void {
 		const levels = this.getAvailableThinkingLevels();
 		if (levels.length === 0) {
-			this.showStatus("Current model does not support thinking");
+			this.showStatus(this.noThinkingLevelsMessage());
 			return;
 		}
 		const requested = arg.trim().toLowerCase();
@@ -10567,7 +10591,7 @@ export class InteractiveMode {
 	private showThinkingSelector(levels: ThinkingLevel[] = this.getAvailableThinkingLevels()): void {
 		const currentLevel = this.connectionState?.thinkingLevel ?? levels[0];
 		if (!currentLevel) {
-			this.showStatus("Current model does not support thinking");
+			this.showStatus(this.noThinkingLevelsMessage());
 			return;
 		}
 		this.showSelector((done) => {
@@ -12788,6 +12812,7 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 				"Model\nThe chat's model and the model each agent runs tasks on, with the plan each pays with.",
 				modelRows({
 					...(signIns.chat ? { chat: signIns.chat } : {}),
+					...(this.getCurrentModel() ? { effort: this.effortRowFact() } : {}),
 					agents: {
 						claude: {
 							...(models.claude ? { model: models.claude } : {}),
@@ -12802,6 +12827,7 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 			);
 			if (!pick) return true;
 			if (pick === "chat") this.showModelSelector();
+			else if (pick === "effort") this.handleEffortCommand("");
 			else await this.pickAgentModel(pick);
 			return true;
 		}

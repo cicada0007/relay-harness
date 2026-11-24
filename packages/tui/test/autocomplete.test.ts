@@ -157,9 +157,11 @@ describe("CombinedAutocompleteProvider", () => {
 				"/tmp",
 			);
 			const result = await getSuggestions(provider, ["/fast"], 0, 5);
+			// The row is /model's, and choosing it inserts the verb /fast carries: Enter on "/fast" runs "/model priority"
+			// (24 Nov 2026; it inserted "/model " and waited, so /effort never reached the thinking levels).
 			assert.deepStrictEqual(result?.items, [
 				{
-					value: "model",
+					value: "model priority",
 					label: "model",
 					description: "Pick the model and how hard it thinks",
 					sourceTag: "also /fast",
@@ -169,10 +171,31 @@ describe("CombinedAutocompleteProvider", () => {
 			const item = result?.items[0];
 			assert.ok(item);
 			assert.deepStrictEqual(provider.applyCompletion(["/fast"], 0, 5, item, "/fast"), {
-				lines: ["/model "],
+				lines: ["/model priority "],
 				cursorLine: 0,
-				cursorCol: 7,
+				cursorCol: 16,
 			});
+		});
+
+		it("lets Enter on an older name with a verb run it, though the command it reaches takes arguments", async () => {
+			const provider = new CombinedAutocompleteProvider(
+				[
+					{ name: "model", description: "Pick the model", takesArgument: true },
+					{ name: "effort", completion: "model thinking", aliasFor: "model" },
+					{ name: "scoped-models", completion: "model shortlist", aliasFor: "model" },
+				],
+				"/tmp",
+			);
+			const effort = await getSuggestions(provider, ["/effort"], 0, 7);
+			assert.deepStrictEqual(effort?.items, [
+				{ value: "model thinking", label: "model", description: "Pick the model", sourceTag: "also /effort" },
+			]);
+			// Still one row per command: "/mod" reaches /model by its name and through /scoped-models.
+			const rows = await getSuggestions(provider, ["/mod"], 0, 4);
+			assert.deepStrictEqual(
+				rows?.items.map((item) => [item.label, item.value]),
+				[["model", "model"]],
+			);
 		});
 
 		// A row is on the short list unless it says it is not. Reading the absence

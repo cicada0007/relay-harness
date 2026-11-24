@@ -104,6 +104,66 @@ export interface RelayRosterEntry {
 	writesCode: boolean;
 	/** Whether the gateway can call it today. Off entries are kept so turning one on is a one-line change. */
 	on: boolean;
+	/**
+	 * How hard it thinks, where a caller can set it (24 Nov 2026): the `reasoning_effort` value Relay sends for each level
+	 * /effort offers. Absent: Bedrock offers no setting that changes its reasoning, so it thinks at its own fixed level.
+	 */
+	reasoning?: RelayReasoning;
+}
+
+/**
+ * A Relay model's reasoning setting, measured on Bedrock's Converse API on 24 Nov 2026 (`relay_harness` PR "effort on
+ * Relay models"). Bedrock takes `additionalModelRequestFields.reasoning_effort` for every model of the roster and checks
+ * its value (`none|minimal|low|medium|high|xhigh|max`, anything else is a 400), but ignores fields it does not know
+ * (`thinking`, made-up names) without a word, so only a measured change in reasoning counts as a setting that works.
+ */
+export interface RelayReasoning {
+	/** The value sent for each level offered. A level left out is not offered: it changed nothing measurable. */
+	levels: Partial<Record<RelayThinkingLevel, string>>;
+	/** What was measured. */
+	source: string;
+}
+
+/** The levels /effort offers, as the coding agent names them. */
+export type RelayThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
+const RELAY_THINKING_ORDER: readonly RelayThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+/** The request field that sets a Relay model's reasoning. */
+export const RELAY_REASONING_FIELD = "reasoning_effort";
+
+/**
+ * The Converse `additionalModelRequestFields` for a level on a roster entry: `{ reasoning_effort }`, or undefined when the
+ * model takes no setting or no level was asked (then the model thinks as it does by default). A level the model does not
+ * offer goes to the nearest one it does, upward first, as the coding agent clamps levels (a fallback to another model of
+ * the tier may offer fewer).
+ */
+export function relayReasoningFields(
+	entry: Pick<RelayRosterEntry, "reasoning"> | undefined,
+	level: RelayThinkingLevel | undefined,
+): Record<string, string> | undefined {
+	const levels = entry?.reasoning?.levels;
+	if (!levels || level === undefined) return undefined;
+	const at = RELAY_THINKING_ORDER.indexOf(level);
+	if (at < 0) return undefined;
+	const order = [...RELAY_THINKING_ORDER.slice(at), ...RELAY_THINKING_ORDER.slice(0, at).reverse()];
+	const chosen = order.find((each) => levels[each] !== undefined);
+	return chosen === undefined ? undefined : { [RELAY_REASONING_FIELD]: levels[chosen]! };
+}
+
+/**
+ * The coding agent's `thinkingLevelMap` for a roster entry: each level offered, every other one `null` so /effort does
+ * not offer it. Undefined for a model that takes no setting.
+ */
+export function relayThinkingLevelMap(
+	entry: Pick<RelayRosterEntry, "reasoning">,
+): Record<RelayThinkingLevel, string | null> | undefined {
+	const levels = entry.reasoning?.levels;
+	if (!levels) return undefined;
+	return Object.fromEntries(RELAY_THINKING_ORDER.map((level) => [level, levels[level] ?? null])) as Record<
+		RelayThinkingLevel,
+		string | null
+	>;
 }
 
 /*
@@ -134,6 +194,37 @@ const EXPLICIT_LISTED: RelayCaching = {
 	mode: "explicit",
 	cachePoint: true,
 	source: "on Bedrock's prompt caching list for explicit cache points",
+};
+
+/*
+ * Reasoning, measured on Bedrock's Converse API on 24 Nov 2026 (a short counting question, one or two calls per model and
+ * value, up to 2,000 output tokens, reasoning read from the reply's `reasoningContent`):
+ * - GLM-4.7, GLM-5, Kimi K2.5, DeepSeek V3.2 and Nemotron 3 Super take `none|low|medium|high` (`minimal`, `xhigh` and
+ *   `max` are a 400). With no value, or none, low or medium, they answer with no reasoning; only `high` reasons.
+ * - Kimi K3.1 takes `none|low|medium|high|xhigh|max` (`minimal` is a 400). With no value it reasons (its card: `max` by
+ *   default); `none` turns reasoning off; low to max reasoned alike, within the noise of two calls each.
+ * - Kimi K3 reasons whatever is sent, `none` too: AWS's card says Converse does not apply the setting for it.
+ * - MiniMax M2, M2.1 and M2.5 reason whatever is sent: `none` does not stop it, and low and high varied no more than two
+ *   calls of the same value did (MiniMax says M2's thinking cannot be turned off).
+ * So each model that takes a setting offers two levels that differ: off and high.
+ */
+const OFF_OR_HIGH_GLM: RelayReasoning = {
+	levels: { off: "none", high: "high" },
+	source:
+		"measured 24 Nov 2026: takes none|low|medium|high; no reasoning unless high (none, low, medium and no value alike)",
+};
+const OFF_OR_HIGH_KIMI_K31: RelayReasoning = {
+	levels: { off: "none", high: "high" },
+	source:
+		"measured 24 Nov 2026: reasons by default (max); none turns it off; low to max reasoned alike; minimal is a 400",
+};
+const REASONING: Readonly<Record<string, RelayReasoning>> = {
+	"kimi-k3.1": OFF_OR_HIGH_KIMI_K31,
+	"glm-4.7": OFF_OR_HIGH_GLM,
+	"deepseek-v3.2": OFF_OR_HIGH_GLM,
+	"kimi-k2.5": OFF_OR_HIGH_GLM,
+	"glm-5": OFF_OR_HIGH_GLM,
+	"nemotron-super-3": OFF_OR_HIGH_GLM,
 };
 
 /**
@@ -270,6 +361,7 @@ function entry(
 		...(exam !== undefined ? { exam } : {}),
 		writesCode,
 		on,
+		...(REASONING[slug] ? { reasoning: REASONING[slug] } : {}),
 	};
 }
 

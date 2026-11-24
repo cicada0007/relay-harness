@@ -40,7 +40,7 @@ const SET: Array<[string, string]> = [
 	["log", "Every command a task ran, with exit codes"],
 	["login", "Sign in to Relay, connect Claude, ChatGPT or an API key"],
 	["logout", "Sign out of Relay or a connected AI"],
-	["model", "See and switch the model for chat and each agent"],
+	["model", "Chat and agent models; /effort sets how hard they think"],
 	["usage", "How full this chat is"],
 	["settings", "Settings for this repo and this machine, saved as you go"],
 	["doctor", "Check Relay's setup and say how to fix what is wrong"],

@@ -95,16 +95,20 @@ export function logoutRows(signIns: SignIns): PickerRow<LogoutTarget>[] {
 /** What one /model row says: who, the model, the plan it pays with. */
 export interface ModelRowFacts {
 	chat?: string;
+	/** How hard the chat's model thinks (its /effort level), or why it has none to set. Absent: no row. */
+	effort?: string;
 	agents: Partial<Record<AgentName, { model?: string; state?: SignInState }>>;
 }
 
-export type ModelTarget = "chat" | AgentName;
+export type ModelTarget = "chat" | "effort" | AgentName;
 
 /** /model's rows: the chat's model and each agent's, with the plan each runs on. */
 export function modelRows(facts: ModelRowFacts): PickerRow<ModelTarget>[] {
 	const rows: PickerRow<ModelTarget>[] = [
 		{ id: "chat", line: `${label("chat")}${facts.chat ?? "none yet · Enter connects one"}` },
 	];
+	// 24 Nov 2026: how hard the chat's model thinks sits under its model, so /effort is found where the model is.
+	if (facts.effort) rows.push({ id: "effort", line: `${label("effort")}${facts.effort}` });
 	for (const name of ["claude", "codex"] as const) {
 		const agent = facts.agents[name];
 		const model = agent?.model ?? `default (what ${name} is set to)`;

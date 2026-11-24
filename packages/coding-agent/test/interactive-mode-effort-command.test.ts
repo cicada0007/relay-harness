@@ -22,9 +22,12 @@ type EffortCommandContext = {
 	showThinkingSelector: (levels?: ThinkingLevel[]) => void;
 	showSelector: (create: (done: () => void) => { component: Component; focus: Component }) => void;
 	ui: { requestRender: () => void };
+	getCurrentModel: () => Model<Api> | undefined;
+	noThinkingLevelsMessage: () => string;
 };
 
 type InteractiveModePrototype = {
+	noThinkingLevelsMessage(this: EffortCommandContext): string;
 	getAvailableThinkingLevels(this: EffortCommandContext): ThinkingLevel[];
 	getThinkingLevelCompletions(this: EffortCommandContext, prefix: string): AutocompleteItem[] | null;
 	handleEffortCommand(this: EffortCommandContext, arg: string): void;
@@ -117,6 +120,8 @@ function makeContext(overrides: Partial<EffortCommandContext> = {}): EffortComma
 		showThinkingSelector: (levels) => interactiveModePrototype.showThinkingSelector.call(context, levels),
 		showSelector: vi.fn(),
 		ui: { requestRender: vi.fn() },
+		getCurrentModel: () => undefined,
+		noThinkingLevelsMessage: () => interactiveModePrototype.noThinkingLevelsMessage.call(context),
 		...overrides,
 	};
 	return context;
@@ -220,15 +225,55 @@ describe("InteractiveMode /effort", () => {
 			expect(context.agentConnection.setThinkingLevel).toHaveBeenCalledWith("high");
 		});
 
-		it("reports when the model does not support thinking", () => {
+		it("says the chat's model has no levels to set, and where to find one that has", () => {
 			const context = makeContext({
 				connectionState: { thinkingLevel: "off", availableThinkingLevels: ["off"] },
+				getCurrentModel: () => ({
+					...testModel("openrouter", "tiny-model", "openai-completions"),
+					reasoning: false,
+				}),
 			});
 
 			interactiveModePrototype.handleEffortCommand.call(context, "high");
 
 			expect(context.agentConnection.setThinkingLevel).not.toHaveBeenCalled();
-			expect(context.showStatus).toHaveBeenCalledWith("Current model does not support thinking");
+			expect(context.showStatus).toHaveBeenCalledWith(
+				"tiny-model has no thinking levels, so there is no effort to set. /model chat picks a model that has them.",
+			);
+		});
+
+		// 24 Nov 2026: Relay's models answered "Current model does not support thinking" to every /effort.
+		it("says a Relay model with no setting thinks at its own level, and names the Relay models where /effort works", () => {
+			const context = makeContext({
+				connectionState: { thinkingLevel: "off", availableThinkingLevels: ["off"] },
+				getCurrentModel: () => ({
+					...testModel("relay", "minimax-m2.5", "relay-models"),
+					name: "MiniMax M2.5",
+					reasoning: false,
+				}),
+			});
+
+			interactiveModePrototype.handleEffortCommand.call(context, "");
+
+			expect(context.showSelector).not.toHaveBeenCalled();
+			expect(context.showStatus).toHaveBeenCalledWith(
+				"MiniMax M2.5 thinks at its own fixed level: Amazon Bedrock has no setting that changes how hard it thinks. " +
+					"Relay models where /effort works: Kimi K3.1, GLM-4.7, DeepSeek V3.2, Kimi K2.5, GLM-5, Nemotron 3 Super. " +
+					"Switch with /model chat.",
+			);
+		});
+
+		it("opens the levels a Relay model offers: off and high", () => {
+			const context = makeContext({
+				connectionState: { thinkingLevel: "high", availableThinkingLevels: ["off", "high"] },
+				getCurrentModel: () => testModel("relay", "glm-4.7", "relay-models"),
+			});
+
+			interactiveModePrototype.handleEffortCommand.call(context, "");
+			expect(context.showSelector).toHaveBeenCalledOnce();
+
+			interactiveModePrototype.handleEffortCommand.call(context, "medium");
+			expect(context.showError).toHaveBeenCalledWith("Unknown thinking level 'medium'. Available: off, high");
 		});
 
 		it("surfaces an error when applying a level fails", async () => {

@@ -27,6 +27,7 @@ import {
 	relayEntryPrice,
 	relayModelsErrorFrom,
 	relayModelsErrorOf,
+	relayReasoningFields,
 	relayRosterEntry,
 	relaySameTierFallbacks,
 	relaySlugOf,
@@ -37,6 +38,7 @@ import type {
 	AssistantMessageEvent,
 	Context,
 	Model,
+	ModelThinkingLevel,
 	SimpleStreamOptions,
 	StreamFunction,
 	StreamOptions,
@@ -67,16 +69,22 @@ export function relayModelsStreams(streamBedrock: BedrockStream): {
 } {
 	return {
 		stream: (model, context, options) => relayStream(streamBedrock, model, context, options ?? {}),
+		// The level the session asks for (/effort) goes on to the model as Bedrock's `reasoning_effort`, where it takes one.
 		streamSimple: (model, context, options) =>
-			relayStream(streamBedrock, model, context, buildBaseOptions(model, options, undefined)),
+			relayStream(streamBedrock, model, context, {
+				...buildBaseOptions(model, options, undefined),
+				...(options?.reasoning !== undefined ? { reasoning: options.reasoning } : {}),
+			}),
 	};
 }
+
+type RelayStreamOptions = StreamOptions & { reasoning?: ModelThinkingLevel };
 
 function relayStream(
 	streamBedrock: BedrockStream,
 	model: Model<RelayApi>,
 	context: Context,
-	options: StreamOptions,
+	options: RelayStreamOptions,
 ): AssistantMessageEventStream {
 	const outer = new AssistantMessageEventStream();
 	void (async () => {
@@ -91,8 +99,13 @@ function relayStream(
 		for (;;) {
 			const slug = relaySlugOf(current.id);
 			tried.add(slug);
+			const { reasoning, ...streamOptions } = options;
+			// The model's own reasoning setting for the level asked (a model that takes none is sent nothing, and thinks as
+			// it does by default); a fallback of the tier gets the nearest level it offers.
+			const reasoningFields = relayReasoningFields(relayRosterEntry(slug, roster), reasoning);
 			const inner = streamBedrock(bedrockModel(current), context, {
-				...options,
+				...streamOptions,
+				...(reasoningFields ? { additionalModelRequestFields: reasoningFields } : {}),
 				// The session waits and asks again, and a model that cannot answer goes to the next of its tier: the SDK
 				// asking the same model again would only delay both.
 				maxRetries: 0,
