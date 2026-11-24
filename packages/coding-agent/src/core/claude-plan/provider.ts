@@ -10,6 +10,7 @@
 import { type Api, type Model, registerApiProvider } from "@relay/ai";
 import { APP_NAME } from "../../config.js";
 import { readModelCatalogClaudePlanEnabled } from "../model-catalog-cache.js";
+import { noteClaudeCodeSource } from "./errors.js";
 import { compareClaudeCodeVersions, minClaudeCodeVersionFor } from "./models.js";
 import {
 	CLAUDE_AGENT_SDK_BUNDLED_CLAUDE_CODE_VERSION,
@@ -85,14 +86,21 @@ export function claudePlanModels(catalog: readonly Model<Api>[]): ClaudePlanMode
  */
 let resolvedClaudeCodeVersion: string | undefined;
 
-/** Records the binary just resolved, so the model list greys out what it is too old for. */
-export function rememberClaudePlanExecutable(executable: Pick<ClaudeCodeExecutable, "claudeCodeVersion">): void {
+/**
+ * Records the binary just resolved, so the model list greys out what it is too old for, and a refusal for being too old
+ * names the fix that works for it (updating Relay for its own Claude, `claude update` for a `claude.executable`).
+ */
+export function rememberClaudePlanExecutable(
+	executable: Pick<ClaudeCodeExecutable, "claudeCodeVersion"> & Partial<Pick<ClaudeCodeExecutable, "source">>,
+): void {
 	resolvedClaudeCodeVersion = executable.claudeCodeVersion;
+	if (executable.source) noteClaudeCodeSource(executable.source === "override" ? "own" : "bundled");
 }
 
 /** Forgets the resolved binary (tests, and a changed `claude.executable`). */
 export function forgetClaudePlanExecutable(): void {
 	resolvedClaudeCodeVersion = undefined;
+	noteClaudeCodeSource("bundled");
 }
 
 export function claudePlanClaudeCodeVersion(): string {

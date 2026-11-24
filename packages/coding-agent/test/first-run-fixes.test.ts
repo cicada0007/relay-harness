@@ -255,7 +255,7 @@ describe("3 · Claude Pro/Max asks before it downloads Claude's runtime or opens
 	it("says the size and the time, and downloads nothing on no", async () => {
 		expect(claudePlanConfirmLines({ platform: "darwin-arm64" })).toEqual([
 			"Claude Pro/Max runs through Claude's own runtime, which isn't on this computer yet.",
-			"One-time download: about 95 MB (about 220 MB on disk), usually under a minute.",
+			"One-time download: about 165 MB (about 370 MB on disk), usually under a minute.",
 			"Then, if Claude isn't signed in here, Claude's sign-in page opens in your browser.",
 		]);
 		const agentDir = join(root, "agent");

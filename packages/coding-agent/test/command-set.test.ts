@@ -54,6 +54,13 @@ describe("/login: everything Relay signs in to, in one list", () => {
 			"chat AI         none yet · an API key, Copilot or another provider",
 		]);
 	});
+
+	it("says an agent too old to run needs an update, never that it is not signed in", () => {
+		const rows = loginRows({ ...FRESH, claude: { signedIn: false, updateCommand: "claude update" } });
+		expect(rows.find((row) => row.id === "claude")?.line).toBe(
+			"claude          ✗ needs an update · run claude update",
+		);
+	});
 });
 
 describe("/logout: only what is signed in", () => {

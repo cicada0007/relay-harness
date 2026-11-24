@@ -56,7 +56,11 @@ import { configureClaudePlanStream } from "../../src/core/claude-plan/stream.js"
 import { readModelCatalogClaudePlanEnabled } from "../../src/core/model-catalog-cache.js";
 import { describeUnavailableModel, ModelRegistry } from "../../src/core/model-registry.js";
 import { checkProviderConnection, PROVIDER_CHECKS_FILE } from "../../src/core/provider-check.js";
-import { CANNED_AUTH_STATUS, REAL_SDK_ACCOUNT, writeStubClaude } from "./stub-claude.js";
+import { CANNED_AUTH_STATUS, CLAUDE_CODE_UPDATE_REFUSAL, REAL_SDK_ACCOUNT, writeStubClaude } from "./stub-claude.js";
+
+/** What Relay says for a `claude.executable` too old to run, and for its own pinned Claude. */
+const OWN_CLAUDE_UPDATE = "Your Claude Code needs an update: run `claude update`.";
+const RELAY_CLAUDE_UPDATE = "Claude needs an update. Run `relay update` to get the newer Claude this Relay uses.";
 
 const ON = { RELAY_CLAUDE_PLAN: "1" };
 
@@ -127,6 +131,22 @@ describe("claude auth status", () => {
 			expect(call?.envNames).not.toContain(name);
 		}
 		expect(call?.envNames).toContain("HOME");
+	});
+
+	it("a Claude Code too old to run is said as an update, never as signed out or as no answer", async () => {
+		const stub = writeStubClaude(dir, { state: "tooOld" });
+		await expect(
+			readClaudeAuthStatus(stub.path, { agentDir, env: parentEnv(dir), source: "own" }),
+		).rejects.toMatchObject({ code: "update_required", message: OWN_CLAUDE_UPDATE });
+		// Relay's own pinned Claude is updated by updating Relay, never with `claude update`.
+		await expect(
+			readClaudeAuthStatus(stub.path, { agentDir, env: parentEnv(dir), source: "bundled" }),
+		).rejects.toMatchObject({ code: "update_required", message: RELAY_CLAUDE_UPDATE });
+		// Exit 1 with nothing it recognises stays "did not say".
+		stub.setState("hang");
+		await expect(
+			readClaudeAuthStatus(stub.path, { agentDir, env: parentEnv(dir), timeoutMs: 300 }),
+		).rejects.toMatchObject({ code: "status_failed" });
 	});
 
 	it("gives up after the timeout instead of hanging", async () => {
@@ -202,6 +222,16 @@ describe("signInToClaudePlan", () => {
 		expect(authStorage.get(CLAUDE_PLAN_PROVIDER)).toBeUndefined();
 	});
 
+	it("a Claude Code too old to run asks for an update: no browser sign-in, no marker", async () => {
+		const stub = writeStubClaude(dir, { state: "tooOld" });
+		const { result, runLogin, authStorage } = signIn(stub.path);
+		const error = await result.catch((caught: unknown) => caught);
+		expect(error).toMatchObject({ code: "update_required", message: OWN_CLAUDE_UPDATE });
+		expect(describeClaudePlanFailure(error)).toBe(OWN_CLAUDE_UPDATE);
+		expect(runLogin).not.toHaveBeenCalled();
+		expect(authStorage.get(CLAUDE_PLAN_PROVIDER)).toBeUndefined();
+	});
+
 	it("with nobody to open the sign-in page (a script), a signed-out Claude says what to run", async () => {
 		const stub = writeStubClaude(dir, { state: "loggedOut" });
 		const { result, authStorage } = signIn(stub.path, { runLogin: undefined });
@@ -273,7 +303,9 @@ describe("signInToClaudePlan", () => {
 		const { result, progress } = signIn(undefined, { ensureRuntime });
 		await expect(result).rejects.toMatchObject({ code: "npm_failed" });
 		expect(progress.mock.calls.map(([line]) => line)).toEqual([claudePlanInstallLine(request!)]);
-		expect(claudePlanInstallLine({ platform: "darwin-arm64" })).toBe("Getting Claude ready (one-time, about 95 MB)…");
+		expect(claudePlanInstallLine({ platform: "darwin-arm64" })).toBe(
+			"Getting Claude ready (one-time, about 165 MB)…",
+		);
 		expect(describeClaudePlanFailure(await result.catch((error: unknown) => error))).toBe(
 			"Couldn't get Claude ready. Check your internet connection and try again.\nnpm exit 1",
 		);
@@ -296,7 +328,7 @@ describe("signInToClaudePlan", () => {
 		const { result, progress } = signIn(undefined, { ensureRuntime });
 		await expect(result).rejects.toMatchObject({ code: "not_installed" });
 		expect(progress.mock.calls.map(([line]) => line)).toEqual([
-			"Getting Claude ready (one-time, about 95 MB)…",
+			"Getting Claude ready (one-time, about 165 MB)…",
 			CLAUDE_PLAN_INSTALLED_LINE,
 		]);
 	});
@@ -432,7 +464,10 @@ describe("the claude-plan provider in the model registry", () => {
 		expect(available(older)).not.toContain("claude-sonnet-5-5");
 		const reason = "needs Claude Code 2.1.284 or newer; Relay's Claude plan runtime has 2.1.282";
 		const unavailable = older.getUnavailableModels().filter((model) => model.provider === CLAUDE_PLAN_PROVIDER);
-		expect(unavailable.map((model) => [model.id, model.unavailableReason])).toEqual([["claude-sonnet-5-5", reason]]);
+		expect(unavailable.map((model) => [model.id, model.unavailableReason])).toEqual([
+			["claude-haiku-5-5", "needs Claude Code 2.1.293 or newer; Relay's Claude plan runtime has 2.1.282"],
+			["claude-sonnet-5-5", reason],
+		]);
 		expect(older.getUnavailableReason({ provider: CLAUDE_PLAN_PROVIDER, id: "claude-sonnet-5-5" })).toBe(reason);
 		expect(describeUnavailableModel({ provider: CLAUDE_PLAN_PROVIDER, id: "claude-sonnet-5-5" }, reason)).toBe(
 			`claude-plan/claude-sonnet-5-5 ${reason}.`,
@@ -474,8 +509,8 @@ describe("the claude-plan provider in the model registry", () => {
 			}
 			expect(ensureRuntime).toHaveBeenCalledTimes(2);
 			expect(lines).toEqual([
-				"start: Getting Claude ready (one-time, about 95 MB)…",
-				"start: Getting Claude ready (one-time, about 95 MB)…",
+				"start: Getting Claude ready (one-time, about 165 MB)…",
+				"start: Getting Claude ready (one-time, about 165 MB)…",
 			]);
 		} finally {
 			configureClaudePlanStream({});
@@ -722,6 +757,26 @@ describe("the connection check, with no model call", () => {
 			outcome: "failed",
 			error: expect.stringContaining("RELAY_CLAUDE_PLAN"),
 		});
+	});
+
+	it("a Claude Code too old to run fails the check with the update, never as not signed in", async () => {
+		const stub = writeStubClaude(dir, { state: "tooOld" });
+		// Without the SDK runtime: `auth status` refuses.
+		await expect(
+			checkClaudePlanConnection({ agentDir, env: parentEnv(dir), executableOverride: stub.path }),
+		).resolves.toMatchObject({ outcome: "failed", error: OWN_CLAUDE_UPDATE });
+		if (!fakeInstalledRuntime()) return;
+		// Through the SDK: the process exits at start-up and the SDK's error carries what it printed.
+		const check = await checkClaudePlanConnection({
+			agentDir,
+			env: parentEnv(dir),
+			executableOverride: stub.path,
+			initialize: async () => {
+				throw new Error(`Claude Code process exited with code 1. stderr: ${CLAUDE_CODE_UPDATE_REFUSAL}`);
+			},
+		});
+		expect(check).toMatchObject({ outcome: "failed", error: OWN_CLAUDE_UPDATE });
+		expect(check?.error).not.toBe(CLAUDE_NOT_SIGNED_IN);
 	});
 
 	it("says the runtime is missing when there is neither a runtime nor an override", async () => {

@@ -111,6 +111,9 @@ export function claudePlanFixedEnv(
 		CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
 		CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS: "1",
 		CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+		// A Claude Code that refuses to start (a version below Anthropic's minimum, say) writes a typed result first
+		// (`startup_failure_reason`), so Relay can name the fix instead of a bare "exited with code 1".
+		CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
 	};
 	if (options.maxOutputTokens !== undefined && options.maxOutputTokens > 0) {
 		fixed.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(

@@ -237,6 +237,12 @@ export interface SdkResultMessage {
 	/** Cumulative across the whole query() call: read the latest, never sum. */
 	modelUsage: Record<string, SdkModelUsage>;
 	terminal_reason?: SdkTerminalReason;
+	/**
+	 * Why Claude Code refused to start (CLI 2.1.286 and later): set on the zeroed error_during_execution result a
+	 * stream-json run writes before it exits, when the host sets CLAUDE_CODE_STARTUP_FAILURE_RESULTS. "cli_version_too_old"
+	 * is a binary below the minimum version Anthropic requires; `errors` carries the same text as stderr.
+	 */
+	startup_failure_reason?: string;
 	uuid: string;
 	session_id: string;
 	[key: string]: unknown;

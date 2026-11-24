@@ -1,6 +1,8 @@
 /**
  * Anthropic models that a Claude sign-in gets only from a newer Claude Code, and the oldest Claude Code version that
- * gets each. From Anthropic's refusals: Fable 5.1 (D-60's live test), Opus 5.5 and Sonnet 5.5. Used by the retired
+ * gets each. From Anthropic's refusals: Fable 5.1 (D-60's live test), Opus 5.5 and Sonnet 5.5. Haiku 5.5 and Fable 5.2:
+ * the first Claude Agent SDK release whose code names the model (bisected over the npm releases, 24 Nov 2026: 0.3.293
+ * and 0.3.321, each bundling the Claude Code of the same patch number), not an observed refusal. Used by the retired
  * Pro/Max sign-in (anthropic-subscription.ts) and by the Claude-plan route, whose binary version comes from the pinned
  * Claude Agent SDK or a `claude.executable` override.
  */
@@ -8,6 +10,8 @@ export const MIN_CLAUDE_CODE_VERSION: Readonly<Record<string, string>> = {
 	"claude-fable-5-1": "2.1.251",
 	"claude-opus-5-5": "2.1.280",
 	"claude-sonnet-5-5": "2.1.284",
+	"claude-haiku-5-5": "2.1.293",
+	"claude-fable-5-2": "2.1.321",
 };
 
 /** Compares dotted numeric versions: negative when `left` is older, 0 when equal, positive when newer. */

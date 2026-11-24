@@ -21,8 +21,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const FAKE = vi.hoisted(() => ({
 	platform: "test-fake",
-	binary: "#!/bin/sh\necho '2.1.286 (Claude Code)'\n",
-	sha256: "676ad9e56caa4ddcc0e14ba92bd33859a9c6d79b3a7562b2be5e1a2ac5793735",
+	binary: "#!/bin/sh\necho '2.1.331 (Claude Code)'\n",
+	sha256: "60d96d7792ea2441b6eada7fc767c8fe4fcf92c7981bfc6e343fc33217956c96",
 }));
 
 interface GeneratedLock {
@@ -273,7 +273,7 @@ describe("install", () => {
 	});
 
 	it("refuses a binary whose checksum does not match", async () => {
-		const tampered = FAKE.binary.replace("286", "999");
+		const tampered = FAKE.binary.replace("331", "999");
 		const { runner } = fakeNpm({ binary: tampered, manifestChecksum: sha256(FAKE.binary) });
 		const error = await rejection(ensure(runner));
 		expect(error.code).toBe("integrity");
@@ -301,7 +301,7 @@ describe("install", () => {
 	it("refuses a binary changed after install", async () => {
 		const { runner } = fakeNpm();
 		const runtime = await ensure(runner);
-		writeFileSync(runtime.binaryPath, FAKE.binary.replace("286", "287"));
+		writeFileSync(runtime.binaryPath, FAKE.binary.replace("331", "332"));
 		const error = await rejection(getInstalledClaudeAgentSdkRuntime({ agentDir, env: ON, platform: FAKE.platform }));
 		expect(error.code).toBe("integrity");
 		expect(error.message).toContain("checksum mismatch");

@@ -45,7 +45,21 @@ export const REAL_SDK_ACCOUNT = {
 	apiKeyInEnvironment: { tokenSource: "none", apiKeySource: "ANTHROPIC_API_KEY", apiProvider: "firstParty" },
 } as const;
 
-export type CannedState = keyof typeof CANNED_AUTH_STATUS | "hang";
+/**
+ * What Claude Code 2.1.286 prints to stderr, exiting 1, for every subcommand once it is below the minimum version
+ * Anthropic requires (`strings` on the binary, 24 Nov 2026). `--version` still answers.
+ */
+export const CLAUDE_CODE_UPDATE_REFUSAL = [
+	"It looks like your version of Claude Code (2.1.286) needs an update.",
+	"A newer version (2.1.300 or higher) is required to continue.",
+	"",
+	"To update, please run:",
+	"    claude update",
+	"",
+].join("\n");
+
+/** "tooOld": every command but `--version` refuses with {@link CLAUDE_CODE_UPDATE_REFUSAL}. */
+export type CannedState = keyof typeof CANNED_AUTH_STATUS | "hang" | "tooOld";
 
 export interface StubClaude {
 	path: string;
@@ -71,6 +85,7 @@ const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ args, envNames: Object.keys(process.env).sort() }) + "\\n");
 const state = () => JSON.parse(fs.readFileSync(statePath, "utf8")).state;
 if (args[0] === "--version") { process.stdout.write(${JSON.stringify(`${options.version ?? "2.1.286"} (Claude Code)\n`)}); process.exit(0); }
+if (state() === "tooOld") { process.stderr.write(${JSON.stringify(CLAUDE_CODE_UPDATE_REFUSAL)}); process.exit(1); }
 if (args[0] === "auth" && args[1] === "status") {
 	const current = state();
 	if (current === "hang") { setTimeout(() => {}, 60000); return; }

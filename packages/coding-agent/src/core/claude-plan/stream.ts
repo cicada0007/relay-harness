@@ -112,7 +112,7 @@ export interface ClaudePlanStreamConfig {
 	npmCommand?: readonly string[];
 	/**
 	 * Told when Claude is downloaded for a call because it is missing: "start" with the one line ("Getting Claude ready
-	 * (one-time, about 95 MB)…"), "done" with the tick. Nothing asks first (the founder's decision, 2 Oct 2026); the
+	 * (one-time, about 165 MB)…"), "done" with the tick. Nothing asks first (the founder's decision, 2 Oct 2026); the
 	 * opt-out RELAY_CLAUDE_PLAN=0 and the remote switch still stop any download. Defaults to the start line on stderr,
 	 * for runs without a screen (`relay -p`, the daemon, a queue).
 	 */

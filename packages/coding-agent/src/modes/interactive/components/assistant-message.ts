@@ -413,15 +413,18 @@ export class AssistantMessageComponent extends Container {
 			const friendly = friendlyProviderError(message);
 			this.contentContainer.addChild(new Spacer(1));
 			this.contentContainer.addChild(
-				friendly
-					? // The provider's own words stay one key away; the sentence is what a person reads first.
-						new CollapsibleErrorComponent({
-							text: `${friendly}\n\n${errorMsg}`,
-							summary: friendly,
-							expanded: this.expanded,
-							forceCollapse: true,
-						})
-					: this.createErrorComponent(errorMsg, "Error"),
+				friendly === errorMsg
+					? // Already the sentence a person reads: shown once, with nothing behind it to expand.
+						new Text(theme.fg("error", friendly), 1, 0)
+					: friendly
+						? // The provider's own words stay one key away; the sentence is what a person reads first.
+							new CollapsibleErrorComponent({
+								text: `${friendly}\n\n${errorMsg}`,
+								summary: friendly,
+								expanded: this.expanded,
+								forceCollapse: true,
+							})
+						: this.createErrorComponent(errorMsg, "Error"),
 			);
 		}
 

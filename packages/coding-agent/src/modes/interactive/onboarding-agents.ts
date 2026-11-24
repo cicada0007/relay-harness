@@ -37,11 +37,14 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { APP_NAME } from "../../config.js";
 import {
+	ClaudePlanAuthError,
 	describeSubscription,
 	findClaudePlanExecutable,
 	isClaudeAccountLogin,
 	readClaudeAuthStatus,
+	sourceOf,
 } from "../../core/claude-plan/auth.js";
+import type { ClaudeCodeSource } from "../../core/claude-plan/errors.js";
 import { codexLoginExists } from "../../core/found-ai.js";
 import { findOnPath } from "../../core/meta/router/harnesses.js";
 import { latestCodexReading } from "../../core/plan-usage/codex.js";
@@ -71,6 +74,13 @@ export interface AgentStatus {
 	plan?: string;
 	/** claude only: signed in with something other than a Claude account (a key, a cloud login). */
 	notAccount?: boolean;
+	/**
+	 * claude only: Claude Code refused to run because it is older than Anthropic's minimum. The one fix in words ("Your
+	 * Claude Code needs an update: run `claude update`."); whether it is signed in is then unknown, never "signed out".
+	 */
+	updateRequired?: string;
+	/** With updateRequired: the command that updates it ("claude update", or "relay update" for Relay's own Claude). */
+	updateCommand?: string;
 }
 
 export interface AgentCheck {
@@ -248,16 +258,20 @@ export function formatDetectedRow(
 		? ""
 		: status.signedIn && !status.notAccount
 			? `✓ signed in${status.plan ? ` · ${status.plan}` : ""}`
-			: status.notAccount
-				? "✗ not a plan login"
-				: "✗ not signed in";
+			: status.updateRequired
+				? "✗ needs an update"
+				: status.notAccount
+					? "✗ not a plan login"
+					: "✗ not signed in";
 	const next = !status.installed
 		? npmMissing
 			? "→ needs Node.js first (nodejs.org)"
 			: `→ install it: npm i -g ${AGENT_PACKAGES[name]} (asks first)`
 		: status.signedIn && !status.notAccount
 			? "→ ready"
-			: `→ sign in with ${name}'s own login`;
+			: status.updateRequired
+				? `→ run ${status.updateCommand ?? `${name} update`}`
+				: `→ sign in with ${name}'s own login`;
 	return { cells: [name.padEnd(8), installed, signed], next };
 }
 
@@ -348,9 +362,12 @@ export class OnboardingAgentsFlow {
 			row.phase =
 				status.installed && status.signedIn && !status.notAccount
 					? { kind: "ready", via: "plan" }
-					: relayReady
-						? { kind: "optional" }
-						: { kind: "ask" };
+					: status.updateRequired
+						? // Too old to run: a sign-in would not help, so none is offered; the row says the update.
+							{ kind: "failed", message: status.updateRequired }
+						: relayReady
+							? { kind: "optional" }
+							: { kind: "ask" };
 		}
 		this.next();
 	}
@@ -633,12 +650,15 @@ export interface DefaultAgentsPortsOptions {
 }
 
 /** The binary for an agent: the person's own on PATH; for claude, else the runtime Relay installed. */
-async function agentBinary(name: AgentName, options: DefaultAgentsPortsOptions): Promise<string | undefined> {
+async function agentBinary(
+	name: AgentName,
+	options: DefaultAgentsPortsOptions,
+): Promise<{ path: string; source: ClaudeCodeSource } | undefined> {
 	const env = options.env ?? process.env;
 	const own = findOnPath(name, env);
-	if (own || name === "codex") return own;
+	if (own || name === "codex") return own ? { path: own, source: "own" } : undefined;
 	const found = await findClaudePlanExecutable({ env, agentDir: options.agentDir }).catch(() => undefined);
-	return found?.executable.path;
+	return found ? { path: found.executable.path, source: sourceOf(found.executable) } : undefined;
 }
 
 /** The stand-in's plan usage (RELAY_PLAN_USAGE_FAKE): one source with the status line (`core/plan-usage/readings.ts`). */
@@ -688,14 +708,33 @@ export function defaultAgentsPorts(options: DefaultAgentsPortsOptions): Onboardi
 			return relayModelsReadiness(state, cachedCredits(options.agentDir)?.credits.balance);
 		},
 		async detect(name) {
-			const binary = await agentBinary(name, options);
-			if (!binary) return { name, installed: false, signedIn: false };
+			const found = await agentBinary(name, options);
+			if (!found) return { name, installed: false, signedIn: false };
+			const binary = found.path;
 			const versionRun = await runQuietly(binary, ["--version"], { env, timeoutMs: 10_000 });
 			const version = /\d+\.\d+(?:\.\d+)?/u.exec(versionRun.stdout)?.[0];
 			if (name === "claude") {
-				const status = await readClaudeAuthStatus(binary, { env, agentDir: options.agentDir }).catch(
-					() => undefined,
-				);
+				let updateRequired: string | undefined;
+				const status = await readClaudeAuthStatus(binary, {
+					env,
+					agentDir: options.agentDir,
+					source: found.source,
+				}).catch((error: unknown) => {
+					// Too old to run says nothing about the sign-in: the row says "needs an update", never "not signed in".
+					if (error instanceof ClaudePlanAuthError && error.code === "update_required")
+						updateRequired = error.message;
+					return undefined;
+				});
+				if (updateRequired) {
+					return {
+						name,
+						installed: true,
+						...(version ? { version } : {}),
+						signedIn: false,
+						updateRequired,
+						updateCommand: found.source === "own" ? "claude update" : `${APP_NAME} update`,
+					};
+				}
 				const plan = describeSubscription(status?.subscriptionType);
 				return {
 					name,
@@ -735,14 +774,14 @@ export function defaultAgentsPorts(options: DefaultAgentsPortsOptions): Onboardi
 			return { ok: run.code === 0, ms: run.ms, ...(run.code === 0 ? {} : { tail: `${run.stdout}\n${run.stderr}` }) };
 		},
 		async login(name) {
-			const binary = await agentBinary(name, options);
+			const binary = (await agentBinary(name, options))?.path;
 			if (!binary) throw new Error(`${name} is not installed`);
 			await options.runInTerminal(() =>
 				options.runOnTerminal(binary, name === "claude" ? ["auth", "login", "--claudeai"] : ["login"]),
 			);
 		},
 		async check(name) {
-			const binary = await agentBinary(name, options);
+			const binary = (await agentBinary(name, options))?.path;
 			if (!binary) return { ok: false, ms: 0, error: "not installed" };
 			// Outside any repository, so the check reads nothing of the person's.
 			const cwd = mkdtempSync(join(tmpdir(), "relay-check-"));
