@@ -161,6 +161,24 @@ describe("detectProject", () => {
 		expect((await defaults()).test).toBe("uv run python -m unittest");
 	});
 
+	it("runs pytest-style tests with pytest, not unittest, which finds none in them (24 Nov 2026)", async () => {
+		// A customer's repo: `def test_add(): assert ...`. `python3 -m unittest` said "Ran 0 tests ... OK" and setup
+		// called main green while two tests failed.
+		write("calc.py", "def add(a, b):\n    return a - b\n");
+		write("test_calc.py", "from calc import add\n\ndef test_add():\n    assert add(2, 3) == 5\n");
+		expect(await defaults()).toEqual({ test: "python3 -m pytest" });
+		expect((await detectProject(dir)).testFramework).toBe("pytest");
+
+		write("requirements.txt", "requests\n");
+		expect((await defaults()).test).toBe("python -m pytest");
+	});
+
+	it("runs pytest when one test file imports it, and in a tests folder that is not a package", async () => {
+		write("app.py", "x = 1\n");
+		write("tests/test_app.py", "import pytest\n\n@pytest.fixture\ndef x():\n    return 1\n");
+		expect((await defaults()).test).toBe("python3 -m pytest");
+	});
+
 	it("finds unittest tests in a tests package, and none without one", async () => {
 		write("calc.py", "x = 1\n");
 		write("tests/test_calc.py", "import unittest\n");

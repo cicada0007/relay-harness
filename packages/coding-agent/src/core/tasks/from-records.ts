@@ -16,7 +16,14 @@
  * calls it yet but the tests and the lanes building on it.
  */
 
-import { harnessActor, type QueueFile, runTestCounts, type Task, type TaskLogEntry } from "@relay/supervisor";
+import {
+	gateResultPassed,
+	harnessActor,
+	type QueueFile,
+	runTestCounts,
+	type Task,
+	type TaskLogEntry,
+} from "@relay/supervisor";
 import { bestAttemptBranch } from "../meta/arms/kept.js";
 import type { ArmEnding, ArmOutcome, ArmSpec, HarnessId, PickResult, VerifierCheck } from "../meta/types.js";
 import type { StoredUnderstanding } from "../meta/understand/understanding.js";
@@ -433,8 +440,8 @@ function proofOf(
 		: gates.map((gate) => ({
 				name: gate.command,
 				kind: "project",
-				passed: gate.exitCode === 0 && !gate.timedOut,
-				detail: gate.timedOut ? "timed out" : `exit ${gate.exitCode ?? "none"}`,
+				passed: gateResultPassed(gate),
+				detail: gate.timedOut ? "timed out" : gate.noTests ? "ran no tests" : `exit ${gate.exitCode ?? "none"}`,
 			}));
 	const pickedSpec = specs.find((spec) => spec.id === picked);
 	// A proof recorded before 20 Nov 2026 could list a check Relay ran and saw pass as not verified: never shown.

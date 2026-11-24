@@ -568,7 +568,23 @@ async function detectPython(dir: string, files: string[], detection: ProjectDete
 	// 20 Nov 2026: a project of plain Python files and unittest tests (`test_calc.py`, its README saying "python3 -m
 	// unittest") has no manifest; setup found no proof command, ran no tests, and said there were no failing ones.
 	const unittest = await unittestOrigin(dir, files);
+	// 24 Nov 2026: a customer's `test_calc.py` of plain `def test_add(): assert ...` functions got `python3 -m unittest`,
+	// which finds no tests in it, prints "Ran 0 tests ... OK" and exits 0. Setup said main was green and a task was
+	// "proven" while two tests failed. Tests written for pytest are run with pytest.
+	const pytestStyle = await pytestStyleOrigin(dir, files);
 	if (!pyproject && !pipfile && requirements.length === 0 && !setupPy) {
+		if (pytestStyle) {
+			detection.stack.push("Python");
+			add(
+				detection,
+				"test",
+				"python3 -m pytest",
+				{ source: "pytest-style tests", origin: pytestStyle, confidence: "medium" },
+				{ command: `python3 -m pytest --junitxml=${DEFAULT_JUNIT_PATH}`, path: DEFAULT_JUNIT_PATH },
+			);
+			detection.testFramework ??= "pytest";
+			return;
+		}
 		if (!unittest) return;
 		detection.stack.push("Python");
 		add(detection, "test", "python3 -m unittest", { source: "unittest", origin: unittest, confidence: "medium" });
@@ -629,7 +645,9 @@ async function detectPython(dir: string, files: string[], detection: ProjectDete
 
 	const setupCfg = (await readText(join(dir, "setup.cfg"))) ?? "";
 	const tox = (await readText(join(dir, "tox.ini"))) ?? "";
-	const pytest = pytestOrigin(dir, pyproject, pipfile, requirements, setupCfg, tox);
+	const pytest =
+		pytestOrigin(dir, pyproject, pipfile, requirements, setupCfg, tox) ??
+		(pytestStyle ? { origin: pytestStyle, confidence: "medium" as Confidence } : undefined);
 	if (pytest) {
 		add(
 			detection,
@@ -712,6 +730,37 @@ async function unittestOrigin(dir: string, files: readonly string[]): Promise<st
 		const inside = await readdir(join(dir, folder)).catch(() => [] as string[]);
 		const first = inside.filter(isTest).sort()[0];
 		if (inside.includes("__init__.py") && first) return `${folder}/${first}`;
+	}
+	return undefined;
+}
+
+/** At most this many test files are read to tell how the tests are written. */
+const MAX_STYLE_FILES = 40;
+
+/**
+ * The first test file written for pytest (24 Nov 2026): a module-level `def test_...` function or an `import pytest`.
+ * unittest finds neither, and a run of it there says "Ran 0 tests" and passes. pytest runs unittest's TestCase classes
+ * too, so one such file is enough to choose it. Looks where pytest does by default: `test_*.py` and `*_test.py` at the
+ * top, and in a `tests` or `test` folder, package or not. Undefined when no test file is written that way.
+ */
+async function pytestStyleOrigin(dir: string, files: readonly string[]): Promise<string | undefined> {
+	const isTest = (name: string) => /^(?:test_.*|.*_test)\.py$/u.test(name);
+	const candidates = files.filter(isTest).sort();
+	for (const folder of ["tests", "test"]) {
+		if (!files.includes(folder)) continue;
+		const inside = await readdir(join(dir, folder)).catch(() => [] as string[]);
+		candidates.push(
+			...inside
+				.filter(isTest)
+				.sort()
+				.map((name) => `${folder}/${name}`),
+		);
+	}
+	for (const file of candidates.slice(0, MAX_STYLE_FILES)) {
+		const text = (await readText(join(dir, file))) ?? "";
+		if (/^(?:async\s+)?def\s+test\w*\s*\(/mu.test(text) || /^\s*(?:import\s+pytest|from\s+pytest\s+import)\b/mu.test(text)) {
+			return file;
+		}
 	}
 	return undefined;
 }

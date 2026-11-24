@@ -1,7 +1,7 @@
 import { pushBranch } from "./git.js";
 import { createPullRequest, ENV_CREDENTIAL_HELPER, markPullRequestReady } from "./github.js";
 import { shortTitle } from "./report/format.js";
-import type { GateResult, PublishContext, PullRequestRef, Task, TaskPublisher } from "./types.js";
+import { type GateResult, gateResultPassed, type PublishContext, type PullRequestRef, type Task, type TaskPublisher } from "./types.js";
 
 export interface GitHubPublisherOptions {
 	/** Main checkout that owns the task branches. */
@@ -86,7 +86,7 @@ export function opensAsDraft(task: Pick<Task, "workflow">, runOpensDrafts: boole
 
 /** L1 (H6): Relay's own checks ran on the commit and every one passed. No checks is not a proof. */
 export function provenL1(gates: readonly GateResult[]): boolean {
-	return gates.length > 0 && gates.every((gate) => gate.exitCode === 0 && !gate.timedOut);
+	return gates.length > 0 && gates.every(gateResultPassed);
 }
 
 export function pullRequestTitle(task: Task): string {

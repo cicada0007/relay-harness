@@ -39,6 +39,7 @@ import {
 	describeNothingToSuggest,
 	type FirstTaskSuggestions,
 	gateCommands,
+	gateResultPassed,
 	loadBlueprint,
 	ownCommand,
 	QueueStore,
@@ -318,7 +319,7 @@ export function formatFirstTaskReceipt(task: Task, options: { onPlan?: boolean }
 	const last = task.history.at(-1);
 	if (task.status === "verified") {
 		const diff = last?.diff;
-		const passed = (last?.gates ?? []).filter((gate) => gate.exitCode === 0 && !gate.timedOut);
+		const passed = (last?.gates ?? []).filter(gateResultPassed);
 		const setUp = task.setUpChecks;
 		const proof =
 			passed.length > 0

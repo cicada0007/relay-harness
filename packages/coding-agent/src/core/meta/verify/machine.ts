@@ -24,6 +24,7 @@ import {
 	type GateRun,
 	MAX_ATTEMPTS,
 	type RunnerKind,
+	runEnding,
 	type Task,
 } from "@relay/supervisor";
 import { usdText } from "../../sandbox/e2b-pricing.js";
@@ -160,8 +161,7 @@ export function runOf(result: CheckResult, command: string, asked: readonly stri
 /** How a command ended, in a few words: `passed`, `exited 1`, `timed out`. */
 export function ending(run: GateRun): string {
 	if (commandSucceeded(run)) return "passed";
-	if (run.timedOut) return "timed out";
-	return `exited ${run.exitCode ?? "without a code"}`;
+	return runEnding(run);
 }
 
 /** What a run printed, cut to the end a detail keeps. */

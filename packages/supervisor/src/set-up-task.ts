@@ -302,6 +302,8 @@ export function setUpOutcome(input: {
 		durationMs: step.durationMs,
 		where: LOCAL_CHECKS,
 		test: step.field === "test",
+		// A step that exited 0 and still failed ran no tests (`commandSucceeded`, 24 Nov 2026).
+		...(step.outcome === "failed" && step.exitCode === 0 ? { noTests: true as const } : {}),
 	}));
 	const passedTests = steps.filter(
 		(step) => step.field === "test" && step.outcome === "passed" && kept.test.includes(step.command),

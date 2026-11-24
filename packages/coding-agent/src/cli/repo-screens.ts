@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import {
 	addDetachedWorktree,
+	commandSucceeded,
 	defaultBaseBranch,
 	detectProject,
 	removeWorktree,
@@ -236,7 +237,7 @@ export async function runSnapshot(
 					: {}),
 			});
 			const read = label === "test" ? readTestOutput(run.output) : undefined;
-			const ok = run.exitCode === 0 && !run.timedOut;
+			const ok = commandSucceeded(run);
 			steps[index] = {
 				label,
 				state: ok ? "passed" : "failed",

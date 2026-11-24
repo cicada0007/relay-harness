@@ -41,6 +41,7 @@ import { join } from "node:path";
 import {
 	addDetachedWorktree,
 	BLUEPRINT_PATH,
+	commandSucceeded,
 	failingTestNames,
 	guardProposal,
 	narrowingReason,
@@ -772,7 +773,7 @@ function triedOf(run: MachineRun | HereRun): TriedCommand {
 }
 
 function passedRun(run: MachineRun): boolean {
-	return (run.exitCode === 0 && !run.timedOut) || (run.allowed !== undefined && run.allowed.length > 0);
+	return commandSucceeded(run) || (run.allowed !== undefined && run.allowed.length > 0);
 }
 
 /** E6: a try's checks, each that failed only tests the recipe allows marked so (`MachineRun.allowed`). */

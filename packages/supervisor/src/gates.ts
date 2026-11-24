@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { ranNoTests } from "./failing-tests.js";
 
 const MAX_OUTPUT_CHARS = 8000;
 
@@ -41,8 +42,19 @@ export async function runGates(commands: string[], cwd: string, options: Command
 	return { passed: true, runs };
 }
 
-export function commandSucceeded(run: GateRun): boolean {
-	return run.exitCode === 0 && !run.timedOut;
+/**
+ * A command that ran to the end and exited 0. A test run that ran no tests (`ranNoTests`, 24 Nov 2026) did not: it
+ * proves nothing, and counting it made "main is green" and "proven" out of "Ran 0 tests".
+ */
+export function commandSucceeded(run: Pick<GateRun, "exitCode" | "timedOut" | "output">): boolean {
+	return run.exitCode === 0 && !run.timedOut && !ranNoTests(run.output ?? "");
+}
+
+/** How a command that did not succeed ended: "timed out", "ran no tests", "exited 1". */
+export function runEnding(run: Pick<GateRun, "exitCode" | "timedOut" | "output">): string {
+	if (run.timedOut) return "timed out";
+	if (run.exitCode === 0 && ranNoTests(run.output ?? "")) return "ran no tests";
+	return `exited ${run.exitCode ?? "without a code"}`;
 }
 
 /** A gate that passed: it exited 0, or it failed only tests the blueprint allows to fail (E6). */
@@ -55,7 +67,7 @@ export function formatGateFailure(report: GateReport): string {
 	if (!failed) {
 		return "No check ran.";
 	}
-	const exit = failed.timedOut ? "timed out" : `exited ${failed.exitCode ?? "without a code"}`;
+	const exit = runEnding(failed);
 	return `Check \`${failed.command}\` ${exit}.\n\n${failed.output}`.trimEnd();
 }
 

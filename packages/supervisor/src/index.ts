@@ -173,6 +173,7 @@ export {
 	isAllowedFailure,
 	MAX_FAILING_TEST_NAMES,
 	onlyAllowedFailures,
+	ranNoTests,
 	runTestCounts,
 	type TestCounts,
 } from "./failing-tests.js";
@@ -208,6 +209,7 @@ export {
 	type GateRun,
 	gatePassed,
 	runCommand,
+	runEnding,
 	runGates,
 } from "./gates.js";
 export {
@@ -566,6 +568,7 @@ export {
 	AUTONOMY_LEVELS,
 	ENFORCED_AUTONOMY,
 	GATE_FIELDS,
+	gateResultPassed,
 	isPartlyProven,
 	TASK_LOG_HUNK_LINES,
 	TASK_LOG_TEXT_MAX,
