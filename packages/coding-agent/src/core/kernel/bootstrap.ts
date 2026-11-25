@@ -491,6 +491,9 @@ function reportProgress(options: EnsureKernelPythonOptions, message: string): vo
  * One step of building the environment, said only to a caller that listens (Relay's chat shows it while a first task
  * waits; first-run fixes, 30 Oct 2026). The install script's own output stays as it was.
  */
+/** How every step of the one-time Python setup starts, so a step read alone still says what it is (decision 28). */
+export const PYTHON_SETUP_LEAD = "setting up Python, first time only";
+
 function reportPhase(options: EnsureKernelPythonOptions, message: string): void {
 	options.onProgress?.(`› ${message}`);
 }
@@ -597,7 +600,7 @@ async function ensureUv(options: EnsureKernelPythonOptions, uvDir: string): Prom
 		);
 	}
 
-	reportProgress(options, "› installing uv (one-time)…");
+	reportProgress(options, `› ${PYTHON_SETUP_LEAD}: installing uv…`);
 	const binDir = path.dirname(relayUv);
 	try {
 		await mkdir(binDir, { recursive: true });
@@ -821,15 +824,15 @@ async function bootstrapVenv(
 	const uv = await ensureUv(options, getKernelUvDir(venv));
 	const python = path.join(venv, "bin", "python");
 
-	reportPhase(options, `downloading Python ${PYTHON_VERSION}`);
+	reportPhase(options, `${PYTHON_SETUP_LEAD}: downloading Python ${PYTHON_VERSION}`);
 	await runUv(uv, ["python", "install", PYTHON_VERSION]);
-	reportPhase(options, "creating the environment");
+	reportPhase(options, `${PYTHON_SETUP_LEAD}: creating its environment`);
 	await runUv(uv, ["venv", venv, "--python", PYTHON_VERSION, "--seed"]);
 	// Third-party packages come only from the hash-pinned lock. The runtime itself
 	// comes only from the bundled source, with --no-deps so nothing is resolved by name.
-	reportPhase(options, `installing ${DEFAULT_RLM_EXTRA_PACKAGES.length} packages (pandas, numpy, …)`);
+	reportPhase(options, `${PYTHON_SETUP_LEAD}: installing pandas, numpy and ${DEFAULT_RLM_EXTRA_PACKAGES.length - 2} more`);
 	await runUv(uv, ["pip", "install", "--python", python, "--require-hashes", "-r", runtime.lockFile]);
-	reportPhase(options, "installing Relay's Python runtime");
+	reportPhase(options, `${PYTHON_SETUP_LEAD}: installing Relay's Python tools`);
 	try {
 		await runUv(uv, ["pip", "install", "--python", python, "--no-deps", runtime.dir]);
 	} catch (error) {
@@ -1001,7 +1004,7 @@ async function ensureKernelPythonUncached(
 		}
 
 		const hadVenv = existsSync(venv);
-		reportProgress(options, "› setting up python kernel (one-time, ~30s)…");
+		reportProgress(options, `› ${PYTHON_SETUP_LEAD} (about 30 s)…`);
 		if (hadVenv) {
 			reportProgress(options, "rebuilding kernel venv");
 			await rm(venv, { recursive: true, force: true });

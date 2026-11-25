@@ -902,7 +902,12 @@ function shortName(name: string): string {
  * cells use), measured on macOS arm64.
  */
 export function formatPythonWait(step: string, elapsedMs: number): string {
-	return `● Getting Python ready for your task (one-time, about ${PYTHON_SETUP_MB} MB) · ${step.replace(/^›\s*/u, "").replace(/…$/u, "")} · ${formatElapsed(elapsedMs)}`;
+	const said = step
+		.replace(/^›\s*/u, "")
+		.replace(/^setting up Python, first time only(?::\s*)?/u, "")
+		.replace(/…$/u, "")
+		.trim();
+	return `● Getting Python ready for your task (one-time, about ${PYTHON_SETUP_MB} MB)${said ? ` · ${said}` : ""} · ${formatElapsed(elapsedMs)}`;
 }
 
 /** The one-time Python environment's size on disk, in MB. */

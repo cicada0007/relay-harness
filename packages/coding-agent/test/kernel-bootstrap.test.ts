@@ -226,7 +226,7 @@ describe("kernel bootstrap", () => {
 			stderrWrite.mockRestore();
 		}
 
-		expect(progress).toEqual(expect.arrayContaining(["› setting up python kernel (one-time, ~30s)…", "✓ ready"]));
+		expect(progress).toEqual(expect.arrayContaining(["› setting up Python, first time only (about 30 s)…", "✓ ready"]));
 		expect(stderrWrite).not.toHaveBeenCalledWith(expect.stringContaining("setting up python kernel"));
 		expect(stderrWrite).not.toHaveBeenCalledWith(expect.stringContaining("ready"));
 	});
