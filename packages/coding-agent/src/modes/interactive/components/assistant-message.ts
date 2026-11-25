@@ -398,7 +398,7 @@ export class AssistantMessageComponent extends Container {
 		// Seen 25 Nov 2026 with GLM-4.7 writing its next tool call inside its thinking. Never a silent turn.
 		if (!this.isStreaming && message.stopReason === "stop" && !hasToolCalls && !hasVisibleContent) {
 			this.contentContainer.addChild(new Spacer(1));
-			this.contentContainer.addChild(new Text(theme.fg("muted", NO_ANSWER_LINE), 1, 0));
+			this.contentContainer.addChild(new Text(theme.fg("muted", NO_ANSWER_LINE), 2, 0));
 		}
 		if (message.stopReason === "aborted" && message.errorMessage === INTERRUPTED_WORDS) {
 			// M04: the person interrupted; not an error, so not in red.
