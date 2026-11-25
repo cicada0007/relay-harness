@@ -16,7 +16,7 @@
  *              R1  6th anonymous upload in 60s from one IP returns 429
  *              R2  signed-in uploads are never limited by this rule
  *
- *            proven ✓ when Relay runs both as tests on a clean copy and they pass · scope: src/api/upload.ts and its tests
+ *            ✓ done when Relay runs both as tests on a clean copy and they pass · scope: src/api/upload.ts and its tests
  *            small · 1 agent · ~4% of your codex 5-hour window · runs alongside the 1 task already running
  *
  *     ? Start it as a task?   Y start   e edit requirements   n keep chatting
@@ -28,6 +28,7 @@
 
 import { truncateToWidth, visibleWidth } from "@relay/tui";
 import type { TaskDifficulty } from "../../../core/meta/types.js";
+import { planSharesShortWords, planShareWords } from "../../../core/plan-usage/words.js";
 import type { DraftRoute, TaskDraft } from "../../../core/tasks/draft.js";
 import { theme } from "../theme/theme.js";
 import { agentCount, numberWord } from "./task-card-views.js";
@@ -185,18 +186,23 @@ export function chatHeaderRows(repo: string, model: string, width: number): stri
 
 const SIZE_WORDS: Record<TaskDifficulty, string> = { easy: "small", medium: "medium", hard: "large" };
 
-/** "~4% of your codex 5-hour window", or for two: "~10% of your codex and ~15% of your claude 5-hour window". */
+/** "~4% of your ChatGPT 5-hour window" (§6's long form), or for two the short form: "ChatGPT ~10% · Claude ~15% of 5h". */
 function shareWords(route: readonly DraftRoute[]): string | undefined {
-	const shares = route.filter((row) => row.agent !== "relay" && row.estimatePct !== undefined);
-	if (shares.length === 0) return undefined;
-	return `${shares.map((row) => `~${row.estimatePct}% of your ${row.agent}`).join(" and ")} 5-hour window`;
+	const shares = route
+		.filter((row) => row.agent !== "relay" && row.estimatePct !== undefined)
+		.map((row) => [row.plan?.provider ?? row.agent, row.estimatePct ?? 0] as const);
+	const [only] = shares;
+	if (!only) return undefined;
+	return shares.length === 1
+		? planShareWords(only[0], only[1], { about: true })
+		: planSharesShortWords(shares, { about: true });
 }
 
-/** "proven ✓ when Relay runs both as tests on a clean copy and they pass · scope: src/api/upload.ts and its tests". */
+/** "✓ done when Relay runs both as tests on a clean copy and they pass · scope: src/api/upload.ts and its tests". */
 export function proofWords(draft: TaskDraft): string {
 	const count = draft.requirements.length;
 	const which = count === 1 ? "it" : count === 2 ? "both" : `all ${numberWord(count)}`;
-	const proof = `proven ✓ when Relay runs ${which} as tests on a clean copy and they pass`;
+	const proof = `✓ done when Relay runs ${which} as tests on a clean copy and they pass`;
 	if (!draft.size) return proof;
 	const scope = /\s/u.test(draft.size) ? draft.size : `${draft.size} and its tests`;
 	return `${proof} · scope: ${scope}`;

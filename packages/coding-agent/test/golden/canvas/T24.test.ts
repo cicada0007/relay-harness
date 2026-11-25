@@ -121,6 +121,18 @@ describe("T24 · /config", () => {
 		const golden = goldenRange("T24", 1, 33);
 		// Decision 11: bell only until phone push exists.
 		golden[29] = golden[29]!.replace("bell · desktop · phone", "bell · desktop        ");
+		// Decision 28 (TUI craft spec §6): each plan's share in the status line's short form, and the plan's rule.
+		for (const [index, row] of golden.entries()) {
+			golden[index] = row
+				.replace(
+					"now: claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%",
+					"now: Claude 34% of 5h · ChatGPT 18% of 5h",
+				)
+				.replace(
+					"up to 25% of a 5-hour window per agent, then it pauses",
+					"a task pauses at 25% of a 5-hour window",
+				);
+		}
 		// Decision 20: the title is /settings', and the first chosen row is THIS MACHINE's, not codex.
 		expect(all.slice(0, 3)).toEqual([
 			"› /settings",

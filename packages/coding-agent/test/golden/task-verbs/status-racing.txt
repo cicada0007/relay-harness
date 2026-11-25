@@ -1,10 +1,10 @@
 scriptonia · 1 running
 
 Running
-  ⠹ upload-limits  Per-user rate limit on POST /…  codex · claude  Working 4m 12s · 2 agents · codex 4% · claude 5% of 5h
+  ● Per-user rate limit on POST /api/upload  codex · claude  working · 4m 12s · 2 agents · ChatGPT 4% · Clau…   relay watch upload-limits
 
 Queued
-  ○ #219           Dark mode flicker                               queued · from GitHub
+  ○ Dark mode flicker                                        queued · from GitHub #219
 
 Re-attach  relay attach upload-limits (the board for that task) · relay attach upload-limits codex (codex's own screen)
            inside an agent, keys go to it · ctrl+] then d detach · ctrl+] then b board · relay on its own opens everything

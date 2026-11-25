@@ -9,6 +9,8 @@
 
 import { tryWord } from "@relay/supervisor";
 import type { HarnessId } from "../core/meta/types.js";
+import { windowShareShortWords } from "../core/plan-usage/words.js";
+import { modelsFailingLogWords } from "../core/queue/models-trouble.js";
 import { armName, type LoggedTaskEvent, modelId } from "../core/tasks/from-records.js";
 import type { ProofCheck, TaskEvent, TaskPhase, TaskState } from "../core/tasks/view.js";
 
@@ -37,6 +39,7 @@ const PHASE_WORDS: Record<TaskPhase, string> = {
 	"said-done": "said done · not verified yet",
 	verifying: "verifying · Relay checks the work on a clean copy",
 	stalled: "no output for a while",
+	"models-failing": "waiting · the models aren't answering",
 };
 
 /** The lines of the redesign's event stream. Plan usage belongs to no task and has no line. */
@@ -61,8 +64,8 @@ export function logLinesOfEvents(events: readonly TaskEvent[]): TaskLogLine[] {
 				return [line(`plan ${event.step.index}/${event.step.of} · ${event.step.text}`, event.arm)];
 			case "arm.usage": {
 				const parts = [
-					...(event.tokens === undefined ? [] : [`${tokenWords(event.tokens)} tok`]),
-					...(event.usage5hPct === undefined ? [] : [`${event.usage5hPct}% of 5h`]),
+					...(event.tokens === undefined ? [] : [`${tokenWords(event.tokens)} tokens`]),
+					...(event.usage5hPct === undefined ? [] : [windowShareShortWords(event.usage5hPct)]),
 				];
 				return parts.length > 0 ? [line(parts.join(" · "), event.arm)] : [];
 			}
@@ -74,7 +77,8 @@ export function logLinesOfEvents(events: readonly TaskEvent[]): TaskLogLine[] {
 				return parts.length > 0 ? [line(parts.join(" · "), event.arm)] : [];
 			}
 			case "arm.ended": {
-				const proven = event.ended.proven === true ? "proven ✓" : event.ended.proven === false ? "not proven" : "";
+				const proven =
+					event.ended.proven === true ? "✓ tests pass" : event.ended.proven === false ? "✗ checks failed" : "";
 				const parts = [
 					event.ended.ending,
 					...(proven ? [proven] : []),
@@ -95,7 +99,7 @@ export function logLinesOfEvents(events: readonly TaskEvent[]): TaskLogLine[] {
 			case "task.proven":
 				return [
 					line(
-						`proven ✓${event.proof.level ? ` ${event.proof.level}` : ""}${event.proof.by ? ` · ${event.proof.by}` : ""}${event.proof.commit ? ` on ${event.proof.commit}` : ""}`,
+						`✓ done · tests pass${event.proof.by ? ` · ${event.proof.by}` : ""}${event.proof.commit ? ` on ${event.proof.commit}` : ""}`,
 					),
 				];
 			case "task.stopped":
@@ -182,7 +186,7 @@ export function logLinesOfRecords(events: readonly LoggedTaskEvent[], taskId?: s
 			}
 			case "meta.proven":
 				push(
-					`proven ✓${typeof event.reason === "string" && event.reason ? ` · ${event.reason}` : ""}`,
+					`✓ done${typeof event.reason === "string" && event.reason ? ` · ${event.reason}` : ""}`,
 					arm(event.arm),
 				);
 				break;
@@ -190,7 +194,7 @@ export function logLinesOfRecords(events: readonly LoggedTaskEvent[], taskId?: s
 				push(typeof event.picked === "string" ? `picked ${arm(event.picked)}` : "no attempt picked");
 				break;
 			case "task.verified":
-				push(`proven ✓${typeof event.pullRequest === "string" ? ` · ${event.pullRequest}` : ""}`);
+				push(`✓ done${typeof event.pullRequest === "string" ? ` · ${event.pullRequest}` : ""}`);
 				break;
 			case "task.parked":
 				push(`stopped ✗ · ${stringOr(event.reason, "set aside")}`);
@@ -214,6 +218,18 @@ export function logLinesOfRecords(events: readonly LoggedTaskEvent[], taskId?: s
 				break;
 			case "task.paused":
 				push("paused at the end of its turn");
+				break;
+			case "models.failing":
+				// 25 Nov 2026: once per streak of failing calls, not per call.
+				push(
+					modelsFailingLogWords({
+						who: stringOr(event.who, "The models"),
+						reason: stringOr(event.reason, "an error on every call"),
+					}),
+				);
+				break;
+			case "models.answering":
+				push("the models answer again · working");
 				break;
 			case "control.applied":
 				push(`your ${stringOr(event.action, "command")} reached it`);

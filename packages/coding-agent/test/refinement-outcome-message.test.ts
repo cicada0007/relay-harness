@@ -1,12 +1,18 @@
 import { setKeybindings, type TUI, visibleWidth } from "@relay/tui";
 import stripAnsi from "strip-ansi";
-import { beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.js";
 import { convertToLlm, createRefinementOutcomeMessage, isRefinementOutcomeMessage } from "../src/core/messages.js";
 import type { HarnessEntry, RefinementResult } from "../src/core/refinement/refinement.js";
 import { buildConversationComponents } from "../src/modes/interactive/components/conversation-components.js";
+import { resetDetailsHints } from "../src/modes/interactive/components/keybinding-hints.js";
 import { RefinementOutcomeMessageComponent } from "../src/modes/interactive/components/refinement-outcome-message.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
+
+// §6: each details hint is said once per session; every test starts a new one.
+beforeEach(() => {
+	resetDetailsHints();
+});
 
 function entry(overrides: Partial<HarnessEntry> = {}): HarnessEntry {
 	return {
@@ -69,7 +75,7 @@ describe("RefinementOutcomeMessageComponent", () => {
 		expect(collapsed).toContain("[refinement]");
 		expect(collapsed).toContain("Added local guidance to make conversational responses rhyme.");
 		expect(collapsed).toContain("1 edit applied");
-		expect(collapsed).toContain("Ctrl+O to expand");
+		expect(collapsed).toContain("Ctrl+O shows details");
 		expect(collapsed).not.toContain("Created local prompt");
 		expect(collapsed).not.toContain('Make conversational responses rhyme."');
 
@@ -91,7 +97,7 @@ describe("RefinementOutcomeMessageComponent", () => {
 		expect(content).toHaveLength(2);
 		expect(content[1]).toContain("…");
 		expect(content[1]).toContain("1 edit applied");
-		expect(content[1]).toContain("Ctrl+O to expand");
+		expect(content[1]).toContain("Ctrl+O shows details");
 		for (const line of lines) {
 			expect(visibleWidth(line)).toBeLessThanOrEqual(80);
 		}

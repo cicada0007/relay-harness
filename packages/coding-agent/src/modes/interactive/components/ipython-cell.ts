@@ -1,16 +1,21 @@
 import { type Component, truncateToWidth, VersionedRenderCache, visibleWidth, wrapTextWithAnsi } from "@relay/tui";
-import { formatAgentMessageParticipant } from "../../../core/agent-messages.js";
 import { previewIpythonCode } from "../../../core/tools/code-preview.js";
 import { generateDiffString } from "../../../core/tools/edit-diff.js";
 import { parseIpythonBashCell } from "../../../core/tools/ipython-cell-code.js";
 import { getLanguageFromPath, highlightCode, theme } from "../theme/theme.js";
 import { getWorkingPulseFrame, WORKING_ICON_FRAMES, workingIconFrame } from "../theme/working-icon.js";
-import { agentMessageBodyLines, agentMessagePreview, agentMessageSummaryLine } from "./agent-message.js";
+import { agentMessageBodyLines } from "./agent-message.js";
 import { normalizeErrorDetails, summarizeErrorDetails } from "./collapsible-error.js";
 import { renderDiffSeparator, renderRichDiff } from "./diff.js";
-import { countChangedLines, FILE_CHANGE_DIFF_INDENT, formatFileChangeSummaryLine } from "./edit-summary.js";
+import {
+	countChangedLines,
+	FILE_CHANGE_DIFF_INDENT,
+	formatFileChangePath,
+	formatFileChangeSummaryLine,
+} from "./edit-summary.js";
 import { formatToolDuration } from "./format-duration.js";
-import { expandCollapseHint } from "./keybinding-hints.js";
+import { detailsHint } from "./keybinding-hints.js";
+import { describePython, summarizeActions } from "./tool-action.js";
 import { renderToolRow, type ToolRow, toolRowOf } from "./tool-row.js";
 
 export interface IPythonCellContentBlock {
@@ -90,6 +95,12 @@ const OUTPUT_INDENT = "  ";
 
 /** How much of a running command's output the collapsed cell shows. */
 const RUNNING_TAIL_LINES = 4;
+
+/** A cell's time is said only from this long (TUI craft spec §1.6: elapsed time only after 5 s). */
+const SHOW_DURATION_FROM_MS = 5_000;
+
+/** What a sent agent-to-agent message is called, when the person asks to see those (TUI craft spec §6). */
+export const SENT_TO_AGENT_LABEL = "Sent to the other agent";
 
 const SGR_PATTERN = /\x1b\[([0-9;]*)m/g;
 
@@ -358,17 +369,22 @@ export class IPythonCellComponent implements Component {
 			return cached;
 		}
 
-		// C02 (canvas round 2): a cell that runs one shell command is drawn as the canvas draws a tool call ("● Read …",
-		// "● Search …", "● Bash …" with its first line of output), collapsed; expanding shows the cell as before.
+		// C02 (canvas round 2): a cell that runs one shell command is drawn as a tool call ("✓ Read …",
+		// "✓ Searched for …", "✓ Ran …" with its first line of output), collapsed; expanding shows the cell as before.
 		// Only once it is done: while it runs it keeps its live tail, and a failure keeps its error name and traceback.
 		const canvasRow = this.state.expanded || this.statusKind(details) !== "done" ? undefined : this.toolRow(details);
-		if (canvasRow) return this.renderCache.set(safeWidth, cacheVersion, renderToolRow(canvasRow, "done", safeWidth));
+		if (canvasRow)
+			return this.renderCache.set(
+				safeWidth,
+				cacheVersion,
+				renderToolRow(canvasRow, "done", safeWidth, { showHint: this.state.showExpandHint !== false }),
+			);
 
 		// The top line is identical whether collapsed or expanded — same marker,
 		// counts, duration, and expand hint — so toggling never shifts the layout
 		// or indentation; expanding only attaches code and output below it.
 		// Cached by state version so unrelated repaints don't re-render (flicker).
-		const lines = [truncateToWidth(` ${this.collapsedLine(details)}`, safeWidth, "")];
+		const lines = [truncateToWidth(` ${this.collapsedLine(details, safeWidth - 1)}`, safeWidth, "")];
 		if (details.kernelNotice) {
 			this.addWrapped(lines, OUTPUT_INDENT, theme.fg("warning", details.kernelNotice), safeWidth);
 		}
@@ -404,27 +420,31 @@ export class IPythonCellComponent implements Component {
 		return toolRowOf(command, output, this.state.cwd);
 	}
 
-	private collapsedLine(details: IpythonDetails): string {
+	/**
+	 * The cell's one line (TUI craft spec §6 "Tool rows"): its glyph, what it did in the person's terms ("Read
+	 * textutil.py", "Ran the tests", "Edited textutil.py +5 −1", else "Ran Python"), its time from 5 s, an error's name,
+	 * and the expand key where the chat says it. Never the tool's or the language's name; no line counts (the expanded
+	 * cell shows the code and the output themselves). While it runs, the code's own first line says what is going on.
+	 */
+	private collapsedLine(details: IpythonDetails, width = Number.POSITIVE_INFINITY, pathRoom?: number): string {
 		const code = this.state.code.trimEnd();
-		const isBashCell = parseIpythonBashCell(code) !== undefined;
-		const preview = previewIpythonCode(code);
-		const languageLabel = isBashCell && preview.language !== "bash" ? `bash · ${preview.language}` : preview.language;
-		const parts = [`${this.marker(details)} ${theme.fg("muted", languageLabel)}`];
-
-		if (preview.text) {
-			parts.push(this.highlightInputLine(preview.text, preview.language === "bash"));
-		} else if (!this.state.executionStarted) {
-			parts.push(theme.fg("muted", "waiting for code"));
+		const status = this.statusKind(details);
+		const parts: string[] = [];
+		if (!code && !this.state.executionStarted) {
+			parts.push(`${this.marker(details)} ${theme.fg("muted", "Writing…")}`);
+		} else if (status === "running" || status === "queued") {
+			const preview = previewIpythonCode(code);
+			const live = preview.text
+				? this.highlightInputLine(preview.text, preview.language === "bash")
+				: theme.fg("muted", "Running…");
+			parts.push(`${this.marker(details)} ${live}`);
+		} else {
+			parts.push(`${this.marker(details)} ${theme.fg("text", this.actionWords(details, pathRoom))}`);
 		}
 
-		const counts = this.lineCounts(details);
-		if (counts) {
-			parts.push(theme.fg("muted", counts));
-		}
-
-		const duration = formatToolDuration(details.durationMs);
-		if (duration) {
-			parts.push(theme.fg("muted", duration));
+		if (details.durationMs !== undefined && details.durationMs >= SHOW_DURATION_FROM_MS) {
+			const duration = formatToolDuration(details.durationMs);
+			if (duration) parts.push(theme.fg("muted", duration));
 		}
 
 		const errorName = !this.state.isPartial ? (details.error?.ename ?? details.errorEname) : undefined;
@@ -433,9 +453,54 @@ export class IPythonCellComponent implements Component {
 		}
 
 		if (this.state.showExpandHint !== false) {
-			parts.push(expandCollapseHint("app.tools.expand", this.state.expanded === true));
+			// A cell that edited one file has no summary row: its line says the edits key, which shows the diff.
+			const oneFile = diffsByFile(details.diffs ?? []).size === 1;
+			parts.push(
+				oneFile
+					? detailsHint("app.edits.expand", this.state.editDiffsExpanded === true)
+					: detailsHint("app.tools.expand", this.state.expanded === true),
+			);
 		}
-		return parts.join(theme.fg("dim", " · "));
+		const line = parts.join(theme.fg("dim", " · "));
+		// A one-file edit's line keeps its counts and hint: a long path gives up its middle columns, never the counts.
+		const over = visibleWidth(line) - width;
+		if (over > 0 && pathRoom === undefined && diffsByFile(details.diffs ?? []).size === 1) {
+			const path = this.editedPath(details);
+			return this.collapsedLine(details, width, Math.max(1, visibleWidth(path) - over));
+		}
+		return line;
+	}
+
+	/** The one file a cell edited, as its line says it: relative to the session's folder, symlinks resolved. */
+	private editedPath(details: IpythonDetails): string {
+		const [path] = [...diffsByFile(details.diffs ?? []).keys()];
+		if (!path) return "";
+		return this.state.cwd ? formatFileChangePath(path, this.state.cwd) : path;
+	}
+
+	/**
+	 * What the finished cell did, worded from its code and the files it edited: one file with its counts ("Edited
+	 * app.py +3 −3"), several as how many ("Edited 2 files"), each then on its own "╰─ <file> +N −M" row.
+	 */
+	private actionWords(details: IpythonDetails, pathRoom?: number): string {
+		const options = this.state.cwd ? { cwd: this.state.cwd } : {};
+		const byFile = diffsByFile(details.diffs ?? []);
+		const actions = describePython(this.state.code, options);
+		if (byFile.size === 0) return summarizeActions(actions);
+		const others = actions.filter((action) => action.kind !== "edit");
+		if (byFile.size > 1) return summarizeActions([{ kind: "edit", targets: [`${byFile.size} files`] }, ...others]);
+		const [, edits] = [...byFile][0] ?? ["", []];
+		const counts = edits.reduce(
+			(sum, edit) => {
+				const { diff } = generateDiffString(edit.oldStr, edit.newStr, 4, edit.startLine ?? 1);
+				const each = countChangedLines(diff);
+				return { added: sum.added + each.added, removed: sum.removed + each.removed };
+			},
+			{ added: 0, removed: 0 },
+		);
+		const full = this.editedPath(details);
+		const shown = pathRoom === undefined ? full : truncateToWidth(full, pathRoom, "…");
+		return summarizeActions([{ kind: "edit", targets: [shown] }, ...others], [{ path: shown, ...counts }]);
 	}
 
 	/** Status marker — color carries running/done/error; ✓/✗ once finished. */
@@ -456,37 +521,6 @@ export class IPythonCellComponent implements Component {
 				   two colours. The transcript had two vocabularies for one state. */
 				return theme.fg("dim", "○");
 		}
-	}
-
-	// `↑in ↓out lines` — the "lines" unit disambiguates from the token counts on
-	// the activity line. Output is omitted for edits (the diff shows on expand).
-	private lineCounts(details: IpythonDetails): string | undefined {
-		const bashCell = parseIpythonBashCell(this.state.code);
-		const body = (bashCell?.body ?? this.state.code).split(/\r?\n/);
-		const input = body.filter((line) => line.trim().length > 0).length;
-
-		const hasDiffs = (details.diffs?.length ?? 0) > 0;
-		const sentMessages = details.sentAgentMessages ?? [];
-		const result = isAgentMessageDelivery(details.result, sentMessages) ? undefined : details.result;
-		const structured = [details.stdout, details.stderr, result, details.backgroundOutput]
-			.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
-			.join("\n");
-		const blocksText = textFromBlocks(this.state.content);
-		const fallback = isAgentMessageDelivery(blocksText, sentMessages) ? "" : blocksText;
-		const outputText = (structured || fallback).trim();
-		const output = hasDiffs || !outputText ? 0 : outputText.split("\n").length;
-
-		const segments: string[] = [];
-		if (input > 0) {
-			segments.push(`↑ ${input}`);
-		}
-		if (output > 0) {
-			segments.push(`↓ ${output}`);
-		}
-		if (segments.length === 0) return undefined;
-		// "↑ 1 lines" read as a typo on the most-repeated row in the transcript.
-		const singular = segments.length === 1 && (input === 1 || output === 1);
-		return `${segments.join(" ")} ${singular ? "line" : "lines"}`;
 	}
 
 	private statusKind(details: IpythonDetails): "error" | "aborted" | "running" | "queued" | "done" {
@@ -525,7 +559,7 @@ export class IPythonCellComponent implements Component {
 		const code = this.state.code.trimEnd();
 		if (!code) {
 			this.addBlank(lines, width);
-			this.addWrapped(lines, OUTPUT_INDENT, theme.fg("muted", "waiting for code"), width);
+			this.addWrapped(lines, OUTPUT_INDENT, theme.fg("muted", "Writing…"), width);
 			return false;
 		}
 
@@ -630,10 +664,10 @@ export class IPythonCellComponent implements Component {
 
 		if (!renderedTextOutput && this.state.isPartial) {
 			startOutput();
-			this.addWrapped(lines, OUTPUT_INDENT, theme.fg("muted", "waiting for output..."), width);
+			this.addWrapped(lines, OUTPUT_INDENT, theme.fg("muted", "Running…"), width);
 		} else if (!renderedTextOutput && this.state.executionStarted && !this.state.argsComplete) {
 			startOutput();
-			this.addWrapped(lines, OUTPUT_INDENT, theme.fg("muted", "waiting for output..."), width);
+			this.addWrapped(lines, OUTPUT_INDENT, theme.fg("muted", "Running…"), width);
 		} else if (
 			!renderedTextOutput &&
 			!traceback &&
@@ -661,7 +695,7 @@ export class IPythonCellComponent implements Component {
 
 		if (backgroundOutput) {
 			startOutput();
-			this.addWrapped(lines, OUTPUT_INDENT, theme.fg("muted", "background output (unattributed)"), width);
+			this.addWrapped(lines, OUTPUT_INDENT, theme.fg("muted", "Output from earlier"), width);
 			this.renderOutputText(lines, width, normalizeErrorDetails(backgroundOutput), "err");
 		}
 
@@ -674,48 +708,46 @@ export class IPythonCellComponent implements Component {
 		}
 	}
 
-	// Summary line per message; expanding shows the message text in a `╰─` gutter
-	// instead of the collapsed preview, matching received agent-message UI.
+	/**
+	 * A message this cell sent to another agent. Nothing the person does depends on it, so the transcript leaves it out
+	 * (TUI craft spec §6); with agent messages shown, it is "◆ Sent to the other agent" and the message under it.
+	 */
 	private renderSentAgentMessages(lines: string[], width: number, messages: readonly SentAgentMessageDisplay[]): void {
+		if (!this.state.agentMessagesExpanded) return;
 		for (const message of messages) {
-			const label = message.deliveryStatus === "delivered" ? "Agent message sent" : "Agent message queued";
-			const recipient = formatAgentMessageParticipant("sent", message.receiverRole, message.target);
-			if (this.state.agentMessagesExpanded) {
-				this.addBlank(lines, width);
-				this.addPlain(
-					lines,
-					truncateToWidth(agentMessageSummaryLine(label, recipient), Math.max(1, width - 1), "…"),
-				);
-				for (const bodyLine of agentMessageBodyLines(message.message, width)) {
-					lines.push(bodyLine);
-				}
-				continue;
-			}
-			const prefixWidth = visibleWidth(`◆ ${label} · ${recipient} · `);
-			const preview = agentMessagePreview(prefixWidth, message.message);
+			this.addBlank(lines, width);
 			this.addPlain(
 				lines,
-				truncateToWidth(agentMessageSummaryLine(label, recipient, preview), Math.max(1, width - 1), "…"),
+				truncateToWidth(
+					`${theme.fg("accent", "◆")} ${theme.fg("muted", SENT_TO_AGENT_LABEL)}`,
+					Math.max(1, width - 1),
+					"…",
+				),
 			);
+			for (const bodyLine of agentMessageBodyLines(message.message, width)) {
+				lines.push(bodyLine);
+			}
 		}
 	}
 
-	// The `╰─ <path> +N -M` summary line renders in both states; ctrl+j only
-	// attaches or removes the indented diff rows underneath it.
+	/**
+	 * A cell that edited one file names it once, with its counts, on the cell's own line ("✓ Edited app.py +3 −3"), so
+	 * no `╰─ app.py +3 −3` row repeats it; the edits key only attaches or removes the diff rows under that line. A cell
+	 * that edited several files says how many on its line, and each file's `╰─ <path> +N −M` row says which.
+	 */
 	private renderDiffs(lines: string[], width: number, diffs: readonly DiffDisplay[], hasCode: boolean): void {
-		const diffsByPath = new Map<string, DiffDisplay[]>();
-		for (const diff of diffs) {
-			const existing = diffsByPath.get(diff.path);
-			if (existing) existing.push(diff);
-			else diffsByPath.set(diff.path, [diff]);
-		}
+		const diffsByPath = diffsByFile(diffs);
+		const several = diffsByPath.size > 1;
+		if (!several && !this.state.editDiffsExpanded) return;
 		if (hasCode) {
 			this.addPlain(lines, "");
 		}
 		let index = 0;
 		for (const [path, edits] of diffsByPath) {
 			index += 1;
-			this.renderFileDiff(lines, width, path, edits, index === diffsByPath.size);
+			// §6: the expand key is said once, on the latest tool row's last summary line.
+			const last = index === diffsByPath.size && this.state.showExpandHint !== false;
+			this.renderFileDiff(lines, width, path, edits, last, several);
 		}
 	}
 
@@ -725,6 +757,7 @@ export class IPythonCellComponent implements Component {
 		path: string,
 		edits: readonly DiffDisplay[],
 		showHint: boolean,
+		summary: boolean,
 	): void {
 		const language = getLanguageFromPath(path);
 		// Diff rows align with the summary line's text column (after the `╰─ ` gutter).
@@ -750,11 +783,11 @@ export class IPythonCellComponent implements Component {
 			}
 		});
 
-		// Unlike the ctrl+o hint (latest tool row only), the ctrl+j hint renders on
-		// every tool row, matching the thinking and agent-message hints. Within a
-		// row it renders once, on the last file's summary line (showHint).
-		const hint = showHint ? this.state.editDiffsExpanded === true : undefined;
-		lines.push(formatFileChangeSummaryLine(path, this.state.cwd, { added, removed }, hint, width));
+		// Within a row the edits key renders once, on the last file's summary line (showHint).
+		if (summary) {
+			const hint = showHint ? this.state.editDiffsExpanded === true : undefined;
+			lines.push(formatFileChangeSummaryLine(path, this.state.cwd, { added, removed }, hint, width));
+		}
 
 		for (const row of rows) {
 			lines.push(row);
@@ -829,4 +862,15 @@ export class IPythonCellComponent implements Component {
 	private addPlain(lines: string[], text: string): void {
 		lines.push(` ${text}`);
 	}
+}
+
+/** A cell's edits grouped by the file they changed, in the order the cell changed them. */
+function diffsByFile(diffs: readonly DiffDisplay[]): Map<string, DiffDisplay[]> {
+	const byPath = new Map<string, DiffDisplay[]>();
+	for (const diff of diffs) {
+		const existing = byPath.get(diff.path);
+		if (existing) existing.push(diff);
+		else byPath.set(diff.path, [diff]);
+	}
+	return byPath;
 }

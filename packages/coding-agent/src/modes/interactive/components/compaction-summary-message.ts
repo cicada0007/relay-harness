@@ -2,7 +2,7 @@ import { Markdown, type MarkdownTheme, Spacer, Text } from "@relay/tui";
 import type { CompactionSummaryMessage } from "../../../core/messages.js";
 import { getMarkdownTheme, theme } from "../theme/theme.js";
 import { customMessageLabel, ExpandableCustomMessageBox } from "./expandable-custom-message.js";
-import { expandCollapseHint } from "./keybinding-hints.js";
+import { detailsHint, saysDetailsHint } from "./keybinding-hints.js";
 
 /** Compaction summary card: full markdown summary when expanded. */
 export class CompactionSummaryMessageComponent extends ExpandableCustomMessageBox {
@@ -37,7 +37,7 @@ export class CompactionSummaryMessageComponent extends ExpandableCustomMessageBo
 			const focus = instructions ? ` · focus: ${instructions}` : "";
 			this.addChild(
 				new Text(
-					`${theme.fg("customMessageText", `Compacted from ${tokenStr} tokens${focus}`)} ${expandCollapseHint("app.tools.expand", false)}`,
+					`${theme.fg("customMessageText", `Compacted from ${tokenStr} tokens${focus}`)}${saysDetailsHint("app.tools.expand", this) ? `${theme.fg("dim", " · ")}${detailsHint("app.tools.expand", false)}` : ""}`,
 					0,
 					0,
 				),

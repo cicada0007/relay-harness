@@ -10,7 +10,7 @@ import {
 	relayTaskEstimateUsd,
 } from "../src/index.js";
 import { streamBedrock } from "../src/providers/amazon-bedrock.js";
-import { relayModelsStreams } from "../src/providers/relay-models.js";
+import { relayModelsStreams, toRelayFailure } from "../src/providers/relay-models.js";
 import type { Context, Model } from "../src/types.js";
 import { type FakeGateway, startFakeGateway } from "./relay-gateway-fake.js";
 
@@ -327,7 +327,7 @@ describe("the roster", () => {
 			balance: 1.5,
 		});
 		expect(relayModelsErrorFrom(429, {}).code).toBe("rate_limited");
-		expect(relayModelsErrorFrom(500, "oops").code).toBe("unknown");
+		expect(relayModelsErrorFrom(500, "oops").code).toBe("service_error"); // 25 Nov 2026: a 5xx that is not a gateway answer
 	});
 });
 
@@ -363,5 +363,20 @@ describe("prompt caching (D-117)", () => {
 		});
 		await streamRelayModels(model(gateway.base), { ...context, systemPrompt: "You code." }, { apiKey: "t" }).result();
 		expect(JSON.stringify(gateway.requests[1]?.body)).toContain("cachePoint");
+	});
+});
+
+describe("the gateway failing outright (25 Nov 2026)", () => {
+	it("reads Cloudflare's HTML 500, which the SDK fails to parse, as a retryable service error with a plain line", () => {
+		// What the SDK threw live: the HTML page read as JSON, with the HTTP response on the hidden $response field.
+		const parse = Object.assign(new SyntaxError('JSON Parse error: Unexpected identifier "error"'), {
+			$response: { statusCode: 500 },
+		});
+		const failure = toRelayFailure(parse, "glm-4.7") as Error & { kind?: string; details?: Record<string, unknown> };
+		expect(failure.message).toBe("Relay's model service had an error (HTTP 500). Relay tries again in a moment.");
+		expect(JSON.stringify(failure)).toContain("relay:service_error");
+		// A parse error with no status is still the SDK's own (nothing to say about the service).
+		const bare = new SyntaxError("JSON Parse error");
+		expect(toRelayFailure(bare, "glm-4.7")).toBe(bare);
 	});
 });

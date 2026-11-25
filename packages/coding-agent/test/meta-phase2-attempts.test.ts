@@ -299,9 +299,9 @@ describe("a queue task starts one attempt, and the next only after the first fai
 		const { task } = await run({ a1: worker("a1", "41"), a2: worker("a2", "42") });
 		const text = committedReport(kit, task);
 		expect(text).toContain(
-			"t0001 was worked by 2 attempts, one after another, each in its own copy of the repository: a later one started only because the one before it failed Relay's own checks, and a2's change was kept.",
+			"t0001 had 2 tries, one after another, each in its own copy of the repository: a later one started only because the one before it failed Relay's own checks, and a2's change was kept.",
 		);
-		expect(text).not.toContain("attempts at once, each");
+		expect(text).not.toContain("tries at once, each");
 	});
 
 	it("starts the second attempt when the first changed nothing", async () => {

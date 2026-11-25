@@ -17,6 +17,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { claudePlanConfirmLines, signInToClaudePlan } from "../src/core/claude-plan/auth.js";
 import { KeybindingsManager } from "../src/core/keybindings.js";
+import { planTaskRuleShortWords, weeklyReserveWords } from "../src/core/plan-usage/words.js";
 import { startUnattendedRun } from "../src/core/queue/control.js";
 import { buildAttemptPrompt, personRulesText } from "../src/core/queue/task-runner.js";
 import { howATaskRuns } from "../src/modes/interactive/components/onboarding-agents-panel.js";
@@ -35,7 +36,6 @@ import {
 import { dontShare, TELEMETRY_CHOICES } from "../src/modes/interactive/onboarding-prefs.js";
 import { formatGreenLine } from "../src/modes/interactive/onboarding-repo.js";
 import { shortWelcomeLine, welcomeLines } from "../src/modes/interactive/onboarding-stepper.js";
-import { planShareStatusLabel } from "../src/modes/interactive/onboarding-steps.js";
 import { PythonWarmup } from "../src/modes/interactive/python-ready.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
 import { formatMissingRipgrepMessage } from "../src/utils/tools-manager.js";
@@ -309,10 +309,12 @@ describe("5 · a plan's budget is a share of it; dollars only with an API key", 
 		});
 		expect(plan[1]).toEqual([
 			"Task      Resolve the TODO in round.js",
-			"Proof     your own checks must pass: npm run test (green on main just now)",
-			"At most   25% of your 5-hour window, keeping 20% of the week · it works while this terminal is open",
+			"Checks    your own checks must pass: npm run test (green on main just now)",
+			"Limit     a task pauses at 25% of a 5-hour window · Relay keeps 20% of each week for you · it works while this terminal is open",
 		]);
-		expect(planShareStatusLabel()).toBe("task 25% of 5h · 20% wk kept");
+		// Tui-craft-spec §6: the rule and the reserve in the shared words, never "wk kept"; the status line no longer says them.
+		expect(planTaskRuleShortWords()).toBe("pauses at 25% of 5h");
+		expect(weeklyReserveWords()).toBe("keeps 20% of each week for you");
 	});
 });
 
@@ -349,7 +351,7 @@ describe("6 · first-run lines wrap; none is cut with ...", () => {
 		for (const meta of [true, false]) {
 			const how = howATaskRuns(meta);
 			for (const row of how.diagram) expect(visibleWidth(row)).toBeLessThanOrEqual(92);
-			expect(how.narrow.join(" ")).toContain("proven ✓ or proof failed ✗");
+			expect(how.narrow.join(" ")).toContain("✓ done or ✗ checks failed");
 		}
 	});
 });
@@ -395,7 +397,7 @@ describe("8 · the receipt: the repo's own command, setup's files left out, and 
 				{ startedAt: 0, gates: [{ command: wrapped, exitCode: 0 }], diff: { files: 1, added: 2, deleted: 2 } },
 			],
 		} as unknown as Task;
-		expect(formatFirstTaskReceipt(task)).toContain("  Proof     ✓ npm run test");
+		expect(formatFirstTaskReceipt(task)).toContain("  Checks    ✓ npm run test");
 	});
 
 	it("leaves a file the task's setup wrote out of the task's commit", async () => {
@@ -468,7 +470,7 @@ describe("12 · the plan names the proof first run found, instead of looking aga
 		const repo = repoWithTodo();
 		const chat = host(repo, { context: { proof: { commands: ["npm run test"], green: true } } });
 		const controller = await toPlan(chat);
-		expect(chat.screen()).toContain("Proof     your own checks must pass: npm run test (green on main just now)");
+		expect(chat.screen()).toContain("Checks    your own checks must pass: npm run test (green on main just now)");
 		expect(chat.screen()).not.toContain("I find how");
 		controller.dispose();
 	});

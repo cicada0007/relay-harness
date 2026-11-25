@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { bedrockProviderModule } from "../../ai/src/bedrock-provider.js";
 import { type FakeAnswer, type FakeGateway, startFakeGateway } from "../../ai/test/relay-gateway-fake.js";
 import type { ToolDefinition } from "../src/core/extensions/types.js";
+import { taskSpendWords } from "../src/core/plan-usage/words.js";
 import { QueueTaskRunner } from "../src/core/queue/task-runner.js";
 import { parsePlan, writePlanCache } from "../src/core/relay-account/plan.js";
 import { saveRelayAccount } from "../src/core/relay-account/store.js";
@@ -24,12 +25,17 @@ import {
 	readTaskLimitSetting,
 	taskLimitUsd,
 	taskLimitWords,
-	taskSpendWords,
 } from "../src/core/relay-credits/limits.js";
-import { higherLimit, planTaskLimitUsd, relayTaskLimit, spendLimitStop } from "../src/core/relay-credits/task-limit.js";
+import {
+	higherLimit,
+	limitStopFor,
+	planTaskLimitUsd,
+	relayTaskLimit,
+	spendLimitStop,
+} from "../src/core/relay-credits/task-limit.js";
 import { relayTaskHeaders, relayTaskKey } from "../src/core/relay-models/registry.js";
 import { taskViewFromRecords } from "../src/core/tasks/from-records.js";
-import { relaySpendStatusLabel } from "../src/modes/interactive/relay-spend-status.js";
+import { statusMoneyWords } from "../src/modes/interactive/relay-spend-status.js";
 
 function git(cwd: string, ...args: string[]): string {
 	return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -127,9 +133,9 @@ describe("the gateway's refusals", () => {
 		expect(taskLimitUsd("team", 5000)).toBe(100);
 		expect(taskLimitWords(NO_TASK_LIMIT_USD)).toBe("no limit");
 		expect(taskLimitWords(5)).toBe("$5.00");
-		expect(taskSpendWords(1.8, 5)).toBe("task $1.80 of $5");
-		expect(taskSpendWords(0.123, 0.5)).toBe("task $0.12 of $0.50");
-		expect(taskSpendWords(12, NO_TASK_LIMIT_USD)).toBe("task $12.00 · no limit");
+		expect(taskSpendWords(1.8, 5)).toBe("$1.80 of $5 this task");
+		expect(taskSpendWords(0.123, 0.5)).toBe("$0.12 of $0.50 this task");
+		expect(taskSpendWords(12, NO_TASK_LIMIT_USD)).toBe("$12.00 this task, no limit");
 		expect(higherLimit(NO_TASK_LIMIT_USD, "pro")).toBe(NO_TASK_LIMIT_USD);
 	});
 
@@ -522,13 +528,13 @@ describe("a Free task on Relay's models", () => {
 		];
 		const view = taskViewFromRecords({ task: { ...task!, status: "running" }, repo: { name: "repo" }, events });
 		expect(view.relaySpend).toEqual({ usd: last.costUsd, limitUsd: 0.5 });
-		expect(relaySpendStatusLabel([view], "limit $0.50 a task", () => 0.5)).toBe(
-			`task $${last.costUsd.toFixed(2)} of $0.50`,
-		);
-		// Once it is not running, the line goes back to the plan's limit.
+		const money = (views: (typeof view)[]) =>
+			statusMoneyWords({ mode: "relay", views, balance: 9.55, sessionCostUsd: undefined });
+		expect(money([view])).toBe(`$${last.costUsd.toFixed(2)} of $0.50 this task · $9.55 credits`);
+		// Once it is not running, the line goes back to the credits alone.
 		const ended = taskViewFromRecords({ task: task!, repo: { name: "repo" }, events });
 		expect(ended.relaySpend).toBeUndefined();
-		expect(relaySpendStatusLabel([ended], "limit $0.50 a task", () => 0.5)).toBe("limit $0.50 a task");
+		expect(money([ended])).toBe("$9.55 credits");
 	});
 
 	/** This machine's plan as the site last said it, for the account the suite signed in. */
@@ -609,5 +615,24 @@ describe("a Free task on Relay's models", () => {
 		expect(task?.stop).toMatchObject({ kind: "out-of-credits", next: `relay topup && relay retry ${task?.id}` });
 		expect(task?.stop?.cause).toContain("Credits refill on Dec 17.");
 		expect(git(repo, "ls-tree", "-r", "--name-only", task?.branch ?? "")).toContain("first.txt");
+	});
+});
+
+describe("which limit stopped a try (25 Nov 2026)", () => {
+	const base = { taskId: "t0001", branch: "relay/t0001-relay", plan: "pro" as const };
+	it("names this run's cap when that is what stopped it, never the task's larger limit", () => {
+		const stop = limitStopFor({ ...base, spent: 0.47, tryLimit: 0.47, taskLimit: 5, gatewaySaid: false });
+		expect(stop.cause).toContain("It used the $0.47 this run of the queue could spend on it");
+		expect(stop.cause).not.toContain("$5.00");
+		expect(stop.kind).toBeUndefined();
+		expect(stop.next).toBe("relay retry t0001");
+	});
+	it("names the task's limit when it was reached, or when the gateway said so", () => {
+		expect(limitStopFor({ ...base, spent: 5, tryLimit: 5, taskLimit: 5, gatewaySaid: false }).kind).toBe(
+			"spend-limit",
+		);
+		const said = limitStopFor({ ...base, spent: 0.2, tryLimit: 0.47, taskLimit: 5, gatewaySaid: true });
+		expect(said.kind).toBe("spend-limit");
+		expect(said.cause).toContain("$5.00");
 	});
 });

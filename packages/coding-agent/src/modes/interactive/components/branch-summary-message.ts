@@ -1,7 +1,7 @@
 import { Box, Markdown, type MarkdownTheme, Spacer, Text } from "@relay/tui";
 import type { BranchSummaryMessage } from "../../../core/messages.js";
 import { getMarkdownTheme, theme } from "../theme/theme.js";
-import { expandCollapseHint } from "./keybinding-hints.js";
+import { detailsHint, saysDetailsHint } from "./keybinding-hints.js";
 
 /**
  * Component that renders a branch summary message with collapsed/expanded state.
@@ -46,7 +46,7 @@ export class BranchSummaryMessageComponent extends Box {
 		} else {
 			this.addChild(
 				new Text(
-					`${theme.fg("customMessageText", "Branch summary")} ${expandCollapseHint("app.tools.expand", false)}`,
+					`${theme.fg("customMessageText", "Branch summary")}${saysDetailsHint("app.tools.expand", this) ? `${theme.fg("dim", " · ")}${detailsHint("app.tools.expand", false)}` : ""}`,
 					0,
 					0,
 				),

@@ -302,7 +302,7 @@ describe("relay init (REPO-04)", () => {
 		expect(shown.questions[0]).toBe("Which? [1] ");
 		expect(shown.questions[1]).toContain("Set it up now?");
 		expect(shown.questions[2]).toBe(
-			"Commit .relay/blueprint.yaml on main, so teammates and CI use the same commands? Only that file is committed, and nothing is pushed.",
+			"Save the test setup to .relay/blueprint.yaml on main so your team and CI use it too? Commits only that file, pushes nothing.   y yes · n no",
 		);
 		expect(existsSync(join(repo, ".relay", "blueprint.yaml"))).toBe(true);
 		expect(existsSync(reposDir)).toBe(false);

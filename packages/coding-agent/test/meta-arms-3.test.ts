@@ -600,7 +600,7 @@ describe("an arm still working when another attempt is proven is stopped (round 
 		// What it did so far is still there, and said how it ended.
 		expect(second?.diff).toContain("a2.txt");
 		expect(lines).toContain("t0001 arm a2 (Relay, its own model) was stopped: another attempt, a1, was proven first");
-		expect(armRows(attempts, "a1")[1]?.words.ending).toBe("stopped: another attempt was proven first");
+		expect(armRows(attempts, "a1")[1]?.words.ending).toBe("stopped: another try passed first");
 	});
 
 	it("checks the stand-in's attempts as they end, and picks with those checks", async () => {
@@ -640,7 +640,7 @@ describe("an arm still working when another attempt is proven is stopped (round 
 		]);
 		expect(pick.picked).toBe("a2");
 		expect(checked).toEqual(["a2", "a3"]);
-		expect(pick.reason).toContain("a1 was stopped before it finished, as another attempt was proven first");
+		expect(pick.reason).toContain("a1 was stopped before it finished, as another try passed first");
 	});
 
 	it("counts a run with a superseded arm for its whole set of arms, neither for nor against that arm", () => {
@@ -773,7 +773,7 @@ describe("a queue run that stops the other arms once one is proven (round 3)", (
 		expect(picked?.picked).toBe("a1");
 		expect(picked?.attempts.map((row) => [row.arm, row.words.ending])).toEqual([
 			["a1", "finished"],
-			["a2", "stopped: another attempt was proven first"],
+			["a2", "stopped: another try passed first"],
 		]);
 	});
 });
@@ -847,7 +847,7 @@ describe("nothing proven after the repair try: an honest stop, work kept (round 
 		expect(summary.verified).toBe(0);
 		const [task] = (await store.read()).tasks;
 		const patch = join(stateDir, "meta", "best", "t0001.patch");
-		const sentence = `Relay made 2 attempts at once (Relay), but none was handed over: the closest, a2's, still fails \`test "$(cat answer.txt)" = 42\`, and its work is kept on the local branch relay/t0001/best-attempt (never pushed) and in ${patch}.`;
+		const sentence = `Relay made 2 tries at once (Relay), but none was handed over: the closest, a2's, still fails \`test "$(cat answer.txt)" = 42\`, and its work is kept on the local branch relay/t0001/best-attempt (never pushed) and in ${patch}.`;
 		expect(task?.history[0]?.detail).toContain("no attempt was good enough to hand over: ");
 		expect(task?.history[0]?.detail).toContain(sentence);
 		expect(lines).toContain(`t0001 ${sentence}`);
@@ -897,7 +897,9 @@ describe("nothing proven after the repair try: an honest stop, work kept (round 
 		});
 		expect(kept).toEqual({
 			sentence:
-				"Relay made one attempt with Codex, but none was handed over, as none changed anything that could be checked, so there is no work to keep.",
+				"Relay made one try with Codex, but none was handed over, as none changed anything that could be checked, so there is no work to keep.",
+			// Rewrite 8: what failed, in the person's words, for the stopped card; "tries" only when there was more than one.
+			cause: "nothing was changed that could be checked",
 		});
 		expect(git(repo, "branch", "--list", "relay/t0002/best-attempt")).toBe("");
 	});

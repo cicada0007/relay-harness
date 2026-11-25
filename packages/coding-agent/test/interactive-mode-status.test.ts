@@ -3396,7 +3396,7 @@ describe("InteractiveMode tray goal label", () => {
 		};
 	}
 
-	test("shows active goals in the lower tray without an objective", () => {
+	test("shows active goals in the lower tray as what is worked toward, a long objective cut short", () => {
 		const fakeThis = Object.create(InteractiveMode.prototype) as TrayLabelHarness;
 		fakeThis.heartbeatCatalog = [];
 		fakeThis.subagentSnapshots = new Map<string, never>();
@@ -3415,7 +3415,10 @@ describe("InteractiveMode tray goal label", () => {
 		};
 		fakeThis.uiServices = { getContextUsage: () => undefined };
 
-		expect(getTrayContextLabel.call(fakeThis)).toBe("Pursuing goal (1m 05s)");
+		// 25 Nov 2026: "Working toward: <goal>", never "Pursuing goal".
+		expect(getTrayContextLabel.call(fakeThis)).toBe(
+			"Working toward: a long objective that should not render… (1m 05s)",
+		);
 	});
 
 	test("shows active goals in the lower tray, without the token count (T00)", () => {
@@ -3438,7 +3441,7 @@ describe("InteractiveMode tray goal label", () => {
 		fakeThis.uiServices = { getContextUsage: () => undefined };
 
 		// T00 (canvas home, 30 Oct 2026): the bottom rows carry no token count; the goal stays.
-		expect(getTrayContextLabel.call(fakeThis)).toBe("Pursuing goal (1m 05s)");
+		expect(getTrayContextLabel.call(fakeThis)).toBe("Working toward: finish the task (1m 05s)");
 	});
 
 	test("combines active goals and active heartbeats in one lower-tray label, without the token count (T00)", () => {
@@ -3461,7 +3464,10 @@ describe("InteractiveMode tray goal label", () => {
 		};
 		fakeThis.uiServices = { getContextUsage: () => undefined };
 
-		expect(getTrayContextLabel.call(fakeThis)).toBe("Pursuing goal (1m 05s) · 1 heartbeat");
+		// 25 Nov 2026: a heartbeat is said as what it is, a repeating instruction.
+		expect(getTrayContextLabel.call(fakeThis)).toBe(
+			"Working toward: finish the task (1m 05s) · 1 repeating instruction",
+		);
 	});
 
 	test("omits the usage segment when token count is unknown", () => {
@@ -3483,7 +3489,34 @@ describe("InteractiveMode tray goal label", () => {
 		};
 		fakeThis.uiServices = { getContextUsage: () => undefined };
 
-		expect(getTrayContextLabel.call(fakeThis)).toBe("Pursuing goal (1m 05s)");
+		expect(getTrayContextLabel.call(fakeThis)).toBe("Working toward: finish the task (1m 05s)");
+	});
+
+	test("a goal that reached its budget is paused at its limit, never 'budget limited'", () => {
+		const fakeThis = Object.create(InteractiveMode.prototype) as TrayLabelHarness;
+		fakeThis.heartbeatCatalog = [
+			{ job: createHeartbeat("active") },
+			{ job: { ...createHeartbeat("paused"), id: "heartbeat-2" } },
+		];
+		fakeThis.subagentSnapshots = new Map<string, never>();
+		fakeThis.connectionState = {
+			activeSessionId: "active-1",
+			sessionId: "session-1",
+			goal: {
+				active: false,
+				status: "budget_limited",
+				objective: "finish the task",
+				tokensUsed: 0,
+				timeUsedSeconds: 65,
+				continuationsUsed: 1,
+			} satisfies GoalState,
+			contextUsage: undefined,
+		};
+		fakeThis.uiServices = { getContextUsage: () => undefined };
+
+		expect(getTrayContextLabel.call(fakeThis)).toMatch(
+			/^Goal paused at its limit \(1m 05s\) · 2 repeating instructions · 1 paused/u,
+		);
 	});
 });
 

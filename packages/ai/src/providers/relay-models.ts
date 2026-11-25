@@ -274,7 +274,7 @@ function failureOf(typed: RelayModelsError): StreamFailureError {
 			? "auth"
 			: code === "rate_limited"
 				? "rate_limit"
-				: code === "model_unavailable"
+				: code === "model_unavailable" || code === "service_error"
 					? "server_error"
 					: // Credits, a plan's tier, a task's limit, models switched off or busy for the day: no short wait lifts them.
 						"quota";

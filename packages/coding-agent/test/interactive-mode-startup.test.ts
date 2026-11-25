@@ -30,15 +30,18 @@ describe("InteractiveMode startup hints", () => {
 				messageCount,
 				isStreaming: false,
 			},
-			// Decision 4: the tray shows a dollar cap only on an API key.
 			budgetOnPlan: () => false,
-			spendCapLabel: undefined as string | undefined,
-			// The chat's own provider is connected; Relay's models are off unless a test turns them on.
+			// The chat's own provider is connected with a key; Relay's models are off unless a test turns them on.
 			modelRegistry: {
 				hasConfiguredAuth: () => true,
 				getRelayModelsState: () => ({ on: false, why: "off in this test" }),
+				authStorage: { get: () => ({ type: "api_key" }) },
 			},
 			relayModelsOnRead: { at: Number.MAX_SAFE_INTEGER, on: false },
+			// The credits as this machine last read them; none unless a test sets some.
+			statusCreditsBalance: (): number | undefined => undefined,
+			sessionCostUsd: undefined as number | undefined,
+			creditsPeak: 0,
 		};
 		Object.setPrototypeOf(mode, InteractiveMode.prototype);
 		return mode;
@@ -118,35 +121,87 @@ describe("InteractiveMode startup hints", () => {
 		}
 	});
 
-	it("T00 (canvas home, 30 Oct 2026): the tray names no model, effort or shortcuts; only a dollar cap on an API key", () => {
+	it("T00 and tui-craft-spec §6: the line above the status line names no model, shortcuts or money", () => {
 		const mode = createMode();
 		const label = () => stripAnsi(Reflect.get(InteractiveMode.prototype, "getTrayLocationLabel").call(mode));
 
 		expect(label()).toBe("");
-		mode.spendCapLabel = "cap $25 a task";
-		expect(label()).toBe("cap $25 a task");
+		// One fact, one place: the money is the status line's, never "cap $25 a task" or "limit $5 a task" above it.
 		mode.budgetOnPlan = () => true;
 		expect(label()).toBe("");
+		// Where a helper agent sits, in plain words, never "depth 2".
+		Object.assign(mode.options, { sessionDepth: 2 });
+		expect(label()).toBe("a helper, 2 levels down");
+		Object.assign(mode.options, { sessionDepth: 1 });
+		expect(label()).toBe("a helper agent");
 	});
 
-	it("says Relay's limit, never the own-provider cap, when nothing is connected and Relay's models are on (20 Nov 2026)", () => {
-		const mode = createMode();
-		const label = () => stripAnsi(Reflect.get(InteractiveMode.prototype, "getTrayLocationLabel").call(mode));
-		mode.spendCapLabel = "cap $25 a task";
-		// A model of the person's own that is not connected, and Relay's models on (read from the files, as a window whose
-		// registry was read before the first run signed in does).
-		mode.modelRegistry.hasConfiguredAuth = () => false;
-		mode.relayModelsOnRead = { at: Number.MAX_SAFE_INTEGER, on: true };
-		expect(label()).toMatch(/^limit \$[\d.]+ a task$/);
-		// The registry says on, and the chat has no model at all yet.
-		Object.assign(mode.connectionState, { model: undefined });
-		mode.relayModelsOnRead = { at: Number.MAX_SAFE_INTEGER, on: false };
-		mode.modelRegistry.getRelayModelsState = () => ({ on: true }) as never;
-		expect(label()).toMatch(/^limit \$[\d.]+ a task$/);
-		// The person's own provider, connected: their cap.
-		Object.assign(mode.connectionState, { model: { name: "test-model", provider: "anthropic" } });
-		mode.modelRegistry.hasConfiguredAuth = () => true;
-		expect(label()).toBe("cap $25 a task");
+	describe("the status line's money (tui-craft-spec §1.7, §6; 25 Nov 2026)", () => {
+		const money = (mode: object, views?: unknown[]) =>
+			stripAnsi(Reflect.get(InteractiveMode.prototype, "statusMoney").call(mode, views) ?? "");
+		const moneyMode = (mode: object) => Reflect.get(InteractiveMode.prototype, "statusMoneyMode").call(mode);
+		const running = (usd: number, limitUsd: number) => ({ state: "running", relaySpend: { usd, limitUsd } });
+
+		it("on Relay's models: idle, the credits; while a task runs, its spend against its limit, then the credits", () => {
+			const mode = createMode();
+			Object.assign(mode.connectionState, { model: { name: "Relay small", id: "small", provider: "relay" } });
+			mode.statusCreditsBalance = () => 9.55;
+			expect(money(mode)).toBe("$9.55 credits");
+			expect(money(mode, [running(1.8, 5)])).toBe("$1.80 of $5 this task · $9.55 credits");
+			// No limit is said as such, never "no limit a task".
+			expect(money(mode, [running(1.8, 10_000)])).toBe("$1.80 this task, no limit · $9.55 credits");
+			// Credits not read yet: the task's half alone, and nothing at all when idle.
+			mode.statusCreditsBalance = () => undefined;
+			expect(money(mode, [running(1.8, 5)])).toBe("$1.80 of $5 this task");
+			expect(money(mode)).toBe("");
+		});
+
+		it("on a key: what the chat cost at list price, and never a credits figure beside it", () => {
+			const mode = createMode();
+			Object.assign(mode.connectionState, { model: { name: "Sonnet", id: "sonnet", provider: "anthropic" } });
+			mode.statusCreditsBalance = () => 27.4;
+			expect(money(mode)).toBe("");
+			mode.sessionCostUsd = 0.42;
+			expect(money(mode)).toBe("$0.42 at list price");
+			expect(money(mode, [running(1.8, 5)])).toBe("$0.42 at list price");
+		});
+
+		it("on a Claude or ChatGPT plan: nothing in dollars; the plan meter is the phrase", () => {
+			const mode = createMode();
+			Object.assign(mode.connectionState, { model: { name: "Opus", id: "opus", provider: "claude-plan" } });
+			mode.statusCreditsBalance = () => 9.55;
+			mode.sessionCostUsd = 0.42;
+			expect(moneyMode(mode)).toBe("plan");
+			expect(money(mode)).toBe("");
+		});
+
+		it("says nothing before the model is known, and never flips between plan and credit words while loading", () => {
+			const mode = createMode();
+			mode.statusCreditsBalance = () => 9.55;
+			mode.sessionCostUsd = 0.42;
+			// 25 Nov 2026: with no model yet the line said "cap $25 a task", then "limit $5 a task" once it loaded.
+			Object.assign(mode.connectionState, { model: undefined });
+			mode.modelRegistry.getRelayModelsState = () => ({ on: true }) as never;
+			expect(money(mode)).toBe("");
+			mode.modelRegistry.getRelayModelsState = () => ({ on: false, why: "off in this test" });
+			expect(money(mode)).toBe("");
+			// The model loads: a provider of the person's own, not connected, with Relay's models on (read from the files, as
+			// a window whose registry was read before the first run signed in does): the credits.
+			Object.assign(mode.connectionState, { model: { name: "Sonnet", id: "sonnet", provider: "anthropic" } });
+			mode.modelRegistry.hasConfiguredAuth = () => false;
+			mode.relayModelsOnRead = { at: Number.MAX_SAFE_INTEGER, on: true };
+			expect(money(mode)).toBe("$9.55 credits");
+			// What was decided for this model holds while the rest settles: a later read of Relay's models does not turn it
+			// into another phrase.
+			mode.relayModelsOnRead = { at: Number.MAX_SAFE_INTEGER, on: false };
+			mode.modelRegistry.getRelayModelsState = () => ({ on: false, why: "off in this test" });
+			expect(money(mode)).toBe("$9.55 credits");
+			// The chat's AI itself changing is no flip: a key connected for it, or another model, is decided afresh.
+			mode.modelRegistry.hasConfiguredAuth = () => true;
+			expect(money(mode)).toBe("$0.42 at list price");
+			Object.assign(mode.connectionState, { model: { name: "Relay small", id: "small", provider: "relay" } });
+			expect(money(mode)).toBe("$9.55 credits");
+		});
 	});
 
 	it("keeps fresh-chat guidance hidden when a mid-turn snapshot still has no committed messages", () => {

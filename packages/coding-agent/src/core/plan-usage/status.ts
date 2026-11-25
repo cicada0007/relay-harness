@@ -1,18 +1,22 @@
 /**
- * THE PLAN METER ON THE STATUS LINE (D-107, simplified 9 Nov 2026 at the founder's request): "claude 6% · codex 0%", one
- * number per provider, the higher of its 5-hour and weekly use. It never names a model and never shows dollars.
+ * THE PLAN METER ON THE STATUS LINE (D-107; worded by tui-craft-spec §6, 25 Nov 2026): "Claude 12% of 5h · ChatGPT 3% of
+ * 5h", one share per plan, of its 5-hour window, in the shared short form (`planShareShortWords`, words.ts). It is the
+ * status line's money while the chat runs on a plan. It never names a model and never shows dollars.
  *
+ * - **The week:** when the week is what is running out (80% or more, and above the 5-hour window), that plan says the
+ *   week instead, "Claude 86% of the week", so the short form never hides a week about to close.
  * - **Escalation:** under 80% quiet, 80–94% amber, 95% and up red. The number is always printed, so colour is never the
- *   only signal. "↻21:00" follows a value of 80% or more that comes from the 5-hour window, the local time it resets.
- * - **When it does not fit:** the ↻ goes, then the providers under 80%, then the meter itself.
+ *   only signal. "↻21:00" follows a 5-hour share of 80% or more, the local time it resets.
+ * - **When it does not fit:** the ↻ goes, then the plans under 80%, then the meter itself.
  * - **A window that has reset** since its reading reads 0%: the plan has opened it again.
- * - **Cloud time** (Foundations §5, R03): " · cloud 9h 12m" last, the Relay plan's cloud time left (under an hour "42m"),
- *   bright, amber at 80% used and red at 95%. It shows only for a person who has cloud time and has used some this month,
- *   and is the first thing to go when the line is short.
+ *
+ * Cloud time is no longer part of the meter: it is its own segment, "4h 55m of cloud time left", shown only while a
+ * cloud run goes or under an hour is left (`cloudTimeSegment`).
  */
 
 import { visibleWidth } from "@relay/tui";
 import type { PlanReading } from "./types.js";
+import { cloudTimeLeftWords, cloudTimeShown, planShareShortWords, planWeekShortWords, weekRunsOut } from "./words.js";
 
 /** How a value is drawn: quiet, amber or red, or dim for the words around it. */
 export type MeterRole = "quiet" | "warn" | "alert" | "dim" | "bright";
@@ -49,20 +53,28 @@ export function resetClock(at: number): string {
 	return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
-function pctText(pct: number): string {
-	return `${Math.round(pct)}%`;
+/** Whether the week is what is running out: 80% or more, and above the 5-hour window's share. */
+function byWeek(values: Values): boolean {
+	return weekRunsOut(values.fiveHour, values.week);
 }
 
+/** The share a plan's row says: its 5-hour window's, or the week's when the week is what is running out. */
 function highest(values: Values): number {
-	return Math.max(values.fiveHour ?? 0, values.week ?? 0);
+	return byWeek(values) ? (values.week ?? 0) : (values.fiveHour ?? 0);
 }
 
-/** "claude 6%", or "claude 86% ↻21:00" while the 5-hour window is what is running out. */
+/** "Claude 6% of 5h", "Claude 86% of 5h ↻21:00" while the 5-hour window runs out, or "Claude 86% of the week". */
 function renderProvider(values: Values, paint: MeterPaint, withReset: boolean): string {
 	const pct = highest(values);
-	const resets = withReset && pct >= 80 && values.fiveHour === pct ? values.resetsAt : undefined;
+	const week = byWeek(values);
+	const words = week ? planWeekShortWords(values.name, pct) : planShareShortWords(values.name, pct);
+	const number = `${Math.round(Math.max(0, pct))}%`;
+	const at = words.indexOf(number);
+	const resets = withReset && !week && pct >= 80 ? values.resetsAt : undefined;
 	const reset = resets === undefined ? "" : ` ${paint(meterRole(pct), `↻${resetClock(resets)}`)}`;
-	return `${paint("dim", values.name)} ${paint(meterRole(pct), pctText(pct))}${reset}`;
+	const before = paint("dim", words.slice(0, at));
+	const after = paint("dim", words.slice(at + number.length));
+	return `${before}${paint(meterRole(pct), number)}${after}${reset}`;
 }
 
 /**
@@ -71,21 +83,11 @@ function renderProvider(values: Values, paint: MeterPaint, withReset: boolean): 
  */
 export function formatPlanMeter(
 	readings: readonly PlanReading[],
-	options: { columns: number; room?: number; now?: number; paint?: MeterPaint; cloud?: CloudTime },
+	options: { columns: number; room?: number; now?: number; paint?: MeterPaint },
 ): string {
 	const paint = options.paint ?? plain;
 	const room = options.room ?? options.columns;
-	const meter = providersMeter(readings, { ...options, paint, room });
-	const cloud = cloudSegment(options.cloud, paint);
-	if (!cloud || room <= 0) return meter;
-	const separator = paint("dim", " · ");
-	const withCloud = meter ? `${meter}${separator}${cloud}` : cloud;
-	if (
-		visibleWidth(withCloud) <= room &&
-		meter === providersMeter(readings, { ...options, paint, room: Number.MAX_SAFE_INTEGER })
-	)
-		return withCloud;
-	return meter;
+	return providersMeter(readings, { ...options, paint, room });
 }
 
 /** The Relay plan's cloud minutes this month (`PlanSandbox`). */
@@ -94,21 +96,19 @@ export interface CloudTime {
 	usedMinutes: number;
 }
 
-/** "9h 12m", "9h", "42m" (R03). */
-export function cloudTimeWords(minutes: number): string {
-	const safe = Math.max(0, Math.round(minutes));
-	if (safe < 60) return `${safe}m`;
-	const hours = Math.floor(safe / 60);
-	const rest = safe % 60;
-	return rest === 0 ? `${hours}h` : `${hours}h ${String(rest).padStart(2, "0")}m`;
-}
-
-/** "cloud 9h 12m" with its colour, or undefined when there is no cloud time or none has been used. */
-export function cloudSegment(cloud: CloudTime | undefined, paint: MeterPaint = plain): string | undefined {
-	if (!cloud || !(cloud.availableMinutes > 0) || !(cloud.usedMinutes > 0)) return undefined;
-	const usedPct = (cloud.usedMinutes / (cloud.usedMinutes + cloud.availableMinutes)) * 100;
-	const role = meterRole(usedPct);
-	return `${paint("dim", "cloud")} ${paint(role === "quiet" ? "bright" : role, cloudTimeWords(cloud.availableMinutes))}`;
+/**
+ * "4h 55m of cloud time left" with its colour (amber under an hour, red under ten minutes), or undefined when it is not
+ * worth a place: only while a cloud run is going, or when some is left but less than an hour (`cloudTimeShown`).
+ */
+export function cloudTimeSegment(
+	cloud: CloudTime | undefined,
+	cloudRunGoing: boolean,
+	paint: MeterPaint = plain,
+): string | undefined {
+	if (!cloud || !cloudTimeShown({ leftMinutes: cloud.availableMinutes, cloudRunGoing })) return undefined;
+	const left = cloud.availableMinutes;
+	const role: MeterRole = left < 10 ? "alert" : left < 60 ? "warn" : "dim";
+	return paint(role, cloudTimeLeftWords(left));
 }
 
 function providersMeter(

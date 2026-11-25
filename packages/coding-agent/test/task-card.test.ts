@@ -376,7 +376,8 @@ describe("the card in the chat", () => {
 		expect(text).toMatch(/R4\s+anonymous uploads are limited by IP\s+inferred · src\/api\/upload\.ts:4/u);
 		expect(text).toMatch(/Assumed\s+store is Redis/u);
 		expect(text).toMatch(/Route\s+codex\s+\w+ effort\s+~\d+% of 5h\s+ChatGPT Pro/u);
-		expect(text).toContain("up to 25% of a 5-hour window, then it pauses");
+		// TUI craft spec §6: the rule in one wording, from the plan constant.
+		expect(text).toContain("a task pauses at 25% of a 5-hour window");
 		expect(text).not.toContain("$");
 		const question = lines.find((line) => line.startsWith("?"));
 		expect(question).toMatch(/Y yes {3}n no {3}c chat {3}e edit {3}r route {3}q queue/u);
@@ -636,7 +637,7 @@ describe("the card in the chat", () => {
 		const text = plain(card.render(110)).join("\n");
 		expect(text).toMatch(/Route\s+codex\s+high effort\s+~10% of 5h\s+ChatGPT Pro/u);
 		expect(text).toMatch(/\s+claude\s+opus\s+~15% of 5h\s+Claude Max/u);
-		expect(text).toContain("up to 25% of a 5-hour window each, then it pauses · the second only if the first fails");
+		expect(text).toContain("a task pauses at 25% of a 5-hour window · the second only if the first fails");
 		expect(text).toContain("? Start 2 agents with these requirements?");
 		const handoff = plain(card.render(139)).join("\n");
 		expect(handoff).toContain(

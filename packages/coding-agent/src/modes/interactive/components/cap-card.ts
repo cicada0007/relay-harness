@@ -38,6 +38,7 @@
 import { runningGlyph, wrapTextWithAnsi } from "@relay/tui";
 import { taskRef } from "../../../cli/task-words.js";
 import { APP_NAME } from "../../../config.js";
+import { PLAN_TASK_SHARE_PCT } from "../../../core/plan-usage/budget.js";
 import type { ArmView, PlanProvider, PlanUsage, TaskView } from "../../../core/tasks/view.js";
 import { shortModelName } from "../onboarding-agents.js";
 import { theme } from "../theme/theme.js";
@@ -207,9 +208,11 @@ export class CapCard extends ChatCard {
 		const who = arms.map((arm) => arm.name).join(" and ") || view.name;
 		const at = this.resetWords();
 		const full = usage?.fiveHourPct !== undefined && usage.fiveHourPct >= 99.5;
+		// "your Claude plan" (the fallback's own words) is said once, never "your your Claude plan".
+		const plan = planName.replace(/^your /u, "");
 		const cause = full
-			? `your ${planName} 5-hour window is full, not an error`
-			: `the task used its 25% of your ${planName} 5-hour window, not an error`;
+			? `your ${plan} 5-hour window is full, not an error`
+			: `the task used its ${PLAN_TASK_SHARE_PCT}% of your ${plan} 5-hour window, not an error`;
 		const width = context.width;
 		const after = view.limit?.afterMs === undefined ? "" : ` after ${took(view.limit.afterMs)}`;
 		const lines = [

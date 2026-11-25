@@ -21,6 +21,7 @@ import {
 	isCompactAgentMessageNeighbor,
 } from "../../../src/modes/interactive/components/conversation-components.js";
 import { IPythonCellComponent } from "../../../src/modes/interactive/components/ipython-cell.js";
+import { resetDetailsHints } from "../../../src/modes/interactive/components/keybinding-hints.js";
 import { formatQueuedMessagePreview, InteractiveMode } from "../../../src/modes/interactive/interactive-mode.js";
 import { initTheme } from "../../../src/modes/interactive/theme/theme.js";
 import { createHarness, getMessageText, getUserTexts, type Harness } from "../harness.js";
@@ -472,19 +473,21 @@ describe("ENG-4531 agent message UI", () => {
 	});
 
 	it("renders a compact row and an aligned multiline gutter when expanded", () => {
+		// §6: the key is said once per session; this row is a new session's first.
+		resetDetailsHints();
 		const body = "Reply to your parent with exactly: hi\nThen wait for more work.";
 		const component = new AgentMessageComponent(createAgentSessionMessage(createPayload(body)));
 		const collapsed = render(component);
 
 		expect(collapsed).toContain("◆ Agent message received · from Planner");
-		expect(collapsed).toContain("to expand");
+		expect(collapsed).toContain("shows details");
 		expect(collapsed).not.toContain("Then wait for more work.");
 
 		component.setExpanded(true);
 		const expanded = render(component);
-		expect(expanded).toContain("to collapse");
+		expect(expanded).toContain("hides details");
 		const expandedLines = expanded.split("\n");
-		expect(expandedLines[1]?.trimEnd()).toMatch(/^ ◆ Agent message received · from Planner \(.*to collapse\)$/);
+		expect(expandedLines[1]?.trimEnd()).toMatch(/^ ◆ Agent message received · from Planner · .*hides details$/u);
 		expect(expandedLines.slice(2)).toEqual([
 			" ╰─ Reply to your parent with exactly: hi",
 			"    Then wait for more work.",
@@ -493,7 +496,7 @@ describe("ENG-4531 agent message UI", () => {
 		expect(expanded).not.toContain("Message id:");
 	});
 
-	it("renders sent messages beneath collapsed Python cells", () => {
+	it("leaves sent agent-to-agent messages out of a collapsed cell: nothing the person does depends on them", () => {
 		const component = new IPythonCellComponent({
 			code: 'await agent_message.send("worker-active", "Review shard seven.")',
 			executionStarted: true,
@@ -528,12 +531,9 @@ describe("ENG-4531 agent message UI", () => {
 
 		const rendered = stripAnsi(component.render(120).join("\n"));
 		const lines = rendered.split("\n");
-		expect(lines).toEqual([
-			expect.stringContaining("python"),
-			" ◆ Agent message queued · to child Worker · Review shard seven.",
-			" ◆ Agent message sent · to parent Worker · Continue with shard eight.",
-		]);
-		expect(rendered).not.toContain("Agent message received");
+		expect(lines).toEqual([expect.stringContaining("✓ Ran Python")]);
+		expect(rendered).not.toContain("Review shard seven.");
+		expect(rendered).not.toContain("Agent message");
 	});
 
 	it("expands sent messages to the message text without the delivery metadata", () => {
@@ -572,9 +572,9 @@ describe("ENG-4531 agent message UI", () => {
 		const rendered = stripAnsi(component.render(120).join("\n"));
 		const lines = rendered.split("\n").filter((line) => line.trim().length > 0);
 		expect(lines).toEqual([
-			expect.stringContaining("python"),
+			expect.stringContaining("✓ Ran Python"),
 			expect.stringContaining("await agent_message.send"),
-			" ◆ Agent message sent · to parent Worker",
+			" ◆ Sent to the other agent",
 			" ╰─ Continue with shard eight.",
 			"    Then report back.",
 		]);
@@ -615,7 +615,7 @@ describe("ENG-4531 agent message UI", () => {
 		});
 
 		const rendered = stripAnsi(component.render(120).join("\n"));
-		expect(rendered).toContain(" ◆ Agent message sent · to child Worker");
+		expect(rendered).toContain(" ◆ Sent to the other agent");
 		expect(rendered).toContain("'error': 'session is inactive'");
 	});
 
@@ -676,7 +676,7 @@ describe("ENG-4531 agent message UI", () => {
 		});
 
 		const rendered = stripAnsi(component.render(120).join("\n"));
-		expect(rendered).toContain(" ◆ Agent message sent · to parent Worker");
+		expect(rendered).toContain(" ◆ Sent to the other agent");
 		expect(rendered).toContain(" ╰─ Ping.");
 		expect(rendered).toContain("done");
 	});
@@ -705,7 +705,7 @@ describe("ENG-4531 agent message UI", () => {
 				.render(120)
 				.join("\n"),
 		);
-		expect(agentExpanded).toContain(" ◆ Agent message sent · to parent Worker");
+		expect(agentExpanded).toContain(" ◆ Sent to the other agent");
 		expect(agentExpanded).toContain(" ╰─ Decouple me.");
 		expect(agentExpanded).not.toContain("· Decouple me.");
 
@@ -714,7 +714,9 @@ describe("ENG-4531 agent message UI", () => {
 				.render(120)
 				.join("\n"),
 		);
-		expect(toolExpanded).toContain(" ◆ Agent message sent · to parent Worker · Decouple me.");
+		// Tool output shown, agent messages not: the sent message stays out of the transcript.
+		expect(toolExpanded).toContain('await agent_message.send("Decouple me."');
+		expect(toolExpanded).not.toContain("Sent to the other agent");
 		expect(toolExpanded).not.toContain("╰─");
 	});
 });

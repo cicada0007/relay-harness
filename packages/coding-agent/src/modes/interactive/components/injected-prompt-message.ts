@@ -13,7 +13,7 @@ import {
 	type RlmChildTerminalNoticeDetails,
 } from "../../../core/messages.js";
 import { getMarkdownTheme, theme } from "../theme/theme.js";
-import { expandCollapseHint } from "./keybinding-hints.js";
+import { detailsHint, saysDetailsHint } from "./keybinding-hints.js";
 
 type InjectedPromptDetails =
 	| GoalContextDetails
@@ -126,23 +126,30 @@ export class InjectedPromptMessageComponent extends Container {
 			this.message.customType === RLM_CHILD_FAILURE_CUSTOM_TYPE ||
 			this.message.customType === RLM_CHILD_TERMINAL_NOTICE_CUSTOM_TYPE
 		) {
-			const hint = this.expanded ? "" : ` ${expandCollapseHint("app.tools.expand", false)}`;
-			return theme.fg("muted", "RLM child status") + theme.fg("dim", hint);
+			const hint = this.expanded ? "" : this.detailsHint();
+			return theme.fg("muted", "RLM child status") + hint;
 		}
 
 		const details = this.message.details;
 		const title = goalLabel(details as GoalContextDetails | undefined);
 		const meta = this.metaText();
-		const hint = this.expanded ? "" : ` ${expandCollapseHint("app.tools.expand", false)}`;
-		return theme.fg("muted", title) + meta + theme.fg("dim", hint);
+		const hint = this.expanded ? "" : this.detailsHint();
+		return theme.fg("muted", title) + meta + hint;
+	}
+
+	/** " · Ctrl+O shows details", said once per session (TUI craft spec §6). */
+	private detailsHint(): string {
+		return saysDetailsHint("app.tools.expand", this)
+			? `${theme.fg("dim", " · ")}${detailsHint("app.tools.expand", false)}`
+			: "";
 	}
 
 	private heartbeatHeaderText(): string {
 		const details = this.message.details as HeartbeatPromptDetails | undefined;
 		const pulse = theme.fg("working", "♥");
 		const schedule = theme.fg("muted", heartbeatPromptSchedule(details?.schedule));
-		const hint = this.expanded ? "" : ` ${expandCollapseHint("app.tools.expand", false)}`;
-		return `${pulse} ${theme.fg("muted", "Heartbeat prompt")}${theme.fg("dim", " · ")}${schedule}${theme.fg("dim", hint)}`;
+		const hint = this.expanded ? "" : this.detailsHint();
+		return `${pulse} ${theme.fg("muted", "Heartbeat prompt")}${theme.fg("dim", " · ")}${schedule}${hint}`;
 	}
 
 	private metaText(): string {

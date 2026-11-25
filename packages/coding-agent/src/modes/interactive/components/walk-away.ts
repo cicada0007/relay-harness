@@ -5,22 +5,23 @@
  *     4 tasks                                                           done by ~21:30, with one wait for a limit
  *
  *       ⠹ running   upload-limits           Working · 2 agents · 6m 04s · esc to interrupt
- *                     ⠼ claude  Editing src/middleware/rateLimit.ts · 18.4k tok · Claude 4% of 5h
+ *                     ⠼ claude  Editing src/middleware/rateLimit.ts · Claude 4% of 5h
  *       ◷ waiting   #224 CSV unicode        for your Claude limit to reset at 21:00 · your rule: don't move it to codex
  *       ○ queued    #219 dark mode flicker  next
  *
  *       You can close this window, lock the laptop and go home. Leave it plugged in; Relay keeps it awake.
- *       One ping, here, only when a task is proven, stops, has a question or hits a limit:
- *         relay · upload-limits proven (claude) · PR ready for review
+ *       One ping, here, only when a task is done, stops, has a question or hits a limit:
+ *         relay · upload-limits done (claude) · PR ready for review
  *
  * - The board is this repository's running, waiting and queued tasks, read live from the chat surface (the same
- *   `TaskView`s `relay status` prints); a running task lists its agents with their status word, tokens and share.
+ *   `TaskView`s `relay status` prints); a running task lists its agents with their status word and share (no token count: craft spec §1.6).
  * - The plan projections ("claude 5h 34% → ~78% by 21:00") and the finish time are drawn only when a projection is
  *   given (`WalkAwayOptions.projection`); nothing here guesses one.
  * - Decision 11: the ping is the bell (and the desktop notice) until phone push exists, so the card says "here".
  */
 
-import { type Component, formatCount, formatElapsed, runningGlyph, truncateToWidth, visibleWidth } from "@relay/tui";
+import { type Component, formatElapsed, runningGlyph, truncateToWidth, visibleWidth } from "@relay/tui";
+import { planShareShortWords } from "../../../core/plan-usage/words.js";
 import type { TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
 import { type ArmActivity, workedTaskOf } from "./arm-blocks.js";
@@ -121,11 +122,11 @@ export class WalkAwayCard implements Component {
 			"",
 			`  ${theme.fg("text", "You can close this window, lock the laptop and go home.")} ${theme.fg("muted", "Leave it plugged in; Relay keeps it awake.")}`,
 			// Decision 11: the bell (and the desktop notice) until phone push exists.
-			theme.fg("muted", "  One ping, here, only when a task is proven, stops, has a question or hits a limit:"),
+			theme.fg("muted", "  One ping, here, only when a task is done, stops, has a question or hits a limit:"),
 		);
 		if (running) {
 			lines.push(
-				theme.fg("muted", `    relay · ${running.name} proven${agent ? ` (${agent})` : ""} · PR ready for review`),
+				theme.fg("muted", `    relay · ${running.name} done${agent ? ` (${agent})` : ""} · PR ready for review`),
 			);
 		}
 		return lines.map((line) => truncateToWidth(line, width, ""));
@@ -133,15 +134,14 @@ export class WalkAwayCard implements Component {
 
 	invalidate(): void {}
 
-	/** "⠼ claude  Editing src/middleware/rateLimit.ts · 18.4k tok · Claude 4% of 5h". */
+	/** "⠼ claude  Editing src/middleware/rateLimit.ts · Claude 4% of 5h". */
 	private agentRow(activity: ArmActivity, tick: number, offset: number): string {
 		const { arm } = activity;
 		const { live } = agentRows(activity.entries, arm.name);
 		const doing = live?.kind === "tool" && live.verb !== "Bash" ? `${liveWord(live)} ${live.target}` : liveWord(live);
 		const words = [
 			doing,
-			arm.tokens === undefined ? "" : `${formatCount(arm.tokens)} tok`,
-			arm.usage5hPct === undefined ? "" : `${providerWord(arm.name)} ${Math.round(arm.usage5hPct)}% of 5h`,
+			arm.usage5hPct === undefined ? "" : planShareShortWords(arm.plan?.provider ?? arm.name, arm.usage5hPct),
 		].filter(Boolean);
 		return `${" ".repeat(16)}${theme.fg("working", runningGlyph(tick, { offset }))} ${theme.fg("text", padTo(arm.name, AGENT_COLUMN))}${theme.fg("muted", words.join(" · "))}`;
 	}

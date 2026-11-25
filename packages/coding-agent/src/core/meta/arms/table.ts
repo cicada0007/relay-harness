@@ -90,7 +90,7 @@ export function endingText(ending: ArmEnding, error?: string): string {
 			return "stopped: a person paused the task";
 		case "superseded":
 			// Round 3: stopped while it worked, once another attempt was proven.
-			return "stopped: another attempt was proven first";
+			return "stopped: another try passed first";
 		default: {
 			const why = error?.replace(/\s+/gu, " ").trim();
 			if (!why) return "failed";
@@ -102,7 +102,7 @@ export function endingText(ending: ArmEnding, error?: string): string {
 /** The rows as a Markdown table; the kept arm's cell says `mark` ("kept", or the proof's "picked"). */
 export function armTable(rows: readonly ArmRow[], mark = "kept"): string[] {
 	return [
-		"| Attempt | Harness | Model | How it worked | Where | Ended | Cost | Time |",
+		"| Try | Agent | Model | How it worked | Where | Ended | Cost | Time |",
 		"|---|---|---|---|---|---|---|---|",
 		...rows.map(
 			(row) =>

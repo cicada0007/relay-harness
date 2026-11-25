@@ -12,6 +12,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { headerText, updateNews } from "../../../src/modes/interactive/components/chat-header.js";
 import { HomeBlock } from "../../../src/modes/interactive/components/home-block.js";
 import { initTheme, theme } from "../../../src/modes/interactive/theme/theme.js";
+import { expectRewritten, outsideRewrites, type Rewrites } from "./decision-28.js";
 import { arm, board, header, hostFor, NOW, task } from "./design-data.js";
 import { forceColour, goldenTextRows, loadGolden, roleDifferences, shellLine, textRows } from "./screen.js";
 
@@ -58,6 +59,21 @@ const CONFLICTS = {
 		"decision 13: the T-pages form everywhere ('scriptonia main · 1 running ·  2  need you … ? keys'), not C01's 'scriptonia ⎇ main · 1 working · 2 need you · ? shortcuts'",
 };
 
+/**
+ * Decision 28 (TUI craft spec §6, 25 Nov 2026): the rule a task pauses by in §6's words ("a task pauses at 25% of a
+ * 5-hour window"); each Needs you row with its state's glyph and word ("✗ stopped", "✓ done · tests pass · your CI
+ * passed · ready for your review", never "proven ✓ L2 by codex · Relay's tests + your CI · ready to merge"); the
+ * running row in the board's words and "Checking the work…" for "Verifying codex's final commit"; and the note under
+ * the box without "first run" as a label.
+ */
+const DECISION_28: Rewrites = {
+	4: "│                                          │   #214     Login loops on Safari — ✗ stopped · needs WebKit, not in the sandbox you allowed        │",
+	5: "│               Updated to 0.7             │   PR #231  upload-limits — ✓ done · tests pass · your CI passed · ready for your review            │",
+	8: "│             claude ✓ Claude Max          │   ⠿ stream-exports  working · 6m 10s · Checking the work… · Claude 6% · ChatGPT 4% of 5h           │",
+	10: "│         a task pauses at 25% of 5h       │   What's new in 0.7                                                                                │",
+	16: "  This shows once after an install or an update. Next time, the top is one line:",
+};
+
 function render(): string[] {
 	const width = 145;
 	const host = hostFor(width, 44, VIEWS);
@@ -91,12 +107,12 @@ describe("C01 · Welcome", () => {
 	test("the banner and the note under it are the canvas's rows", () => {
 		const golden = goldenTextRows(loadGolden("C01")).slice(0, 18);
 		const expected = golden.map((row) => row.replace("Claude 6% · codex 4%", "Claude 6% · Codex 4%"));
-		expect(textRows(render()).slice(0, 18)).toEqual(expected);
+		expectRewritten("C01", expected, textRows(render()).slice(0, 18), 0, DECISION_28);
 	});
 
 	test("every run of the banner is in the canvas's colour role", () => {
 		// Row 0 is the person's shell prompt, coloured by their shell, not by Relay.
 		const roles = loadGolden("C01").roles.filter((row) => row.row >= 1 && row.row < 18);
-		expect(roleDifferences(render(), roles)).toEqual([]);
+		expect(outsideRewrites(roleDifferences(render(), roles), DECISION_28)).toEqual([]);
 	});
 });

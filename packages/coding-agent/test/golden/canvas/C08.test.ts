@@ -5,7 +5,8 @@
 
 import { beforeAll, describe, expect, test } from "vitest";
 import { ProvenCard } from "../../../src/modes/interactive/components/proven-card.js";
-import { at, fakeChat, golden, plain, rolesOf, screenDiffs, truecolorTheme } from "./results-kit.js";
+import { aligned, expectRewritten, type Rewrites, rewrittenRows } from "./decision-28.js";
+import { at, fakeChat, golden, normalize, plain, rolesOf, truecolorTheme } from "./results-kit.js";
 import { c08View } from "./results-views.js";
 
 const g = golden("C08");
@@ -20,6 +21,28 @@ const EXCEPTIONS: Record<number, string> = {
 	35: "│ ❯ 1. Review the diff here   4 files, about 2 minutes",
 };
 
+/**
+ * Decision 28 (TUI craft spec §6, 25 Nov 2026): the card says what was checked, never a level ("✓ Done · tests pass ·
+ * ready for your review"); "Not verified" lists only what the checks did not cover, as "Not checked"; the Log row,
+ * "The race", "sandboxes removed" and "understanding the task N%" are gone (the log is behind l); each agent's row says
+ * "tests pass" or "stopped when codex passed", and the plan shares are said once, in the title.
+ */
+const DECISION_28: Rewrites = {
+	9: "●  codex  said done at 07:02 · 4 files · +74 −2 · Relay's check: ✓ tests pass",
+	10: "●  claude  said done at 07:50 · 3 files · +71 · stopped when codex passed before its check",
+	11: "● Relay ran the tests itself, on a clean copy (ctrl+o full transcript)",
+	12: "╭─✓ Done · tests pass · ready for your review · by codex · 9m 04s · ChatGPT 11% · Claude 9% of 5h",
+	20: "│ Not checked   behaviour against your production Redis · traffic above 50 requests/second",
+	23: null,
+	25: "│ Both tries",
+	26: "│  codex     ✓ tests pass   4 files +74 −2   9m 04s   picked   gpt-6.1-sol, as configured",
+	27: "│  claude    ✗ stopped      when codex passed · 1 of 7 checks done · branch kept",
+	28: null,
+	31: "│          relay/upload-limits → main · draft · the test results are in the PR body · CI ⠿ running 1m 12s",
+};
+
+const want = () => g.rows.slice(9, 40).map((row, index) => EXCEPTIONS[9 + index] ?? normalize(row));
+
 function render(): string[] {
 	const { host, chat } = fakeChat(at(9, 24, 12));
 	const card = new ProvenCard(host, c08View, undefined);
@@ -30,14 +53,20 @@ function render(): string[] {
 describe("C08 · the proven card", () => {
 	beforeAll(truecolorTheme);
 
-	test("rows 9–39 are the canvas's, except /copy's note and one detail column", () => {
+	test("rows 9–39 are the canvas's, except /copy's note, one detail column and decision 28's words", () => {
 		const lines = render();
-		expect(lines).toHaveLength(31);
-		expect(screenDiffs(g, 9, 39, lines)).toEqual(EXCEPTIONS);
+		expectRewritten(
+			"C08",
+			want(),
+			lines.map((line) => normalize(plain(line))),
+			9,
+			DECISION_28,
+		);
 	});
 
 	test("each coloured run takes its role from the theme", () => {
-		expect(rolesOf(g, 9, 39, render(), [34])).toEqual([]);
+		const lines = aligned(render(), 9, 31, DECISION_28);
+		expect(rolesOf(g, 9, 39, lines, [34, ...rewrittenRows(DECISION_28)])).toEqual([]);
 	});
 
 	test("keys: enter reviews the diff, l opens the log, merge goes to the prompt; the status line has the hint", async () => {
@@ -55,7 +84,7 @@ describe("C08 · the proven card", () => {
 		expect(calls.editor).toBe("/merge upload-limits");
 	});
 
-	test("the board's proof level shows: L2 once CI passed, L3 once approved", () => {
+	test("says what was checked, never a level: your CI passed once it has, and your review is the next step (§6)", () => {
 		const { host, chat } = fakeChat(at(9, 24, 12));
 		const l2 = new ProvenCard(
 			host,
@@ -63,21 +92,25 @@ describe("C08 · the proven card", () => {
 			undefined,
 		);
 		chat.push(l2);
-		const top = l2.render(140).find((line) => line.includes("╭─")) ?? "";
-		expect(top).toContain("Proven L2 of 3");
-		expect(top).toContain("L3 is your approval");
+		const text = l2.render(140).map(plain).join("\n");
+		const top =
+			l2
+				.render(140)
+				.map(plain)
+				.find((line) => line.includes("╭─")) ?? "";
+		expect(top).toContain("✓ Done · tests pass · your CI passed · ready for your review");
+		expect(text).not.toMatch(/\bL[123]\b|Proven|Not verified|your approval/u);
 		expect(l2.menu()?.choices.map((choice) => choice.label)).toContain("Merge PR #231");
 	});
 
-	test("a race loss reads stopped and not verified, never failed (H5, spec 1 Nov 2026)", () => {
+	test("another try passing first reads stopped, never failed (H5, spec 1 Nov 2026)", () => {
 		const { host, chat } = fakeChat(at(9, 24, 12));
 		const card = new ProvenCard(host, c08View, undefined);
 		chat.push(card);
 		const text = card.render(140).map(plain).join("\n");
-		expect(text).toContain(
-			"claude  said done at 07:50 · 3 files · +71 · not verified · its check stopped when codex was proven",
-		);
-		expect(text).toMatch(/claude +✗ stopped +when codex was proven/u);
+		expect(text).toContain("claude  said done at 07:50 · 3 files · +71 · stopped when codex passed before its check");
+		expect(text).toMatch(/claude +✗ stopped +when codex passed/u);
 		expect(text).not.toContain("failed when");
+		expect(text).not.toMatch(/not verified|race|sandbox|understanding the task/iu);
 	});
 });

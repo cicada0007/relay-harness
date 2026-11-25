@@ -27,8 +27,14 @@ import { attemptCommit, attemptPatch, keepBranch } from "./worktrees.js";
 
 /** Where the closest attempt's work went, and the sentence that says so. */
 export interface KeptWork {
-	/** One plain sentence: what was tried, why none was handed over, and where the work is. */
+	/** One plain sentence: what was tried, why none was handed over, and where the work is. For the log and the next try. */
 	sentence: string;
+	/**
+	 * Added 25 Nov 2026 (TUI craft spec §3 rewrite 8): what failed, in the person's words, for the stopped card's
+	 * "✗ Not done: …": "2 tests still fail after the changes (test_punctuation, test_spaces)". Where the work is kept is
+	 * the card's own sentence; "tries" is said only when there was more than one.
+	 */
+	cause: string;
 	armId?: string;
 	/** The local branch, never pushed, when git made it. */
 	branch?: string;
@@ -89,6 +95,10 @@ export async function keepBestAttempt(input: {
 	if (!best) {
 		return {
 			sentence: `${tried}, but none was handed over, as none changed anything that could be checked, so there is no work to keep.`,
+			cause:
+				attempts.length > 1
+					? `none of the ${attempts.length} tries changed anything that could be checked`
+					: "nothing was changed that could be checked",
 		};
 	}
 	const id = best.arm.id;
@@ -128,6 +138,7 @@ export async function keepBestAttempt(input: {
 	].filter((part): part is string => part !== undefined);
 	return {
 		sentence: `${tried}, but none was handed over: the closest, ${id}'s, ${why}${where.length > 0 ? `, and its work is kept ${andList(where)}` : ", and its work could not be kept"}.`,
+		cause: failedWords(pick.checks[id] ?? []),
 		armId: id,
 		...(branch ? { branch } : {}),
 		...(patch ? { patch } : {}),
@@ -177,13 +188,13 @@ export async function keepArmBranches(input: {
 	return kept;
 }
 
-/** "Relay made 2 attempts at once (Relay and Claude Code) and gave a1 one more try". */
+/** "Relay made 2 tries at once (Relay and Claude Code) and gave a1 one more try" (§6: "try", never "attempt"). */
 function triedWords(attempts: readonly FinishedAttempt[], pick: PickResult, inTurn = false): string {
 	const harnesses = [...new Set(attempts.map((attempt) => harnessLabel(attempt.arm.harness)))];
 	const made =
 		attempts.length === 1
-			? `Relay made one attempt${harnesses[0] && harnesses[0] !== "Relay" ? ` with ${harnesses[0]}` : ""}`
-			: `Relay made ${attempts.length} attempts${inTurn ? ", one after another" : " at once"} (${andList(harnesses)})`;
+			? `Relay made one try${harnesses[0] && harnesses[0] !== "Relay" ? ` with ${harnesses[0]}` : ""}`
+			: `Relay made ${attempts.length} tries${inTurn ? ", one after another" : " at once"} (${andList(harnesses)})`;
 	return pick.repairTry ? `${made} and gave ${pick.repairTry.armId} one more try` : made;
 }
 
@@ -210,6 +221,42 @@ function whyNotHandedOver(id: string, checks: readonly VerifierCheck[]): string 
 	}
 	if (checks.length === 0) return "could not be checked at all";
 	return `could not be proven, as a check ${id} needed did not run`;
+}
+
+/**
+ * What failed on the closest try, for the person (rewrite 8): "2 tests still fail after the changes (test_punctuation,
+ * test_spaces)", "`npm test` still fails after the changes". Never a level, an attempt or whose side it is on.
+ */
+function failedWords(checks: readonly VerifierCheck[]): string {
+	const hard = checks.filter(
+		(check) => (check.kind === "project" || check.kind === "reproduce") && check.passed === false,
+	);
+	const tests = hard.flatMap((check) => check.failing ?? []);
+	if (hard.length > 0 && tests.length > 0) {
+		const shown = tests.slice(0, 2).join(", ");
+		const more = tests.length > 2 ? ` and ${tests.length - 2} more` : "";
+		return tests.length === 1
+			? `1 test still fails after the changes (${shown})`
+			: `${tests.length} tests still fail after the changes (${shown}${more})`;
+	}
+	if (hard.length > 0) {
+		const names = hard
+			.slice(0, 2)
+			.map((check) => (check.name.startsWith("`") || check.kind === "reproduce" ? check.name : `\`${check.name}\``));
+		const many = hard.length > 1;
+		return `${andList(names)}${hard.length > 2 ? ` and ${hard.length - 2} more` : ""} still ${many ? "fail" : "fails"} after the changes`;
+	}
+	if (checks.some((check) => check.kind === "requirement" && check.passed === false)) {
+		return "the changes do not meet every requirement written from the request";
+	}
+	if (checks.some((check) => check.kind === "request" && check.passed === false)) {
+		return "the changes leave a detail the request states unmet";
+	}
+	if (checks.some((check) => check.kind === "review" && check.passed === false)) {
+		return "a reviewer would not merge the changes as they are";
+	}
+	if (checks.length === 0) return "the changes could not be checked at all";
+	return "a check the changes needed did not run";
 }
 
 /** An attempt with work worth keeping: it changed something real, and was not stopped before it finished. */

@@ -290,7 +290,7 @@ export function whyNotChecked(attempt: FinishedAttempt): string | undefined {
 	if (attempt.ending === "timed-out") return "was stopped with the task";
 	if (attempt.ending === "cancelled" || attempt.ending === "paused")
 		return `was stopped: a person ${attempt.ending} the task`;
-	if (attempt.ending === "superseded") return "was stopped before it finished, as another attempt was proven first";
+	if (attempt.ending === "superseded") return "was stopped before it finished, as another try passed first";
 	if (!attempt.diff.trim()) return "changed nothing";
 	if (onlyBlockedNote(attempt.diff)) return "only wrote a BLOCKED.md";
 	return undefined;

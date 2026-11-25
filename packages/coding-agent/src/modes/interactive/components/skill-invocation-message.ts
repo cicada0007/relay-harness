@@ -2,7 +2,7 @@ import { Markdown, type MarkdownTheme, Text } from "@relay/tui";
 import type { ParsedSkillBlock } from "../../../core/skill-blocks.js";
 import { getMarkdownTheme, theme } from "../theme/theme.js";
 import { customMessageLabel, ExpandableCustomMessageBox } from "./expandable-custom-message.js";
-import { expandCollapseHint } from "./keybinding-hints.js";
+import { detailsHint, saysDetailsHint } from "./keybinding-hints.js";
 
 /** Skill invocation card; the user message is rendered separately. */
 export class SkillInvocationMessageComponent extends ExpandableCustomMessageBox {
@@ -29,7 +29,9 @@ export class SkillInvocationMessageComponent extends ExpandableCustomMessageBox 
 			const line =
 				`${customMessageLabel("skill")} ` +
 				theme.fg("customMessageText", this.skillBlock.name) +
-				` ${expandCollapseHint("app.tools.expand", false)}`;
+				(saysDetailsHint("app.tools.expand", this)
+					? `${theme.fg("dim", " · ")}${detailsHint("app.tools.expand", false)}`
+					: "");
 			this.addChild(new Text(line, 0, 0));
 		}
 	}

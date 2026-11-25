@@ -28,12 +28,15 @@ export {
 	gateCommands,
 	isComposeStart,
 	JUNIT_DIR,
+	keepBlueprintCommandFailing,
 	LISTED_SERVICES_LINE,
+	leftOutForMissingTool,
 	listedServicesLine,
 	loadBlueprint,
 	loadBlueprintWithWarnings,
 	noteBlueprintCommandFailing,
 	noteBlueprintCommandLeftOut,
+	noteBlueprintCommandWaiting,
 	type OmittedCommand,
 	PACKAGE_MANAGERS,
 	type PackageManager,
@@ -154,6 +157,7 @@ export {
 	formatTaskLogLine,
 	harnessActor,
 	newRunId,
+	notAnswering,
 	parseTaskLog,
 	parseTaskLogLine,
 	RunEventLog,
@@ -262,6 +266,16 @@ export {
 export type { WorkflowOrigin } from "./github-actions.js";
 export { localIdentity, parseGitHubRemote, queueDirFor, resolveRepoIdentity } from "./identity.js";
 export { type LintFindings, parseLintFindings } from "./lint-findings.js";
+// Spec §2 rule 8 (25 Nov 2026): a tool that is not on this machine, said as missing, never as failing tests.
+export {
+	type MissingTool,
+	missingToolLine,
+	missingToolReason,
+	missingToolWords,
+	readMissingTool,
+	readTestOutput,
+	stepMissingTool,
+} from "./missing-tool.js";
 export {
 	appendRunNote,
 	latestNotes,

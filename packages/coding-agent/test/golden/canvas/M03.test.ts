@@ -44,11 +44,14 @@ beforeAll(() => {
 });
 
 describe("M03 · Status line, title, notifications", () => {
-	test("the meter: one number per provider, the higher of its two windows", () => {
-		expect(formatPlanMeter(BOTH, { columns: 92, now: NOW })).toBe("claude 52% · codex 30%");
-		expect(formatPlanMeter(BOTH, { columns: 92, room: 12, now: NOW })).toBe("");
+	// Decision 28 (tui-craft-spec §6, 25 Nov 2026): each plan's share of its 5-hour window in the short form, "Claude
+	// 34% of 5h", in place of the canvas's "claude 52%" (the higher of the two windows); the week is said only when it is
+	// what runs out.
+	test("the meter: each plan's share of its 5-hour window, in the short form", () => {
+		expect(formatPlanMeter(BOTH, { columns: 92, now: NOW })).toBe("Claude 34% of 5h · ChatGPT 18% of 5h");
+		expect(formatPlanMeter(BOTH, { columns: 92, room: 16, now: NOW })).toBe("");
 		const hot = [reading("claude", 86, 61, at(21, 0)), reading("codex", 18, 30)];
-		expect(formatPlanMeter(hot, { columns: 92, room: 12, now: NOW })).toBe("claude 86%");
+		expect(formatPlanMeter(hot, { columns: 92, room: 16, now: NOW })).toBe("Claude 86% of 5h");
 	});
 
 	test("snippet 8: the bell and desktop notification name the task and the agent", () => {

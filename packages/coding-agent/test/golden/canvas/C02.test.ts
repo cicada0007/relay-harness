@@ -1,7 +1,8 @@
 /**
  * C02 · Asking about the code (140×44). Row 39, the canvas's answer line, is blank since the TUI craft spec (§3.5,
  * 25 Nov 2026): a reply that changed nothing draws no row under it. The row under a reply that did change files is
- * drawn by the answer-line part and tested here too. Rows 14–20 are the
+ * drawn by the answer-line part and tested here too. Rows 14–20 (worded to the craft spec §6 since 25 Nov 2026: ✓ when
+ * done, "Searched for", "Ran `<command>`", "Ctrl+O shows details"; never the tool's name) are the
  * chat's tool rows (`tool-row.ts`, a kernel cell of one shell command drawn as a tool call), rows 12 and 22–37 the
  * reply's words (`assistant-message.ts`, "● " on the first row). Rows 40–43 are the prompt's and the status line's.
  *
@@ -439,15 +440,15 @@ describe("C02 · Asking about the code", () => {
 			executionStarted: true,
 		});
 		expect(plainRows(cell.render(140))).toEqual([
-			"● Bash git log -L 28,34:src/api/upload.ts --oneline",
+			"✓ Ran `git log -L 28,34:src/api/upload.ts --oneline`",
 			"  └  9f1c2ab feat(share): allow uploads through a share link (#142)",
-			"     … +2 lines · ctrl+o full transcript",
+			"     … +2 lines · Ctrl+O shows details",
 		]);
 		const piped = new IPythonCellComponent({
 			code: "%%bash\ngit log | head",
 			details: { status: "ok", stdout: "x" },
 		});
-		expect(plainRows(piped.render(140))[0]).not.toContain("● Bash");
+		expect(plainRows(piped.render(140))[0]).not.toContain("└");
 		expect(toolRowOf("cat src/api/upload.ts", "a\nb\nc\n")).toEqual({
 			verb: "Read",
 			target: "src/api/upload.ts",

@@ -16,4 +16,4 @@
     a model per task   on                    one model plans and reviews, another works
     cloud this month   5 h                   4h 12m left · resets Nov 1
 
-scriptonia main                                                         claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%  │  cloud 4h 12m
+scriptonia main                                                                                      Claude 34% of 5h · ChatGPT 18% of 5h

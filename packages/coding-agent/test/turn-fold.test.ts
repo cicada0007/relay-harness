@@ -56,13 +56,27 @@ describe("a finished turn folds to one row", () => {
 		}
 	});
 
-	test("counts one of a thing as one", () => {
+	test("counts one file as one, and does not count a single call (the label says what it did)", () => {
 		const single = stripAnsi(renderTurnFoldRow({ ...STATS, toolCount: 1, fileCount: 1 }, 96));
 
-		expect(single).toContain("1 call");
+		expect(single).not.toContain("call");
 		expect(single).toContain("1 file");
-		expect(single).not.toContain("1 calls");
 		expect(single).not.toContain("1 files");
+	});
+
+	test("says the time only from 5 s (TUI craft spec §1.6)", () => {
+		expect(stripAnsi(renderTurnFoldRow({ ...STATS, durationMs: 4_900 }, 96))).not.toMatch(/\d+s\b/u);
+		expect(stripAnsi(renderTurnFoldRow({ ...STATS, durationMs: 8_000 }, 96))).toContain(" · 8s");
+	});
+
+	test("says the expand key only when it is the row chosen to, in one wording", () => {
+		const plain = stripAnsi(renderTurnFoldRow(STATS, 120));
+		const first = stripAnsi(renderTurnFoldRow({ ...STATS, showHint: true }, 120));
+
+		expect(plain).not.toContain("details");
+		expect(plain).not.toContain("to expand");
+		expect(first).toMatch(/ · \S+ shows details$/u);
+		expect(first).not.toContain("(");
 	});
 
 	test("says nothing about files when the turn changed none", () => {
@@ -140,9 +154,10 @@ describe("what a folded turn is called", () => {
 		);
 	});
 
-	test("falls back to the tools it called when it narrated nothing", () => {
-		expect(summarizeTurnLabel("", ["ipython", "ipython"])).toBe("Ran ipython");
-		expect(summarizeTurnLabel("   \n  ", ["read_file", "grep"])).toBe("Ran read_file, grep");
+	test("falls back to what the calls did when it narrated nothing, never the tool's name", () => {
+		expect(summarizeTurnLabel("", ["ipython", "ipython"])).toBe("Ran Python");
+		expect(summarizeTurnLabel("   \n  ", ["read_file"])).toBe("Used read file");
+		expect(summarizeTurnLabel("", ["ipython"])).not.toMatch(/ipython|bash/u);
 	});
 
 	test("never comes back empty", () => {

@@ -5,7 +5,7 @@ import { generateDiffString } from "../../../core/tools/edit-diff.js";
 import { theme } from "../theme/theme.js";
 import { renderDiff } from "./diff.js";
 import { customMessageLabel, ExpandableCustomMessageBox } from "./expandable-custom-message.js";
-import { expandCollapseHint } from "./keybinding-hints.js";
+import { detailsHint, saysDetailsHint } from "./keybinding-hints.js";
 
 function editableEntry(entry: HarnessEntry): Record<string, unknown> {
 	return {
@@ -90,7 +90,7 @@ export class RefinementOutcomeMessageComponent extends ExpandableCustomMessageBo
 		this.addChild(new Text(customMessageLabel("refinement"), 0, 0));
 		this.addChild(new Spacer(1));
 		if (!this.expanded) {
-			const suffix = `${theme.fg("customMessageText", `· ${editCount(edits)}`)} ${expandCollapseHint("app.tools.expand", false)}`;
+			const suffix = `${theme.fg("customMessageText", `· ${editCount(edits)}`)}${saysDetailsHint("app.tools.expand", this) ? `${theme.fg("dim", " · ")}${detailsHint("app.tools.expand", false)}` : ""}`;
 			this.addChild(new CollapsedOutcomeLine(summary, suffix));
 			return;
 		}

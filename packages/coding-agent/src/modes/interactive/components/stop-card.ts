@@ -1,16 +1,16 @@
 /**
- * THE HONEST STOP CARD (C10, T15, P5; wave 2 of the redesign, C-e, 30 Oct 2026; drawn as the canvas draws it, 30 Oct
- * 2026). A task stopped without a proven attempt, and the card says why, whose side it is on, what each agent tried, and
- * the one thing that gets it proven, from the task's structured stop (E6, `TaskView.stop`):
+ * THE STOP CARD (C10, T15, P5; wave 2 of the redesign, C-e, 30 Oct 2026; in the TUI craft spec's rewrite 8, 25 Nov
+ * 2026). A task stopped without passing Relay's checks, and the card says what failed in plain words, what is kept, and
+ * one next step, from the task's structured stop (E6, `TaskView.stop`). It never says whose side a stop is on (§2.2),
+ * and the internal words (attempt, sandbox, L1, proven, "not verified") never reach it (§6):
  *
- *   - From 140 columns (Chat UI · full, C10): a red box with Cause, Level, How, Tests, Not verified, Scope and Log, what
- *     each agent tried (with its branch, and any provider error it rode out: "claude also hit Anthropic overloaded (529)
- *     at 10:42 · … · attempt 2/10 worked · nothing lost"), "To get this proven" with the command and what it costs, then
- *     "Retry #214 with WebKit?" in its own box.
- *   - Below 140 (Terminal wireframes, T15): flat rows (Cause and Whose, each agent, Used, Kept, Next), the one line the
- *     notification said ("Sent once, bell: relay · #214 stopped (codex, claude): "couldn't reproduce, no WebKit"" —
- *     decision 11: the bell only, until phone push exists), and "? Add WebKit and retry now?   Y yes …   n no   b check
- *     out the closest branch".
+ *   - From 140 columns (Chat UI · full, C10): a box titled "✗ Not done", with What failed, How, Tests and Scope, what
+ *     each agent tried (with its branch, and any provider trouble it waited out: "claude waited 8s at 10:42 while
+ *     Anthropic was busy · nothing lost"), "To finish it" with the command and what it costs, where the changes are
+ *     saved, then "Try #214 again with webkit?" in its own box.
+ *   - Below 140 (Terminal wireframes, T15): "✗ Not done: <what failed>." and "The changes are saved on <branch>; main is
+ *     untouched.", each agent's row when more than one tried, what of each plan it used, and one key: "r try again with
+ *     what failed". Its other keys still work (n not now, b check out the branch, l the command log).
  *   - A stop for a package the person's rules don't allow (P5, `needs-package`), at any width: the bug is real, what was
  *     kept, what it used, the package, and "1. Allow iconv-lite for this task and finish it 2. Try without a new
  *     package 3. Leave it — I'll take it from relay/224".
@@ -20,12 +20,21 @@
  * main-is-red stop is its own card (`red-main-card.ts`, T22).
  */
 
+import type { AssistantMessage } from "@relay/ai";
 import { taskRef } from "../../../cli/task-words.js";
 import { APP_NAME } from "../../../config.js";
+import { providerBlocker } from "../../../core/counts/codes.js";
 import { getNotifyHub, type NotifyResult, type TaskTransition } from "../../../core/notify/index.js";
+import {
+	limitUsdWords,
+	planShareShortWords,
+	planSharesShortWords,
+	planShareWords,
+	planTaskRuleShortWords,
+} from "../../../core/plan-usage/words.js";
 import { PLAN_LABELS } from "../../../core/relay-account/plan.js";
 import { isNoTaskLimit } from "../../../core/relay-credits/limits.js";
-import type { ArmView, StopWhose, TaskView } from "../../../core/tasks/view.js";
+import type { ArmView, ProviderRetry, TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
 import {
 	agentChip,
@@ -36,9 +45,7 @@ import {
 	files,
 	labelled,
 	pad,
-	planWord,
 	taskTook,
-	usageName,
 } from "./card-frame.js";
 import {
 	type CardChoice,
@@ -50,25 +57,8 @@ import {
 	stepsOfCommand,
 } from "./chat-card.js";
 import type { ChatSurfaceHost } from "./chat-surface.js";
+import { endingWords, notDoneWords } from "./loop-words.js";
 import { projectChecks } from "./proven-card.js";
-
-/** C10 "Cause … · Relay's setup, not the agents' code or a provider": whose side, in the box's short words. */
-export const WHOSE_SHORT: Readonly<Record<StopWhose, string>> = {
-	relay: "Relay's setup, not the agents' code or a provider",
-	agents: "the agents' changes, not Relay's setup or a provider",
-	provider: "the provider's, not yours, the agents' or Relay's",
-	repo: "your main, before any agent ran · not the agents' or Relay's",
-	you: "not an agent or Relay error",
-};
-
-/** T15 "Whose": the side the stop is on, as a sentence. */
-export const WHOSE_WORDS: Readonly<Record<StopWhose, string>> = {
-	relay: "Relay's snapshot setup, not your code, the agents or the providers.",
-	agents: "the agents' changes, which didn't pass Relay's checks. Not Relay or a provider.",
-	provider: "the model provider's, not yours, the agents' or Relay's.",
-	repo: "your repository's main, before any agent ran. Not the agents' or Relay's.",
-	you: "your rules or your choice. Not an agent or Relay error.",
-};
 
 /** Values in the flat card fold at this measure, as T15 draws its Cause. */
 const MEASURE = 108;
@@ -81,10 +71,51 @@ export function setStopBell(bell: typeof bellOf): void {
 	bellOf = bell;
 }
 
-/** "used Claude 8% · codex 7% of a 5h window (task budget 25%)": what the task used of each plan. */
+/** "Claude 8% · ChatGPT 7% of 5h" (§6's short form): what the task used of each plan. */
 export function usedWords(arms: readonly ArmView[]): string {
-	const used = byUsage(arms).map((arm) => `${usageName(arm.name)} ${arm.usage5hPct}%`);
-	return used.length > 0 ? `used ${used.join(" · ")} of a 5h window (task budget 25%)` : "";
+	return planSharesShortWords(
+		byUsage(arms).map((arm) => [arm.plan?.provider ?? arm.name, arm.usage5hPct ?? 0] as const),
+	);
+}
+
+/** Where the work is kept, and that main is untouched (rewrite 8): one sentence. */
+export function keptSentence(view: TaskView): string {
+	const stop = view.stop;
+	const branches = [
+		...new Set(
+			[
+				...view.arms.map((arm) => arm.branch),
+				...(stop?.branches ?? []).map((each) => each.branch),
+				stop?.branch,
+			].filter((branch): branch is string => !!branch),
+		),
+	];
+	if (branches.length === 0) return "Nothing was changed; main is untouched.";
+	if (branches.length === 1) return `The changes are saved on ${branches[0]}; main is untouched.`;
+	return `The changes are saved on ${branches.slice(0, -1).join(", ")} and ${branches.at(-1)}; main is untouched.`;
+}
+
+/** What a provider was doing when an agent waited it out, in the past tense: "Anthropic was busy". Never its raw text. */
+function retryTrouble(retry: ProviderRetry): string {
+	const code = providerBlocker({
+		stopReason: "error",
+		errorMessage: `${retry.provider} ${retry.error}`,
+	} as AssistantMessage);
+	switch (code) {
+		case "PROVIDER_RATE_LIMIT":
+			return `${retry.provider} was limiting requests`;
+		case "PROVIDER_OVERLOADED":
+			return `${retry.provider} was busy`;
+		case "PROVIDER_NETWORK":
+			return `${retry.provider} couldn't be reached`;
+		default:
+			return `${retry.provider} had a problem answering`;
+	}
+}
+
+/** "claude waited 8s at 10:42 while Anthropic was busy · nothing lost" (C10): a provider's trouble an agent waited out. */
+export function retryWords(arm: ArmView, retry: ProviderRetry): string {
+	return `${arm.name} waited ${Math.round(retry.waitMs / 1000)}s at ${clockWords(retry.at)} while ${retryTrouble(retry)} · nothing lost`;
 }
 
 /** The agents that used some of their plan, the most first. */
@@ -112,27 +143,28 @@ export function creditStop(view: TaskView): "spend-limit" | "out-of-credits" | u
 /** The limit a spend-limit stop goes on with, from its `next` (`relay retry t0003 --limit 1.50`), when it raises one. */
 function raisedLimit(view: TaskView): string | undefined {
 	const found = /--limit\s+\$?(\d+(?:\.\d+)?)/u.exec(view.stop?.next ?? "");
-	return found ? `$${Number(found[1]).toFixed(2)}` : undefined;
+	return found ? limitUsdWords(Number(found[1])) : undefined;
 }
 
-/** The retry choice's words: a plan's window for a plan's task, the credits for a task on Relay's models. */
-function retryWords(view: TaskView, missing: string | undefined): { label: string; detail: string } {
+/** The try-again choice's words: a plan's window for a plan's task, the credits for a task on Relay's models. */
+function againWords(view: TaskView, missing: string | undefined): { label: string; detail: string } {
 	const credits = creditStop(view);
 	if (credits === "out-of-credits")
 		return { label: "Top up and go on", detail: "on your Relay credits, its work kept" };
 	if (credits === "spend-limit") {
 		const limit = raisedLimit(view);
 		return limit
-			? { label: `Go on with a ${limit} limit`, detail: `on your Relay credits · ${limit} a task from now on` }
+			? { label: `Go on with a ${limit} limit`, detail: `on your Relay credits · a ${limit} limit for this task` }
 			: { label: "Go on", detail: "on your Relay credits, from where it stopped" };
 	}
-	return { label: missing ? `Add ${missing} and retry` : "Retry", detail: "up to 25% of a 5-hour window again" };
+	return {
+		label: missing ? `Install ${missing} and try again` : "Try again with what failed",
+		detail: planTaskRuleShortWords(),
+	};
 }
 
-/** "$5", "$0.50": a limit as the stop's keys say it. */
-function shortDollars(usd: number): string {
-	return Number.isInteger(usd) ? `$${usd}` : `$${usd.toFixed(2)}`;
-}
+/** "$5", "$0.50": a limit as the stop's keys say it (§6's money words). */
+const shortDollars = limitUsdWords;
 
 /**
  * A stop at the task's spend limit on Relay's models (23 Nov 2026): one row of keys at every width, each one key.
@@ -195,23 +227,27 @@ export function spendLimitMenu(view: TaskView): CardMenu {
 	};
 }
 
-/** One agent's end, as C10's row says it: "proof failed ✗" and why. */
+/** One agent's end, as C10's row says it: "✗ checks failed" and why, never "not verified" or the engine's enum. */
 function verdictOf(arm: ArmView, credits?: "spend-limit" | "out-of-credits"): { verdict: string; failed: boolean } {
 	const ended = arm.ended;
-	if (!ended) return { verdict: "not verified · stopped with the task", failed: false };
-	// Stopped at the limit or at zero credits: its checks ran on unfinished work, so that is no failed proof.
+	if (!ended) return { verdict: "stopped with the task", failed: false };
+	// Stopped at the limit or at zero credits: its checks ran on unfinished work, so that is no failed check.
 	if (credits && ended.proven !== true) {
 		return {
-			verdict:
-				credits === "spend-limit"
-					? "stopped at the spend limit · not verified"
-					: "paused, out of credits · not verified",
+			verdict: credits === "spend-limit" ? "stopped at the spend limit" : "paused, out of credits",
 			failed: false,
 		};
 	}
-	if (ended.proven === false) return { verdict: "proof failed ✗", failed: true };
-	if (ended.proven === true) return { verdict: "proven ✓", failed: false };
-	return { verdict: ended.ending === "superseded" ? "stopped" : `${ended.ending} · not verified`, failed: false };
+	if (ended.proven === false) return { verdict: "✗ checks failed", failed: true };
+	if (ended.proven === true) return { verdict: "✓ tests pass", failed: false };
+	return { verdict: endingWords(ended.ending), failed: false };
+}
+
+/** A verdict with only its glyph coloured (§1.1): "✗" red or "✓" green, the words quiet. */
+function verdictCell(verdict: string, failed: boolean): string {
+	const marked = /^([✓✗]) (.*)$/u.exec(verdict);
+	if (!marked) return theme.fg("muted", verdict);
+	return `${theme.fg(failed ? "error" : "success", marked[1] ?? "")} ${theme.fg("muted", marked[2] ?? "")}`;
 }
 
 /** Words folded at `measure` columns. */
@@ -228,7 +264,7 @@ function fold(text: string, measure: number): string[] {
 	return lines;
 }
 
-/** "~2 min to set up · then ~10 min · ~10% of Claude". */
+/** "~2 min to set up · then ~10 min · Claude ~10% of 5h". */
 function costWords(view: TaskView): string | undefined {
 	const estimate = view.stop?.estimate;
 	if (!estimate) return undefined;
@@ -239,28 +275,25 @@ function costWords(view: TaskView): string | undefined {
 			: `${estimate.setupMin === undefined ? "" : "then "}~${estimate.runMin} min`,
 		estimate.pct === undefined || !estimate.provider
 			? undefined
-			: `~${estimate.pct}% of ${planWord(estimate.provider)}`,
+			: planShareShortWords(estimate.provider, estimate.pct, { about: true }),
 	]
 		.filter((word): word is string => !!word)
 		.join(" · ");
 }
 
 export class StopCard extends ChatCard {
-	/** What the bell said for this stop, when it was told (T15's "Sent once"). */
-	private told: string | undefined;
-
 	constructor(host: ChatSurfaceHost, view: TaskView, board: Parameters<ChatCard["update"]>[1]) {
 		super(host, view, board);
 		const short = view.stop?.short ?? view.stop?.cause ?? "stopped";
 		const agents = view.arms.map((arm) => arm.name).join(", ");
-		const result = bellOf()?.notify({
+		// Told now, or already told by the run in this chat (the hub says each transition once). The card does not say so:
+		// that a notification went out is housekeeping (§6).
+		bellOf()?.notify({
 			kind: "stopped",
 			task: view.name,
 			...(agents ? { agent: agents } : {}),
 			detail: short,
 		});
-		// Told now, or already told by the run in this chat (the hub says each transition once).
-		if (result) this.told = `${APP_NAME} · ${view.name} stopped${agents ? ` (${agents})` : ""}: "${short}"`;
 	}
 
 	protected override fits(view: TaskView): boolean {
@@ -304,7 +337,7 @@ export class StopCard extends ChatCard {
 				choices: [
 					{
 						label: `Allow ${stop.package.name} for this task and finish it`,
-						...(cost ? { detail: `${cost} · same proof, then your CI` } : {}),
+						...(cost ? { detail: `${cost} · same checks, then your CI` } : {}),
 						action: retry,
 						done: stop.next ? `→ ${stop.next}` : `→ ${APP_NAME} retry ${ref}`,
 					},
@@ -330,7 +363,7 @@ export class StopCard extends ChatCard {
 				tone: "accent",
 				choices: [
 					{
-						...retryWords(view, missing),
+						...againWords(view, missing),
 						action: retry,
 						done: stop?.next ? `→ ${stop.next}` : `→ ${APP_NAME} retry ${ref}`,
 					},
@@ -348,32 +381,26 @@ export class StopCard extends ChatCard {
 			};
 		}
 		if (!boxed(this.width())) {
-			const setup = stop?.estimate?.setupMin;
+			// Rewrite 8: one next step, "→ r try again with what failed". n (not now), b (check out the closest branch)
+			// and l (the command log) still work.
 			return {
 				style: "keys",
-				title: missing ? `Add ${missing} and retry now?` : `Retry ${view.name} now?`,
 				choices: [
 					{
-						label: setup === undefined ? "yes" : `yes, ~${setup} min to rebuild the snapshot`,
-						key: "Y",
+						label: missing ? `install ${missing} and try again` : "try again with what failed",
+						key: "r",
 						action: retry,
 						done: stop?.next ? `→ ${stop.next}` : `→ ${APP_NAME} retry ${ref}`,
 					},
-					{ label: "no", key: "n", action: { kind: "later" }, done: "Left as it is. It stays in Needs you." },
-					...(closest
-						? [
-								{
-									label: "check out the closest branch",
-									key: "b",
-									action: checkout,
-									done: "Press enter to check it out.",
-								},
-							]
-						: []),
+				],
+				extra: [
+					{ key: "n", action: { kind: "later" } },
+					...(closest ? [{ key: "b", action: checkout }] : []),
+					{ key: "l", action: { kind: "verbs", steps: [{ verb: "log", args: ref }] } },
 				],
 			};
 		}
-		const words = retryWords(view, missing);
+		const words = againWords(view, missing);
 		const choices: CardChoice[] = [
 			{
 				label: `Yes, ${words.label.charAt(0).toLowerCase()}${words.label.slice(1)}`,
@@ -384,14 +411,14 @@ export class StopCard extends ChatCard {
 		];
 		if (closest) {
 			choices.push({
-				label: `Check out the closest branch (${closest}) and take it from here`,
+				label: `Check out ${closest} and take it from here`,
 				action: checkout,
 				done: "Press enter to check it out.",
 			});
 		}
 		if (view.name.startsWith("#")) {
 			choices.push({
-				label: "Close it: reply on the issue that Relay can't take this one",
+				label: "Close it: say on the issue that Relay can't take this one",
 				action: { kind: "verbs", steps: [{ verb: "stop", args: ref }] },
 			});
 		}
@@ -400,8 +427,8 @@ export class StopCard extends ChatCard {
 			title: creditStop(view)
 				? `Go on with ${view.name}?`
 				: missing
-					? `Retry ${view.name} with ${missing}?`
-					: `Retry ${view.name}?`,
+					? `Try ${view.name} again with ${missing}?`
+					: `Try ${view.name} again?`,
 			choices,
 			hint: "↑↓ choose · enter confirm · l command log · esc back to chat",
 			extra: [{ key: "l", action: { kind: "verbs", steps: [{ verb: "log", args: ref }] } }],
@@ -416,14 +443,14 @@ export class StopCard extends ChatCard {
 		return boxed(context.width) ? this.boxedRows(context) : this.flatRows(context);
 	}
 
-	/** C10: the red box. */
+	/** C10: the red box, titled "✗ Not done" (rewrite 8). */
 	private boxedRows(context: CardContext): string[] {
 		const view = this.view;
 		const stop = view.stop;
 		const proof = view.proof;
 		const title = [
-			theme.bold(theme.fg("error", "✗ Stopped")),
-			theme.fg("text", ` ${view.name}`),
+			theme.bold(`${theme.fg("error", "✗")} ${theme.fg("text", "Not done")}`),
+			theme.fg("text", ` · ${view.name}`),
 			theme.fg(
 				"muted",
 				[tookWords(view), usedWords(view.arms)]
@@ -435,30 +462,13 @@ export class StopCard extends ChatCard {
 		const rows: string[] = [];
 		const field = (label: string, value: string, colour: "muted" | "warning" | "error" = "muted") =>
 			rows.push(`${theme.fg(colour, pad(label, 14))}${theme.fg("text", value)}`);
-		const cause = [stop?.cause ?? "Relay did not say why", stop?.whose ? WHOSE_SHORT[stop.whose] : undefined]
-			.filter((word) => word)
-			.join(" · ");
-		field("Cause", cause, "error");
-		if (!proof?.level) {
-			const became =
-				view.arms.length === 1
-					? "no pull request was opened"
-					: view.arms.length === 2
-						? "neither attempt became a pull request"
-						: "no attempt became a pull request";
-			field("Level", `none · nothing reached L1, so ${became}`);
-		}
+		field("What failed", stop?.cause ?? "Relay did not say why", "error");
 		const how = this.howWords();
 		if (how) field("How", how);
 		if (proof?.testsTouched !== undefined)
 			field("Tests", `${proof.testsTouched} existing tests changed, skipped or deleted`);
-		if (proof && proof.notVerified.length > 0) field("Not verified", proof.notVerified.join(" · "), "warning");
 		const scope = this.scopeWords();
 		if (scope) field("Scope", scope);
-		field(
-			"Log",
-			`every command, by ${view.arms.length === 2 ? "both agents" : "the agents"} and by Relay: ${APP_NAME} log ${taskRef(view)}`,
-		);
 		const tried = view.arms.filter((arm) => arm.ended || arm.branch || arm.summary);
 		if (tried.length > 0) {
 			rows.push(BOX_RULE, theme.bold(theme.fg("text", "What each agent tried")));
@@ -468,31 +478,29 @@ export class StopCard extends ChatCard {
 				const branch = arm.branch ?? stop?.branches?.find((each) => each.arm === arm.name)?.branch;
 				const rest = [arm.ended?.why, branch].filter((word) => word).join(" · ");
 				rows.push(
-					` ${pad(agentChip(arm.name), 10)}${arm.summary ? theme.fg("text", pad(arm.summary, column)) : ""}${theme.fg(failed ? "error" : "muted", verdict)}${rest ? theme.fg("muted", ` · ${rest}`) : ""}`,
+					` ${pad(agentChip(arm.name), 10)}${arm.summary ? theme.fg("text", pad(arm.summary, column)) : ""}${verdictCell(verdict, failed)}${rest ? theme.fg("muted", ` · ${rest}`) : ""}`,
 				);
 			}
 			for (const arm of view.arms) {
-				for (const retry of arm.retries ?? []) {
-					rows.push(
-						`${theme.fg("muted", `${arm.name} also hit `)}${theme.fg("text", `${retry.provider} ${retry.error}`)}${theme.fg(
-							"muted",
-							` at ${clockWords(retry.at)} · the provider's, not yours · retried in ${Math.round(retry.waitMs / 1000)}s · attempt ${retry.attempt}/${retry.of} worked · nothing lost`,
-						)}`,
-					);
-				}
+				for (const retry of arm.retries ?? []) rows.push(theme.fg("muted", retryWords(arm, retry)));
 			}
 			for (const sentence of stop?.explain ?? []) rows.push(theme.fg("muted", sentence));
 		}
 		if (stop?.next) {
-			rows.push(BOX_RULE, theme.bold(theme.fg("text", creditStop(view) ? "To go on" : "To get this proven")));
+			rows.push(BOX_RULE, theme.bold(theme.fg("text", creditStop(view) ? "To go on" : "To finish it")));
 			if (stop.missing)
-				rows.push(theme.fg("text", `Add ${stop.missing} to the sandbox, then retry with the same requirements:`));
+				rows.push(
+					theme.fg(
+						"text",
+						`Install ${stop.missing} in the task's setup, then try again with the same requirements:`,
+					),
+				);
 			const cost = costWords(view);
 			const line = `  ${theme.fg("text", pad(stop.next, Math.max(34, stop.next.length + 6)))}${cost ? theme.fg("muted", cost) : ""}`;
 			rows.push("", theme.getSelectionBackgroundColor()(pad(line, Math.min(100, context.width - 4))), "");
 		}
-		const issue = view.name.startsWith("#") ? "The same explanation is on the issue on GitHub. " : "";
-		rows.push(theme.fg("muted", `${issue}Nothing was merged or pushed to main.`));
+		const issue = view.name.startsWith("#") ? " The same explanation is on the issue on GitHub." : "";
+		rows.push(theme.fg("muted", `${keptSentence(view)}${issue}`));
 		return box(context.width, "stopped", title, rows);
 	}
 
@@ -533,87 +541,47 @@ export class StopCard extends ChatCard {
 		return parts.length > 0 ? parts.join(" · ") : undefined;
 	}
 
-	/** T15: flat rows. */
+	/**
+	 * T15, in rewrite 8's words: "✗ Not done: <what failed>." and where the changes are saved, then each agent's row when
+	 * more than one tried, and what of each plan the task used.
+	 */
 	private flatRows(context: CardContext): string[] {
 		const view = this.view;
-		const stop = view.stop;
 		const width = context.width;
-		const repaired = view.arms.length > 0 && view.arms.every((arm) => arm.repairs === 1) ? " after one repair" : "";
-		const took = tookWords(view);
+		const measure = Math.min(MEASURE, width) - 2;
+		const head = fold(notDoneWords(view), measure - 2);
 		const lines = [
 			"",
-			`${theme.fg("error", "✗ stopped")}${theme.fg("text", ` · nothing was proven${repaired}`)}${took ? theme.fg("muted", ` · ${took}`) : ""}`,
-			"",
+			...head.map((part, index) =>
+				cutCells(
+					index === 0 ? `${theme.fg("error", "✗")} ${theme.fg("text", part)}` : `  ${theme.fg("text", part)}`,
+					width,
+				),
+			),
+			...fold(keptSentence(view), measure - 2).map((part) => cutCells(`  ${theme.fg("muted", part)}`, width)),
 		];
-		const field = (label: string, value: string, quiet = false) => {
-			// T00 rule 7: at 80 columns a value folds at the terminal's edge rather than being cut.
-			const folded = fold(value, Math.min(MEASURE, width) - 12);
-			folded.forEach((part, index) => {
-				const text = quiet ? theme.fg("muted", part) : theme.fg("text", part);
-				lines.push(cutCells(`  ${index === 0 ? labelled(label, 10, text) : `${" ".repeat(10)}${text}`}`, width));
-			});
-		};
-		field("Cause", stop?.cause ?? "Relay did not say why");
-		if (stop?.whose) {
-			const normally =
-				stop.whose === "relay" && view.arms.every((arm) => (arm.retries ?? []).length === 0)
-					? ` ${view.arms.length === 2 ? "Both CLIs" : "The agents"} ran normally.`
-					: "";
-			field("Whose", `${WHOSE_WORDS[stop.whose]}${normally}`);
-		}
 		const tried = view.arms.filter((arm) => arm.ended || arm.branch);
-		if (tried.length > 0) {
+		// "Say try only when more than one try matters" (§6): one agent's row would only repeat the sentences above.
+		if (tried.length > 1) {
 			lines.push("");
 			const column = Math.max(0, ...tried.map((arm) => (arm.summary ?? "").length));
 			for (const arm of tried) {
-				const branch = arm.branch ?? stop?.branches?.find((each) => each.arm === arm.name)?.branch;
-				const proven = arm.ended?.proven === true;
-				const words = [
-					"said done",
-					proven ? "proven" : "not verified",
-					arm.ended?.why,
-					arm.summary ? pad(arm.summary, column) : undefined,
-				].filter((word): word is string => !!word);
+				const { verdict, failed } = verdictOf(arm, creditStop(view));
+				const branch = arm.branch ?? view.stop?.branches?.find((each) => each.arm === arm.name)?.branch;
+				// The glyph alone carries the colour (§1.1): "✗ checks failed · could not reproduce R1 · relay/214-codex".
+				const rest = [arm.ended?.why, branch].filter((word): word is string => !!word);
 				lines.push(
 					cutCells(
-						`  ${theme.fg("text", pad(arm.name, 15))}${theme.fg(proven ? "success" : "error", proven ? "✓" : "✗")} ${theme.fg("muted", `${words.join(" · ")}${branch ? " · kept on " : ""}`)}${branch ? theme.fg("text", branch) : ""}`,
+						`  ${theme.fg("text", pad(arm.name, 15))}${arm.summary ? theme.fg("text", `${pad(arm.summary, column)}  `) : ""}${verdictCell(verdict, failed)}${rest.length > 0 ? theme.fg("muted", ` · ${rest.join(" · ")}`) : ""}`,
 						width,
 					),
 				);
 			}
 		}
-		lines.push("");
-		const used = byUsage(view.arms).map((arm) => `${arm.name} ${arm.usage5hPct}%`);
-		if (used.length > 0) {
-			lines.push(
-				cutCells(
-					`  ${labelled("Used", 10, `${theme.fg("text", `${used.join(" · ")} of their 5-hour windows`)}${theme.fg("muted", " (under the 25% task budget) · sandboxes removed")}`)}`,
-					width,
-				),
-			);
-		}
-		const branches = view.arms.filter((arm) => arm.branch).length;
-		const kept = [
-			branches === 2 ? "both branches" : branches === 1 ? "its branch" : undefined,
-			`every command in ${APP_NAME} log ${taskRef(view)}`,
-		]
-			.filter((word) => word)
-			.join(" · ");
-		field("Kept", kept);
-		if (stop?.next) {
-			if (stop.missing)
-				field("Next", `add ${stop.missing} to the snapshot blueprint, then retry with the same requirements`);
-			lines.push(
-				cutCells(
-					`  ${stop.missing ? " ".repeat(10) : theme.fg("muted", pad("Next", 10))}${theme.fg("text", stop.next)}`,
-					width,
-				),
-			);
-		}
-		if (this.told) {
-			const issue = view.name.startsWith("#") ? " Same sentence on the issue." : "";
-			lines.push("", cutCells(`  ${theme.fg("muted", `Sent once, bell: ${this.told}.${issue}`)}`, width));
-		}
+		const used = usedWords(view.arms);
+		if (used) lines.push("", cutCells(`  ${labelled("Used", 10, theme.fg("text", used))}`, width));
+		const took = tookWords(view);
+		if (took) lines.push(cutCells(`  ${labelled("Took", 10, theme.fg("text", took))}`, width));
 		return lines;
 	}
 
@@ -623,16 +591,14 @@ export class StopCard extends ChatCard {
 		const stop = view.stop;
 		const width = context.width;
 		const finished = view.times.finishedAt;
-		const words = [
-			finished === undefined ? undefined : clockWords(finished),
-			stop?.cause ? `cause: ${stop.cause}` : undefined,
-			stop?.whose ? WHOSE_SHORT[stop.whose] : undefined,
-		].filter((word): word is string => !!word);
+		const words = [finished === undefined ? undefined : clockWords(finished), stop?.cause].filter(
+			(word): word is string => !!word,
+		);
 		const name = stop?.package?.name;
 		const lines = [
 			"",
 			cutCells(
-				`${theme.fg("error", "✗")} ${theme.bold(theme.fg("text", `${view.name} ${view.title}`))} ${theme.fg("error", "stopped")}${theme.fg("muted", words.map((word) => ` · ${word}`).join(""))}`,
+				`${theme.fg("error", "✗")} ${theme.bold(theme.fg("text", `${view.name} ${view.title}`))} ${theme.fg("text", "stopped")}${theme.fg("muted", words.map((word) => ` · ${word}`).join(""))}`,
 				width,
 			),
 			"",
@@ -646,20 +612,9 @@ export class StopCard extends ChatCard {
 		if ((stop?.explain ?? []).length > 0) lines.push("");
 		const field = (label: string, value: string) => lines.push(cutCells(`  ${labelled(label, 11, value)}`, width));
 		const branch = this.closest() ?? view.branch;
-		field(
-			"Kept",
-			theme.fg(
-				"text",
-				`${stop?.kept ?? "the work"} on ${branch} · every command in ${APP_NAME} log ${taskRef(view)}`,
-			),
-		);
+		field("Kept", theme.fg("text", `${stop?.kept ?? "the work"} on ${branch} · main is untouched`));
 		const arm = view.arms.find((each) => each.usage5hPct !== undefined && each.plan);
-		if (arm?.plan) {
-			field(
-				"Used",
-				`${theme.fg("text", `${arm.usage5hPct}% of your ${planWord(arm.plan.provider)} 5-hour window`)}${theme.fg("muted", " (under the 25% task budget)")}`,
-			);
-		}
+		if (arm?.plan) field("Used", theme.fg("text", planShareWords(arm.plan.provider, arm.usage5hPct ?? 0)));
 		if (stop?.package) {
 			field(
 				"Package",

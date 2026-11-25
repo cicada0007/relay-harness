@@ -246,7 +246,8 @@ export class TaskLogWriter {
  *   `task.cancelled`;
  * - every agent's runner (`meta/arms/activity.ts`, and the queue's own worker): `arm.started`, `arm.command`,
  *   `arm.edit`, `arm.plan`, `arm.usage`, `arm.stalled`, `arm.active`, `arm.said`, `arm.ended`; the worker's
- *   `attempt.progress` gives its tokens;
+ *   `attempt.progress` gives its tokens, and its `models.failing` and `models.answering` say when its model calls keep
+ *   failing and when they answer again;
  * - the meta-harness's runner: `meta.route` (the arms), `meta.proven`, `meta.checks` and `meta.pick` (verdicts);
  * - the meta-harness's question desk (E7, D-108): `task.question`, `task.answered` and `task.question.closed`.
  * Anything else makes no line.
@@ -399,6 +400,16 @@ function taskLogLinesOf(event: TaskEvent, memory: TaskMemory): TaskLogDraft[] {
 			return [agent({ kind: "stall", quietMs: num(event.quietMs) ?? 0 })];
 		case "arm.active":
 			return [agent({ kind: "active", quietMs: num(event.quietMs) ?? 0 })];
+		case "models.failing":
+			return [
+				agent({
+					kind: "models-failing",
+					who: str(event.who) ?? "The models",
+					reason: str(event.reason) ?? "the calls fail",
+				}),
+			];
+		case "models.answering":
+			return [agent({ kind: "models-answering", failedMs: num(event.failedMs) ?? 0 })];
 		case "arm.said": {
 			const change = changeOf(event.change);
 			return [
@@ -737,6 +748,10 @@ function columnsOf(entry: TaskLogEntry, options: TaskLogTextOptions): [string, s
 			return ["quiet", `no output for ${durationText(entry.quietMs)}`, ""];
 		case "active":
 			return ["active", `output again after ${durationText(entry.quietMs)}`, ""];
+		case "models-failing":
+			return ["wait", `${entry.who} ${notAnswering(entry.who)}`, `${entry.reason} · trying again`];
+		case "models-answering":
+			return ["active", `answering again after ${durationText(entry.failedMs)}`, ""];
 		case "said":
 			return ["said", "done", ""];
 		case "check": {
@@ -772,6 +787,11 @@ function columnsOf(entry: TaskLogEntry, options: TaskLogTextOptions): [string, s
 		case "closed":
 			return ["closed", "question", entry.reason];
 	}
+}
+
+/** "aren't answering" after "Relay's models", "isn't answering" after one provider's name. */
+export function notAnswering(who: string): string {
+	return /models$/u.test(who) ? "aren't answering" : "isn't answering";
 }
 
 /** "06:58", in the given time zone. */

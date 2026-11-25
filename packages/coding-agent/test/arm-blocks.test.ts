@@ -171,7 +171,7 @@ describe("the agents of a worked task, from its view and its log", () => {
 		expect(codex.tools.map((tool) => `${tool.verb} ${tool.target} ${tool.detail ?? ""}`.trim())).toEqual([
 			"Write src/lib/ratelimit.ts +36",
 			"Edit src/middleware/rateLimit.ts +21 −0",
-			"Bash pnpm test tests/api 14 passed · its own run, Relay re-runs the proof",
+			"Bash pnpm test tests/api 14 passed · its own run, Relay runs the tests again",
 		]);
 		expect(task.arms[1]!.tools).toHaveLength(1);
 	});
@@ -197,7 +197,9 @@ describe("the agents of a worked task, from its view and its log", () => {
 		);
 		const text = plain(added[0]?.render(140) ?? []).join("\n");
 		blocks.dispose();
-		expect(text).toContain(" claude  your Claude plan · sandbox b");
+		expect(text).toContain(" claude  your Claude plan");
+		// §6: never a sandbox's letter.
+		expect(text).not.toContain("sandbox");
 		expect(text).not.toContain("default");
 	});
 
@@ -280,7 +282,8 @@ describe("the agents of a worked task, from its view and its log", () => {
 		const claude = task.arms.find((activity) => activity.arm.name === "claude")!;
 		expect(plain(armBlockRows(claude, NOW, 0, 0)).join("\n")).toContain("claude  opus-5.5 · ");
 		const codex = task.arms.find((activity) => activity.arm.name === "codex")!;
-		expect(rowState(codex, NOW)).toEqual({ word: "Verifying", moving: true, stalled: false });
+		// One wording for the whole phase (TUI craft spec §6): "Checking the work…", never "Verifying".
+		expect(rowState(codex, NOW)).toEqual({ word: "Checking the work…", moving: true, stalled: false });
 	});
 
 	test("a stalled agent's word is never cut in the racing rows (M02: no output for 1m30s)", () => {
@@ -336,13 +339,12 @@ describe("the live arm blocks", () => {
 		const blocks = new ArmBlocks(host, { afterExit: () => {} });
 		blocks.setBoard(board());
 		const lines = plain(blocks.render(137));
-		expect(lines[1]).toMatch(
-			/^upload-limits {2}. Working 4m 12s · 59\.1k tok · Claude 5% · Codex 4% of 5h · esc to interrupt/u,
-		);
+		expect(lines[1]).toMatch(/^upload-limits {2}. Working 4m 12s · Claude 5% · ChatGPT 4% of 5h · esc to interrupt/u);
+		// Token counts only on request (§1.6), and the plan constant's rule in §6's short form.
+		expect(lines.join("\n")).not.toMatch(/\btok\b/u);
+		expect(lines[1]).toContain("pauses at 25% of 5h");
 		expect(lines[3]).toMatch(/^ {2}codex {10}. Working/u);
-		expect(lines.at(-1)).toBe(
-			"s stop an agent   w watch   ctrl+o full transcript   ^D detach · agents keep running if you close this",
-		);
+		expect(lines.at(-1)).toBe("s stop an agent   w watch   ctrl+o full transcript   ^D detach");
 		expect(lines.length).toBeLessThanOrEqual(LIVE_REGION_MAX_ROWS);
 	});
 
@@ -361,15 +363,13 @@ describe("the live arm blocks", () => {
 		expect(plain(blocks.render(140))).toEqual([
 			"",
 			expect.stringMatching(
-				/^. Working on upload-limits · 2 agents 4m 12s · Claude 5% · codex 4% of 5h · esc to interrupt$/u,
+				/^. Working on upload-limits · 2 agents 4m 12s · Claude 5% · ChatGPT 4% of 5h · esc to interrupt$/u,
 			),
 		]);
 		const block = plain(added[0]!.render(140));
 		expect(block[1]).toMatch(/^● Task upload-limits/u);
-		expect(block[2]).toMatch(/^● Started 2 agents on this (laptop|machine), each in its own sandboxed copy of /u);
-		expect(
-			block.some((line) => line.startsWith("│  codex  gpt-6.1-sol · your ChatGPT plan · sandbox a · 4% of 5h")),
-		).toBe(true);
+		expect(block[2]).toMatch(/^● Started 2 agents on this (laptop|machine), each in its own copy of /u);
+		expect(block.some((line) => line.startsWith("│  codex  gpt-6.1-sol · your ChatGPT plan · 4% of 5h"))).toBe(true);
 	});
 
 	test("T23 at 80×24: rows drop their columns from the right, nothing wider than 80", () => {
@@ -448,7 +448,7 @@ describe("the keys while a task is worked", () => {
 		blocks.dispose();
 		expect(stripAnsi(notes[0] ?? "")).toBe(
 			"^D\nDetached. Both agents keep running on this machine, even if you close this terminal. Leave it plugged in; Relay keeps it awake.\n" +
-				"You'll hear only when a task needs your answer, is proven, stops, or hits a limit: bell and desktop, naming the task and agent.\n",
+				"You'll hear only when a task needs you, is done, stops, or hits a limit: bell and desktop, naming the task and agent.\n",
 		);
 	});
 
@@ -489,7 +489,7 @@ describe("C05: one agent's transcript (ctrl+o)", () => {
 		expect(view.selected()).toBe(1);
 		view.handleInput("\x1b[C");
 		expect(view.selected()).toBe(2);
-		expect(plain(view.render(137))[1]).toContain(" proof ");
+		expect(plain(view.render(137))[1]).toContain(" checks ");
 	});
 });
 

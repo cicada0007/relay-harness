@@ -96,6 +96,6 @@ describe("finished tasks kept on this machine", () => {
 			hints: false,
 			history,
 		}).map((line) => line.replace(/\x1b\[[0-9;]*m/gu, ""));
-		expect(lines.at(-1)).toBe("… 2 more proven this week · /status shows all");
+		expect(lines.at(-1)).toBe("… 2 more done this week · /status shows all");
 	});
 });

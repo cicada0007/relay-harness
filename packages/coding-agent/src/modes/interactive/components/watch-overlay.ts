@@ -2,9 +2,9 @@
  * T09 · WATCHING A TASK'S LOG (`/watch`, `w`; rebuilt full screen to match the canvas, decision 12, 30 Oct 2026). The
  * task's own log (E1), numbered, as it happens, over the whole terminal:
  *
- *     watch claude · upload-limits  ⠹ Working 7m 03s · 31.2k tok · Claude 11% of 5h · esc to interrupt   1 codex   2 claude   3 relay   0 all
+ *     watch claude · upload-limits  ⠹ Working 7m 03s · Claude 11% of 5h · esc to interrupt   1 codex   2 claude   3 relay   0 all
  *     0031  06:52  claude  Read     src/api/upload.ts, src/lib/redis.ts +3
- *     0040  07:02  relay   note     codex said done                         not verified yet · Relay checks it on a clean copy
+ *     0040  07:02  relay   note     codex said done                         Checking the work… · on a clean copy
  *   › 0042  07:03  claude  Edit     src/middleware/rateLimit.ts             +22 −1
  *                 │  12    export function rateLimit(opts: Opts) {
  *                 │ 14 +    const key = `rl:${req.session.userId}`
@@ -15,7 +15,8 @@
  *     scriptonia main · upload-limits · watching claude                              claude 5h 33% · wk 51%  │  codex 5h 18% · wk 30%    ? keys
  *
  * - **One row per thing that happened**: its number in the log, when, who, what and its detail. Reads in a row fold into
- *   one. An agent's own command says "its own run, not proof"; only Relay's checks may be green (T00).
+ *   one. An agent's own command says "its own run, not Relay's check"; only Relay's checks may be green (T00). Token
+ *   counts are a row of the log, never on the title (craft spec §1.6: only on request).
  * - **Filters**: 1…n each agent in start order (with Relay's own lines, which are about them), then Relay alone; 0 all.
  *   alt+digit always, a plain digit while the composer is empty. It opens on the agent still working.
  * - **The selected row unfolds its edit** inline (its first lines; ctrl+o opens the agent's whole transcript, C05).
@@ -31,15 +32,18 @@ import { formatCount, formatElapsed, formatSilence, matchesKey, runningGlyph, vi
 import type { TaskLogLine } from "../../../cli/task-log.js";
 import { matchTask } from "../../../cli/task-verbs.js";
 import { boardOrder, taskRef } from "../../../cli/task-words.js";
+import { planSharesShortWords } from "../../../core/plan-usage/words.js";
+import { modelsFailingLogWords } from "../../../core/queue/models-trouble.js";
 import type { TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
 import { askStopInChat, latestAttemptLines, workedTaskOf } from "./arm-blocks.js";
 import { ArmTranscript } from "./arm-transcript.js";
 import type { ChatSurfaceHost } from "./chat-surface.js";
 import { FullView, type LeaderAction, statusRow } from "./full-view.js";
+import { CHECKING_WORK } from "./loop-words.js";
 import { keyChar, LineDraft } from "./overlay-frame.js";
 import type { OverlayPorts } from "./overlay-ports.js";
-import { liveWord, providerWord } from "./race-rows.js";
+import { liveWord } from "./race-rows.js";
 import { needYouWords } from "./status-line.js";
 
 /**
@@ -52,7 +56,7 @@ export function watchLineOf(entry: TaskLogEntry): TaskLogLine {
 	const about = entry.about ? `${entry.about} · ` : "";
 	switch (entry.kind) {
 		case "state": {
-			const words = entry.phase === "said-done" ? "said done · not verified yet" : (entry.phase ?? entry.state);
+			const words = entry.phase === "said-done" ? `said done · ${CHECKING_WORK}` : (entry.phase ?? entry.state);
 			return { ...base, text: `${words}${entry.reason ? ` · ${entry.reason}` : ""}` };
 		}
 		case "start":
@@ -85,13 +89,17 @@ export function watchLineOf(entry: TaskLogEntry): TaskLogLine {
 		case "tool":
 			return { ...base, text: `${entry.verb}  ${entry.target}` };
 		case "tokens":
-			return { ...base, text: `${formatCount(entry.tokens)} tok` };
+			return { ...base, text: `${formatCount(entry.tokens)} tokens` };
 		case "stall":
 			return { ...base, text: `no output for ${Math.round(entry.quietMs / 1000)}s` };
 		case "active":
 			return { ...base, text: "working again" };
+		case "models-failing":
+			return { ...base, text: `${modelsFailingLogWords(entry)}` };
+		case "models-answering":
+			return { ...base, text: "working again" };
 		case "said":
-			return { ...base, text: "said done · not verified yet · Relay checks it on a clean copy" };
+			return { ...base, text: `said done · ${CHECKING_WORK} · on a clean copy` };
 		case "check": {
 			const mark = entry.passed === true ? "✓" : entry.passed === false ? "✗" : "○";
 			return { ...base, text: `${about}${mark} ${entry.name}${entry.detail ? ` · ${entry.detail}` : ""}` };
@@ -101,8 +109,8 @@ export function watchLineOf(entry: TaskLogEntry): TaskLogLine {
 				...base,
 				text:
 					entry.verdict === "proven"
-						? `${about}proven ✓${entry.level ? ` ${entry.level}` : ""}${entry.requirements ? ` · ${entry.requirements}` : ""}`
-						: `${about}proof failed ✗${entry.failed?.length ? ` · ${entry.failed.join(", ")}` : ""}`,
+						? `${about}✓ tests pass${entry.requirements ? ` · ${entry.requirements}` : ""}`
+						: `${about}✗ checks failed${entry.failed?.length ? ` · ${entry.failed.join(", ")}` : ""}`,
 			};
 		case "ended":
 			return { ...base, text: `ended · ${entry.ending}${entry.why ? ` · ${entry.why}` : ""}` };
@@ -239,8 +247,8 @@ export function watchRows(entries: readonly TaskLogEntry[], now: number): WatchR
 					verb: "Bash",
 					target: entry.command,
 					detail: entry.timedOut
-						? "timed out · its own run, not proof"
-						: `exit ${entry.exitCode ?? "?"} · its own run, not proof`,
+						? "timed out · its own run, not Relay's check"
+						: `exit ${entry.exitCode ?? "?"} · its own run, not Relay's check`,
 					bright: false,
 				});
 				continue;
@@ -265,7 +273,7 @@ export function watchRows(entries: readonly TaskLogEntry[], now: number): WatchR
 					who: "relay",
 					verb: "note",
 					target: `${entry.actor === "relay" ? "Relay's agent" : entry.actor} said done`,
-					detail: "not verified yet · Relay checks it on a clean copy",
+					detail: `${CHECKING_WORK} · on a clean copy`,
 					bright: true,
 				});
 				continue;
@@ -300,10 +308,10 @@ export function watchRows(entries: readonly TaskLogEntry[], now: number): WatchR
 					...base(entry),
 					who: "relay",
 					verb: "verdict",
-					target: `${entry.about ?? "attempt"} ${entry.verdict === "proven" ? "proven" : "proof failed"}`,
+					target: `${entry.about ?? "the work"} ${entry.verdict === "proven" ? "tests pass" : "checks failed"}`,
 					detail:
 						entry.verdict === "proven"
-							? `✓ ${[entry.level, entry.requirements].filter(Boolean).join(" · ")}`.trim()
+							? `✓ ${entry.requirements ?? ""}`.trim()
 							: `✗ ${(entry.failed ?? []).join(", ")}`.trim(),
 					mark: entry.verdict === "proven" ? "proven" : "failed",
 					bright: true,
@@ -324,6 +332,9 @@ export function watchRows(entries: readonly TaskLogEntry[], now: number): WatchR
 					target: `no output for ${formatSilence(entry.quietMs)}`,
 					bright: false,
 				});
+				continue;
+			case "models-failing":
+				rows.push({ ...base(entry), verb: "wait", target: modelsFailingLogWords(entry), bright: true });
 				continue;
 			case "state":
 				// The attempt's own start is the title's "Working"; a row says only what changed after it.
@@ -519,16 +530,16 @@ export class WatchOverlay extends FullView {
 		return [title, theme.fg("muted", "─".repeat(Math.max(0, width - 9)))];
 	}
 
-	/** "⠹ Working 7m 03s" and " · 31.2k tok · Claude 11% of 5h · esc to interrupt". */
+	/** "⠹ Working 7m 03s" and " · Claude 11% of 5h · esc to interrupt": no token count (§1.6), the log rows have it. */
 	private stateWords(view: TaskView, watched: string | undefined): { word: string; tail: string } {
 		const now = this.host.now();
 		const arms = watched ? view.arms.filter((arm) => arm.name === watched) : view.arms;
-		const tokens = arms.reduce((sum, arm) => sum + (arm.tokens ?? 0), 0);
-		const usage = arms
-			.filter((arm) => arm.usage5hPct !== undefined)
-			.map((arm) => `${providerWord(arm.name)} ${Math.round(arm.usage5hPct ?? 0)}%`)
-			.join(" · ");
-		const tail = [tokens > 0 ? `${formatCount(tokens)} tok` : "", usage ? `${usage} of 5h` : ""].filter(Boolean);
+		const usage = planSharesShortWords(
+			arms
+				.filter((arm) => arm.usage5hPct !== undefined)
+				.map((arm) => [arm.plan?.provider ?? arm.name, arm.usage5hPct ?? 0] as const),
+		);
+		const tail = usage ? [usage] : [];
 		const elapsed = view.times.startedAt === undefined ? "" : ` ${formatElapsed(now - view.times.startedAt)}`;
 		if (view.state === "running" || view.state === "needs-answer") {
 			const glyph = runningGlyph(this.tickOf(), { offset: 2 });

@@ -1,18 +1,18 @@
 Why these agents  router · bug · scriptonia
 
-  agent    model          plan           proven    usage per proven    median time    decision
+  agent    model          plan           passed    usage per pass      median time    decision
   codex    gpt-6.1-sol    ChatGPT Pro                                                 picked
   claude   opus-5.5       Claude Max                                                  picked
 
-  budget   each may use up to 25% of its 5-hour window, then it pauses · 20% of each weekly limit kept for you
+  budget   a task pauses at 25% of a 5-hour window · Relay keeps 20% of each week for you
 
-Why this pick  proven › complete › smallest › least usage
+Why this pick  tests pass › complete › smallest › least usage
 
-  codex    proof failed ✗       1 failed: reproduce R1
-  claude   proof failed ✗       1 failed: reproduce R1
-  Nothing was proven, so nothing was picked: Relay's sandbox has no WebKit, so R1 couldn't be reproduced.
+  codex    ✗ checks failed      1 failed: reproduce R1
+  claude   ✗ checks failed      1 failed: reproduce R1
+  Nothing passed, so nothing was picked: Relay's sandbox has no WebKit, so R1 couldn't be reproduced.
   The closest work is kept on relay/214-codex.
-  To get it proven: relay sandbox --add webkit && relay retry 214
+  To try again: relay sandbox --add webkit && relay retry 214
 
 What it used
 

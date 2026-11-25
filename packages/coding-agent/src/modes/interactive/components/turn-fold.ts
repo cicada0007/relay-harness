@@ -22,10 +22,24 @@
 import { type Component, Container, truncateToWidth, visibleWidth } from "@relay/tui";
 import { theme } from "../theme/theme.js";
 import { formatClockDuration } from "./format-duration.js";
-import { expandCollapseHint } from "./keybinding-hints.js";
+import { detailsHint } from "./keybinding-hints.js";
+import {
+	cleanNarration,
+	type DescribeOptions,
+	describeToolCall,
+	displayPath,
+	type FileChangeLike,
+	isTellingSummary,
+	stripStrayTags,
+	summarizeActions,
+	type ToolCallLike,
+} from "./tool-action.js";
 
 /** Enough label to be worth reading; below this the row says only its counts. */
 const MIN_LABEL_WIDTH = 12;
+
+/** A turn's time is said only from this long (TUI craft spec §1.6: elapsed time only after 5 s). */
+const SHOW_DURATION_FROM_MS = 5_000;
 
 export interface TurnFoldStats {
 	/** What the turn was, in one clause — the assistant's own first sentence. */
@@ -36,6 +50,11 @@ export interface TurnFoldStats {
 	fileCount: number;
 	/** Wall clock across the turn, when both ends are known. */
 	durationMs: number | undefined;
+	/**
+	 * Whether this row says the expand key ("Option+U shows details"). The chat says it once a session, on the first
+	 * folded row only (TUI craft spec §6); unset reads as not said.
+	 */
+	showHint?: boolean;
 }
 
 export class TurnFoldComponent extends Container {
@@ -93,12 +112,19 @@ export function renderTurnFoldRow(stats: TurnFoldStats, width: number): string {
 
 	/* Facts are dropped, never truncated. Cutting the row to fit produced "6
 	   call" and "2 file" — a wrong count, which is worse than a missing one. The
-	   hint goes first because it is the same words on every folded row, and the
-	   count goes last because it is why the row is worth reading. */
-	const facts: string[] = [`${stats.toolCount} ${stats.toolCount === 1 ? "call" : "calls"}`];
-	if (stats.durationMs !== undefined) facts.push(formatClockDuration(stats.durationMs));
-	if (stats.fileCount > 0) facts.push(`${stats.fileCount} ${stats.fileCount === 1 ? "file" : "files"}`);
-	facts.push(expandCollapseHint("app.turns.expand", false));
+	   hint goes first because it is said once and then never again, and the
+	   file count goes last because it is why the row is worth reading. One call
+	   is not counted (the label already says what it did), and a turn under
+	   five seconds has no time on it (spec §1.6). */
+	const facts: string[] = [];
+	if (stats.toolCount > 1) facts.push(`${stats.toolCount} calls`);
+	if (stats.durationMs !== undefined && stats.durationMs >= SHOW_DURATION_FROM_MS)
+		facts.push(formatClockDuration(stats.durationMs));
+	// "Edited textutil.py +5 −1" already names its one file: a "1 file" after it says the same fact twice.
+	const labelNamesTheFile = stats.fileCount === 1 && /^Edited /u.test(stats.label);
+	if (stats.fileCount > 0 && !labelNamesTheFile)
+		facts.push(`${stats.fileCount} ${stats.fileCount === 1 ? "file" : "files"}`);
+	if (stats.showHint === true) facts.push(detailsHint("app.turns.expand", false));
 
 	const kept = [...facts];
 	const tailWidth = (): number =>
@@ -115,29 +141,33 @@ export function renderTurnFoldRow(stats: TurnFoldStats, width: number): string {
 }
 
 /**
- * One clause describing a turn, taken from what the assistant actually said.
+ * One clause describing a turn, in the person's terms (TUI craft spec §6 "Tool rows").
  *
- * The same shape as a collapsed thinking row: first sentence, emphasis stripped,
- * truncated. A turn that narrated nothing falls back to naming the tools it
- * called, which is still the truth about what happened.
+ * What the calls did comes first, worded from their arguments: "Read textutil.py", "Ran the tests", "Edited
+ * textutil.py +5 −1". When the calls say nothing more than "Ran Python", the assistant's own first sentence is the
+ * label, its stray tags (`<think>`, `</think`) and a trailing colon taken off. Never the tool's name.
+ *
+ * `calls` may be bare tool names (no arguments), which word as well as a name alone can.
  */
-export function summarizeTurnLabel(text: string, toolNames: readonly string[]): string {
-	const firstLine = text
+export function summarizeTurnLabel(
+	text: string,
+	calls: readonly (string | ToolCallLike)[],
+	changes: readonly FileChangeLike[] = [],
+	options: DescribeOptions = {},
+): string {
+	const actions = calls.flatMap((call) => describeToolCall(typeof call === "string" ? { name: call } : call, options));
+	const changed = changes.map((change) => ({ ...change, path: displayPath(change.path, options) }));
+	if (isTellingSummary(actions, changed)) return summarizeActions(actions, changed);
+	const firstLine = stripStrayTags(text)
 		.split("\n")
 		.map((line) => line.trim())
-		.find((line) => line.length > 0);
+		.find((line) => line.replace(/[*_`#>\s]+/gu, "").length > 0);
 	if (firstLine) {
 		const sentence = /^(.*?[.!?])(\s|$)/u.exec(firstLine)?.[1] ?? firstLine;
-		const plain = sentence
-			.replace(/[*_`#>]+/gu, "")
-			.replace(/\s+/gu, " ")
-			.trim();
+		const plain = cleanNarration(sentence.replace(/[*_`#>]+/gu, ""));
 		if (plain.length > 0) return plain;
 	}
-	const unique = [...new Set(toolNames)];
-	if (unique.length === 1 && unique[0] !== undefined) return `Ran ${unique[0]}`;
-	if (unique.length > 1) return `Ran ${unique.join(", ")}`;
-	return "Worked";
+	return actions.length > 0 ? summarizeActions(actions, changed) : "Worked";
 }
 
 /**

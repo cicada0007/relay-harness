@@ -187,9 +187,14 @@ export function cellsOf(line: string): Cells {
 export interface Exception {
 	/** The design row (0-based). */
 	row: number;
-	/** 14 is the design spec's conflict list (K1–K30), named in `why`. */
-	decision: 9 | 10 | 11 | 12 | 14;
+	/**
+	 * 14 is the design spec's conflict list (K1–K30), named in `why`. 28 is the TUI craft spec (25 Nov 2026): its
+	 * exceptions give the row's new `text`, which is compared; only the row's colours are not.
+	 */
+	decision: 9 | 10 | 11 | 12 | 14 | 28;
 	why: string;
+	/** Decision 28: the row as the craft spec words it. */
+	text?: string;
 }
 
 /**
@@ -237,13 +242,21 @@ export function expectGoldenRows(
 				: design,
 		]),
 	);
-	const skip = new Set([...(options.exceptions ?? []).map((exception) => exception.row), ...(options.skipRows ?? [])]);
+	const rewritten = new Map(
+		(options.exceptions ?? []).flatMap((exception) =>
+			exception.text === undefined ? [] : [[exception.row, exception.text] as const],
+		),
+	);
+	const skip = new Set([
+		...(options.exceptions ?? []).filter((exception) => exception.text === undefined).map((each) => each.row),
+		...(options.skipRows ?? []),
+	]);
 	const want: string[] = [];
 	const got: string[] = [];
 	rendered.forEach((line, index) => {
 		const row = options.at + index;
 		if (skip.has(row)) return;
-		want.push(`${String(row).padStart(2)}│${still((rows[row] ?? "").trimEnd())}`);
+		want.push(`${String(row).padStart(2)}│${still((rewritten.get(row) ?? rows[row] ?? "").trimEnd())}`);
 		got.push(`${String(row).padStart(2)}│${still(cellsOf(line).text.trimEnd())}`);
 	});
 	expect(got.join("\n")).toBe(want.join("\n"));
@@ -251,7 +264,7 @@ export function expectGoldenRows(
 	const wrong: string[] = [];
 	rendered.forEach((line, index) => {
 		const row = options.at + index;
-		if (skip.has(row)) return;
+		if (skip.has(row) || rewritten.has(row)) return;
 		const design = roles.get(row);
 		if (!design || options.colourSkipRows?.includes(row)) return;
 		const cells = cellsOf(line);

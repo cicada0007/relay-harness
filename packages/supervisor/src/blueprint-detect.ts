@@ -20,6 +20,7 @@ import {
 } from "./detect.js";
 import { commandSucceeded, type GateRun, runEnding } from "./gates.js";
 import { addDetachedWorktree, headCommit, removeWorktree } from "./git.js";
+import { missingToolReason, stepMissingTool } from "./missing-tool.js";
 import { DockerCheck, needsServicesReason, type ServicesOutcome, withServices } from "./services.js";
 import {
 	describeOutcome,
@@ -127,6 +128,8 @@ export async function detectBlueprint(options: DetectBlueprintOptions): Promise<
 		const proposal = proposeBlueprint(detection);
 		const omitted: OmittedCommand[] = [];
 		const steps: SetupStep[] = [];
+		/** Put off: by the guard, for services that cannot be up here, or for a tool this machine does not have. */
+		const deferred: DeferredCommand[] = [];
 		const log = (line: string) => options.log?.(line);
 		let runs = 0;
 		// The test commands run with the services' compose project named, while the services are up (REPO-08).
@@ -240,6 +243,15 @@ export async function detectBlueprint(options: DetectBlueprintOptions): Promise<
 				);
 				return undefined;
 			}
+			// Spec §2 rule 8 (25 Nov 2026): a runner that is not installed is not a broken command. A model asked for one in
+			// its place answered with an install (`pip install -e .`), which the rules never allow; the fix is the person's.
+			const missing = stepMissingTool(failed);
+			if (missing) {
+				log(
+					`no fix asked for ${field} \`${failed.command}\`: ${missing.tool} isn't installed here, and another command would not install it`,
+				);
+				return undefined;
+			}
 			const answer = await advisor.proposeFix({
 				dir,
 				field,
@@ -289,6 +301,23 @@ export async function detectBlueprint(options: DetectBlueprintOptions): Promise<
 
 		/** What follows a failure: a detected command is left out with why, and either kind is offered for one fix. */
 		const afterFailure = async (field: SetupField, tried: SetupRun, earlier?: SetupStep): Promise<string[]> => {
+			// Spec §2 rule 8: a check whose tool is not here waits for it, as one waits for its services. It is not left
+			// out, so the run after the tool is installed tries it first; and nothing is asked of the model.
+			const missing = tried.step.origin === "model" ? undefined : stepMissingTool(tried.step);
+			if (missing) {
+				const put: DeferredCommand = {
+					field,
+					command: tried.step.command,
+					reason: missingToolReason(missing),
+					missing,
+				};
+				deferred.push(put);
+				log(
+					`${field} \`${put.command}\` waits for ${missing.tool}, which isn't installed here: no other command is asked for, and the next \`relay queue run\` tries it first`,
+				);
+				options.onDeferred?.(put);
+				return [];
+			}
 			if (tried.step.origin !== "model") {
 				omitted.push({
 					field,
@@ -335,7 +364,6 @@ export async function detectBlueprint(options: DetectBlueprintOptions): Promise<
 		}
 		const junit: Record<string, string> = {};
 		const test: string[] = [];
-		const deferred: DeferredCommand[] = [];
 		const tryTests = async () => {
 			for (const command of proposal.test) {
 				const path = proposal.junit[command];

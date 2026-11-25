@@ -4,45 +4,49 @@
  * same. Plain text, no colour, so the same lines read in a terminal, a script and CI; each verb's `--json` prints the
  * records these are made from.
  *
- * Rows follow M02: one glyph per state (? ✗ ✓ ⠹ ◷ ○, ◌ when stalled, ◇ said done), the task's name, its title, its
- * agents and a plain word, then the shell command that moves it on. At a narrow width columns drop from the right and
- * nothing wraps (T23).
+ * Rows follow M02 in the TUI craft spec's glyphs (§1.2, §6, 25 Nov 2026): one glyph per state, ? ✗ ✓ ● ○, at every
+ * width; the task's title, its agents and the state's words, then the shell command that moves it on. The task's name
+ * is said only in that command, where the person types it, never as a column beside a cut title. At a narrow width
+ * columns drop from the right and nothing wraps (T23).
  */
 
 import { APP_NAME } from "../config.js";
+import { planSharesShortWords, planUsageShortWords } from "../core/plan-usage/words.js";
+import { modelsWaitingWords } from "../core/queue/models-trouble.js";
 import {
 	type ArmView,
 	type PlanProvider,
 	type PlanUsage,
 	TASK_STATE_ORDER,
-	type TaskPhase,
 	type TaskState,
 	type TaskView,
 } from "../core/tasks/view.js";
+import { CHECKING_WORK, checkedWords, STATE_WORDS } from "../modes/interactive/components/loop-words.js";
 import { changeWords, type TaskLogLine } from "./task-log.js";
 
 /** How a verb's output says a time of day: "09:14" or "09:14:05". The ports give one in the person's time zone. */
 export type Clock = (at: number, seconds?: boolean) => string;
 
 const NAME_COLUMN = 14;
-const TITLE_COLUMN = 30;
-const NARROW_TITLE_COLUMN = 20;
+const TITLE_COLUMN = 44;
+const NARROW_TITLE_COLUMN = 34;
+/** The fewest columns of a row's words kept when its command is kept beside them. */
+const MIN_DETAIL = 24;
 /** Below this many columns a row keeps its glyph, name, title and words, and drops the agents column (T23). */
 const NARROW_WIDTH = 100;
 
+/** §1.2: a printed row is still, so a running task is ● (the chat's moving cell is the TUI's), and waiting is ○. */
 const GLYPH: Record<TaskState, string> = {
-	"needs-answer": "?",
-	stopped: "✗",
-	proven: "✓",
-	running: "⠹",
-	waiting: "◷",
-	queued: "○",
+	"needs-answer": STATE_WORDS.needsYou.glyph,
+	stopped: STATE_WORDS.stopped.glyph,
+	proven: STATE_WORDS.done.glyph,
+	running: STATE_WORDS.working.glyph,
+	waiting: STATE_WORDS.waiting.glyph,
+	queued: STATE_WORDS.waiting.glyph,
 };
 
 /** Whose plan an agent runs on, before the plan-usage meter (E2) names the plan itself. */
 export const PLAN_WORDS: Record<PlanProvider, string> = { claude: "your Claude plan", codex: "your ChatGPT plan" };
-
-const PHASE_GLYPH: Record<TaskPhase, string> = { "said-done": "◇", verifying: "⠼", stalled: "◌" };
 
 /** The board's sections, in the urgency order of M02. Proven tasks need the person too: a merge. */
 const SECTIONS: ReadonlyArray<{ title: string; states: readonly TaskState[] }> = [
@@ -89,30 +93,26 @@ export function durationWords(ms: number): string {
 	return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 
-/** "claude 9% · codex 11% of 5h", from what each agent used of its plan's 5-hour window. Empty when none is known. */
+/** "Claude 9% · ChatGPT 11% of 5h", from what each agent used of its plan's 5-hour window. Empty when none is known. */
 export function usageWords(arms: readonly ArmView[]): string {
-	const used = arms.filter((arm) => arm.usage5hPct !== undefined).map((arm) => `${arm.name} ${arm.usage5hPct}%`);
-	return used.length > 0 ? `${used.join(" · ")} of 5h` : "";
+	return planSharesShortWords(
+		arms
+			.filter((arm) => arm.usage5hPct !== undefined)
+			.map((arm) => [arm.plan?.provider ?? arm.name, arm.usage5hPct ?? 0] as const),
+	);
 }
 
-/** The status line's right side (M03): "claude 5h 44% · wk 54%  │  codex 5h 29% · wk 32%". */
+/** The status line's right side (§1.7, §6): "Claude 44% of 5h · ChatGPT 29% of 5h". */
 export function planUsageLine(usage: readonly PlanUsage[]): string {
 	return usage
-		.map((plan) => {
-			const parts = [
-				...(plan.fiveHourPct === undefined ? [] : [`5h ${Math.round(plan.fiveHourPct)}%`]),
-				...(plan.weekPct === undefined ? [] : [`wk ${Math.round(plan.weekPct)}%`]),
-			];
-			return parts.length > 0 ? `${plan.provider} ${parts.join(" · ")}` : "";
-		})
-		.filter((line) => line !== "")
-		.join("  │  ");
+		.map((plan) => planUsageShortWords(plan.provider, plan.fiveHourPct, plan.weekPct))
+		.filter((line): line is string => line !== undefined)
+		.join(" · ");
 }
 
-/** One task as a board row: its glyph, name, title, agents, what is happening, and the command that moves it on. */
+/** One task as a board row: its glyph, title, agents, what is happening, and the command that moves it on. */
 export interface TaskRow {
 	glyph: string;
-	name: string;
 	title: string;
 	agents: string;
 	detail: string;
@@ -124,7 +124,6 @@ export function taskRow(view: TaskView, now: number, clock: Clock): TaskRow {
 	const agents = view.arms.map((arm) => arm.name).join(" · ");
 	const row = (glyph: string, detail: string, next?: string): TaskRow => ({
 		glyph,
-		name: view.name,
 		title: view.title,
 		agents,
 		detail,
@@ -135,7 +134,7 @@ export function taskRow(view: TaskView, now: number, clock: Clock): TaskRow {
 			const question = view.question;
 			return row(
 				GLYPH[view.state],
-				question ? `needs your answer · "${question.text}"` : "needs your answer",
+				question ? `${STATE_WORDS.needsYou.word} · "${question.text}"` : STATE_WORDS.needsYou.word,
 				`${APP_NAME} answer ${ref} <answer>`,
 			);
 		}
@@ -146,12 +145,11 @@ export function taskRow(view: TaskView, now: number, clock: Clock): TaskRow {
 			return row(GLYPH[view.state], `stopped · ${cause}`, next);
 		}
 		case "proven": {
-			const proof = view.proof;
+			// §6: what was checked, never a level. The row stays short enough for its command: the agents column names
+			// who worked it, "tests pass" says the count's news, and the merge command names the pull request.
 			const parts = [
-				`proven${proof?.level ? ` ${proof.level}` : ""}`,
-				...(proof?.by ? [proof.by] : []),
-				...(proof?.tests ? [`${proof.tests.passed} passed`] : []),
-				...(view.pullRequest ? [`PR #${view.pullRequest.number}${view.pullRequest.draft ? " draft" : ""}`] : []),
+				[STATE_WORDS.done.word, ...checkedWords(view)].join(" · "),
+				...(view.pullRequest?.draft ? ["draft PR"] : []),
 			];
 			return row(
 				GLYPH[view.state],
@@ -161,19 +159,28 @@ export function taskRow(view: TaskView, now: number, clock: Clock): TaskRow {
 		}
 		case "running": {
 			const started = view.times.startedAt ?? view.times.createdAt;
+			if (view.phase === "models-failing") {
+				// 25 Nov 2026: every model call fails and it is trying again. It waits; it does not work.
+				const who = view.modelsDown?.who ?? "The models";
+				return row(
+					STATE_WORDS.waiting.glyph,
+					`${STATE_WORDS.waiting.word} · ${modelsWaitingWords({ who })}`,
+					`${APP_NAME} log ${ref}`,
+				);
+			}
 			const usage = usageWords(view.arms);
 			const agentsLine = `${view.arms.length} ${view.arms.length === 1 ? "agent" : "agents"}`;
-			let word = `Working ${durationWords(now - started)}`;
+			let word = `${STATE_WORDS.working.word} · ${durationWords(now - started)}`;
 			if (view.phase === "verifying") {
 				const checking = view.arms.filter((arm) => arm.phase === "verifying").map((arm) => arm.name);
-				word = `Verifying${checking.length > 0 ? ` ${checking.join(" · ")}` : ""} · ${durationWords(now - started)}`;
+				word = `${CHECKING_WORK}${checking.length > 0 ? ` ${checking.join(" · ")}` : ""} · ${durationWords(now - started)}`;
 			} else if (view.phase === "stalled") {
 				word = `no output for ${durationWords(now - view.times.updatedAt)} · ${durationWords(now - started)}`;
 			} else if (view.phase === "said-done") {
-				word = `said done · not verified yet · ${durationWords(now - started)}`;
+				word = `${CHECKING_WORK} · ${durationWords(now - started)}`;
 			}
 			return row(
-				view.phase ? PHASE_GLYPH[view.phase] : GLYPH[view.state],
+				GLYPH[view.state],
 				[word, ...(view.arms.length > 0 ? [agentsLine] : []), ...(usage ? [usage] : [])].join(" · "),
 				`${APP_NAME} watch ${ref}`,
 			);
@@ -182,31 +189,34 @@ export function taskRow(view: TaskView, now: number, clock: Clock): TaskRow {
 			const provider = view.arms.find((arm) => arm.plan)?.plan?.provider;
 			const resets =
 				view.resumesAt === undefined ? "" : ` · ${provider ?? "the plan"} resets ${clock(view.resumesAt)}`;
-			return row(GLYPH[view.state], `waiting${resets} · work saved`);
+			return row(GLYPH[view.state], `${STATE_WORDS.waiting.word}${resets} · work saved`);
 		}
 		case "queued":
-			return row(GLYPH[view.state], `queued${view.name.startsWith("#") ? " · from GitHub" : ""}`);
+			return row(GLYPH[view.state], `queued${view.name.startsWith("#") ? ` · from GitHub ${view.name}` : ""}`);
 	}
 	return row("·", view.state);
 }
 
 /**
- * Lays rows out in shared columns. When a line would pass `width`, the next command drops first, then the line is cut,
- * so the glyph, name and title always show (T23). Below 100 columns the title column narrows and the agents go.
+ * Lays rows out in shared columns. When a line would pass `width`, its words are cut to keep the command, which names
+ * the task, while at least a few of them still fit; past that the command drops, then the line is cut, so the glyph and
+ * title always show (T23). Below 100 columns the title column narrows and the agents go.
  */
 export function formatRows(rows: readonly TaskRow[], width?: number): string[] {
 	if (rows.length === 0) return [];
 	const narrow = width !== undefined && width < NARROW_WIDTH;
 	const titleColumn = narrow ? NARROW_TITLE_COLUMN : TITLE_COLUMN;
-	const nameWidth = Math.min(NAME_COLUMN, Math.max(...rows.map((row) => row.name.length)));
 	const titleWidth = Math.min(titleColumn, Math.max(...rows.map((row) => row.title.length)));
 	// Narrow, the agents column goes before the words do: they say what is happening.
 	const agentsWidth = narrow ? 0 : Math.max(...rows.map((row) => row.agents.length));
 	return rows.map((row) => {
-		const head = `  ${row.glyph} ${cut(row.name, nameWidth).padEnd(nameWidth)}  ${cut(row.title, titleWidth).padEnd(titleWidth)}  `;
-		const line = `${head}${agentsWidth > 0 ? `${row.agents.padEnd(agentsWidth)}  ` : ""}${row.detail}`;
+		const head = `  ${row.glyph} ${cut(row.title, titleWidth).padEnd(titleWidth)}  ${agentsWidth > 0 ? `${row.agents.padEnd(agentsWidth)}  ` : ""}`;
+		const line = `${head}${row.detail}`;
 		const full = row.next ? `${line}   ${row.next}` : line;
 		if (width === undefined || full.length <= width) return full;
+		// The command names the task, so it stays while the words can be cut and still say something.
+		const room = row.next ? width - head.length - row.next.length - 3 : 0;
+		if (row.next && room >= MIN_DETAIL) return `${head}${cut(row.detail, room).padEnd(room)}   ${row.next}`;
 		return cut(line, width);
 	});
 }
@@ -300,27 +310,27 @@ export function watchEndLine(view: TaskView): string | undefined {
 		case "stopped":
 			return `✗ ${view.name} stopped: ${view.stop?.cause ?? "stopped"} · ${view.stop?.next ?? `${APP_NAME} why ${ref}`}`;
 		case "proven":
-			return `✓ ${view.name} proven${view.proof?.level ? ` ${view.proof.level}` : ""}${view.proof?.by ? ` by ${view.proof.by}` : ""} · ${APP_NAME} diff ${ref}${view.pullRequest ? ` · ${APP_NAME} merge ${ref}` : ""}`;
+			return `✓ ${view.name} done · ${checkedWords(view).join(" · ")}${view.proof?.by ? ` · by ${view.proof.by}` : ""} · ${APP_NAME} diff ${ref}${view.pullRequest ? ` · ${APP_NAME} merge ${ref}` : ""}`;
 		default:
 			return undefined;
 	}
 }
 
-/** What one agent's run came to on a task, in the words `relay why` uses: "picked · proven ✓ L1", "proof failed ✗". */
+/** What one agent's run came to on a task, in the words `relay why` uses: "picked · ✓ tests pass", "✗ checks failed". */
 export function armResult(view: TaskView, arm: ArmView): string {
 	const ended = arm.ended;
 	if (!ended) {
 		if (arm.phase === "verifying") return "being checked";
-		if (arm.phase === "said-done") return "said done · not verified yet";
+		if (arm.phase === "said-done") return CHECKING_WORK;
 		if (arm.phase === "stalled") return "no output for a while";
 		return arm.step ? `working · plan ${arm.step.index}/${arm.step.of}` : "working";
 	}
 	if (ended.picked && (ended.proven === true || view.state === "proven")) {
-		return `picked · proven ✓${view.proof?.level ? ` ${view.proof.level}` : ""}`;
+		return `picked · ✓ ${checkedWords(view).join(" · ")}`;
 	}
-	if (ended.proven === true) return "proven ✓";
-	if (ended.proven === false) return `proof failed ✗${ended.why ? ` · ${ended.why}` : ""}`;
-	if (ended.ending === "superseded") return ended.why ?? "stopped when another was proven";
+	if (ended.proven === true) return "✓ tests pass";
+	if (ended.proven === false) return `✗ checks failed${ended.why ? ` · ${ended.why}` : ""}`;
+	if (ended.ending === "superseded") return ended.why ?? "stopped when another try passed";
 	return `${ended.ending}${ended.why ? ` · ${ended.why}` : ""}`;
 }
 

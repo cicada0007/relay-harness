@@ -62,7 +62,7 @@ export function followUpRoute(view: TaskView): FollowUpRoute | { refused: string
 		case "proven":
 			if (!view.pullRequest) {
 				return {
-					refused: `${view.name} is proven but has no pull request to follow up on. Its work is on ${view.branch}: ${APP_NAME} diff ${taskRef(view)}.`,
+					refused: `${view.name} is done but has no pull request to follow up on. Its work is on ${view.branch}: ${APP_NAME} diff ${taskRef(view)}.`,
 				};
 			}
 			return "follow-up";
@@ -125,14 +125,14 @@ export async function sendFollowUp(
 		await sendControl(queue.dir, { action: "message", taskId: view.id, text: words }, now);
 		return {
 			route,
-			said: `Sent to ${view.name}: each agent reads it when its current turn ends, and Relay proves the result again.`,
+			said: `Sent to ${view.name}: each agent reads it when its current turn ends, and Relay checks the work with your tests again.`,
 		};
 	}
 	if (route === "retry") {
 		const task = await queue.store.retryTask(view.id, { note: words }, now);
 		return {
 			route,
-			said: `${view.name} is back in the queue for its ${tryWord(task.attempts + 1)}, with your words; Relay proves it again before anything is handed over.`,
+			said: `${view.name} is back in the queue for its ${tryWord(task.attempts + 1)}, with your words; Relay checks the work with your tests again before anything is handed over.`,
 		};
 	}
 	const pullRequest = view.pullRequest!;
@@ -152,6 +152,6 @@ export async function sendFollowUp(
 	);
 	return {
 		route,
-		said: `Queued ${added.task.id} on ${view.branch}: Relay re-runs the proof before PR #${pullRequest.number} updates.`,
+		said: `Queued ${added.task.id} on ${view.branch}: Relay runs your tests itself before PR #${pullRequest.number} updates.`,
 	};
 }

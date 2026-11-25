@@ -234,10 +234,16 @@ export async function answerBlueprintCommitOffer(input: {
 	return answer;
 }
 
-/** The question the offer asks, in the terminal and on the setup screen. */
+/**
+ * The question the offer asks, in the terminal and on the setup screen (25 Nov 2026, in the craft spec's voice): what it
+ * is for, then exactly what it does. The file is named; the word for it is not.
+ */
 export function commitOfferQuestion(plan: BlueprintCommitPlan): string {
-	return `Commit ${BLUEPRINT_PATH} on ${plan.branch}, so teammates and CI use the same commands? Only that file is committed, and nothing is pushed.`;
+	return `Save the test setup to ${BLUEPRINT_PATH} on ${plan.branch} so your team and CI use it too? Commits only that file, pushes nothing.`;
 }
+
+/** The keys under a yes-or-no question at the terminal, in the TUI's style (§1). Enter alone is no. */
+export const YES_NO_KEYS = "y yes · n no";
 
 /**
  * The offer in the terminal, at the end of a setup that wrote the blueprint. `ask` answers undefined when nobody can
@@ -252,7 +258,7 @@ export async function offerBlueprintCommit(input: {
 }): Promise<CommitAnswer | undefined> {
 	const plan = await blueprintCommitOffer(input.repoPath, input.queueDir);
 	if (!plan) return undefined;
-	const reply = await input.ask(commitOfferQuestion(plan));
+	const reply = await input.ask(`${commitOfferQuestion(plan)}   ${YES_NO_KEYS}`);
 	if (reply === undefined) {
 		input.log(`${BLUEPRINT_PATH} is not committed; \`${APP_NAME} blueprint commit\` commits it whenever you like`);
 		return undefined;

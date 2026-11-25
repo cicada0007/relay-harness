@@ -350,9 +350,9 @@ describe("queue tasks with the meta-harness on and off (D-98)", () => {
 			'a2 is the first attempt whose change passed the project\'s checks (test "$(cat answer.txt)" = 42); a1 did not pass `test "$(cat answer.txt)" = 42`.',
 		);
 		expect(report).toContain(
-			"### Attempts at once\n\nt0001 was worked by 2 attempts at once, each in its own copy of the repository, and a2's change was kept.",
+			"### Tries\n\nt0001 had 2 tries at once, each in its own copy of the repository, and a2's change was kept.",
 		);
-		expect(report).toContain("| Attempt | Harness | Model | How it worked | Where | Ended | Cost | Time |");
+		expect(report).toContain("| Try | Agent | Model | How it worked | Where | Ended | Cost | Time |");
 		expect(report).toMatch(
 			/\| a1 \| Relay \| its own default \| straight to the change \| this machine \| finished \| \$0\.20 \| \d+ s \|/u,
 		);
@@ -364,7 +364,7 @@ describe("queue tasks with the meta-harness on and off (D-98)", () => {
 		// The task's committed report has the same table.
 		const [verifiedTask] = (await store.read()).tasks;
 		const committed = git(repo, "show", `${verifiedTask?.branch}:${verifiedTask?.reportPath}`);
-		expect(committed).toContain("### Attempts at once");
+		expect(committed).toContain("### Tries");
 		const body = pullRequestBody(
 			publisher.published[0]?.task as Task,
 			publisher.published[0]?.context as PublishContext,
@@ -716,7 +716,7 @@ describe("queue tasks with the meta-harness on and off (D-98)", () => {
 		expect(sandbox).toMatchObject({ arm: "a1", inSpend: true, usd: 0.05 });
 		const report = publisher.published[0]?.context.report ?? "";
 		expect(report).toContain("| $0.25, $0.05 of it E2B |");
-		expect(report).toContain("of which $0.05, for attempts worked at once, is in the spend above");
+		expect(report).toContain("of which $0.05, for tries run at the same time, is in the spend above");
 	});
 
 	it("puts the table of attempts in the pull request itself when the report could not be written", () => {

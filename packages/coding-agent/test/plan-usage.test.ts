@@ -33,7 +33,7 @@ import {
 	latestCodexReading,
 } from "../src/core/plan-usage/codex.js";
 import { KeepAwake, keepAwakeCommand } from "../src/core/plan-usage/keep-awake.js";
-import { cloudSegment, formatPlanMeter, meterRole } from "../src/core/plan-usage/status.js";
+import { cloudTimeSegment, formatPlanMeter, meterRole } from "../src/core/plan-usage/status.js";
 import { PlanUsageStore, reportPlanReading, setPlanUsageSink } from "../src/core/plan-usage/store.js";
 import { mergeReading, type PlanReading } from "../src/core/plan-usage/types.js";
 import { readWaiting, TaskWaiting } from "../src/core/plan-usage/waiting.js";
@@ -299,7 +299,7 @@ describe("a task's share of the plan (D-107, decision 4)", () => {
 		const week = new PlanShare("codex");
 		expect(week.observe({ ...reading(), provider: "codex", fiveHourPct: 10, weekPct: 81 })).toMatchObject({
 			kind: "week",
-			text: "your ChatGPT plan's week is at 81%, and Relay keeps the last 20% for you",
+			text: "your ChatGPT plan's week is at 81%, and Relay keeps 20% of each week for you",
 		});
 		shares.release("t0001");
 		expect(shares.of("t0001", "claude")).not.toBe(share);
@@ -326,8 +326,8 @@ describe("a task's share of the plan (D-107, decision 4)", () => {
 		});
 		// Past its reset, the window is open again.
 		expect(planStart(reading({ fiveHourPct: 100, resetsAt: NOW - 1 }), NOW)).toEqual({ go: true });
-		expect(taskBudgetWords("plan")).toBe("up to 25% of each 5-hour window, then it pauses");
-		expect(taskBudgetWords("api-key", 25)).toBe("$25 a task");
+		expect(taskBudgetWords("plan")).toBe("a task pauses at 25% of a 5-hour window");
+		expect(taskBudgetWords("api-key", 25)).toBe("a $25 limit for each task");
 		expect(isPlanModel({ provider: "claude-plan" })).toBe(true);
 		expect(isPlanModel({ provider: "openai-codex" })).toBe(true);
 		expect(isPlanModel({ provider: "anthropic" })).toBe(false);
@@ -335,46 +335,51 @@ describe("a task's share of the plan (D-107, decision 4)", () => {
 	});
 });
 
-describe("the plan meter on the status line (D-107, M03)", () => {
+describe("the plan meter on the status line (D-107, M03; tui-craft-spec §6)", () => {
 	const claude = reading({ fiveHourPct: 34, weekPct: 52 });
 	const codex: PlanReading = { provider: "codex", fiveHourPct: 18, weekPct: 30, resetsAt: at(19, 40), at: NOW };
 
-	it("draws one number per provider, the higher of its two windows", () => {
-		expect(formatPlanMeter([claude, codex], { columns: 137, now: NOW })).toBe("claude 52% · codex 30%");
-		expect(formatPlanMeter([claude, codex], { columns: 60, now: NOW })).toBe("claude 52% · codex 30%");
-		// Short room: the providers under 80% go, and then the meter.
+	it("draws each plan's share of its 5-hour window in the short form", () => {
+		expect(formatPlanMeter([claude, codex], { columns: 137, now: NOW })).toBe("Claude 34% of 5h · ChatGPT 18% of 5h");
+		expect(formatPlanMeter([claude, codex], { columns: 60, now: NOW })).toBe("Claude 34% of 5h · ChatGPT 18% of 5h");
+		// Short room: the plans under 80% go, and then the meter.
 		const hot = reading({ fiveHourPct: 86, weekPct: 61 });
-		expect(formatPlanMeter([hot, codex], { columns: 137, room: 12, now: NOW })).toBe("claude 86%");
-		expect(formatPlanMeter([claude, codex], { columns: 137, room: 12, now: NOW })).toBe("");
+		expect(formatPlanMeter([hot, codex], { columns: 137, room: 16, now: NOW })).toBe("Claude 86% of 5h");
+		expect(formatPlanMeter([claude, codex], { columns: 137, room: 16, now: NOW })).toBe("");
 		expect(formatPlanMeter([], { columns: 137, now: NOW })).toBe("");
 	});
 
-	it("adds the cloud segment last, only with cloud time in use, and drops it first (Foundations §5, R03)", () => {
-		const cloud = { availableMinutes: 552, usedMinutes: 48 };
-		expect(formatPlanMeter([claude, codex], { columns: 137, now: NOW, cloud })).toBe(
-			"claude 52% · codex 30% · cloud 9h 12m",
+	it("is no longer where the cloud time is: that is its own segment, shown only when it matters", () => {
+		const cloud = { availableMinutes: 295, usedMinutes: 5 };
+		// Plenty left and no cloud run going: nothing.
+		expect(cloudTimeSegment(cloud, false)).toBeUndefined();
+		// A cloud run going: said, however much is left.
+		expect(cloudTimeSegment(cloud, true)).toBe("4h 55m of cloud time left");
+		// Under an hour left: said with nothing running, amber, and red under ten minutes.
+		const paint = (role: string, text: string) => `<${role}>${text}</${role}>`;
+		expect(cloudTimeSegment({ availableMinutes: 42, usedMinutes: 258 }, false, paint)).toBe(
+			"<warn>42m of cloud time left</warn>",
 		);
-		expect(formatPlanMeter([claude, codex], { columns: 137, now: NOW, cloud: { ...cloud, usedMinutes: 0 } })).toBe(
-			"claude 52% · codex 30%",
+		expect(cloudTimeSegment({ availableMinutes: 7, usedMinutes: 293 }, false, paint)).toBe(
+			"<alert>7m of cloud time left</alert>",
 		);
-		expect(cloudSegment({ availableMinutes: 0, usedMinutes: 600 })).toBeUndefined();
-		expect(formatPlanMeter([claude, codex], { columns: 137, room: 30, now: NOW, cloud })).toBe(
-			"claude 52% · codex 30%",
-		);
+		// None left and nothing running there, or no cloud time on the plan: nothing.
+		expect(cloudTimeSegment({ availableMinutes: 0, usedMinutes: 600 }, false)).toBeUndefined();
+		expect(cloudTimeSegment(undefined, true)).toBeUndefined();
 	});
 
 	it("shows ↻ only at 80% or more on the 5-hour window, and it goes first when room is short", () => {
-		expect(formatPlanMeter([reading({ fiveHourPct: 62 })], { columns: 137, now: NOW })).toBe("claude 62%");
+		expect(formatPlanMeter([reading({ fiveHourPct: 62 })], { columns: 137, now: NOW })).toBe("Claude 62% of 5h");
 		const hot = reading({ fiveHourPct: 86, weekPct: 61 });
-		expect(formatPlanMeter([hot], { columns: 137, now: NOW })).toBe("claude 86% ↻21:00");
-		expect(formatPlanMeter([hot], { columns: 137, room: 12, now: NOW })).toBe("claude 86%");
-		// The week is what is running out: its 5-hour reset says nothing about that.
+		expect(formatPlanMeter([hot], { columns: 137, now: NOW })).toBe("Claude 86% of 5h ↻21:00");
+		expect(formatPlanMeter([hot], { columns: 137, room: 16, now: NOW })).toBe("Claude 86% of 5h");
+		// The week is what is running out: said as the week's, and its 5-hour reset says nothing about that.
 		expect(formatPlanMeter([reading({ fiveHourPct: 30, weekPct: 90 })], { columns: 137, now: NOW })).toBe(
-			"claude 90%",
+			"Claude 90% of the week",
 		);
 		// A window that has reset since its reading reads 0%.
 		expect(formatPlanMeter([reading({ fiveHourPct: 90, resetsAt: NOW - 1 })], { columns: 137, now: NOW })).toBe(
-			"claude 52%",
+			"Claude 0% of 5h",
 		);
 	});
 
@@ -385,12 +390,12 @@ describe("the plan meter on the status line (D-107, M03)", () => {
 			now: NOW,
 			paint: (role, text) => (role === "dim" ? text : `<${role}>${text}</${role}>`),
 		});
-		expect(drawn).toBe("codex <alert>97%</alert> <alert>↻19:40</alert>");
+		expect(drawn).toBe("ChatGPT <alert>97%</alert> of 5h <alert>↻19:40</alert>");
 	});
 
 	it("never names a model or shows dollars", () => {
 		const text = formatPlanMeter([claude, codex], { columns: 137, now: NOW });
-		expect(text).not.toMatch(/\$|opus|sonnet|gpt/iu);
+		expect(text).not.toMatch(/\$|opus|sonnet|gpt-/iu);
 	});
 });
 
@@ -479,9 +484,9 @@ describe("first run on a plan (D-107, decision 4)", () => {
 		const rows = (onPlan: boolean) =>
 			formatFirstTaskPlan({ title: "T", checks: [], setUp: false, name: "acme/api", perTaskUsd: 25, onPlan })[1];
 		expect(rows(true)?.[2]).toBe(
-			"At most   25% of your 5-hour window, keeping 20% of the week · it works while this terminal is open",
+			"Limit     a task pauses at 25% of a 5-hour window · Relay keeps 20% of each week for you · it works while this terminal is open",
 		);
-		expect(rows(false)?.[2]).toBe("At most   $25 a task · it works while this terminal is open");
+		expect(rows(false)?.[2]).toBe("Limit     a $25 limit for each task · it works while this terminal is open");
 	});
 });
 

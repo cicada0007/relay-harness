@@ -63,8 +63,8 @@ import { closeInFlightToolCalls } from "../in-flight-tools.js";
 import { relayToolEvents, StallWatch } from "../meta/arms/activity.js";
 import type { ModelRegistry } from "../model-registry.js";
 import { cachedPlan } from "../relay-account/plan.js";
-import { gatewayRefusalOf } from "../relay-credits/gateway.js";
-import { outOfCreditsStop, relayTaskLimit, spendLimitStop } from "../relay-credits/task-limit.js";
+import { gatewayRefusalOf, isRelayModelProvider } from "../relay-credits/gateway.js";
+import { limitStopFor, outOfCreditsStop, relayTaskLimit } from "../relay-credits/task-limit.js";
 import { relayModelsLimit } from "../relay-models/errors.js";
 import { usdText } from "../sandbox/e2b-pricing.js";
 import type { QueueTaskSandbox } from "../sandbox/task-sandbox.js";
@@ -99,6 +99,13 @@ import {
 	writeDeciderNote,
 } from "./consults.js";
 import { resolveDefaultModel, resolveModel } from "./models.js";
+import {
+	countsAsNotAnswering,
+	MODELS_FAILING_STOP_MS,
+	type ModelsTrouble,
+	modelsDownStop,
+	modelsTroubleOf,
+} from "./models-trouble.js";
 import { releaseTaskTimeoutMs } from "./release-ceilings.js";
 import {
 	checkRequest,
@@ -201,6 +208,13 @@ export interface QueueTaskRunnerOptions {
 	 * it started with and its model keeps the catalogue's word on it as the task started.
 	 */
 	release?: Pick<QueueReleasePinning, "lessonsFor" | "modelFor">;
+	/**
+	 * Added 25 Nov 2026: told when a task's model calls start failing streak by streak (who and why), and undefined when
+	 * a call answers again, so a person watching the run reads that the task waits rather than works.
+	 */
+	onModels?: (task: Task, trouble: ModelsTrouble | undefined) => void;
+	/** How long one streak of failing calls may last before the try stops. Default `MODELS_FAILING_STOP_MS`. */
+	modelsFailingStopMs?: number;
 	log?: (line: string) => void;
 }
 
@@ -708,17 +722,56 @@ export class QueueTaskRunner implements TaskRunner {
 				const plan = cachedPlan(this.agentDir).plan.plan;
 				return {
 					budget: "spend",
-					stop: spendLimitStop({
+					// The limit it reached: this run's cap when that is lower and the task's own was not reached (25 Nov 2026).
+					stop: limitStopFor({
 						taskId: task.id,
 						branch: task.branch,
-						spent: refusal?.code === "task_limit" ? Math.max(refusal.details.spent ?? 0, spent()) : spent(),
-						limit: Math.max(relayLimit, relayTaskWide ?? relayLimit),
 						plan,
+						spent: refusal?.code === "task_limit" ? Math.max(refusal.details.spent ?? 0, spent()) : spent(),
+						tryLimit: relayLimit,
+						taskLimit: relayTaskWide ?? relayLimit,
+						gatewaySaid: refusal?.code === "task_limit",
 					}),
 					stopNow: true,
 				};
 			}
 			return undefined;
+		};
+		// 25 Nov 2026: a streak of failing model calls, said once in the task's log and bounded (`models-trouble.ts`).
+		let lastFailedCall: AssistantMessage | undefined;
+		let failing: (ModelsTrouble & { since: number; spentAtStart: number }) | undefined;
+		let modelsDown: (ModelsTrouble & { failedMs: number; nothingCharged: boolean }) | undefined;
+		const failingStopMs = this.options.modelsFailingStopMs ?? MODELS_FAILING_STOP_MS;
+		const callsAnswer = () => {
+			if (!failing) return;
+			const failedMs = Date.now() - failing.since;
+			failing = undefined;
+			request.onEvent?.({ type: "models.answering", actor: "relay", failedMs });
+			this.options.onModels?.(task, undefined);
+		};
+		const callFailsAgain = () => {
+			const message = lastFailedCall;
+			if (!message || !countsAsNotAnswering(message) || modelsDown) return;
+			const now = Date.now();
+			if (!failing) {
+				failing = { ...modelsTroubleOf(message), since: now, spentAtStart: spent() };
+				const { who, reason } = failing;
+				this.options.log?.(`${task.id} its model calls fail (${message.errorMessage ?? "no message"}); retrying`);
+				request.onEvent?.({ type: "models.failing", actor: "relay", who, reason });
+				this.options.onModels?.(task, { who, reason });
+				return;
+			}
+			if (now - failing.since < failingStopMs) return;
+			modelsDown = {
+				who: failing.who,
+				reason: failing.reason,
+				failedMs: now - failing.since,
+				nothingCharged: spent() <= failing.spentAtStart,
+			};
+			this.options.log?.(
+				`${task.id} its model calls kept failing for ${Math.round(modelsDown.failedMs / 60_000)} min; stopping this try`,
+			);
+			abort();
 		};
 		const detector = this.options.detectStuck === false ? undefined : new StuckDetector();
 		const stopped: { stuck?: StuckFinding } = {};
@@ -1024,8 +1077,21 @@ export class QueueTaskRunner implements TaskRunner {
 				checkSize();
 				return;
 			}
+			if (event.type === "auto_retry_start") {
+				callFailsAgain();
+				return;
+			}
+			if (event.type === "auto_retry_end") {
+				if (event.success) callsAnswer();
+				return;
+			}
 			if (event.type !== "message_end") {
 				return;
+			}
+			if (event.message.role === "assistant") {
+				const reply = event.message as AssistantMessage;
+				if (reply.stopReason === "error") lastFailedCall = reply;
+				else if (reply.stopReason !== "aborted") callsAnswer();
 			}
 			if (event.message.role !== "assistant") {
 				// A failed gate reaches the model as a user message.
@@ -1075,6 +1141,7 @@ export class QueueTaskRunner implements TaskRunner {
 						!outOfTurns &&
 						!blocked &&
 						!stopped.stuck &&
+						modelsDown === undefined &&
 						cancelled === undefined &&
 						paused === undefined
 					) {
@@ -1092,6 +1159,25 @@ export class QueueTaskRunner implements TaskRunner {
 				signal.throwIfAborted();
 				if (cancelled !== undefined) {
 					return { ...end, cancelled };
+				}
+				// 25 Nov 2026: the calls kept failing past the bound. A clean, final stop with the work kept, like the limit's:
+				// another try now would only fail the same way.
+				if (modelsDown) {
+					const changed = await describeTaskChanges(cwd, request.base, signal)
+						.then((changes) => changes.changedLines > 0)
+						.catch(() => false);
+					return {
+						...end,
+						stop: modelsDownStop({
+							taskRef: task.slug,
+							...(changed ? { branch: task.branch } : {}),
+							trouble: modelsDown,
+							failedMs: modelsDown.failedMs,
+							nothingCharged: modelsDown.nothingCharged,
+							relayModels: isRelayModelProvider(runtime.session.model?.provider),
+						}),
+						stopNow: true,
+					};
 				}
 				// D-118: on Relay's models the limit, or the gateway's refusal, is a clean stop with the work kept: no error, so
 				// the supervisor commits the work on the task's branch and checks it, and a final stop, so it is not tried again.

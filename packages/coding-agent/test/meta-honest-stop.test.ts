@@ -298,7 +298,7 @@ describe("the structured stop: cause, whose side, next, branches", () => {
 	it("main is red before any agent ran: the repository's, with the tests and the command that allows them", () => {
 		const baseline = [{ command: "pnpm test", commit: "7c09d2a41e1c", failing: MAIN_FAILING }];
 		expect(redMainStop({ word: "export-retry", baseline, allowed: undefined })).toEqual({
-			cause: "3 tests fail on your main, before any agent ran (`pnpm test` at 7c09d2a), so no change could be shown to work",
+			cause: "3 tests fail on main before any change (`pnpm test` at 7c09d2a), so no change could be shown to work",
 			whose: "repo",
 			kind: "red-main",
 			next: "relay snapshot --allow-failing && relay retry export-retry",
@@ -351,7 +351,7 @@ describe("the structured stop: cause, whose side, next, branches", () => {
 			closest: "a1",
 		});
 		expect(stop).toEqual({
-			cause: "Relay's snapshot has no webkit, so the bug couldn't be reproduced",
+			cause: "webkit isn't installed in the task's setup, so the bug couldn't be reproduced yet",
 			whose: "relay",
 			kind: "needs-package",
 			missing: "webkit",
@@ -413,7 +413,8 @@ describe("the structured stop: cause, whose side, next, branches", () => {
 			branches: [],
 		});
 		expect(stop).toEqual({
-			cause: "every attempt failed at its model provider (Anthropic overloaded (529) after 10 attempts)",
+			// Rewrite 8: the provider's trouble in the chat's friendly words, never its raw text ("overloaded (529)").
+			cause: "Anthropic is busy right now, so the work stopped before it could be checked",
 			whose: "provider",
 			kind: "provider",
 			next: "relay retry t1",
@@ -598,7 +599,7 @@ describe("a queue run that stops honestly (E6)", () => {
 			mainRed: { command: "pnpm test", failing: MAIN_FAILING },
 		});
 		expect(
-			lines.some((line) => line.startsWith(`${task.id} stops before any agent starts: 3 tests fail on your main`)),
+			lines.some((line) => line.startsWith(`${task.id} stops before any agent starts: 3 tests fail on main`)),
 		).toBe(true);
 		// The task's log carries it, and the view reads it from the task and from the log alike.
 		const stopped = log.find((entry) => entry.kind === "state" && entry.state === "stopped");
@@ -672,7 +673,9 @@ describe("a queue run that stops honestly (E6)", () => {
 				{ arm: "relay", branch: "relay/t0001-relay-a2" },
 			],
 		});
-		expect(task.stop?.cause).toContain("but none was handed over");
+		// Rewrite 8: the cause says what failed, in plain words; where the work is kept is the card's own sentence.
+		expect(task.stop?.cause).toBe('`test "$(cat answer.txt)" = 42` still fails after the changes');
+		expect(task.stop?.cause).not.toMatch(/attempt|handed over/u);
 		expect(git(repo, "show", "relay/t0001-relay-a1:answer.txt")).toBe("40");
 		expect(git(repo, "show", "relay/t0001-relay-a2:answer.txt")).toBe("41");
 		// The closest one's best-attempt branch stays, as before.

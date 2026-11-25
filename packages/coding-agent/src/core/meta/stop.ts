@@ -1,11 +1,13 @@
 /**
  * AN HONEST STOP, STRUCTURED (E6 of the harness redesign, D-98's amendment of 30 Oct 2026). When a task stops, the
- * person reads why in one sentence, whose side that is on, the one command that gets it proven, and where every agent's
- * work is kept (the canvas's C10, T15, T22 and P5). This file decides those from what the attempt left; it changes
+ * person reads what failed in one plain sentence, the one command that gets it going again, and where every agent's
+ * work is kept (the canvas's C10, T15, T22 and P5, in the TUI craft spec's rewrite 8). The cause never assigns blame
+ * (§2.2) and never shows a provider's raw text: a provider's failure is said in the chat's own friendly words
+ * (`friendly-errors.ts`). `whose` stays on the record for the screens that pick a card by it; no screen says it. This file decides those from what the attempt left; it changes
  * nothing on disk. `arms/kept.ts` keeps the work; the queue runner puts the record on the attempt's `RunResult.stop`,
  * and the supervisor keeps it on the task (`Task.stop`) and writes it on the task's log, which the task view reads.
  *
- * Whose side it is on, in this order:
+ * Which kind of stop it is, in this order (`whose` on the record):
  * 1. **The repository** (`red-main`): tests fail on main before any agent ran (the snapshot's baseline), and the
  *    blueprint does not allow them. Before any arm starts the task stops at once and no plan usage is spent; after the
  *    arms, an attempt whose only failed tests are main's is not blamed on its agent either.
@@ -16,9 +18,13 @@
  * 5. **The agents** (`proof-failed`, or `no-work` when no attempt changed anything that could be checked).
  */
 
+import type { AssistantMessage } from "@relay/ai";
 import type { TaskStop } from "@relay/supervisor";
 import { isAllowedFailure } from "@relay/supervisor";
 import { APP_NAME } from "../../config.js";
+import { providerDisplayName } from "../auth-guidance.js";
+import { providerBlocker } from "../counts/codes.js";
+import { FRIENDLY_PROVIDER_ERRORS } from "../friendly-errors.js";
 import type { BaselineFailure, FinishedAttempt, PickResult, VerifierCheck } from "./types.js";
 import { isPackageName } from "./understand/machines.js";
 
@@ -80,7 +86,7 @@ export function redMainStop(input: {
 	const failing = red.flatMap((each) => each.failing);
 	const count = failing.length === 1 ? "1 test fails" : `${failing.length} tests fail`;
 	return {
-		cause: `${count} on your main, before any agent ran (\`${first.command}\` at ${first.commit.slice(0, 7)}), so no change could be shown to work`,
+		cause: `${count} on main before any change (\`${first.command}\` at ${first.commit.slice(0, 7)}), so no change could be shown to work`,
 		whose: "repo",
 		kind: "red-main",
 		next: then(`${APP_NAME} snapshot --allow-failing`, input.word),
@@ -113,15 +119,41 @@ export function providerError(error: string | undefined): boolean {
 	);
 }
 
+/** Provider names an error's text may say, as people know them. */
+const NAMED_PROVIDERS = /\b(Anthropic|OpenAI|Google|Gemini|Mistral|DeepSeek|Groq|OpenRouter|xAI|Bedrock)\b/u;
+
+/** The provider an attempt ran on, as people know it: named in its error, else its model's, else its harness's. */
+function providerNameOf(attempt: FinishedAttempt | undefined): string {
+	const named = NAMED_PROVIDERS.exec(attempt?.error ?? "")?.[1];
+	if (named) return named;
+	const model = attempt?.model ?? attempt?.arm.model ?? "";
+	if (model.includes("/")) return providerDisplayName(model.split("/", 1)[0] ?? "");
+	if (attempt?.arm.harness === "claude-code") return "Anthropic";
+	if (attempt?.arm.harness === "codex") return "OpenAI";
+	return "The model provider";
+}
+
+/**
+ * What went wrong at the provider, in the chat's friendly words (`friendly-errors.ts`), first sentence only and without
+ * its full stop: "Anthropic is busy right now". Never the provider's raw text.
+ */
+export function providerTrouble(attempt: FinishedAttempt | undefined): string {
+	const name = providerNameOf(attempt);
+	const message = { stopReason: "error", errorMessage: attempt?.error ?? "" } as AssistantMessage;
+	const code = providerBlocker(message);
+	const sentence = (code ? FRIENDLY_PROVIDER_ERRORS[code]?.(name) : undefined) ?? `${name} had a problem answering.`;
+	return (sentence.split(/(?<=\.)\s/u)[0] ?? sentence).replace(/\.$/u, "");
+}
+
 /** The checks that did not pass on an attempt, project and reproducing ones first. */
 function notPassed(checks: readonly VerifierCheck[]): VerifierCheck[] {
 	return checks.filter((check) => check.passed !== true);
 }
 
 /**
- * The structured stop for an attempt nothing was handed over from, after the one repair try. `sentence` is the plain
- * one `keepBestAttempt` wrote (what was tried, why none was handed over and where the work is); `closest` the closest
- * attempt's arm id, when one had work.
+ * The structured stop for an attempt nothing was handed over from, after the one repair try. `sentence` is what failed
+ * in the person's words, `KeptWork.cause` from `keepBestAttempt` (rewrite 8: "2 tests still fail after the changes …";
+ * the card says where the work is kept); `closest` the closest attempt's arm id, when one had work.
  */
 export function stopOfPick(input: {
 	word: string;
@@ -164,7 +196,7 @@ export function stopOfPick(input: {
 		const first = red[0];
 		if (only && first) {
 			return {
-				cause: `the only tests that fail are ones that already fail on your main (\`${first.command}\` at ${first.commit.slice(0, 7)}), so the agents' changes are not what broke them`,
+				cause: `the only tests that fail already failed on main before any change (\`${first.command}\` at ${first.commit.slice(0, 7)})`,
 				whose: "repo",
 				kind: "red-main",
 				next: then(`${APP_NAME} snapshot --allow-failing`, word),
@@ -181,10 +213,10 @@ export function stopOfPick(input: {
 		if (!missing) continue;
 		const what =
 			check.kind === "reproduce"
-				? "so the bug couldn't be reproduced"
-				: `so ${check.name.startsWith("`") ? check.name : `\`${check.name}\``} couldn't run`;
+				? "so the bug couldn't be reproduced yet"
+				: `so ${check.name.startsWith("`") ? check.name : `\`${check.name}\``} can't run yet`;
 		return {
-			cause: `Relay's snapshot has no ${missing}, ${what}`,
+			cause: `${missing} isn't installed in the task's setup, ${what}`,
 			whose: "relay",
 			kind: "needs-package",
 			missing,
@@ -198,9 +230,8 @@ export function stopOfPick(input: {
 		attempts.length > 0 &&
 		attempts.every((attempt) => attempt.ending === "failed" && providerError(attempt.error))
 	) {
-		const said = attempts[0]?.error?.split("\n", 1)[0]?.slice(0, 160) ?? "the provider failed";
 		return {
-			cause: `every attempt failed at its model provider (${said})`,
+			cause: `${providerTrouble(attempts[0])}, so the work stopped before it could be checked`,
 			whose: "provider",
 			kind: "provider",
 			next: then(undefined, word),
@@ -217,7 +248,7 @@ export function stopOfPick(input: {
 		)
 	) {
 		return {
-			cause: "the bug could not be reproduced in Relay's snapshot, so no fix could be shown to work",
+			cause: "the bug couldn't be reproduced in the task's setup, so no fix could be shown to work",
 			whose: "relay",
 			kind: "not-reproduced",
 			next: then(`${APP_NAME} snapshot --rebuild`, word),

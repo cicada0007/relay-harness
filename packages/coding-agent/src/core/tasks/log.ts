@@ -14,6 +14,7 @@
  *   marks the agent's end proven (and picked) or not.
  * - `question` and `answer` are `task.question` and `task.answered`, and `closed` is `task.question.closed` (E7).
  * - The task's own phase follows its agents: `verifying` once Relay checks, else `said-done` once one said done, else
+ *   `models-failing` while the model calls keep failing (`models-failing` until `models-answering`, 25 Nov 2026), else
  *   `stalled` while every agent still working is stalled (M02).
  * An agent's own `run` is on the record, and changes no view.
  */
@@ -23,6 +24,7 @@ import type {
 	ArmEnd,
 	ArmView,
 	ChangeSize,
+	ModelsDown,
 	PlanProvider,
 	ProofCheck,
 	StopView,
@@ -52,6 +54,8 @@ export class TaskLogReader {
 	/** The queue's own worker said done: it has no row of its own, so its claim is the task's phase. */
 	private saidByTask = false;
 	private attempt: number | undefined;
+	/** Whose model calls keep failing now, while they do (25 Nov 2026). */
+	private modelsDown: ModelsDown | undefined;
 
 	/** The events one line makes. */
 	events(entry: TaskLogEntry): TaskEvent[] {
@@ -95,9 +99,7 @@ export class TaskLogReader {
 					return [{ type: "task.waiting", taskId, at, provider, resumesAt: entry.resumesAt }];
 				}
 				this.phase = entry.phase ?? (entry.state === "running" ? this.derivedPhase() : undefined);
-				return [
-					{ type: "task.state", taskId, at, state: entry.state, ...(this.phase ? { phase: this.phase } : {}) },
-				];
+				return [this.stateEvent(taskId, at, entry.state)];
 			}
 			case "start": {
 				this.arms.set(entry.actor, { change: { files: 0, added: 0, removed: 0 }, files: new Set(), checks: [] });
@@ -138,6 +140,13 @@ export class TaskLogReader {
 				});
 				break;
 			}
+			case "models-failing":
+				// 25 Nov 2026: the task's own, whoever's calls they are: the queue's worker has no row of its own.
+				this.modelsDown = { who: entry.who, reason: entry.reason, since: at };
+				break;
+			case "models-answering":
+				this.modelsDown = undefined;
+				break;
 			case "edit": {
 				const arm = this.arms.get(entry.actor);
 				if (!arm) break;
@@ -265,13 +274,26 @@ export class TaskLogReader {
 			const phase = this.derivedPhase();
 			if (phase !== this.phase) {
 				this.phase = phase;
-				out.push({ type: "task.state", taskId, at, state: this.state, ...(phase ? { phase } : {}) });
+				out.push(this.stateEvent(taskId, at, this.state));
 			}
 		}
 		return out;
 	}
 
+	/** The task's state with its phase, and whose calls fail while that is the phase. */
+	private stateEvent(taskId: string, at: number, state: TaskState): TaskEvent {
+		return {
+			type: "task.state",
+			taskId,
+			at,
+			state,
+			...(this.phase ? { phase: this.phase } : {}),
+			...(this.phase === "models-failing" && this.modelsDown ? { modelsDown: { ...this.modelsDown } } : {}),
+		};
+	}
+
 	private newAttempt(): void {
+		this.modelsDown = undefined;
 		this.arms.clear();
 		this.gates = [];
 		this.checked = false;
@@ -280,11 +302,15 @@ export class TaskLogReader {
 		this.phase = undefined;
 	}
 
-	/** verifying once Relay checks; said-done once an agent said done; stalled while every working agent is. */
+	/**
+	 * verifying once Relay checks; said-done once an agent said done; models-failing while the calls keep failing;
+	 * stalled while every working agent is.
+	 */
 	private derivedPhase(): TaskPhase | undefined {
 		if (this.checked) return "verifying";
 		const arms = [...this.arms.values()];
 		if (this.saidByTask || arms.some((arm) => arm.phase === "said-done")) return "said-done";
+		if (this.modelsDown) return "models-failing";
 		const working = arms.filter((arm) => !arm.ended);
 		if (working.length > 0 && working.every((arm) => arm.phase === "stalled")) return "stalled";
 		return undefined;

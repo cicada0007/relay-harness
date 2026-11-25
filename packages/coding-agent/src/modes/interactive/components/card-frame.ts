@@ -18,7 +18,7 @@
  */
 
 import { truncateToWidth, visibleWidth } from "@relay/tui";
-import type { PlanProvider, TaskView } from "../../../core/tasks/view.js";
+import type { TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
 
 /** From this many columns up a card is drawn in its box (Chat UI · full is drawn at 140 × 44); below it, flat. */
@@ -113,17 +113,6 @@ export function agentChip(name: string): string {
 /** A rule across the flat layout's full width, in the rule colour (T00: "Rules are a row of ─"). */
 export function rule(width: number): string {
 	return theme.fg("dim", "─".repeat(Math.max(0, width)));
-}
-
-/** "Claude", "codex": how a share of a plan names its agent in usage words (C07, C10, T12). */
-export function usageName(name: string, capital = false): string {
-	if (name === "claude") return "Claude";
-	return capital ? name.charAt(0).toUpperCase() + name.slice(1) : name;
-}
-
-/** The plan word of a provider, as the person knows it: "Claude", "ChatGPT" (D-107). */
-export function planWord(provider: PlanProvider): string {
-	return provider === "claude" ? "Claude" : "ChatGPT";
 }
 
 /** "9m 04s", "14m", "1m 02s", "31s": how long something took, minutes with seconds unless they are 0. */

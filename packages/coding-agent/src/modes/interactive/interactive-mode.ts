@@ -181,8 +181,9 @@ import { disposeNotifyHub, formatWindowTitle, getNotifyHub, installNotifyHub } f
 import { isPlanModel } from "../../core/plan-usage/budget.js";
 import { latestCodexReading } from "../../core/plan-usage/codex.js";
 import { planReadingsNow } from "../../core/plan-usage/readings.js";
-import { type CloudTime, cloudSegment, formatPlanMeter, type MeterRole } from "../../core/plan-usage/status.js";
+import { type CloudTime, cloudTimeSegment, formatPlanMeter, type MeterRole } from "../../core/plan-usage/status.js";
 import { PlanUsageStore, setPlanUsageSink } from "../../core/plan-usage/store.js";
+import { creditsWords, usdWords } from "../../core/plan-usage/words.js";
 import { parseCommandArgs } from "../../core/prompt-templates.js";
 import { checkProviderConnection } from "../../core/provider-check.js";
 import { startUnattendedRun } from "../../core/queue/control.js";
@@ -207,11 +208,11 @@ import {
 import {
 	type CreditsState,
 	cachedCredits,
+	isRunningLow,
 	refreshCredits,
 	takeWelcomeBonus,
 } from "../../core/relay-credits/credits.js";
 import { isRelayModelProvider } from "../../core/relay-credits/gateway.js";
-import { planTaskLimitUsd } from "../../core/relay-credits/task-limit.js";
 import { relayEffortUnavailableLine } from "../../core/relay-models/registry.js";
 import {
 	type RelayModelsReadiness,
@@ -240,6 +241,7 @@ import {
 } from "../../core/slash-commands.js";
 import { divertStrayStderr } from "../../core/stray-output.js";
 import { finishedFile, finishedOf, finishedOffBoard, noteFinished, readFinished } from "../../core/tasks/finished.js";
+import type { TaskView } from "../../core/tasks/view.js";
 import {
 	captureAgentCommandUsed,
 	captureOnboardingCompleted,
@@ -463,20 +465,19 @@ import {
 	firstRunPutOffLine,
 	getConnectProviderOptions,
 	getRecommendedModels,
+	type MoneyMode,
 	type OnboardingFlowOutcome,
 	type OnboardingStep,
 	onboardingSteps,
-	planShareStatusLabel,
 	proposedSpendCap,
 	resumeOnboardingStep,
-	spendCapStatusLabel,
-	taskSpendStatusLabel,
+	statusMoneyMode,
 } from "./onboarding-steps.js";
 import type { ClientPromptStashStore, PromptStash, PromptStashState } from "./prompt-stash-state.js";
 import { PythonWarmup } from "./python-ready.js";
 import { QueueSelection, type QueueSelectionItem } from "./queue-selection.js";
 import { RelaySignInDriver } from "./relay-sign-in-flow.js";
-import { relaySpendStatusLabel } from "./relay-spend-status.js";
+import { statusMoneyWords } from "./relay-spend-status.js";
 import { setRelayWelcome } from "./relay-welcome.js";
 import { backInWords, cannotOpenWords, savedChatInfo, setBrokenChatAside } from "./resume-words.js";
 import { markShown, shownBefore, takeOnce } from "./shown-once.js";
@@ -527,6 +528,19 @@ let processWelcome: { kind: ReturnType<typeof welcomeKind> } | undefined;
 const TASK_BOARD_REFRESH_MS = 3_000;
 /** How often the status line reads again whether Relay's models are on, when the registry says off. */
 const RELAY_MODELS_STATUS_READ_MS = 5_000;
+/** The plan whose reading the meter shows, for a chat model that runs on one. */
+const PLAN_READING_OF: Readonly<Record<string, string | undefined>> = {
+	"claude-plan": "claude",
+	"openai-codex": "codex",
+};
+/** The plan meter's and the cloud time's colours, in the theme's roles. */
+const METER_ROLES: Record<MeterRole, "dim" | "muted" | "warning" | "error" | "text"> = {
+	quiet: "muted",
+	warn: "warning",
+	alert: "error",
+	dim: "dim",
+	bright: "text",
+};
 const PROMPT_DRAFT_SAVE_DELAY_MS = 300;
 
 export const START_HINTS = [
@@ -1160,9 +1174,23 @@ export interface InteractiveModeRunResult {
 	select?: { sessionId: string };
 }
 
-export function formatAgentDepthLabel(depth: number | undefined, hasChildren: boolean): string | undefined {
-	if (depth === undefined || (depth === 0 && !hasChildren)) return undefined;
-	return `depth ${depth}`;
+/**
+ * Where this chat sits among helper agents, in plain words (25 Nov 2026): "a helper agent", "a helper, 3 levels down".
+ * The top chat says nothing; its helpers are the tray's own rows.
+ */
+export function formatAgentDepthLabel(depth: number | undefined, _hasChildren: boolean): string | undefined {
+	if (depth === undefined || depth <= 0) return undefined;
+	return depth === 1 ? "a helper agent" : `a helper, ${depth} levels down`;
+}
+
+/** A goal that reached its budget (25 Nov 2026): "Goal paused at its limit", never "Goal budget limited". */
+export const GOAL_AT_LIMIT = "Goal paused at its limit";
+
+/** The tray while a goal is worked on: "Working toward: <goal>", its words cut short; never "Pursuing goal". */
+export function goalWorkingWords(objective: string | undefined): string {
+	const text = objective?.replace(/\s+/gu, " ").trim();
+	if (!text) return "Working toward the goal";
+	return `Working toward: ${text.length > 40 ? `${text.slice(0, 39).trimEnd()}…` : text}`;
 }
 
 export class InteractiveMode {
@@ -1290,8 +1318,6 @@ export class InteractiveMode {
 	private firstRunCompleted = false;
 	/** The status line's last read of whether Relay's models are on (`relayModelsOnForStatus`). */
 	private relayModelsOnRead: { at: number; on: boolean } | undefined;
-	/** The status line's "cap $25 a task", read from policies.json at start and whenever it changes. */
-	private spendCapLabel: string | undefined;
 	/** Connection changes applied by the sync agent, shown here once each (`core/connections/notices.ts`). */
 	private connectionNotices: NoticeWatcher | undefined;
 	/** An MCP change arrived from relayevals.com during a turn: the servers reload when it ends. */
@@ -1574,17 +1600,25 @@ export class InteractiveMode {
 			planMeter: (columns, room) => this.renderPlanMeter(columns, room),
 			// T05: while something is typed, the prompt's keys move to the status line.
 		});
-		// Decision 4: dollars only when the chat runs on an API key, never on a Claude or ChatGPT plan.
+		// Tui-craft-spec §1.7 and §6 (25 Nov 2026): the right side's money in one fixed phrase, chosen once the chat's model
+		// is known ("$9.55 credits", "$1.80 of $5 this task · $9.55 credits", "$0.42 at list price"); on a plan the meter
+		// is the phrase ("Claude 12% of 5h"). Nothing before the model is known, so it never flips while loading.
 		this.chatSurface.addStatusSegment({
-			id: "cost",
+			id: "money",
 			side: "right",
 			order: 10,
-			render: () => {
-				if (isPlanModel(this.getCurrentModel()) || this.chatRunsOnPlan()) return undefined;
-				const cost = this.sessionCostUsd;
-				if (cost === undefined || cost <= 0) return undefined;
-				const estimate = isClaudePlanModel(this.getCurrentModel()) ? ` (${CLAUDE_PLAN_COST_LABEL})` : "";
-				return theme.fg("muted", `${cost < 10 ? `$${cost.toFixed(2)}` : `$${Math.round(cost)}`}${estimate}`);
+			render: (context) => this.statusMoney(context.board?.views),
+		});
+		// §6: "4h 55m of cloud time left", only while a cloud run goes or under an hour is left; the first to go when short.
+		this.chatSurface.addStatusSegment({
+			id: "cloud",
+			side: "right",
+			order: 90,
+			render: (context) => {
+				const going = (context.board?.views ?? []).some(
+					(view) => view.state === "running" && view.phase === "verifying",
+				);
+				return cloudTimeSegment(this.cloudTime(), going, (role, text) => theme.fg(METER_ROLES[role], text));
 			},
 		});
 		// Decision 28 (tui-craft-spec §1.7): the status line says where you are and what it costs; the account, the same all
@@ -2346,7 +2380,6 @@ export class InteractiveMode {
 			this.showCountsNotice(countsNotice);
 			markCountsNoticeShown();
 		}
-		void this.refreshSpendCapLabel();
 		// A sign-in during first run changes what the footer says: read the gate again rather than wait out its cache.
 		this.spendGate?.state(true);
 		// D-81 (amended 24 Oct 2026): in a repository, first run ends on a first task from it, read in the background.
@@ -2503,10 +2536,7 @@ export class InteractiveMode {
 		// D-107 (the founder's decision 4): on a Claude or ChatGPT plan, a task's budget is 25% of the 5-hour window with
 		// 20% of the week kept (written to .relay/config.toml by first run), so no dollar cap is written. Any other plan
 		// sign-in writes none either. A dollar cap is for an API key alone.
-		if (this.budgetOnPlan()) {
-			await this.refreshSpendCapLabel();
-			return;
-		}
+		if (this.budgetOnPlan()) return;
 		try {
 			const policy = await readOrgPolicy();
 			if (policy.maxUsdPerTask === undefined || policy.maxUsdPerDay === undefined) {
@@ -2516,7 +2546,6 @@ export class InteractiveMode {
 		} catch {
 			// A policies file that cannot be read is left as it is; the queue says why when it reads it.
 		}
-		await this.refreshSpendCapLabel();
 	}
 
 	/**
@@ -2578,7 +2607,6 @@ export class InteractiveMode {
 		} catch (error) {
 			this.showError(`The spending limit was not saved: ${error instanceof Error ? error.message : String(error)}`);
 		}
-		await this.refreshSpendCapLabel();
 	}
 
 	/** C01: what the header and banner show, read live so the agents and branch fill in once known. */
@@ -2755,8 +2783,6 @@ export class InteractiveMode {
 					ready: status!.signedIn,
 					...(status!.plan ? { plan: status!.plan } : {}),
 				}));
-			// The budget's unit follows the agents' plans (decision 4): said again now they are known.
-			void this.refreshSpendCapLabel();
 			this.ui.requestRender();
 		} catch {
 			// The header shows without the agents.
@@ -2829,42 +2855,87 @@ export class InteractiveMode {
 
 	private cloudTimeRead: { at: number; cloud: CloudTime | undefined } | undefined;
 
+	/**
+	 * The plan meter, "Claude 12% of 5h · ChatGPT 3% of 5h": the status line's money while the chat runs on a plan
+	 * (tui-craft-spec §6), and nothing on Relay's models or a key, where the money segment speaks instead.
+	 */
 	private renderPlanMeter(columns: number, room: number): string | undefined {
+		if (this.statusMoneyMode() !== "plan") return undefined;
 		// One source with first run's check and `relay plans` (`readings.ts`): the stand-in's numbers where it sets any.
-		const readings = planReadingsNow(this.planUsage);
-		// Foundations §5, R03: "  │  cloud 9h 12m" when the person has cloud time.
-		const cloud = this.cloudTime();
-		if (readings.length === 0 && !cloudSegment(cloud)) return undefined;
-		const roles: Record<MeterRole, "dim" | "muted" | "warning" | "error" | "text"> = {
-			quiet: "muted",
-			warn: "warning",
-			alert: "error",
-			dim: "dim",
-			bright: "text",
-		};
+		// The chat's own plan when it is one Relay reads ("Claude 12% of 5h"), so the phrase stays one fixed phrase.
+		const own = PLAN_READING_OF[this.getCurrentModel()?.provider ?? ""];
+		const all = planReadingsNow(this.planUsage);
+		const readings =
+			own && all.some((reading) => reading.provider === own)
+				? all.filter((reading) => reading.provider === own)
+				: all;
+		if (readings.length === 0) return undefined;
 		return formatPlanMeter(readings, {
 			columns,
 			room,
-			cloud,
-			paint: (role, text) => theme.fg(roles[role], text),
+			paint: (role, text) => theme.fg(METER_ROLES[role], text),
 		});
 	}
 
-	/** Reads the per-task cap for the status line: "cap $25 a task", or nothing when there is none. */
-	private async refreshSpendCapLabel(): Promise<void> {
+	/**
+	 * What the status line's money speaks of, decided once the chat's model is known and kept while the chat's AI stays
+	 * the same (its model, a plan sign-in, a key of its own), so a read of Relay's models a moment later never flips the
+	 * phrase (25 Nov 2026: "cap $25 a task" turned into "limit $5 a task" while the model loaded). Undecided ("nothing
+	 * yet") is decided again on the next frame.
+	 */
+	private statusMoneyMode(): MoneyMode | undefined {
+		const model = this.getCurrentModel();
+		if (!model) return undefined;
+		const onPlan = isPlanModel(model) || this.chatRunsOnPlan();
+		const ownConnected = !isRelayModelProvider(model.provider) && this.modelRegistry.hasConfiguredAuth(model);
+		const key = `${model.provider}/${model.id}/${onPlan}/${ownConnected}`;
+		const kept = this.moneyModeKept;
+		if (kept && kept.key === key && kept.mode !== undefined) return kept.mode;
+		const mode = statusMoneyMode({
+			provider: model.provider,
+			onPlan,
+			ownConnected,
+			relayModelsOn: () => this.relayModelsOnForStatus(),
+		});
+		this.moneyModeKept = { key, mode };
+		return mode;
+	}
+
+	private moneyModeKept: { key: string; mode: MoneyMode | undefined } | undefined;
+
+	/** The highest credits balance seen this session: the amount turns amber once it runs low against it. */
+	private creditsPeak = 0;
+
+	/** The credits balance as this machine last read it (`cachedCredits`, files only); undefined before the site sent one. */
+	private statusCreditsBalance(): number | undefined {
 		try {
-			// D-107: on a Claude or ChatGPT plan a task's budget is a share of the plan, never shown in dollars.
-			if (this.budgetOnPlan()) {
-				this.spendCapLabel = planShareStatusLabel();
-				this.ui.requestRender();
-				return;
-			}
-			const policy = await readOrgPolicy();
-			this.spendCapLabel = spendCapStatusLabel(policy.maxUsdPerTask);
+			return cachedCredits()?.credits.balance;
 		} catch {
-			this.spendCapLabel = undefined;
+			return undefined;
 		}
-		this.ui.requestRender();
+	}
+
+	/** The money segment, coloured: the amount bright (credits amber when low), the words around it muted. */
+	private statusMoney(views: readonly TaskView[] | undefined): string | undefined {
+		const mode = this.statusMoneyMode();
+		if (mode === undefined || mode === "plan") return undefined;
+		let balance: number | undefined;
+		let low = false;
+		if (mode === "relay") {
+			balance = this.statusCreditsBalance();
+			if (balance !== undefined) {
+				this.creditsPeak = Math.max(this.creditsPeak, balance);
+				low = balance <= 0 || isRunningLow(balance, this.creditsPeak);
+			}
+		}
+		const words = statusMoneyWords({ mode, views, balance, sessionCostUsd: this.sessionCostUsd });
+		if (!words) return undefined;
+		if (!low || balance === undefined) return theme.fg("muted", words);
+		const credits = creditsWords(balance);
+		const at = words.lastIndexOf(credits);
+		return at < 0
+			? theme.fg("muted", words)
+			: `${theme.fg("muted", words.slice(0, at))}${theme.fg("warning", usdWords(balance))}${theme.fg("muted", " credits")}`;
 	}
 
 	private async runStartupOnboarding(): Promise<boolean> {
@@ -7721,7 +7792,7 @@ export class InteractiveMode {
 				mergeTurnFileChanges(this.agentRunFileChanges, event.message, event.toolResults, this.getCurrentCwd());
 				const turnChanges = new Map<string, FileChangeSummary>();
 				mergeTurnFileChanges(turnChanges, event.message, event.toolResults, this.getCurrentCwd());
-				this.foldFinishedTurn(event.message, turnChanges.size, Date.now() - event.message.timestamp);
+				this.foldFinishedTurn(event.message, [...turnChanges.values()], Date.now() - event.message.timestamp);
 				break;
 			}
 
@@ -7991,17 +8062,17 @@ export class InteractiveMode {
 			case "active":
 				return goal.objective
 					? `Goal${this.formatGoalDetailSuffix(goal.objective, visibleWidth("Goal"))}`
-					: "Pursuing goal";
+					: goalWorkingWords(undefined);
 			case "paused":
 				return goal.lastReason
 					? `Goal paused${this.formatGoalDetailSuffix(goal.lastReason, visibleWidth("Goal paused"))}`
 					: "Goal paused (/goal resume)";
 			case "budget_limited":
 				if (goal.lastReason) {
-					const prefix = `Goal budget limited${usageText}`;
+					const prefix = `${GOAL_AT_LIMIT}${usageText}`;
 					return prefix + this.formatGoalDetailSuffix(goal.lastReason, visibleWidth(prefix));
 				}
-				return `Goal budget limited${usageText}`;
+				return `${GOAL_AT_LIMIT}${usageText}`;
 			case "complete":
 				return goal.lastReason
 					? `Goal complete${this.formatGoalDetailSuffix(goal.lastReason, visibleWidth("Goal complete"))}`
@@ -8190,38 +8261,16 @@ export class InteractiveMode {
 	}
 
 	private getTrayLocationLabel(): string | undefined {
-		const modelLabel = this.getModelTrayLabel();
 		const hasChildren = this.options.sessionHasChildren === true || (this.subagentSnapshots?.size ?? 0) > 0;
-		const depthLabel = formatAgentDepthLabel(this.options.sessionDepth, hasChildren);
-		const shortcutsHint = this.getShortcutsTrayHint();
-		const agentsHint = this.getAgentsViewTrayHint();
-		void modelLabel;
-		void shortcutsHint;
+		// Read and left unsaid, as before: the model, the shortcuts hint and the way back to the agents view (←, which
+		// still works) are not on T00's bottom rows.
+		void this.getModelTrayLabel();
+		void this.getShortcutsTrayHint();
+		void this.getAgentsViewTrayHint();
 		// T00's bottom three rows carry no model name and no shortcuts hint (the status line ends in "? keys"): the tray
-		// says only what is news, the way back to the agents view and the spend cap when one is set.
-		// Decision 4: a cap in dollars only on an API key; on a plan the share is the status line's business.
-		// Pricing v5: on Relay's own models the plan's limit a task stops at ("limit $5 a task"), and so too when nothing of
-		// the person's own is connected and Relay's models are on (20 Nov 2026): the same account says the same thing in
-		// every folder. "cap $25 a task" is for the person's own provider only.
-		const model = this.getCurrentModel();
-		const provider = model?.provider;
-		// 23 Nov 2026: while a task runs on Relay's models, what it has spent against its limit ("task $1.80 of $5").
-		const cap = relaySpendStatusLabel(
-			this.taskBoard?.views,
-			taskSpendStatusLabel({
-				provider,
-				ownConnected:
-					model !== undefined && !isRelayModelProvider(provider) && this.modelRegistry.hasConfiguredAuth(model),
-				relayModelsOn: () => this.relayModelsOnForStatus(),
-				planLimitUsd: () => planTaskLimitUsd(),
-				onPlan: this.budgetOnPlan(),
-				capLabel: this.spendCapLabel,
-			}),
-			() => planTaskLimitUsd(),
-		);
-		// The way back to the agents view (←) still works; T00's bottom rows do not spell it.
-		void agentsHint;
-		return [depthLabel, cap].filter((label): label is string => label !== undefined).join(" · ");
+		// says only what is news. Since 25 Nov 2026 (tui-craft-spec §6, "one fact, one place") the money is the status
+		// line's alone: no "limit $5 a task", "cap $25 a task" or "task 25% of 5h · 20% wk kept" above it.
+		return formatAgentDepthLabel(this.options.sessionDepth, hasChildren) ?? "";
 	}
 
 	/**
@@ -8298,7 +8347,7 @@ export class InteractiveMode {
 			return undefined;
 		}
 		const paused = heartbeats.filter((heartbeat) => heartbeat.job.status === "paused").length;
-		const count = `${heartbeats.length} heartbeat${heartbeats.length === 1 ? "" : "s"}`;
+		const count = `${heartbeats.length} repeating instruction${heartbeats.length === 1 ? "" : "s"}`;
 		const pausedLabel = paused ? ` · ${paused} paused` : "";
 		const shortcut = keyText("app.heartbeats.open");
 		return `${count}${pausedLabel}${shortcut ? ` (${shortcut})` : ""}`;
@@ -8308,11 +8357,11 @@ export class InteractiveMode {
 		const goal = this.getGoalState();
 		switch (goal.status) {
 			case "active":
-				return `Pursuing goal (${this.formatGoalElapsed(goal.timeUsedSeconds)})`;
+				return `${goalWorkingWords(goal.objective)} (${this.formatGoalElapsed(goal.timeUsedSeconds)})`;
 			case "paused":
 				return `Goal paused (${this.formatGoalElapsed(goal.timeUsedSeconds)})`;
 			case "budget_limited":
-				return `Goal budget limited (${this.formatGoalElapsed(goal.timeUsedSeconds)})`;
+				return `${GOAL_AT_LIMIT} (${this.formatGoalElapsed(goal.timeUsedSeconds)})`;
 			case "idle":
 			case "complete":
 			case "error":
@@ -8788,10 +8837,10 @@ export class InteractiveMode {
 			const pending = openFold;
 			openFold = undefined;
 			if (!pending || pending.message.role !== "assistant") return;
-			const toolNames = pending.message.content
-				.filter((content): content is Extract<typeof content, { type: "toolCall" }> => content.type === "toolCall")
-				.map((content) => content.name);
-			if (toolNames.length === 0) return;
+			const toolCalls = pending.message.content.filter(
+				(content): content is Extract<typeof content, { type: "toolCall" }> => content.type === "toolCall",
+			);
+			if (toolCalls.length === 0) return;
 			const text = pending.message.content
 				.filter((content): content is Extract<typeof content, { type: "text" }> => content.type === "text")
 				.map((content) => content.text)
@@ -8799,8 +8848,8 @@ export class InteractiveMode {
 			const changes = new Map<string, FileChangeSummary>();
 			mergeTurnFileChanges(changes, pending.message, [], this.getCurrentCwd());
 			this.wrapChatTailInFold(pending.startIndex, {
-				label: summarizeTurnLabel(text, toolNames),
-				toolCount: toolNames.length,
+				label: summarizeTurnLabel(text, toolCalls, [...changes.values()], { cwd: this.getCurrentCwd() }),
+				toolCount: toolCalls.length,
 				fileCount: changes.size,
 				durationMs: endTimestamp === undefined ? undefined : endTimestamp - pending.message.timestamp,
 			});
@@ -9651,22 +9700,22 @@ export class InteractiveMode {
 	 * stops asking for them, so a turn without tool calls is the answer, and
 	 * folding it would replace the reply with a summary of itself.
 	 */
-	private foldFinishedTurn(message: AgentMessage, fileCount: number, durationMs: number): void {
+	private foldFinishedTurn(message: AgentMessage, changes: readonly FileChangeSummary[], durationMs: number): void {
 		const startIndex = this.turnFoldStartIndex;
 		this.turnFoldStartIndex = undefined;
 		if (startIndex === undefined || message.role !== "assistant") return;
-		const toolNames = message.content
-			.filter((content): content is Extract<typeof content, { type: "toolCall" }> => content.type === "toolCall")
-			.map((content) => content.name);
-		if (toolNames.length === 0) return;
+		const toolCalls = message.content.filter(
+			(content): content is Extract<typeof content, { type: "toolCall" }> => content.type === "toolCall",
+		);
+		if (toolCalls.length === 0) return;
 		const text = message.content
 			.filter((content): content is Extract<typeof content, { type: "text" }> => content.type === "text")
 			.map((content) => content.text)
 			.join("\n");
 		this.wrapChatTailInFold(startIndex, {
-			label: summarizeTurnLabel(text, toolNames),
-			toolCount: toolNames.length,
-			fileCount,
+			label: summarizeTurnLabel(text, toolCalls, changes, { cwd: this.getCurrentCwd() }),
+			toolCount: toolCalls.length,
+			fileCount: changes.length,
 			durationMs,
 		});
 	}
@@ -9683,7 +9732,9 @@ export class InteractiveMode {
 		if (startIndex < 0 || startIndex >= children.length) return;
 		const tail = children.slice(startIndex);
 		for (const child of tail) this.chatContainer.removeChild(child);
-		const fold = new TurnFoldComponent(stats, this.turnsFolded);
+		// The expand key is said once, on the transcript's first folded row (TUI craft spec §6).
+		const firstFold = !this.chatContainer.children.some((child) => child instanceof TurnFoldComponent);
+		const fold = new TurnFoldComponent({ ...stats, showHint: firstFold }, this.turnsFolded);
 		for (const child of tail) fold.addChild(child);
 		this.chatContainer.addChild(fold);
 	}

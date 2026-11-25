@@ -16,6 +16,15 @@ describe("O09", () => {
 		expectScreen("O09", o09(), {
 			// The rule and the status line under the prompt are the chat's own (the home lane's status line), not first run's.
 			dropTail: 2,
+			// Decision 28 (TUI craft spec §2.3): checked by your tests, never "proven".
+			exceptions: [
+				{
+					row: 6,
+					instead:
+						"● Try a small task first   ~5 min · ~3% of your Claude 5-hour window · checked by your tests, like every task",
+					decision: 28,
+				},
+			],
 		});
 	});
 });

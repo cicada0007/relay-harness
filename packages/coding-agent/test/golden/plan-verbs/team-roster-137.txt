@@ -16,4 +16,4 @@ Scriptonia · Team · October
   Slack         #relay   proven, stopped, questions, requests to you, 80% cloud alerts
 
   Cloud caps, the policy and invites are on the Team page: https://relayevals.com/control/team
-scriptonia main                                             claude 5h 34% · wk 52%  │  codex 5h 18% · wk 30%  │  cloud 16h · pool 41h 40m
+scriptonia main                                                           Claude 34% of 5h · ChatGPT 18% of 5h · cloud 16h · pool 41h 40m

@@ -278,6 +278,7 @@ function buildEditCallComponent(
 	theme: typeof import("../../modes/interactive/theme/theme.js").theme,
 	expanded: boolean,
 	cwd: string,
+	showHint = true,
 ): EditCallRenderComponent {
 	/* No background. This block used to paint a full-width slab that flipped
 	   green on success and red on failure — the loudest thing on screen for the
@@ -296,7 +297,7 @@ function buildEditCallComponent(
 		return component;
 	}
 
-	// The `╰─ <path> +N -M` summary line renders in both states; ctrl+j only
+	// The `╰─ <path> +N −M` summary line renders in both states; the edits key only
 	// attaches or removes the indented diff lines underneath it.
 	const rawPath = str(args?.file_path ?? args?.path);
 	const change = countChangedLines(component.preview.diff);
@@ -306,10 +307,9 @@ function buildEditCallComponent(
 			rawPath ?? "...",
 			cwd,
 			change,
-			// The ctrl+j hint renders on every edit summary row (unlike the ctrl+o
-			// hint, which the latest tool row owns), matching thinking and
-			// agent-message hints.
-			expanded,
+			// §6: the expand key is said once, on the latest tool row only, as the
+			// other tool rows say theirs ("Alt+E shows details").
+			showHint ? expanded : undefined,
 			expanded ? component.preview.diff : undefined,
 		),
 	);
@@ -476,7 +476,14 @@ export function createEditToolDefinition(
 				});
 			}
 
-			return buildEditCallComponent(component, args, theme, context.expanded, context.cwd);
+			return buildEditCallComponent(
+				component,
+				args,
+				theme,
+				context.expanded,
+				context.cwd,
+				context.showExpandHint !== false,
+			);
 		},
 		renderResult(result, _options, theme, context) {
 			const callComponent = context.state.callComponent;
@@ -507,6 +514,7 @@ export function createEditToolDefinition(
 						theme,
 						context.expanded,
 						context.cwd,
+						context.showExpandHint !== false,
 					);
 				}
 			}

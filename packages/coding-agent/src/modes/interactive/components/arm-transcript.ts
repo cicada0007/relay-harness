@@ -2,12 +2,12 @@
  * C05 · INSIDE ONE AGENT (ctrl+o; rebuilt full screen to match the canvas, decision 12, 30 Oct 2026). One agent's own
  * transcript for this attempt, from the task's log (E1), over the whole terminal:
  *
- *      claude  opus-5.5, no fallback · your Claude plan · sandbox b · 6m 40s · 7% of 5h (pauses at 25%)   │⠸ codex ││ ⠦ claude│ │○ proof│
+ *      claude  opus-5.5, no fallback · your Claude plan · sandbox b · 6m 40s · 7% of 5h · pauses at 25% of 5h   │⠸ codex ││ ⠦ claude│ │○ proof│
  *     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  *     ● Edit(src/lib/ratelimit.ts)
  *       └  Updated src/lib/ratelimit.ts with 41 additions
  *         1 + import { redis } from './redis'
- *           … 33 more lines (ctrl+o to expand)
+ *           … 33 more lines · Ctrl+O shows details
  *     ◇ Thinking
  *       The existing suite still passes. …
  *     ⠦ Write(tests/api/upload.limit.test.ts) Writing · 31 lines so far · 6m 40s · esc to interrupt
@@ -27,11 +27,13 @@
 import type { TaskLogEntry, TaskLogHunk } from "@relay/supervisor";
 import { formatElapsed, matchesKey, runningGlyph, truncateToWidth, visibleWidth } from "@relay/tui";
 import { taskRef } from "../../../cli/task-words.js";
+import { planTaskRuleShortWords, windowShareShortWords } from "../../../core/plan-usage/words.js";
 import { shortModelName } from "../onboarding-agents.js";
 import { theme } from "../theme/theme.js";
 import type { ArmActivity, WorkedTask } from "./arm-blocks.js";
 import type { ChatSurfaceHost } from "./chat-surface.js";
 import { FullView, type LeaderAction, repoWords, statusRow } from "./full-view.js";
+import { detailsHintText, formatKeyText } from "./keybinding-hints.js";
 import { printableOf } from "./overlay-frame.js";
 import { chatOverlayPorts } from "./overlay-ports.js";
 import { type AgentItem, agentChip, agentColour, agentRows, liveWord, planPhrase } from "./race-rows.js";
@@ -142,7 +144,7 @@ export class ArmTranscript extends FullView {
 			return { inner, size: visibleWidth(inner), colour: on ? agentColour(name) : ("borderMuted" as const) };
 		});
 		const proven = task.view.state === "proven";
-		const proofInner = `${proven ? theme.fg("success", "✓") : theme.fg("muted", "○")} ${theme.fg(this.tab === task.arms.length ? "text" : "muted", "proof")}`;
+		const proofInner = `${proven ? theme.fg("success", "✓") : theme.fg("muted", "○")} ${theme.fg(this.tab === task.arms.length ? "text" : "muted", "checks")}`;
 		const proof = {
 			inner: proofInner,
 			size: visibleWidth(proofInner),
@@ -171,11 +173,11 @@ export class ArmTranscript extends FullView {
 		];
 	}
 
-	/** " claude  opus-5.5, no fallback · your Claude plan · sandbox b · 6m 40s · 7% of 5h (pauses at 25%)". */
+	/** " claude  opus-5.5, no fallback · your Claude plan · 6m 40s · 7% of 5h · pauses at 25% of 5h". */
 	private header(task: WorkedTask, room: number): string {
 		const activity = this.activity();
 		if (!activity) {
-			return `${theme.bold(theme.fg("text", " proof "))} ${theme.fg("muted", `Relay's own checks of ${task.view.name}, on a clean copy`)}`;
+			return `${theme.bold(theme.fg("text", " checks "))} ${theme.fg("muted", `Relay's own checks of ${task.view.name}, on a clean copy`)}`;
 		}
 		const { arm } = activity;
 		const elapsed =
@@ -183,11 +185,10 @@ export class ArmTranscript extends FullView {
 		const words = [
 			arm.model && arm.model !== "default" ? `${shortModelName(arm.model)}, no fallback` : "",
 			planPhrase(arm) ?? "",
-			`sandbox ${arm.sandbox}`,
 			elapsed === undefined ? "" : formatElapsed(elapsed),
 			arm.usage5hPct === undefined
 				? ""
-				: `${Math.round(arm.usage5hPct)}% of 5h${arm.plan ? ` (pauses at ${WINDOW_PCT}%)` : ""}`,
+				: `${windowShareShortWords(arm.usage5hPct)}${arm.plan ? ` · ${planTaskRuleShortWords(WINDOW_PCT)}` : ""}`,
 		].filter(Boolean);
 		return truncateToWidth(`${agentChip(arm.name)} ${theme.fg("muted", words.join(" · "))}`, Math.max(10, room), "…");
 	}
@@ -243,7 +244,7 @@ export class ArmTranscript extends FullView {
 					const total = hunkTotal(item.hunk, added + removed);
 					const more = total - Math.min(limit, item.hunk.lines.length);
 					if (more > 0 && !this.unfolded) {
-						const words = `    ${theme.fg("dim", `… ${more} more lines (ctrl+o to expand)`)}`;
+						const words = `    ${theme.fg("dim", `… ${more} more lines · ${detailsHintText(formatKeyText("ctrl+o"), false)}`)}`;
 						rows.push(`  ${theme.bg("toolPanelBg", padRow(words, width - 2))}`);
 					}
 				}
@@ -432,8 +433,8 @@ function proofRows(entry: TaskLogEntry): string[] {
 		case "verdict":
 			return [
 				entry.verdict === "proven"
-					? `${theme.fg("success", "✓")} ${theme.fg("text", `${about}proven${entry.level ? ` ${entry.level}` : ""}${entry.requirements ? ` · ${entry.requirements}` : ""}`)}`
-					: `${theme.fg("error", "✗")} ${theme.fg("text", `${about}proof failed${entry.failed?.length ? ` · ${entry.failed.join(", ")}` : ""}`)}`,
+					? `${theme.fg("success", "✓")} ${theme.fg("text", `${about}tests pass${entry.requirements ? ` · ${entry.requirements}` : ""}`)}`
+					: `${theme.fg("error", "✗")} ${theme.fg("text", `${about}checks failed${entry.failed?.length ? ` · ${entry.failed.join(", ")}` : ""}`)}`,
 			];
 		case "run":
 			return entry.clean
@@ -443,7 +444,7 @@ function proofRows(entry: TaskLogEntry): string[] {
 				: [];
 		case "said":
 			return [
-				`${theme.fg("muted", "◇")} ${theme.fg("text", `${entry.actor} said done`)}${theme.fg("muted", " · not verified yet · Relay checks it on a clean copy")}`,
+				`${theme.fg("muted", "●")} ${theme.fg("text", `${entry.actor} said done`)}${theme.fg("muted", " · Checking the work… · on a clean copy")}`,
 			];
 		case "state":
 			return [

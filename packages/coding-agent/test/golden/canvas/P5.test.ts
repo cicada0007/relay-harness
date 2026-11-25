@@ -5,10 +5,22 @@
 
 import { beforeAll, describe, expect, test } from "vitest";
 import { StopCard, setStopBell } from "../../../src/modes/interactive/components/stop-card.js";
-import { at, fakeChat, golden, rolesOf, screenDiffs, truecolorTheme } from "./results-kit.js";
+import { aligned, expectRewritten, type Rewrites, rewrittenRows } from "./decision-28.js";
+import { at, fakeChat, golden, normalize, plain, rolesOf, truecolorTheme } from "./results-kit.js";
 import { p5View, t15View } from "./results-views.js";
 
 const g = golden("P5");
+/**
+ * Decision 28 (TUI craft spec rewrite 8, 25 Nov 2026): the head drops "not an agent or Relay error" (no blame), Kept
+ * says main is untouched in place of the command log (behind l), and Used says §6's long form without "(under the 25%
+ * task budget)".
+ */
+const DECISION_28: Rewrites = {
+	22: "✗ #224 CSV export drops unicode stopped · 21:24 · needs a package your rules don't allow",
+	28: "  Kept       failing test + fix on relay/224 · main is untouched",
+	29: "  Used       9% of your Claude 5-hour window",
+	33: "│ ❯ 1. Allow iconv-lite for this task and finish it   ~6 min · Claude ~4% of 5h · same checks, then your CI",
+};
 
 function render() {
 	const { host, chat, calls } = fakeChat(at(21, 30));
@@ -23,14 +35,20 @@ describe("P5 · the needs-package stop", () => {
 		setStopBell(() => undefined);
 	});
 
-	test("rows 21–36 are the canvas's", () => {
+	test("rows 21–36 are the canvas's, but for decision 28's words", () => {
 		const { lines } = render();
-		expect(lines).toHaveLength(16);
-		expect(screenDiffs(g, 21, 36, lines)).toEqual({});
+		expectRewritten(
+			"P5",
+			g.rows.slice(21, 37).map(normalize),
+			lines.map((line) => normalize(plain(line))),
+			21,
+			DECISION_28,
+		);
 	});
 
 	test("each coloured run takes its role from the theme", () => {
-		expect(rolesOf(g, 21, 36, render().lines)).toEqual([]);
+		const lines = aligned(render().lines, 21, 16, DECISION_28);
+		expect(rolesOf(g, 21, 36, lines, rewrittenRows(DECISION_28))).toEqual([]);
 	});
 
 	test("enter allows the package and retries; 2 tries without it; the hint is the status line's", async () => {
@@ -47,7 +65,7 @@ describe("P5 · the needs-package stop", () => {
 		expect(without.calls.verbs).toEqual(["retry 224"]);
 	});
 
-	test("round 2b: at 139 columns a stop for a package Relay's sandbox lacks asks in P5's accent box, not T15's keys row", async () => {
+	test("round 2b: at 139 columns a stop for a package the task's setup lacks asks in P5's accent box, not T15's keys row", async () => {
 		const empty = { editorFocused: true, editorEmpty: true, streaming: false };
 		const lacking = { ...t15View, stop: { ...t15View.stop!, kind: "needs-package" as const, missing: "WebKit" } };
 		const at139 = () => {
@@ -61,8 +79,8 @@ describe("P5 · the needs-package stop", () => {
 		expect(menu?.style).toBe("box");
 		expect(menu?.tone).toBe("accent");
 		expect(menu?.hint).toBe("enter choose · esc decide later");
-		expect(wide.lines.some((line) => /^│ ❯ 1\. Add WebKit and retry/u.test(line))).toBe(true);
-		expect(wide.lines.some((line) => line.startsWith("? Add WebKit"))).toBe(false);
+		expect(wide.lines.some((line) => /^│ ❯ 1\. Install WebKit and try again/u.test(line))).toBe(true);
+		expect(wide.lines.some((line) => line.startsWith("r install WebKit"))).toBe(false);
 		wide.card.handleKey("\r", empty);
 		await Promise.resolve();
 		expect(wide.calls.verbs.at(-1)).toMatch(/^retry /u);

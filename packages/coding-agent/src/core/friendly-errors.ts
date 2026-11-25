@@ -36,6 +36,37 @@ export const FRIENDLY_PROVIDER_ERRORS: Partial<Record<BlockerCode, (name: string
 	NO_CREDENTIAL: () => `No AI connected yet. ${CONNECT_HINT}`,
 };
 
+/** The words of a provider's answer that could not be read: a reply that is not the JSON the client expects. */
+const UNREADABLE_ANSWER = /JSON Parse error|Unexpected (?:token|identifier|end of JSON)|Deserializ|invalid json/iu;
+
+/**
+ * What goes wrong with a provider's calls, in two or three plain words, for a line that already says who (25 Nov
+ * 2026): "Relay's models aren't answering (unreadable answers)", "Anthropic kept failing (busy) for 10 minutes". Never
+ * the provider's raw text, and never whose fault it is (spec §2 rule 2).
+ */
+export function providerTroubleReason(message: AssistantMessage): string {
+	const failure = message.diagnostics?.find((diagnostic) => diagnostic.type === "provider_stream_failure")?.details;
+	// Relay's service itself failed (a 5xx that is not one of its answers; 25 Nov 2026).
+	if (failure?.providerErrorType === "relay:service_error") return "server errors";
+	if (failure?.kind === "malformed_response" || UNREADABLE_ANSWER.test(message.errorMessage ?? "")) {
+		return "unreadable answers";
+	}
+	switch (providerBlocker(message)) {
+		case "PROVIDER_RATE_LIMIT":
+			return "too many requests";
+		case "PROVIDER_OVERLOADED":
+			return "busy";
+		case "PROVIDER_NETWORK":
+			return "no connection";
+		case "PROVIDER_AUTH":
+			return "sign-in not accepted";
+		case "PROVIDER_QUOTA":
+			return "usage limit reached";
+		default:
+			return "an error on every call";
+	}
+}
+
 /**
  * Whether an error text is the provider's raw answer rather than a sentence for a person: a status code, a JSON body,
  * an error code, a stack frame or a file path.

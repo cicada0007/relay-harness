@@ -108,8 +108,8 @@ export function c11Items(input: { task: TaskView; board?: TaskBoard; proposedLes
 	const level = task.proof?.level;
 	const words: Partial<Record<(typeof ON_TASK)[number], string>> = {
 		merge: task.pullRequest
-			? `Merge PR #${task.pullRequest.number}${level ? ` · proven ✓ ${level}` : ""}`
-			: `Merge it${level ? ` · proven ✓ ${level}` : ""}`,
+			? `Merge PR #${task.pullRequest.number}${level ? " · tests pass" : ""}`
+			: `Merge it${level ? " · tests pass" : ""}`,
 		answer: task.question ? `Answer "${task.question.text}"` : undefined,
 	};
 	const first: PaletteItem[] = ON_TASK.filter((verb) => appliesTo(verb, task)).map((verb) => {

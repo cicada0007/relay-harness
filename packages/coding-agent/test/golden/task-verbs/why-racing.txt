@@ -1,12 +1,12 @@
 Why these agents  router · feature · scriptonia
 
-  agent    model          plan           proven    usage per proven    median time    decision
+  agent    model          plan           passed    usage per pass      median time    decision
   codex    gpt-6.1-sol    ChatGPT Pro                                                 picked
   claude   opus-5.5       Claude Max                                                  picked  start rule: hard tasks get a second agent
 
-  budget   each may use up to 25% of its 5-hour window, then it pauses · 20% of each weekly limit kept for you
+  budget   a task pauses at 25% of a 5-hour window · Relay keeps 20% of each week for you
 
-Why this pick  proven › complete › smallest › least usage
+Why this pick  tests pass › complete › smallest › least usage
 
   Nothing is picked until an agent's work passes Relay's own checks.
 

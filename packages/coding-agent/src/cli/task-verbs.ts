@@ -273,7 +273,7 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 			const view = await oneTask(ports, positionals, "open <task> [--json]");
 			if (!view.pullRequest) {
 				throw new Error(
-					`${view.name} has no pull request yet: it is ${view.state}. A pull request opens once it is proven.`,
+					`${view.name} has no pull request yet: it is ${view.state}. A pull request opens once it is done and its tests pass.`,
 				);
 			}
 			ports.openUrl(view.pullRequest.url);
@@ -286,13 +286,13 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 			const ref = taskRef(view);
 			if (view.state !== "proven") {
 				throw new Error(
-					`${view.name} is ${view.state}, not proven, so Relay won't merge it. ${APP_NAME} why ${ref} says where it is.`,
+					`${view.name} is ${view.state}, not done, so Relay won't merge it. ${APP_NAME} why ${ref} says where it is.`,
 				);
 			}
 			if (!view.pullRequest) {
 				if (!ports.mergeLocal) {
 					throw new Error(
-						`${view.name} is proven but has no pull request to merge. Its work is on ${view.branch}: ${APP_NAME} diff ${ref}.`,
+						`${view.name} is done but has no pull request yet. Its work is on ${view.branch}: ${APP_NAME} diff ${ref}.`,
 					);
 				}
 				// No GitHub here (C12): its branch, squashed, into the base branch on this machine.
@@ -356,7 +356,7 @@ export async function runTaskVerb(verb: TaskVerb, args: string[], given: TaskVer
 			if (view.state !== "stopped") {
 				throw new Error(
 					view.state === "proven"
-						? `${view.name} is already proven; there is nothing to retry.`
+						? `${view.name} is already done; there is nothing to retry.`
 						: `${view.name} is ${view.state}; only a stopped task runs again.`,
 				);
 			}
@@ -548,13 +548,17 @@ async function watch(ports: TaskVerbPorts, ref: string | undefined, json: boolea
 	}
 }
 
-/** M01's state word, with no spaces: running, needs-answer, said-done, proven, stopped, waiting, queued, stalled. */
+/**
+ * M01's state word, with no spaces: running, needs-answer, said-done, proven, stopped, waiting, queued, stalled. A task
+ * whose model calls keep failing is "waiting models-not-answering" (25 Nov 2026).
+ */
 function plainRow(view: TaskView): PlainTaskRow {
 	const agent = view.arms.filter((arm) => !arm.ended).map((arm) => arm.name)[0] ?? view.arms[0]?.name;
 	const base = { id: view.id, name: view.name, ...(agent ? { agent } : {}) };
 	if (view.state === "running") {
 		if (view.phase === "said-done") return { ...base, state: "said-done", detail: "not-verified" };
 		if (view.phase === "stalled") return { ...base, state: "stalled" };
+		if (view.phase === "models-failing") return { ...base, state: "waiting", detail: "models-not-answering" };
 		if (view.phase === "verifying") return { ...base, state: "verifying" };
 		return {
 			...base,

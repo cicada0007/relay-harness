@@ -1,25 +1,27 @@
 /**
- * THE VERIFYING CARD (C07, T12; wave 2 of the redesign, C-e, 30 Oct 2026; drawn as the canvas draws it, 30 Oct 2026).
- * An agent said done, and Relay runs the proof itself on a clean copy of its final commit (E5). The card shows each
+ * THE CHECKING CARD (C07, T12; wave 2 of the redesign, C-e, 30 Oct 2026; drawn as the canvas draws it, 30 Oct 2026; in
+ * the TUI craft spec §6's words, 25 Nov 2026: "Checking the work…", what was checked, never a level).
+ * An agent said done, and Relay runs your tests itself on a clean copy of its final commit (E5). The card shows each
  * candidate's checks as they run, from the task's view (`ArmView.checks`, else the proof's own for the agent it is
  * about).
  *
- * From 140 columns (Chat UI · full, C07) a box with one column per candidate, then the live line under it:
+ * From 140 columns (Chat UI · full, C07), no box (a status, §1.5): the ● state line, one column per candidate under it,
+ * and what Relay runs at the foot. The canvas drew it in a box:
  *
- *     ╭─Verifying · Relay runs the proof itself, not the agent · clean copy of each final commit──────────────╮
+ *     ╭─Checking the work… · Relay runs your tests itself, not the agent · clean copy of each final commit────╮
  *     │  codex  gpt-6.1-sol · commit a4c9e12                       claude  opus-5.5 · commit 7b31d08           │
  *     │ ✓ Reproduce      R1–R4 fail on main a41e1c                 ✓ Reproduce      R1–R4 fail on main a41e1c   │
  *     │ ✓ pnpm test      exit 0 · 419 passed · 0 failed · 41.0s    ⠦ pnpm test      302/418 passed · 0 failed   │
  *     │ ⠼ R4  anonymous limited by IP                              ○ Cross-review by gpt-6.1-sol               │
- *     │      Running tests › limits anonymous uploads by IP · 3s   Stops as soon as codex is proven.          │
+ *     │      Running tests › limits anonymous uploads by IP · 3s   Stops as soon as codex passes.             │
  *     ╰────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- *     ⠹ Verifying upload-limits 1m 02s · codex 7 of 9 · claude 1 of 7 · codex 11% · Claude 9% of 5h · esc to interrupt …
+ *     ⠹ Checking the work… · upload-limits · 1m 02s · codex 7 of 9 · claude 1 of 7 · ChatGPT 11% · Claude 9% of 5h · …
  *
  * Below 140 (Terminal wireframes, T12) a table, one row per candidate (reproduce · checks · R1…Rn · review · repair),
  * then what the leading candidate is doing now: its command, its tests, the requirement it is on, and what the result
- * will show (L1, L2, L3).
+ * will show (tests pass, then your CI, then your review).
  *
- * Rules it keeps (T00): "said done" stays "not verified yet" until Relay's check; green comes only from Relay's own
+ * Rules it keeps (T00): "said done" stays "Checking the work…" until Relay's check; green comes only from Relay's own
  * checks; one moving cell per running check on the shared clock (M01), ● under reduced motion. It is live while it is
  * the last thing in the chat and the task is still verifying; after that it keeps what it showed, and the proven or
  * stop card comes after it. It has no menu: nothing is asked while Relay checks.
@@ -28,12 +30,14 @@
 import { motionClock, runningGlyph, visibleWidth } from "@relay/tui";
 import { taskRef } from "../../../cli/task-words.js";
 import { APP_NAME } from "../../../config.js";
+import { planSharesShortWords } from "../../../core/plan-usage/words.js";
 import type { ArmView, ProofCheck, TaskView } from "../../../core/tasks/view.js";
 import { shortModelName } from "../onboarding-agents.js";
 import { theme } from "../theme/theme.js";
-import { agentChip, box, boxed, files, pad, requirementRange, took, usageName } from "./card-frame.js";
+import { agentChip, boxed, files, pad, requirementRange, took } from "./card-frame.js";
 import { type CardContext, ChatCard, clockWords, cutCells } from "./chat-card.js";
 import type { ChatSurfaceHost } from "./chat-surface.js";
+import { CHECKING_WORK } from "./loop-words.js";
 
 /** C07: each candidate's column is this wide inside the box. */
 const COLUMN = 72;
@@ -125,13 +129,14 @@ function plannedChecks(view: TaskView, arm: ArmView, lead: ArmView | undefined):
 	return [...checksOf(view, arm), ...pendingChecks(view, arm, lead)];
 }
 
-/** The agents that used some of their plan, the most first: "codex 11% · Claude 9%". */
-function usage(view: TaskView, capital: boolean): string {
-	return view.arms
-		.filter((arm) => arm.usage5hPct !== undefined)
-		.sort((left, right) => (right.usage5hPct ?? 0) - (left.usage5hPct ?? 0))
-		.map((arm) => `${usageName(arm.name, capital)} ${arm.usage5hPct}%`)
-		.join(" · ");
+/** The agents that used some of their plan, the most first, in §6's short form: "ChatGPT 11% · Claude 9% of 5h". */
+function usage(view: TaskView): string {
+	return planSharesShortWords(
+		view.arms
+			.filter((arm) => arm.usage5hPct !== undefined)
+			.sort((left, right) => (right.usage5hPct ?? 0) - (left.usage5hPct ?? 0))
+			.map((arm) => [arm.plan?.provider ?? arm.name, arm.usage5hPct ?? 0] as const),
+	);
 }
 
 export class VerifyCard extends ChatCard {
@@ -196,17 +201,20 @@ export class VerifyCard extends ChatCard {
 				theme.fg(
 					"muted",
 					arm.phase === "said-done"
-						? "◇ said done · not verified yet · Relay's checks start on its final commit"
+						? `● ${CHECKING_WORK} · Relay's checks start on its final commit`
 						: "○ Relay's checks on its final commit show here as they run",
 				),
 			);
 		}
 		if (lead && lead !== arm && view.arms.length > 1)
-			rows.push("", theme.fg("muted", `Stops as soon as ${lead.name} is proven.`));
+			rows.push("", theme.fg("muted", `Stops as soon as ${lead.name} passes.`));
 		return rows;
 	}
 
-	/** C07: the box, two candidates side by side, then the live line. */
+	/**
+	 * C07, without its box (TUI craft spec §1.5: boxes only around a decision, never a status): the ● state line, the
+	 * candidates side by side under it, and what Relay runs, quiet, at the foot. The rows keep the box's columns.
+	 */
 	private boxedRows(context: CardContext): string[] {
 		const view = this.view;
 		const lead = leader(view);
@@ -223,11 +231,15 @@ export class VerifyCard extends ChatCard {
 				rows.push(two ? `${one}${" ".repeat(Math.max(1, COLUMN - visibleWidth(one)))}${two}` : one);
 			}
 		}
-		const title = `${theme.bold(theme.fg("text", "Verifying"))}${theme.fg("muted", " · Relay runs the proof itself, not the agent · clean copy of each final commit")}`;
 		return [
 			...saidDoneLines(view, context.width),
-			...box(context.width, "rule", title, rows),
 			this.liveLine(context),
+			...rows.map((row) => cutCells(`  ${row}`, context.width)),
+			"",
+			cutCells(
+				`  ${theme.fg("muted", "Relay runs your tests itself on a clean copy of each final commit, not the agent")}`,
+				context.width,
+			),
 		];
 	}
 
@@ -236,18 +248,19 @@ export class VerifyCard extends ChatCard {
 		const view = this.view;
 		const glyph = context.live ? runningGlyph(context.tick) : "●";
 		const since = view.verifyingSince ?? view.times.startedAt;
-		const parts: string[] = [];
+		const parts: string[] = [view.name];
 		if (since !== undefined) parts.push(took(context.now - since));
 		const lead = leader(view);
 		for (const arm of view.arms) {
 			const checks = plannedChecks(view, arm, lead);
 			if (checks.length > 0) parts.push(`${arm.name} ${doneOf(checks)}`);
 		}
-		const used = usage(view, false);
-		if (used) parts.push(`${used} of 5h`);
+		const used = usage(view);
+		if (used) parts.push(used);
 		parts.push("esc to interrupt", "ctrl+o full log");
+		// §1.1: the state's colour is the glyph's alone.
 		return cutCells(
-			`${theme.fg("success", `${glyph} Verifying ${view.name}`)} ${theme.fg("muted", parts.join(" · "))}`,
+			`${theme.fg("success", glyph)} ${theme.fg("text", CHECKING_WORK)} ${theme.fg("muted", `· ${parts.join(" · ")}`)}`,
 			context.width,
 		);
 	}
@@ -260,13 +273,13 @@ export class VerifyCard extends ChatCard {
 		const glyph = context.live ? runningGlyph(context.tick) : "●";
 		const since = view.verifyingSince;
 		const head = [
-			theme.fg("text", `${glyph} Verifying${since === undefined ? "" : ` ${took(context.now - since)}`}`),
+			theme.fg("text", `${glyph} ${CHECKING_WORK}${since === undefined ? "" : ` ${took(context.now - since)}`}`),
 			theme.fg(
 				"muted",
 				[
 					view.times.startedAt === undefined ? undefined : `task ${took(context.now - view.times.startedAt)}`,
-					usage(view, true) || undefined,
-					`clean copy of ${view.snapshot ?? "the snapshot"}, run by Relay, not the agents`,
+					usage(view) || undefined,
+					"Relay runs them itself on a clean copy",
 				]
 					.filter((word) => word)
 					.map((word) => ` · ${word}`)
@@ -360,16 +373,10 @@ export class VerifyCard extends ChatCard {
 			const doing = `${context.live ? runningGlyph(context.tick, { offset: 3 }) : "●"} ${now.test ? `Running ${now.test}` : now.detail}`;
 			field(`${nowId} now`, `${theme.fg("text", text)}  ${theme.fg("muted", doing)}`);
 		}
-		field(
-			"will show",
-			theme.fg(
-				"text",
-				"L1 when Relay's tests pass · L2 after your CI · L3 is your approval · plus what wasn't verified",
-			),
-		);
+		field("will show", theme.fg("text", "whether your tests pass · then your CI · then it is ready for your review"));
 		const first =
 			view.arms.length > 1
-				? "The first proven candidate stops the other agent."
+				? "The first to pass stops the other agent."
 				: "Relay's checks decide; the agent's word is not enough.";
 		lines.push(
 			"",
@@ -384,10 +391,10 @@ export class VerifyCard extends ChatCard {
 		return lines;
 	}
 
-	/** T12: "upload-limits ⠧ verifying" while Relay checks the task's attempts. */
+	/** T12: "upload-limits ⠧ checking the work" while Relay checks the task's tries. */
 	override statusWords(): string | undefined {
 		if (this.isFrozen() || !verifying(this.view)) return undefined;
-		return `${this.view.name} ${runningGlyph(this.tick)} verifying`;
+		return `${this.view.name} ${runningGlyph(this.tick)} checking the work`;
 	}
 
 	/** One shared clock (M01), held only while the card is live and something runs. */
@@ -407,7 +414,7 @@ export class VerifyCard extends ChatCard {
 
 /**
  * C07's claim lines above the box, one per agent that said done (H5: a claim, quiet, until Relay's check):
- * "●  codex  said done at 07:02 · 4 files · +74 −2 · not verified yet". The time is the clock's, as T13 reads it.
+ * "●  codex  said done at 07:02 · 4 files · +74 −2 · Checking the work…". The time is the clock's, as T13 reads it.
  */
 export function saidDoneLines(view: TaskView, width: number): string[] {
 	return view.arms
@@ -416,18 +423,17 @@ export function saidDoneLines(view: TaskView, width: number): string[] {
 			const change = arm.change
 				? [files(arm.change.files), `+${arm.change.added}${arm.change.removed ? ` −${arm.change.removed}` : ""}`]
 				: [];
-			const rest = [`said done at ${clockWords(arm.saidDoneAt ?? 0)}`, ...change, "not verified yet"].join(" · ");
+			const rest = [`said done at ${clockWords(arm.saidDoneAt ?? 0)}`, ...change, CHECKING_WORK].join(" · ");
 			return cutCells(`${theme.fg("muted", "● ")} ${agentChip(arm.name)}  ${theme.fg("muted", rest)}`, width);
 		});
 }
 
-/** T12's quiet line: "· codex said done 07:02 · claude said done 07:50 · both: said done · not verified yet, until …". */
+/** T12's quiet line: "· codex said done 07:02 · claude said done 07:50 · Checking the work…". */
 export function saidDoneSummary(view: TaskView): string | undefined {
 	const said = view.arms.filter((arm) => arm.saidDoneAt !== undefined);
 	if (said.length === 0) return undefined;
 	const each = said.map((arm) => `${arm.name} said done ${clockWords(arm.saidDoneAt ?? 0)}`);
-	const who = said.length === 2 ? "both: " : said.length > 2 ? "all: " : "";
-	return `· ${[...each, `${who}said done · not verified yet, until Relay's checks pass`].join(" · ")}`;
+	return `· ${[...each, CHECKING_WORK].join(" · ")}`;
 }
 
 /** True while Relay checks the task's attempts: C07's moment. */

@@ -1,0 +1,7 @@
+- Changed: each finished step in the chat now says what it did, in plain words taken from what it ran: "Read textutil.py", "Listed the folder", "Searched for slug", "Ran the tests", "Ran `git status`", "Edited textutil.py +5 −1". It no longer names the tool ("Ran ipython", "Ran bash", "bash · python"). Python that does nothing easy to name says "Ran Python".
+- Changed: when a step's label is the model's own words, stray tags such as `<think>` and `</think` and a trailing colon are taken off.
+- Changed: a folded step says "1 call" no more, and its time only from 5 s. The key that opens it is said once a chat, on the first folded step, as "Option+U shows details" (your own key if you changed it).
+- Changed: a finished step is marked ✓ everywhere, and a Python cell's line no longer carries ↑/↓ line counts.
+- Changed: a Python cell says "Writing…" before its code arrives, "Running…" while it waits for output, and "Output from earlier" for output a previous cell left behind. Messages one agent sends another are hidden unless you show agent messages, where they read "Sent to the other agent".
+- Changed: the tips shown while Relay works each name a key or a command ("Press … to …", "Type /… to …"); the tips about kernel memory and the ones that only described Relay are gone.
+- Changed: the first task's lines read "● Working: <title> · 2m 05s" ("· try 2" only after a second try), "✓ Done: <title> · 6m 10s · $0.84", "✓ Checked", and "✗ Not done: <title> · …" with "→ relay queue retry <id> tries again with what failed".

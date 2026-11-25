@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	DEFAULT_SCOPE_DENY,
 	emptySetupRecord,
 	GitHubError,
 	QueueStore,
@@ -21,7 +22,7 @@ import {
 	writeSetupRecord,
 } from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
-import { CONTRACT_QUESTION } from "../src/cli/first-task-screen.js";
+import { CONTRACT_QUESTION, formatContract } from "../src/cli/first-task-screen.js";
 import { runQueueCommand, supervisorHome } from "../src/cli/queue-command.js";
 import { ENV_AGENT_DIR } from "../src/config.js";
 import { taskRunsOnClaudePlan } from "../src/core/claude-plan/unattended.js";
@@ -36,6 +37,7 @@ import {
 import { writeSpendCeilings } from "../src/core/queue/policy.js";
 import { CLAUDE_PLAN_SESSION_LOCKED_WHAT } from "../src/core/queue/task-runner.js";
 import { FREE_PLAN, type PlanState, UNREACHABLE_LINE } from "../src/core/relay-account/plan.js";
+import { NO_TASK_LIMIT_USD } from "../src/core/relay-credits/limits.js";
 import { cacheRelayPlan } from "./utilities.js";
 
 const terminal = vi.hoisted(() => ({ answers: [] as Array<string | undefined>, questions: [] as string[] }));
@@ -52,9 +54,8 @@ vi.mock("../src/cli/first-task-screen.js", async (importOriginal) => {
 });
 
 const AT = "2026-09-19T10:00:00.000Z";
-const DEFAULT_DENY = "no changes to .git/**, .relay/blueprint.yaml, **/.env, **/.env.*, **/*.pem or **/*.key";
-const FREE_LINE =
-	"On Free, this run works while this terminal is open. Closing the terminal stops it and puts the task back in the queue.";
+const DEFAULT_DENY = "it never touches .git, .env files or keys";
+const FREE_LINE = "On Free, it runs while this terminal is open; closing it puts the task back in the queue.";
 
 function git(cwd: string, ...args: string[]): string {
 	return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -151,6 +152,7 @@ describe("the contract before a queue's first task (REPO-12)", () => {
 			if (descriptor) Object.defineProperty(stream, "isTTY", descriptor);
 			else Reflect.deleteProperty(stream, "isTTY");
 		}
+		vi.unstubAllEnvs();
 		if (previousAgentDir === undefined) delete process.env[ENV_AGENT_DIR];
 		else process.env[ENV_AGENT_DIR] = previousAgentDir;
 		rmSync(root, { recursive: true, force: true });
@@ -168,11 +170,11 @@ describe("the contract before a queue's first task (REPO-12)", () => {
 		const screen = printed();
 		expect(screen).toContain(
 			[
-				"Task:       Write the changelog for 1.2",
-				`Done when:  \`true\` passes; ${DEFAULT_DENY}`,
-				"Budget:     80 turns, which bind first; 12 h per attempt; no spend cap",
-				"Branch:     relay/write-the-changelog-for-1-2",
-				"Result:     a branch only: origin is not a GitHub repository",
+				"Task       Write the changelog for 1.2",
+				`Done when  lint passes, and ${DEFAULT_DENY}`,
+				"Limit      80 turns, no spend limit",
+				"Branch     relay/write-the-changelog-for-1-2",
+				"You get    a branch, not a PR: this repo has no GitHub remote",
 				"",
 				FREE_LINE,
 			].join("\n"),
@@ -198,8 +200,8 @@ describe("the contract before a queue's first task (REPO-12)", () => {
 
 		const screen = printed();
 		expect(screen).toContain("  1  Fix the failing test in test/cart.test.js");
-		expect(screen).toContain("Task:       Fix the failing test in test/cart.test.js");
-		expect(screen).toContain(`Done when:  \`npm test\` passes (this is what the task fixes); ${DEFAULT_DENY}`);
+		expect(screen).toContain("Task       Fix the failing test in test/cart.test.js");
+		expect(screen).toContain(`Done when  \`npm test\` passes (what this task fixes), and ${DEFAULT_DENY}`);
 		expect(screen).not.toContain("`npm run lint` pass");
 		// The first run no longer stops at the choice; the contract comes next, then the run.
 		expect(screen).not.toContain("Queued, not started");
@@ -219,13 +221,15 @@ describe("the contract before a queue's first task (REPO-12)", () => {
 
 		expect(logged()).toContain(".relay/blueprint.yaml has no test, lint or build command");
 		expect(terminal.questions).not.toContain(CONTRACT_QUESTION);
-		expect(printed()).not.toContain("Done when:");
+		expect(printed()).not.toContain("Done when");
 		const [task] = await tasks();
 		expect(task?.title).toBe("Write the changelog for 1.2");
 		expectNothingRan(task);
 	});
 
 	it("edits the brief and budgets, holding them to the ceilings, and shows the contract again", async () => {
+		// No model can be read here, so whose account the limit is on is not named (a key in the shell would name it).
+		for (const key of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"]) vi.stubEnv(key, undefined);
 		blueprint('test:\n  - "true"\n');
 		// PROV-07's spend cap, as first run's question writes it.
 		await writeSpendCeilings({ maxUsdPerTask: 25, maxUsdPerDay: 100 }, agentDir);
@@ -235,15 +239,13 @@ describe("the contract before a queue's first task (REPO-12)", () => {
 		expect(await runQueueCommand(["run"], repo)).toBe(0);
 
 		const screen = printed();
-		expect(screen).toContain(
-			"Budget:     80 turns, which bind first; 12 h per attempt; $25.00 per task and $100.00 per day on your provider account",
-		);
+		expect(screen).toContain("Limit      $25 this task on your provider account");
 		expect(screen).toContain(
 			"The spend budget of $30.00 is above your limit on this computer of $25.00 per task. Give $25.00 or less, or raise the limit with `relay policy --usd <amount>`, or the spending limit in /settings.",
 		);
-		expect(screen).toContain(
-			"Budget:     40 turns, which bind first; 12 h per attempt; $5.00 per task and $100.00 per day on your provider account",
-		);
+		expect(screen).toContain("Limit      $5 this task on your provider account");
+		// Where the run lives is said once, not again after the edit.
+		expect(screen.split("while this terminal is open").length).toBe(2);
 		expect(terminal.questions).toEqual([
 			CONTRACT_QUESTION,
 			"Add to the brief (Enter adds nothing): ",
@@ -269,7 +271,7 @@ describe("the contract before a queue's first task (REPO-12)", () => {
 
 		const screen = printed();
 		expect(screen).toContain(
-			"It runs in this terminal. To keep a run going after the terminal closes, start it with `relay queue run --unattended`.",
+			"It runs in this terminal; `relay queue run --unattended` keeps one going after you close it.",
 		);
 		expect(screen).not.toContain("On Free");
 		expectNothingRan((await tasks())[0]);
@@ -308,15 +310,15 @@ describe("what the contract says comes back (REPO-12)", () => {
 	it("is a pull request only on GitHub with a token that can push, and a branch otherwise, saying why", async () => {
 		expect(await contractResult({ draft: false }, ports(true))).toEqual({
 			kind: "branch",
-			why: "origin is not a GitHub repository",
+			why: "this repo has no GitHub remote",
 		});
 		expect(await contractResult({ github: "acme/api", draft: false }, ports(true, null))).toEqual({
 			kind: "branch",
-			why: "there is no GitHub token to open a pull request with (GH_TOKEN, GITHUB_TOKEN, or `gh auth login`)",
+			why: "there's no GitHub token here (`gh auth login` adds one)",
 		});
 		expect(await contractResult({ github: "acme/api", draft: false }, ports(false))).toEqual({
 			kind: "branch",
-			why: "your GitHub token cannot push to acme/api",
+			why: "your GitHub token can't push to acme/api",
 		});
 		expect(await contractResult({ github: "acme/api", draft: true }, ports(true))).toEqual({
 			kind: "pull_request",
@@ -352,7 +354,7 @@ describe("what the contract says comes back (REPO-12)", () => {
 			),
 		).toEqual({
 			kind: "branch",
-			why: "your GitHub token cannot see acme/api",
+			why: "your GitHub token can't see acme/api",
 		});
 		// A server error is not an answer: the pull request is still promised, with the start of what went wrong.
 		const page = `GitHub GET /repos/acme/api failed with 502: ${"<html>".repeat(40)}`;
@@ -489,15 +491,13 @@ describe("the first result (REPO-12)", () => {
 			result: { kind: "branch", why: "origin is not on GitHub" },
 			attached: false,
 		};
-		const budget = (shown: TaskContract) => contractRows(shown).find((row) => row.label === "Budget")?.value;
+		const budget = (shown: TaskContract) => contractRows(shown).find((row) => row.label === "Limit")?.value;
 		expect(budget({ ...contract, claudePlan: true })).toBe(
-			"80 turns, which bind first; 12 h per attempt; $25.00 per task and $100.00 per day (an estimate at API list price), counted against your Claude plan's usage limits",
+			"$25 this task (an estimate at API list price), counted against your Claude plan's limits",
 		);
-		expect(budget(contract)).toBe(
-			"80 turns, which bind first; 12 h per attempt; $25.00 per task and $100.00 per day on your provider account",
-		);
+		expect(budget(contract)).toBe("$25 this task on your provider account");
 		expect(budget({ ...contract, budgets: { turns: 80, hours: 12 }, claudePlan: true })).toBe(
-			"80 turns, which bind first; 12 h per attempt; no spend cap; what it uses counts against your Claude plan's usage limits",
+			"80 turns; it counts against your Claude plan's limits",
 		);
 
 		// Before the run loads its models: the task's own model, else the saved default's provider.
@@ -567,5 +567,59 @@ describe("the first result (REPO-12)", () => {
 		expect(locked[0]).toBe(
 			"First result: t0001 Fix it is back in the queue, since this task's Claude plan session is open in another Relay process. `relay queue run` picks it up again.",
 		);
+	});
+});
+
+describe("the card before a run, in the craft spec's voice (25 Nov 2026)", () => {
+	const live: TaskContract = {
+		taskId: "t0001",
+		title: "Make slug() in textutil.py drop punctuation, so test_slug in test_textutil.py passes",
+		gates: ["python3 -m pytest"],
+		gateKinds: ["test"],
+		criteria: [],
+		scope: { allow: ["**"], deny: [...DEFAULT_SCOPE_DENY] },
+		checkable: true,
+		budgets: { turns: 80, hours: 12, usdPerTask: 25, usdPerDay: 100, runCapUsd: 1, relayLimitUsd: 0.5 },
+		branch: "relay/make-slug-in-textutil-py-drop",
+		result: { kind: "branch", why: "this repo has no GitHub remote" },
+		attached: false,
+		provider: "relay",
+	};
+
+	it("says done when the tests pass, the limit in credits, the branch and what comes back, then the keys", () => {
+		expect([...formatContract(live), CONTRACT_QUESTION]).toEqual([
+			"Task       Make slug() in textutil.py drop punctuation, so test_slug in test_textutil.py passes",
+			"Done when  the tests pass, and it never touches .git, .env files or keys",
+			"Limit      $0.50 of credits this task",
+			"Branch     relay/make-slug-in-textutil-py-drop",
+			"You get    a branch, not a PR: this repo has no GitHub remote",
+			"",
+			"It runs in this terminal; `relay queue run --unattended` keeps one going after you close it.",
+			"\nenter run · e edit · q not now  ",
+		]);
+		expect(formatContract(live, { lifetime: false })).toHaveLength(5);
+	});
+
+	it("names a lower run cap or day's ceiling, whose account a key's money is, and the kinds of check", () => {
+		const limit = (shown: TaskContract) => contractRows(shown).find((row) => row.label === "Limit")?.value;
+		const done = (shown: TaskContract) => contractRows(shown).find((row) => row.label === "Done when")?.value;
+		expect(limit({ ...live, budgets: { ...live.budgets, runCapUsd: 0.25 } })).toBe(
+			"$0.50 of credits this task · $0.25 this run",
+		);
+		expect(limit({ ...live, budgets: { ...live.budgets, relayLimitUsd: NO_TASK_LIMIT_USD } })).toBe(
+			"no limit this task, paid from your credits · $1 this run",
+		);
+		const onKey = {
+			...live,
+			provider: "anthropic",
+			budgets: { turns: 80, hours: 12, usdPerTask: 25, usdPerDay: 10 },
+		};
+		expect(limit(onKey)).toBe("$25 this task · $10 a day on your Anthropic account");
+		expect(done({ ...live, gates: ["pytest", "ruff check", "make"], gateKinds: ["test", "lint", "build"] })).toBe(
+			"the tests, lint and build pass, and it never touches .git, .env files or keys",
+		);
+		expect(
+			done({ ...live, gates: ["ruff check"], gateKinds: ["lint"], scope: { allow: ["src/**"], deny: [] } }),
+		).toBe("lint passes, and it changes only src/**");
 	});
 });

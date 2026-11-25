@@ -1,14 +1,20 @@
 import type { AssistantMessage } from "@relay/ai";
 import { setKeybindings } from "@relay/tui";
 import stripAnsi from "strip-ansi";
-import { describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.js";
 import {
 	AssistantMessageComponent,
 	NO_ANSWER_LINE,
 	thinkingCollapsedSummary,
 } from "../src/modes/interactive/components/assistant-message.js";
+import { resetDetailsHints } from "../src/modes/interactive/components/keybinding-hints.js";
 import { initTheme, theme } from "../src/modes/interactive/theme/theme.js";
+
+// §6: each details hint is said once per session; every test starts a new one.
+beforeEach(() => {
+	resetDetailsHints();
+});
 
 const OSC133_ZONE_START = "\x1b]133;A\x07";
 const OSC133_ZONE_END = "\x1b]133;B\x07";
@@ -182,7 +188,7 @@ describe("AssistantMessageComponent", () => {
 		// A traceback is the provider's raw answer: the collapsed line is a sentence, the traceback is one key away.
 		expect(rendered).toContain("had a problem answering. Send your message again in a moment.");
 		expect(rendered).not.toContain("/tmp/internal.py");
-		expect(rendered).toContain("to expand");
+		expect(rendered).toContain("Ctrl+O shows details");
 		expect(raw).toContain(theme.getFgAnsi("error"));
 	});
 });
@@ -277,12 +283,14 @@ describe("AssistantMessageComponent streaming identity", () => {
 		]);
 
 		const collapsed = stripAnsi(new AssistantMessageComponent(message, "collapsed").render(120).join("\n"));
-		expect(collapsed).toContain("Thinking — Weighing options (Ctrl+T)");
+		expect(collapsed).toContain("Thinking — Weighing options · Ctrl+T shows details");
 		expect(collapsed).not.toContain("Some detail");
 		expect(collapsed).toContain("Answer.");
 
+		// §6: the key is said once per session; a new session's first row says it.
+		resetDetailsHints();
 		const expanded = stripAnsi(new AssistantMessageComponent(message, "expanded").render(120).join("\n"));
-		expect(expanded).toContain("Thinking... (Ctrl+T to collapse)");
+		expect(expanded).toContain("Thinking... · Ctrl+T hides details");
 		expect(expanded).toContain("Some detail about the options.");
 
 		const hidden = stripAnsi(new AssistantMessageComponent(message, "hidden").render(120).join("\n"));
@@ -328,14 +336,14 @@ describe("AssistantMessageComponent streaming identity", () => {
 			true,
 		);
 		const streaming = stripAnsi(component.render(120).join("\n"));
-		expect(streaming).toContain("Thinking — Now I check the tests (Ctrl+T)");
+		expect(streaming).toContain("Thinking — Now I check the tests · Ctrl+T shows details");
 
 		component.updateContent(
 			createAssistantMessage([{ type: "thinking", thinking: "First I read the file.\nNow I check the tests." }]),
 			false,
 		);
 		const settled = stripAnsi(component.render(120).join("\n"));
-		expect(settled).toContain("Thinking — First I read the file (Ctrl+T)");
+		expect(settled).toContain("Thinking — First I read the file · Ctrl+T shows details");
 	});
 
 	test("recap text with delimiters cannot mask structural changes", () => {
@@ -373,7 +381,7 @@ describe("AssistantMessageComponent streaming identity", () => {
 
 		expect(lines).toHaveLength(1);
 		expect(lines[0]).toContain("Thinking —");
-		expect(lines[0]).toContain("(Ctrl+T)");
+		expect(lines[0]).toContain("Ctrl+T shows details");
 	});
 
 	test("setThinkingDisplay mid-stream renders identically to a fresh component", () => {
@@ -389,7 +397,10 @@ describe("AssistantMessageComponent streaming identity", () => {
 
 		for (const mode of ["expanded", "hidden", "collapsed"] as const) {
 			component.setThinkingDisplay(mode);
+			// §6: the thinking key's hint belongs to one row a session; each side here is that row.
+			resetDetailsHints();
 			const switched = component.render(90);
+			resetDetailsHints();
 			const fresh = new AssistantMessageComponent(message, mode).render(90);
 			expect(switched).toEqual(fresh);
 		}

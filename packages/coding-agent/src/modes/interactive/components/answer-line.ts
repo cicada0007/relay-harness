@@ -38,6 +38,7 @@ import { type Component, truncateToWidth } from "@relay/tui";
 import { getAgentDir } from "../../../config.js";
 import { isOutOfRelayCredits } from "../../../core/friendly-errors.js";
 import { PlanUsageStore } from "../../../core/plan-usage/store.js";
+import { planShareWords } from "../../../core/plan-usage/words.js";
 import type { PlanProvider } from "../../../core/tasks/view.js";
 import { canonicalizePath, formatPathRelativeToCwdOrAbsolute } from "../../../utils/paths.js";
 import { readRelayConfigProof } from "../onboarding-prefs.js";
@@ -152,7 +153,7 @@ export function checkPart(check: CheckState): RowPart | undefined {
 /** "12% of your Claude 5-hour window", only when it is worth knowing. */
 export function shareWords(share: ReplyFacts["share"]): string | undefined {
 	if (!share || share.pct < SHARE_WORTH_KNOWING_PCT) return undefined;
-	return `${Math.round(share.pct)}% of your ${share.provider === "codex" ? "ChatGPT" : "Claude"} 5-hour window`;
+	return planShareWords(share.provider, share.pct);
 }
 
 /** The row's parts in order, or none when there is nothing to say. */

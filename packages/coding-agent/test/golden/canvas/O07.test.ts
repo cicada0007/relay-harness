@@ -21,6 +21,12 @@ describe("O07", () => {
 					instead: "Each task starts with one of them. If it fails Relay's checks, the other tries next.",
 					decision: "D-116",
 				},
+				// Decision 28 (TUI craft spec §2.3): never "proof".
+				{
+					row: 31,
+					instead: "  fix it first, or mark the known failures (every PR that relies on them lists them).",
+					decision: 28,
+				},
 			],
 		});
 	});

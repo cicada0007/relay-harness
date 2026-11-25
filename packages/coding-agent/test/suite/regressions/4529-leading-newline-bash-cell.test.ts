@@ -68,7 +68,8 @@ describe("ENG-4529 leading newline before %%bash", () => {
 
 		const rendered = stripAnsi(component.render(100).join("\n"));
 		// Canvas round 2 (C02): a finished one-command bash cell is the canvas's tool row.
-		expect(rendered).toContain("● Bash cd /tmp");
-		expect(rendered).not.toContain("✓ python");
+		// Worded by what it ran, never by the tool's or the language's name (TUI craft spec §6).
+		expect(rendered).toContain("✓ Ran `cd /tmp`");
+		expect(rendered).not.toMatch(/python|bash/u);
 	});
 });

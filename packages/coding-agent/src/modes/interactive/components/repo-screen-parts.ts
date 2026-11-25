@@ -142,11 +142,11 @@ export function hanging(text: string, width: number, indent: number, paint: (tex
 	});
 }
 
-/** "a task may use up to 25% of a 5-hour window, then it pauses", with the number in white. */
+/** "a task pauses at 25% of a 5-hour window" (§6's rule), with the number in white. */
 export function budgetLines(): { share: string; reserve: string; never: string } {
 	return {
-		share: `${ink.text("a task may use up to")} ${ink.white(`${PLAN_TASK_SHARE_PCT}%`)} ${ink.text("of a 5-hour window, then it pauses")}`,
-		reserve: `${ink.text("keep")} ${ink.white(`${PLAN_WEEK_RESERVE_PCT}%`)} ${ink.text("of each weekly limit for your own work")}`,
+		share: `${ink.text("a task pauses at")} ${ink.white(`${PLAN_TASK_SHARE_PCT}%`)} ${ink.text("of a 5-hour window")}`,
+		reserve: `${ink.text("Relay keeps")} ${ink.white(`${PLAN_WEEK_RESERVE_PCT}%`)} ${ink.text("of each week for you")}`,
 		never: ink.dim("never buy extra usage or fall back to a weaker model without asking"),
 	};
 }

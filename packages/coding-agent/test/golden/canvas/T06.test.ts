@@ -45,9 +45,32 @@ describe("T06 · Understood, and the one question", () => {
 	const exceptions: RowException[] = [
 		{
 			row: 20,
-			instead:
-				"                up to 25% of a 5-hour window each, then it pauses · the second only if the first fails",
+			instead: "                a task pauses at 25% of a 5-hour window · the second only if the first fails",
 			decision: "D-116",
+		},
+		// Decision 28 (TUI craft spec §6, §2.3, 25 Nov 2026): the plan share and the pause rule in §6's words, and no
+		// internal words (snapshot, parked, proven).
+		{
+			row: 2,
+			instead:
+				"Understood in 6s · Read src/api/upload.ts, src/lib/redis.ts +3 · Claude under 1% of 5h · ctrl+o full transcript",
+			decision: "decision 28",
+		},
+		{
+			row: 17,
+			instead: "  Setup         ready · tests pass on main · cached",
+			decision: "decision 28",
+		},
+		{
+			row: 18,
+			instead:
+				"  Route         codex          gpt-6.1-sol    ~10% of 5h   ChatGPT Pro · 5 of 6 passed on features here",
+			decision: "decision 28",
+		},
+		{
+			row: 22,
+			instead: "                anything else becomes a question for you; it won't stop and wait mid-run",
+			decision: "decision 28",
 		},
 	];
 

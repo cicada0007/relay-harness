@@ -172,10 +172,11 @@ describe("rebuilding a transcript folds the turns that finished", () => {
 		await render(fakeThis, conversation());
 		const rows = folds(fakeThis.chatContainer).map((fold) => stripAnsi(fold.render(120)[0] ?? ""));
 
+		// Their cells only print(1): "Ran Python" says less than the narration, so the narration is the label.
 		expect(rows[0]).toContain("Mapped the request to files.");
 		expect(rows[0]).toContain("2 calls");
 		expect(rows[1]).toContain("Added the limiter.");
-		expect(rows[1]).toContain("1 call");
+		expect(rows[1]).not.toContain("call");
 	});
 
 	test("takes the turn's duration from where the next one began", async () => {
@@ -198,7 +199,10 @@ describe("rebuilding a transcript folds the turns that finished", () => {
 		const openRows = stripAnsi(open.chatContainer.render(120).join("\n")).split("\n");
 
 		expect(foldedRows.length).toBeLessThan(openRows.length);
-		expect(foldedRows.filter((row) => row.includes("to expand")).length).toBe(2);
+		// The expand key is said once, on the first folded row (TUI craft spec §6).
+		const hinted = foldedRows.filter((row) => row.includes("shows details"));
+		expect(hinted).toHaveLength(1);
+		expect(hinted[0]).toContain("Mapped the request to files.");
 	});
 
 	test("a run with no tool calls folds nothing at all", async () => {

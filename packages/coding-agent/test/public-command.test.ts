@@ -83,7 +83,7 @@ vi.mock("../src/cli/daemon-ps.js", () => ({
 import { INTERNAL_RUNTIME_COMMAND_MARKER } from "../src/cli/args.js";
 import { formatCommandHelp, formatTopLevelHelp, PUBLIC_COMMAND_NAMES } from "../src/cli/command-registry.js";
 import { DAEMON_UPDATE_RESTART_COORDINATOR_FLAG } from "../src/cli/daemon-update-restart.js";
-import { handlePublicCommand } from "../src/cli/public-command.js";
+import { backgroundServiceLine, handlePublicCommand } from "../src/cli/public-command.js";
 import { updateArgsIncludeSelf } from "../src/modes/interactive/interactive-mode.js";
 import { isSelfUpdateSource } from "../src/package-manager-cli.js";
 
@@ -309,8 +309,24 @@ describe("public command routing", () => {
 			.mock.calls.map((call) => String(call[0]))
 			.join("\n");
 		expect(printed).toContain("No tasks here yet.");
-		expect(printed).toContain(`Background service: ${APP_NAME} service status`);
+		// The background service is named only when it is down (TUI craft spec §2, 25 Nov 2026).
+		expect(printed).not.toContain("Background service");
+		expect(printed).not.toContain("background service");
 		expect(process.exitCode).toBeUndefined();
+	});
+
+	it("names the background service under relay status only when it holds its lock and does not answer", () => {
+		const owner = { pid: 4242, appVersion: "0.6.137" } as never;
+		expect(backgroundServiceLine({ kind: "listening" })).toBeUndefined();
+		expect(backgroundServiceLine({ kind: "absent" })).toBeUndefined();
+		expect(backgroundServiceLine({ kind: "stale-socket" })).toBeUndefined();
+		expect(backgroundServiceLine({ kind: "starting" })).toBeUndefined();
+		expect(backgroundServiceLine({ kind: "stuck", owner })).toBe(
+			`Relay's background service isn't answering · ${APP_NAME} doctor --fix`,
+		);
+		expect(backgroundServiceLine({ kind: "locked" })).toBe(
+			`Relay's background service isn't answering · ${APP_NAME} doctor --fix`,
+		);
 	});
 
 	it("prints every command and option with relay help --all, and the core verbs with relay help (V1)", async () => {

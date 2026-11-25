@@ -20,8 +20,13 @@ export function applyTaskEvent(view: TaskView, event: TaskEvent): TaskView {
 	if (event.type === "plan.usage" || event.taskId !== view.id) return view;
 	const next: TaskView = { ...view, times: { ...view.times, updatedAt: Math.max(view.times.updatedAt, event.at) } };
 	switch (event.type) {
-		case "task.state":
-			return withState(next, event.state, event.phase, event.at);
+		case "task.state": {
+			const moved = withState(next, event.state, event.phase, event.at);
+			// 25 Nov 2026: whose calls fail goes with the phase that says they do, and only with it.
+			return moved.phase === "models-failing" && event.modelsDown
+				? { ...moved, modelsDown: { ...event.modelsDown } }
+				: moved;
+		}
 		case "task.requirements":
 			return { ...next, requirements: event.requirements.map((requirement) => ({ ...requirement })) };
 		case "arm.started": {
@@ -100,7 +105,7 @@ export function reduceTaskEvents(view: TaskView, events: Iterable<TaskEvent>): T
 
 /** The view in `state`, with what belonged to the state it left cleared. */
 function withState(view: TaskView, state: TaskState, phase: TaskPhase | undefined, at: number): TaskView {
-	const { phase: _phase, question, stop, resumesAt, ...rest } = view;
+	const { phase: _phase, question, stop, resumesAt, modelsDown, ...rest } = view;
 	const next: TaskView = {
 		...rest,
 		state,
@@ -108,6 +113,9 @@ function withState(view: TaskView, state: TaskState, phase: TaskPhase | undefine
 		...(question && state === "needs-answer" ? { question } : {}),
 		...(stop && state === "stopped" ? { stop } : {}),
 		...(resumesAt !== undefined && state === "waiting" ? { resumesAt } : {}),
+		...(modelsDown && phase === "models-failing" && (state === "running" || state === "needs-answer")
+			? { modelsDown }
+			: {}),
 	};
 	if (state === "running" || state === "needs-answer") return withStart(next, at);
 	if ((state === "proven" || state === "stopped") && next.times.finishedAt === undefined) {

@@ -505,6 +505,12 @@ export type RelayModelsErrorCode =
 	| "task_limit"
 	| "rate_limited"
 	| "model_unavailable"
+	/**
+	 * Added 25 Nov 2026: the service itself failed (a 5xx that is not one of the gateway's JSON answers, e.g. Cloudflare's
+	 * "Worker threw exception" page). Seen live: the SDK read the HTML as a stream and every queued call failed with
+	 * "JSON Parse error: Unexpected identifier". A short wait may lift it; it is retried.
+	 */
+	| "service_error"
 	| "unknown";
 
 export interface RelayModelsErrorDetails {
@@ -605,6 +611,7 @@ function codeOf(status: number | undefined, said: string | undefined): RelayMode
 	if (status === 402) return "out_of_credits";
 	if (status === 429) return "rate_limited";
 	if (status === 503) return "model_unavailable";
+	if (status !== undefined && status >= 500) return "service_error";
 	return "unknown";
 }
 
@@ -642,6 +649,8 @@ export function relayModelsErrorLine(details: RelayModelsErrorDetails): string {
 			return details.handPicked
 				? `${model}, the model you picked, cannot be reached right now. Pick another with /model.`
 				: `${model} cannot be reached right now.`;
+		case "service_error":
+			return `Relay's model service had an error${details.status ? ` (HTTP ${details.status})` : ""}. Relay tries again in a moment.`;
 		default:
 			return `Relay's model service answered with an error${details.status ? ` (HTTP ${details.status})` : ""}.`;
 	}

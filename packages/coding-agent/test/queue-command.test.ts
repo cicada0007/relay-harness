@@ -130,11 +130,13 @@ describe("relay queue add, list and rm", () => {
 		logSpy.mockClear();
 		expect(await runQueueCommand(["list"], repo)).toBe(0);
 		const table = printed();
-		expect(table).toContain(`${identity.owner}/${identity.name}  ·  base main  ·  not running`);
+		// Where, as the status line says it: the repository's name and branch, never local/<name>-<hash> (25 Nov 2026).
+		expect(table.split("\n")[0]).toBe("repo · main · not running");
+		expect(table).not.toContain(`${identity.owner}/`);
 		expect(table.indexOf("t0002")).toBeLessThan(table.indexOf("t0001"));
 		expect(table).toContain("after t0001");
 		expect(table).toMatch(/^id\s+status\s+priority\s+tries\s+task$/mu);
-		expect(table).toMatch(/^t0001\s+queued\s+normal\s+0\/2\s+Fix the flaky login test/mu);
+		expect(table).toMatch(/^t0001\s+queued\s+normal\s+0 of 2 tries\s+Fix the flaky login test/mu);
 		expect(table).toContain("3 tasks: 3 queued");
 
 		// The tier each task was routed to only with --verbose.
@@ -142,7 +144,24 @@ describe("relay queue add, list and rm", () => {
 		expect(await runQueueCommand(["list", "--verbose"], repo)).toBe(0);
 		const verbose = printed();
 		expect(verbose).toMatch(/^id\s+status\s+priority\s+tier\s+tries\s+task$/mu);
-		expect(verbose).toMatch(/^t0001\s+queued\s+normal\s+–\s+0\/2\s+Fix the flaky login test/mu);
+		expect(verbose).toMatch(/^t0001\s+queued\s+normal\s+–\s+0 of 2 tries\s+Fix the flaky login test/mu);
+
+		// One word for a state in `relay queue list` and `relay status` (§6): working, done, needs you, queued.
+		const store = new QueueStore(queueDirFor(supervisorHome(), identity));
+		await store.update("t0001", (task) => {
+			task.status = "parked";
+			task.parkedReason = "a check failed";
+		});
+		await store.update("t0002", (task) => {
+			task.status = "verified";
+		});
+		logSpy.mockClear();
+		expect(await runQueueCommand(["list"], repo)).toBe(0);
+		const words = printed();
+		expect(words).toMatch(/^t0001\s+needs you\s+normal\s+0 of 2 tries\s+Fix the flaky login test/mu);
+		expect(words).toMatch(/^t0002\s+done\s+high\s/mu);
+		expect(words).toContain("3 tasks: 1 done, 1 needs you, 1 queued");
+		expect(words).not.toContain("set aside");
 	});
 
 	it("takes a task off the queue, and leaves it out of the list", async () => {

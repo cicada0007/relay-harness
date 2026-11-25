@@ -48,8 +48,21 @@ export async function readContract(input: {
 	);
 	// The page reads the plan from the cache, as it does to say a run starts attached; the run's gate asks again.
 	const attached = !cachedPlan(scope.agentDir).plan.limits.unattended;
-	const claudePlan = taskRunsOnClaudePlan(task.route?.model, SettingsManager.create(queue.repo.path, scope.agentDir));
-	const contract = taskContract({ task, blueprint, policy, result, attached, claudePlan });
+	const settings = SettingsManager.create(queue.repo.path, scope.agentDir);
+	const claudePlan = taskRunsOnClaudePlan(task.route?.model, settings);
+	// 25 Nov 2026: the provider as the page can read it without loading models, so a limit on Relay's models is in credits.
+	const provider = task.route?.model?.split("/")[0] ?? settings.getDefaultProvider();
+	const creditsTaskLimit = settings.getCreditsTaskLimitUsd();
+	const contract = taskContract({
+		task,
+		blueprint,
+		policy,
+		result,
+		attached,
+		claudePlan,
+		...(provider ? { provider } : {}),
+		...(creditsTaskLimit === undefined ? {} : { creditsTaskLimit }),
+	});
 	return {
 		contract: {
 			taskId: task.id,

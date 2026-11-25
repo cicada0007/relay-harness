@@ -9,6 +9,8 @@
  * size and share from the task's draft, "1 task already running" from the board.
  *
  * Known exception, decision 14 (design spec K17): T20's status line says "0 need you"; the count is hidden at 0.
+ * Known exception, decision 28 (tui-craft-spec §6, 25 Nov 2026): the plan meter says each plan's share of its 5-hour
+ * window in the short form, "Claude 38% of 5h", and the right side's items join with " · ".
  */
 
 import type { Component } from "@relay/tui";
@@ -19,7 +21,15 @@ import { initTheme } from "../../../src/modes/interactive/theme/theme.js";
 import { t20Chat } from "./chat-mode-fixtures.js";
 import { readings, statusLine, streamExports } from "./design-data.js";
 import { forceColour, textRows } from "./screen.js";
-import { golden, goldenRows, plainRows, roleDiffs, rowDiffs } from "./task-in/golden.js";
+import {
+	golden,
+	goldenRows,
+	plainRows,
+	type RowException,
+	roleDiffs,
+	rowDiffs,
+	withExceptions,
+} from "./task-in/golden.js";
 
 beforeAll(() => {
 	forceColour();
@@ -49,14 +59,31 @@ describe("T20 · /chat, and turning it into a task", () => {
 		return { chat, lines: lines.slice(first) };
 	}
 
-	test("rows 0–22 are the canvas's, word for word", async () => {
+	// Decision 28 (TUI craft spec §6, 25 Nov 2026): a done task says "✓ done", never "proven ✓"; a plan's share names the
+	// plan as the person knows it ("ChatGPT").
+	const DECISION_28: RowException[] = [
+		{
+			row: 21,
+			instead:
+				"       ✓ done when Relay runs both as tests on a clean copy and they pass · scope: src/api/upload.ts and its tests",
+			decision: "decision 28",
+		},
+		{
+			row: 22,
+			instead:
+				"       small · 1 agent · ~4% of your ChatGPT 5-hour window · runs alongside the 1 task already running",
+			decision: "decision 28",
+		},
+	];
+
+	test("rows 0–22 are the canvas's, word for word (decision 28's row as it is now)", async () => {
 		const { lines } = await screen();
-		expect(rowDiffs(plainRows(lines), goldenRows(g, 0, 22), 0)).toEqual([]);
+		expect(rowDiffs(plainRows(lines), withExceptions(goldenRows(g, 0, 22), 0, DECISION_28), 0)).toEqual([]);
 	});
 
 	test("every coloured run of rows 0–22 has its role's colour (you inverse, relay and the tool line quiet)", async () => {
 		const { lines } = await screen();
-		expect(roleDiffs(g, 0, 22, lines)).toEqual([]);
+		expect(roleDiffs(g, 0, 22, lines, DECISION_28)).toEqual([]);
 	});
 
 	test("row 37: the question in the prompt's place, word for word and colour for colour", async () => {
@@ -75,7 +102,7 @@ describe("T20 · /chat, and turning it into a task", () => {
 		const { chat } = await screen();
 		const line = textRows(statusLine([streamExports], readings([38, 53], [21, 31]), chat.surface).render(width))[0]!;
 		expect(line.startsWith("scriptonia · main · chat · 1 running")).toBe(true);
-		expect(line).toMatch(/claude 53% · codex 31% {2}esc leave chat$/u);
+		expect(line).toMatch(/Claude 38% of 5h · ChatGPT 21% of 5h · esc leave chat$/u);
 		// Decision 14 (K17): no "0 need you".
 		expect(line).not.toContain("need you");
 	});

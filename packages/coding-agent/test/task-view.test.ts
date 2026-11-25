@@ -29,14 +29,15 @@ import {
 import { PLAN_USAGE, TASK_VIEWS, UPLOAD_LIMITS_EVENTS, uploadLimitsProven } from "./fixtures/task-views.js";
 
 const ALL_STATES: TaskState[] = ["queued", "running", "waiting", "needs-answer", "stopped", "proven"];
-const ALL_PHASES: TaskPhase[] = ["said-done", "verifying", "stalled"];
+/** The phases the canvas fixtures show. `models-failing` (25 Nov 2026) is the queue's own, tested with it. */
+const CANVAS_PHASES: TaskPhase[] = ["said-done", "verifying", "stalled"];
 
 describe("task view types", () => {
-	it("names exactly six states and three phases", () => {
+	it("names exactly six states and four phases", () => {
 		expectTypeOf<TaskState>().toEqualTypeOf<
 			"queued" | "running" | "waiting" | "needs-answer" | "stopped" | "proven"
 		>();
-		expectTypeOf<TaskPhase>().toEqualTypeOf<"said-done" | "verifying" | "stalled">();
+		expectTypeOf<TaskPhase>().toEqualTypeOf<"said-done" | "verifying" | "stalled" | "models-failing">();
 		expect([...TASK_STATE_ORDER].sort()).toEqual([...ALL_STATES].sort());
 	});
 
@@ -70,9 +71,9 @@ describe("task view types", () => {
 describe("canvas fixtures", () => {
 	const views = Object.values(TASK_VIEWS);
 
-	it("cover all six states and the three phases", () => {
+	it("cover all six states and the canvas's three phases", () => {
 		expect(new Set(views.map((view) => view.state))).toEqual(new Set(ALL_STATES));
-		expect(new Set(views.flatMap((view) => (view.phase ? [view.phase] : [])))).toEqual(new Set(ALL_PHASES));
+		expect(new Set(views.flatMap((view) => (view.phase ? [view.phase] : [])))).toEqual(new Set(CANVAS_PHASES));
 	});
 
 	it("keep each optional block on its own state", () => {
@@ -601,6 +602,7 @@ const PHASE_WORDS: Record<TaskPhase, string> = {
 	"said-done": "said done · not verified yet",
 	verifying: "verifying",
 	stalled: "no output",
+	"models-failing": "the models aren't answering",
 };
 
 const mark = (passed: boolean | null) => (passed === true ? "✓" : passed === false ? "✗" : "○");

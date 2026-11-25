@@ -11,6 +11,7 @@ import { ChatSurface } from "../../../src/modes/interactive/components/chat-surf
 import type { OverlayPorts } from "../../../src/modes/interactive/components/overlay-ports.js";
 import { WatchOverlay } from "../../../src/modes/interactive/components/watch-overlay.js";
 import { theme } from "../../../src/modes/interactive/theme/theme.js";
+import { d28 } from "./decision-28.js";
 import { ID, liveHost, meter, T09_NOW, t09Board } from "./running-fixtures.js";
 import { expectGoldenRows, golden, useRelayTheme } from "./running-golden.js";
 import { expectSpecRows } from "./spec-golden.js";
@@ -50,7 +51,28 @@ describe("T09 · watching the task log", () => {
 		for (let press = 0; press < 6; press++) view.handleInput("\x1b[1;3A");
 		const rows = view.render(137);
 		expect(rows).toHaveLength(40);
-		expectGoldenRows("T09", rows.slice(0, 23), { at: 0 });
+		// Decision 28 (TUI craft spec §1.6, §6): no token count on the title; "Checking the work…", never "not verified
+		// yet"; an agent's own run is "not Relay's check", never "not proof".
+		expectGoldenRows("T09", rows.slice(0, 23), {
+			at: 0,
+			exceptions: [
+				d28(
+					0,
+					"§1.6",
+					"watch claude · upload-limits  ⠿ Working 7m 03s · Claude 11% of 5h · esc to interrupt   1 codex   2 claude   3 relay   0 all",
+				),
+				d28(
+					7,
+					"§2.3",
+					"0039  07:01  claude  Bash     pnpm typecheck                          exit 0 · its own run, not Relay's check",
+				),
+				d28(
+					8,
+					"§6",
+					"0040  07:02  relay   note     codex said done                         Checking the work… · on a clean copy",
+				),
+			],
+		});
 		// K17 (design spec §12): the needs-you count hides at 0, so the status line ends at "watching claude".
 		const design = golden("T09").rows[39]!;
 		const [left, right] = design.trimEnd().split(/ {4,}(?=claude 5h)/u) as [string, string];

@@ -91,14 +91,15 @@ describe("marquee TUI components", () => {
 		const component = new IPythonCellComponent(state);
 
 		const collapsed = await renderInVirtualTerminal(component);
-		expect(collapsed).toContain("bash");
-		expect(collapsed).toContain("echo hi");
+		// What it ran, never the tool's or the language's name; no time under 5 s (TUI craft spec §1.6, §6).
+		expect(collapsed).toContain("✗ Ran `echo hi`");
+		expect(collapsed).not.toContain("bash");
 		expect(collapsed).not.toContain("%%bash");
-		expect(collapsed).toContain("1.2s");
+		expect(collapsed).not.toContain("1.2s");
 		expect(collapsed).toContain("ValueError");
 		expect(collapsed).not.toContain("ValueError: bad");
 		expect(collapsed).not.toContain("ipython");
-		expect(collapsed).toContain("Ctrl+O to expand");
+		expect(collapsed).toContain("Ctrl+O shows details");
 		expect(collapsed).not.toContain("traceback collapsed");
 		expect(collapsed).not.toContain('File "<stdin>"');
 
@@ -146,8 +147,8 @@ describe("marquee TUI components", () => {
 		const component = new IPythonCellComponent(state);
 
 		const collapsed = stripAnsi(component.render(100).join("\n"));
-		expect(collapsed).toContain("cat /tmp/missing-file");
-		expect(collapsed).toContain("CalledProcessError · (Ctrl+O to expand)");
+		expect(collapsed).toContain("✗ Read /tmp/missing-file");
+		expect(collapsed).toContain("CalledProcessError · Ctrl+O shows details");
 		expect(collapsed).not.toContain("No such file or directory");
 		expect(collapsed).not.toContain("returned non-zero exit status 1.");
 		expect(collapsed).not.toContain("traceback collapsed");
@@ -182,7 +183,7 @@ describe("marquee TUI components", () => {
 		const component = new IPythonCellComponent(state);
 
 		const collapsed = stripAnsi(component.render(100).join("\n"));
-		expect(collapsed).toContain("RuntimeError · (Ctrl+O to expand)");
+		expect(collapsed).toContain("✗ Ran Python · RuntimeError · Ctrl+O shows details");
 		expect(collapsed).not.toContain("no output");
 		expect(collapsed).not.toContain("/tmp/internal.py");
 		expect(collapsed).not.toContain("line 12");
@@ -227,10 +228,12 @@ describe("marquee TUI components", () => {
 		const component = new IPythonCellComponent(state);
 
 		const collapsed = stripAnsi(component.render(100).join("\n"));
-		expect(collapsed).toContain("line_0 = 0");
+		// Collapsed, the cell says what it did; the code is what expanding shows (TUI craft spec §6).
+		expect(collapsed).toContain("✓ Ran Python");
+		expect(collapsed).not.toContain("line_0 = 0");
 		expect(collapsed).not.toContain("line_7 = 7");
-		expect(collapsed).toContain("↑ 8");
-		expect(collapsed.match(/to expand/g)?.length).toBe(1);
+		expect(collapsed).not.toContain("↑");
+		expect(collapsed.match(/shows details/g)?.length).toBe(1);
 
 		component.update({ ...state, expanded: true });
 		const expanded = stripAnsi(component.render(100).join("\n"));
@@ -251,8 +254,9 @@ describe("marquee TUI components", () => {
 		});
 
 		const collapsed = stripAnsi(component.render(100).join("\n"));
-		expect(collapsed).toContain("↑ 8 ↓ 8 lines");
-		expect(collapsed.match(/to expand/g)?.length).toBe(1);
+		expect(collapsed).not.toMatch(/[↑↓]/u);
+		expect(collapsed.split("\n")).toHaveLength(1);
+		expect(collapsed.match(/shows details/g)?.length).toBe(1);
 	});
 
 	test("reflows cached ipython cells when terminal width changes", () => {
@@ -305,7 +309,7 @@ describe("marquee TUI components", () => {
 
 		const collapsed = component.render(100);
 		const collapsedText = stripAnsi(collapsed.join("\n"));
-		expect(collapsedText).toContain("Ctrl+O to expand");
+		expect(collapsedText).toContain("Ctrl+O shows details");
 		expect(collapsedText).not.toContain("traceback collapsed");
 		expect(collapsedText).not.toContain('File "<stdin>"');
 
@@ -357,7 +361,7 @@ describe("marquee TUI components", () => {
 		const collapsed = stripAnsi(component.render(100).join("\n"));
 		// A provider's traceback reads as one plain sentence; the traceback is one key away.
 		expect(collapsed).toContain("had a problem answering. Send your message again in a moment.");
-		expect(collapsed).toContain("Ctrl+O to expand");
+		expect(collapsed).toContain("Ctrl+O shows details");
 		expect(collapsed).not.toContain("error details collapsed");
 		expect(collapsed).not.toContain("/tmp/internal.py");
 
@@ -426,18 +430,18 @@ describe("marquee TUI components", () => {
 
 		const collapsedLines = component.render(100);
 		const collapsed = stripAnsi(collapsedLines.join("\n"));
-		expect(collapsed).toContain("python");
-		expect(collapsed).toContain("12ms");
-		expect(collapsed).toContain("Ctrl+O to expand");
+		expect(collapsed).toContain("✓ Ran Python");
+		expect(collapsed).not.toContain("12ms");
+		expect(collapsed).toContain("Ctrl+O shows details");
 		expect(collapsed).not.toContain("ipython");
 		expect(collapsed).not.toContain('"code"');
 
 		component.setExpanded(true);
 		const expandedLines = component.render(100);
 		const expanded = stripAnsi(expandedLines.join("\n"));
-		const expandedStatus = expandedLines.map(stripAnsi).find((line) => line.includes("python · print(55)"));
-		expect(expandedStatus).toContain("↑ 1 ↓ 1 lines · 12ms");
-		expect(expanded).toContain("Ctrl+O to collapse");
+		const expandedStatus = expandedLines.map(stripAnsi).find((line) => line.includes("Ran Python"));
+		expect(expandedStatus).toBe(" ✓ Ran Python · Ctrl+O hides details");
+		expect(expanded).toContain("Ctrl+O hides details");
 		expect(expanded).toContain("print(55)");
 		expect(expanded).toContain("55");
 		expect(expanded).not.toContain('"code"');

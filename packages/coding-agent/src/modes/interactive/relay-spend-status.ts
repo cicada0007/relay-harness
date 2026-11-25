@@ -1,15 +1,20 @@
 /**
- * THE STATUS LINE'S DOLLARS ON RELAY'S MODELS (23 Nov 2026).
+ * THE STATUS LINE'S MONEY (tui-craft-spec §1.7 and §6, 25 Nov 2026): the right side says what the chat costs in one
+ * fixed phrase, chosen by what the chat runs on (`statusMoneyMode`, onboarding-steps.ts):
  *
- * While a task of this repository runs on Relay's models, the status line says what it has spent so far against the
- * limit it stops at, "task $1.80 of $5", updated as each turn's requests settle (the attempt's progress in the queue's
- * run log, `TaskView.relaySpend`). Once no such task runs it goes back to the plan's limit, "limit $5 a task", or "no
- * limit a task" when the person took the limit off (`credits.taskLimitUsd` "off").
+ *     Relay's models, idle          "$9.55 credits"
+ *     Relay's models, a task runs   "$1.80 of $5 this task · $9.55 credits"   ("$1.80 this task, no limit" with none)
+ *     a Claude or ChatGPT plan      the plan meter, "Claude 12% of 5h" (core/plan-usage/status.ts), not this segment
+ *     an API key                    "$0.42 at list price", once the chat has cost something
+ *
+ * Before the chat's model is known nothing is said: never a phrase that changes once it loads. The task's spend is the
+ * latest attempt's, as each turn's requests settle (`TaskView.relaySpend`); the chat itself has no per-task limit, so a
+ * chat turn on Relay's models shows the credits alone.
  */
 
-import { isNoTaskLimit, taskSpendWords } from "../../core/relay-credits/limits.js";
+import { listPriceWords, relayMoneyWords } from "../../core/plan-usage/words.js";
 import type { TaskView } from "../../core/tasks/view.js";
-import { relayTaskLimitStatusLabel } from "./onboarding-steps.js";
+import type { MoneyMode } from "./onboarding-steps.js";
 
 /** The first task of the board running on Relay's models, with what it spent and its limit. */
 export function runningRelaySpend(
@@ -21,18 +26,25 @@ export function runningRelaySpend(
 	return running?.relaySpend;
 }
 
-/**
- * The status line's dollars: a running task's spend against its limit when one runs on Relay's models; else `label`
- * (`taskSpendStatusLabel`'s), with the plan's limit said as "no limit a task" when it is none.
- */
-export function relaySpendStatusLabel(
-	views: readonly TaskView[] | undefined,
-	label: string | undefined,
-	planLimitUsd: () => number,
-): string | undefined {
-	const spend = runningRelaySpend(views);
-	if (spend) return taskSpendWords(spend.usd, spend.limitUsd);
-	if (label === undefined) return undefined;
-	const limit = planLimitUsd();
-	return isNoTaskLimit(limit) && label === relayTaskLimitStatusLabel(limit) ? "no limit a task" : label;
+/** The money segment's words for the chat's mode; undefined when there is nothing true to say yet. */
+export function statusMoneyWords(input: {
+	mode: MoneyMode | undefined;
+	views: readonly TaskView[] | undefined;
+	/** The credits balance on Relay's models, when the site has sent one. */
+	balance: number | undefined;
+	/** What the chat has cost so far, at the model's list price. */
+	sessionCostUsd: number | undefined;
+}): string | undefined {
+	switch (input.mode) {
+		case "relay":
+			return relayMoneyWords({ task: runningRelaySpend(input.views), balance: input.balance });
+		case "key": {
+			const cost = input.sessionCostUsd;
+			// Never beside a credits figure: on an API key the credits are not what the chat spends.
+			return cost !== undefined && cost > 0 ? listPriceWords(cost) : undefined;
+		}
+		case "plan":
+		case undefined:
+			return undefined;
+	}
 }

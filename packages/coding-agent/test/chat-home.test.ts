@@ -202,32 +202,41 @@ describe("the status line (M03)", () => {
 		return status.render(width).map((each) => stripAnsi(each));
 	}
 
-	test("the same simple line at every width: repo, branch, what runs, what needs you, one number per plan", () => {
-		for (const width of [137, 80]) {
-			const [text] = line(width);
-			expect(text).toMatch(/^scriptonia · main · 1 running · {2}3 {2}need you +claude 52% · codex 30%$/u);
-			expect(visibleWidth(text ?? "")).toBe(width);
-		}
+	test("left, where you are and what waits for you; right, the plan share in the short form (§1.7, §6)", () => {
+		const [wide] = line(137);
+		expect(wide).toMatch(
+			/^scriptonia · main · {2}2 {2}need you · 1 ready for review +Claude 34% of 5h · ChatGPT 18% of 5h$/u,
+		);
+		expect(visibleWidth(wide ?? "")).toBe(137);
+		// 80 columns: the left side stays whole; the plans that do not fit go.
+		expect(line(80)[0]).toBe("scriptonia · main ·  2  need you · 1 ready for review");
 	});
 
-	test("says nothing it does not need to: no queued, waiting, idle or key hint", () => {
-		expect(line(137)[0]).not.toMatch(/queued|waiting|idle|\? keys/u);
-		expect(line(137, [])[0]).toMatch(/^scriptonia · main {2,}claude 52% · codex 30%$/u);
-		expect(line(137, null)[0]).toMatch(/^scriptonia · main {2,}claude 52% · codex 30%$/u);
+	test("a done task is ready for review, never one that needs you; a question needs you", () => {
+		expect(line(137, [pr231])[0]).toMatch(/^scriptonia · main · 1 ready for review +Claude/u);
+		expect(line(137, [pr231])[0]).not.toContain("need");
+		expect(line(137, [issue230])[0]).toMatch(/^scriptonia · main · {2}1 {2}needs you +Claude/u);
+		expect(line(137, [issue230])[0]).not.toContain("review");
+	});
+
+	test("says nothing it does not need to: no running, queued, waiting, idle or key hint", () => {
+		expect(line(137)[0]).not.toMatch(/running|queued|waiting|idle|\? keys/u);
+		expect(line(137, [])[0]).toMatch(/^scriptonia · main {2,}Claude 34% of 5h · ChatGPT 18% of 5h$/u);
+		expect(line(137, null)[0]).toMatch(/^scriptonia · main {2,}Claude 34% of 5h · ChatGPT 18% of 5h$/u);
 	});
 
 	test("too narrow for the plans: the left side stays whole", () => {
 		expect(line(50, [issue230])[0]).toBe("scriptonia · main ·  1  needs you");
 	});
 
-	test("registered segments: left ones join the left, right ones go first when room runs out", () => {
+	test("registered segments: left ones join the left, right ones join with ' · ' and go first when room runs out", () => {
 		const surface = new ChatSurface();
 		surface.addStatusSegment({ id: "mode", side: "left", order: 40, render: () => "auto" });
-		surface.addStatusSegment({ id: "cost", side: "right", order: 10, render: () => "$1.84" });
-		expect(line(137, [issue230], surface)[0]).toMatch(/needs you · auto .*codex 30% {2}\$1\.84$/u);
-		const narrow = line(68, [issue230], surface)[0] ?? "";
-		expect(narrow).toMatch(/needs you · auto .*codex 30%$/u);
-		expect(narrow).not.toContain("$1.84");
+		surface.addStatusSegment({ id: "money", side: "right", order: 10, render: () => "$9.55 credits" });
+		expect(line(137, [issue230], surface)[0]).toMatch(/needs you · auto .*ChatGPT 18% of 5h · \$9\.55 credits$/u);
+		const narrow = line(90, [issue230], surface)[0] ?? "";
+		expect(narrow).toMatch(/needs you · auto .*ChatGPT 18% of 5h$/u);
+		expect(narrow).not.toContain("$9.55");
 	});
 
 	test("a card's keys sit on the left, and go last first before the plans would", () => {
@@ -239,15 +248,19 @@ describe("the status line (M03)", () => {
 			render: () => "↑↓ choose · enter answer · esc later",
 		});
 		expect(line(137, [], surface)[0]).toMatch(
-			/^scriptonia · main · ↑↓ choose · enter answer · esc later +claude 52% · codex 30%$/u,
+			/^scriptonia · main · ↑↓ choose · enter answer · esc later +Claude 34% of 5h · ChatGPT 18% of 5h$/u,
 		);
-		expect(line(66, [], surface)[0]).toMatch(/^scriptonia · main · ↑↓ choose +claude 52% · codex 30%$/u);
+		expect(line(80, [], surface)[0]).toMatch(
+			/^scriptonia · main · ↑↓ choose +Claude 34% of 5h · ChatGPT 18% of 5h$/u,
+		);
 	});
 
-	test("the task in focus stands in for the counts, and what needs you follows it", () => {
+	test("the task in focus stands in for the counts, and what waits for you follows it", () => {
 		const surface = new ChatSurface();
 		surface.addStatusSegment({ id: "focus", side: "left", order: 0, focus: true, render: () => "#214 stopped" });
-		expect(line(137, BUSY, surface)[0]).toMatch(/^scriptonia · main · #214 stopped · {2}3 {2}need you +claude/u);
+		expect(line(137, BUSY, surface)[0]).toMatch(
+			/^scriptonia · main · #214 stopped · {2}2 {2}need you · 1 ready for review +Claude/u,
+		);
 	});
 
 	test("counts by state", () => {
@@ -335,14 +348,15 @@ describe("the Home block (C01, T03, T04, T23)", () => {
 			"#224",
 			"#219",
 		]);
-		expect(rows[0]).toMatch(/needs your answer · claude · "Should exported dates.* {2,}↵ answer$/u);
+		// Decision 28 (TUI craft spec §6): one glyph and word per state; a done row says what was checked.
+		expect(rows[0]).toMatch(/needs you · claude asks "Should exported dates.* {2,}↵ answer$/u);
 		expect(rows[1]).toMatch(/stopped · Relay's sandbox has no WebKit.* {2,}↵ see why$/u);
-		expect(rows[2]).toMatch(/proven · codex .* {2,}o open {3}d diff$/u);
+		expect(rows[2]).toMatch(/done · tests pass · your CI passed · ready for your review .* {2,}o open {3}d diff$/u);
 		// Named by its own title, a task says it once (T04): "stream-exports", no title column. Its detail starts where
 		// the other rows' details do (the title column fits the board's titles, decision 19).
-		expect(rows[3]).toMatch(/^ {2}. stream-exports {2,}Working/u);
-		expect(rows[3].indexOf("Working")).toBe(rows[2].indexOf("proven"));
-		expect(rows[3]).toMatch(/Working .* · 2 agents · Claude 5% · Codex 4% of 5h .*w watch {3}s stop$/u);
+		expect(rows[3]).toMatch(/^ {2}. stream-exports {2,}working/u);
+		expect(rows[3].indexOf("working")).toBe(rows[2].indexOf("done"));
+		expect(rows[3]).toMatch(/working .* · 2 agents · Claude 5% · ChatGPT 4% of 5h .*w watch {3}s stop$/u);
 		expect(text.some((each) => /^ {6}codex {4}. Working {2}4\/6 · running the API tests/u.test(each))).toBe(true);
 		for (const each of text) expect(visibleWidth(each)).toBeLessThanOrEqual(137);
 	});

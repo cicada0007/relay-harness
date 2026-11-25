@@ -9,6 +9,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { ArmBlocks, workedTasks } from "../../../src/modes/interactive/components/arm-blocks.js";
 import { ArmTranscript } from "../../../src/modes/interactive/components/arm-transcript.js";
 import { theme } from "../../../src/modes/interactive/theme/theme.js";
+import { d28 } from "./decision-28.js";
 import { at, c05Board, ID, liveHost, log, meter, RACE_START_LINES, t10Board } from "./running-fixtures.js";
 import { expectGoldenRows, useRelayTheme } from "./running-golden.js";
 
@@ -43,9 +44,34 @@ describe("C05 · inside one agent", () => {
 	test("the tabs, claude's transcript, the live row and the status line are the design's rows", () => {
 		const rows = transcript().render(150);
 		expect(rows).toHaveLength(44);
-		expectGoldenRows("C05", rows.slice(0, 3), { at: 0 });
+		// Decision 28 (TUI craft spec §6, 25 Nov 2026): the plan's share and rule in §6's short forms.
+		expectGoldenRows("C05", rows.slice(0, 3), {
+			at: 0,
+			// §2.3: never a sandbox's letter or "proof": the last tab is Relay's checks.
+			exceptions: [
+				d28(
+					0,
+					"§2.3",
+					"                                                                                                                 ╭────────╮╭─────────╮ ╭────────╮",
+				),
+				d28(
+					1,
+					"§6",
+					" claude  opus-5.5, no fallback · your Claude plan · 6m 40s · 7% of 5h · pauses at 25% of 5h                      │⠿ codex ││ ⠿ claude│ │○ checks│",
+				),
+				d28(
+					2,
+					"§2.3",
+					"                                                                                                                 ╰────────╯╰─────────╯ ╰────────╯",
+				),
+			],
+		});
 		// Row 33's removed line on the removed tint: a red that reads red and holds 4.5:1 (theme-display.test.ts).
-		expectGoldenRows("C05", rows.slice(4, 41), { at: 4 });
+		expectGoldenRows("C05", rows.slice(4, 41), {
+			at: 4,
+			// Decision 28 (§6): the expand key as "<Key> shows details".
+			exceptions: [d28(19, "§6", "      … 33 more lines · Ctrl+O shows details")],
+		});
 		expectGoldenRows("C05", rows.slice(42, 44), { at: 42 });
 		// The rules run the view's width (the design's two are 148 and 145 of its 150).
 		expect(rows[3]?.includes("─".repeat(140))).toBe(true);
@@ -71,7 +97,7 @@ describe("C05 · inside one agent", () => {
 	test("ctrl+o unfolds the edits", () => {
 		const view = transcript();
 		view.handleInput("\x0f");
-		expect(view.render(150).join("\n")).not.toContain("more lines (ctrl+o to expand)");
+		expect(view.render(150).join("\n")).not.toContain("more lines · Ctrl+O shows details");
 	});
 
 	test("ctrl+o in the chat opens on the agent still at work, not the one that said done", () => {

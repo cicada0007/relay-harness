@@ -106,15 +106,16 @@ describe("the screens' words", () => {
 		}).map(words);
 		expect(lines).toEqual([
 			"✓ $10.00 of credits added · good for 30 days",
-			"✓ 2 cloud hours this month · every month on Free",
+			"✓ 2h of cloud time this month · every month on Free",
 		]);
 	});
 
-	it("the status line: credits and cloud, the amount amber when low", () => {
-		expect(words(creditsStatus(credits(), 300, false))).toBe("credits $27.40 · cloud 5h");
-		expect(words(creditsStatus(credits({ balance: 9.52 }), 115, false))).toBe("credits $9.52 · cloud 1h 55m");
-		expect(creditsStatus(credits({ balance: 0.4 }), undefined, true)[1]?.role).toBe("amber");
-		expect(words(creditsStatus(credits({ balance: 0 }), 40, false))).toBe("credits $0.00 · cloud 40m");
+	it("the status line: the credits in the shared words, the amount amber when low; the cloud time is not here", () => {
+		expect(words(creditsStatus(credits(), false))).toBe("$27.40 credits");
+		expect(words(creditsStatus(credits({ balance: 9.52 }), false))).toBe("$9.52 credits");
+		expect(creditsStatus(credits({ balance: 0.4 }), true)[0]?.role).toBe("amber");
+		expect(words(creditsStatus(credits({ balance: 0 }), false))).toBe("$0.00 credits");
+		expect(creditsStatus(credits({ balance: 0 }), false)[0]?.role).toBe("amber");
 	});
 
 	it("5 · running low, one line, said once per fall", () => {

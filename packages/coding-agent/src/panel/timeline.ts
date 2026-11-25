@@ -90,6 +90,11 @@ export function describeEvent(event: PanelEvent): string {
 			return `No output for ${Math.round((num(event.quietMs) ?? 0) / 1000)} s`;
 		case "arm.active":
 			return `Output again after ${Math.round((num(event.quietMs) ?? 0) / 1000)} s of silence`;
+		// 25 Nov 2026: a streak of failing model calls, once, and the call that answered again.
+		case "models.failing":
+			return `${text(event.who) || "The models"} ${/models$/u.test(text(event.who)) ? "aren't" : "isn't"} answering (${text(event.reason) || "an error on every call"}); trying again`;
+		case "models.answering":
+			return `The models answer again after ${Math.round((num(event.failedMs) ?? 0) / 1000)} s`;
 		case "attempt.said":
 			return "The agent said it is done; not verified yet";
 		case "consult.request":

@@ -100,7 +100,7 @@ describe("runSupervisor", () => {
 		expect(git(repo, "log", "-1", "--format=%s", task.branch)).toBe("Add the relay queue report for create-done-txt");
 		const report = git(repo, "show", `${task.branch}:${saved?.reportPath}`);
 		expect(report).toContain("# Run report: Create done.txt\n");
-		expect(report).toContain("t0001 Create done.txt was verified in a clean checkout of");
+		expect(report).toContain("t0001 Create done.txt is done: its checks passed in a clean checkout of");
 		expect(report).toContain("- [ ] Review and merge `relay/create-done-txt` for t0001 Create done.txt");
 		expect(report).toContain("- `test -f done.txt` passed in 0s, local, not sandboxed.");
 		expect(report).toContain("- `done.txt`: added; docs");
@@ -149,11 +149,9 @@ describe("runSupervisor", () => {
 		expect(saved?.reportPath).toMatch(REPORT_PATH);
 		const report = git(repo, "show", `${task.branch}:${saved?.reportPath}`);
 		expect(report).toContain("# Run report: Impossible\n");
-		expect(report).toContain("t0001 Impossible was parked: Check `false` exited 1");
-		expect(report).toContain(
-			"- [ ] Decide what to do with t0001 Impossible, which was parked: Check `false` exited 1",
-		);
-		expect(report).toContain("Why t0001 was parked:");
+		expect(report).toContain("t0001 Impossible stopped: Check `false` exited 1");
+		expect(report).toContain("- [ ] Decide what to do with t0001 Impossible, which stopped: Check `false` exited 1");
+		expect(report).toContain("Why t0001 stopped:");
 		expect(report).toContain("- `false` exited 1 in 0s, local, not sandboxed.");
 	});
 
@@ -1473,7 +1471,7 @@ describe("runSupervisor", () => {
 		expect(lines[4]).toMatchObject({ attempt: 2, model: "faux/fast", tier: "fast" });
 
 		const report = git(repo, "show", `${saved?.branch}:${saved?.reportPath}`);
-		expect(report).toContain("| 1 | t0001 Two tries | faux/fast (fast) | done on attempt 2, checks green |");
+		expect(report).toContain("| 1 | t0001 Two tries | faux/fast (fast) | done on its second try, checks green |");
 		expect(report).toContain(
 			"routed to the fast tier, faux/fast: table row small-low-risk; asking faux/decider cost $0.02.",
 		);
@@ -1703,7 +1701,7 @@ describe("runSupervisor", () => {
 		expect(logged).toContain("the planner reviewed the run: no review (no answer)");
 		const [saved] = (await store.read()).tasks;
 		const report = git(repo, "show", `${saved?.branch}:${saved?.reportPath}`);
-		expect(report).toContain("t0001 Unreviewed was verified in a clean checkout of");
+		expect(report).toContain("t0001 Unreviewed is done: its checks passed in a clean checkout of");
 		expect(report).toContain("Sorted into major and minor by file type.");
 	});
 });

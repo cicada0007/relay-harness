@@ -838,7 +838,7 @@ describe("relay panel server", () => {
 			checkable: true,
 			gates: ["true"],
 			fixes: { field: "test", command: "npm test" },
-			result: { kind: "branch", why: "origin is not a GitHub repository" },
+			result: { kind: "branch", why: "this repo has no GitHub remote" },
 			lifetime:
 				"On Free, this run works while the panel is open. Closing the panel stops it and puts its task back in the queue.",
 		});
@@ -846,11 +846,11 @@ describe("relay panel server", () => {
 			{ label: "Task", value: "Fix the failing test in test/cart.test.js" },
 			{
 				label: "Done when",
-				value: "`true` passes; `npm test` passes (this is what the task fixes); no changes to .git/**, .relay/blueprint.yaml, **/.env, **/.env.*, **/*.pem or **/*.key",
+				value: "lint passes; `npm test` passes (what this task fixes), and it never touches .git, .env files or keys",
 			},
-			{ label: "Budget", value: "80 turns, which bind first; 12 h per attempt; no spend cap" },
+			{ label: "Limit", value: "80 turns, no spend limit" },
 			{ label: "Branch", value: "relay/fix-the-failing-test-in-test-cart-test" },
-			{ label: "Result", value: "a branch only: origin is not a GitHub repository" },
+			{ label: "You get", value: "a branch, not a PR: this repo has no GitHub remote" },
 		]);
 		// Only the first task has one, and a queue that has run, or holds more than one task, has none.
 		expect(await api<PanelContractView>("GET", "queues/local/first-5678/contract?task=t0002")).toEqual({});
@@ -902,10 +902,10 @@ describe("relay panel server", () => {
 		pushAnswer = false;
 		const cannot = await api<PanelContractView>("GET", "queues/acme/api/contract");
 
-		expect(pushes.contract?.rows.at(-1)).toEqual({ label: "Result", value: "a pull request on acme/api" });
+		expect(pushes.contract?.rows.at(-1)).toEqual({ label: "You get", value: "a pull request on acme/api" });
 		expect(cannot.contract?.rows.at(-1)).toEqual({
-			label: "Result",
-			value: "a branch only: your GitHub token cannot push to acme/api",
+			label: "You get",
+			value: "a branch, not a PR: your GitHub token can't push to acme/api",
 		});
 		expect(pushAsked).toEqual(["acme/api", "acme/api"]);
 	});
@@ -926,7 +926,7 @@ describe("relay panel server", () => {
 		expect(view.contract?.checkable).toBe(false);
 		expect(view.contract?.rows[1]).toEqual({
 			label: "Done when",
-			value: "nothing on this machine can check it yet: no test, lint or build command passed here",
+			value: "nothing here can check it yet: no test, lint or build command passes on this machine",
 		});
 	});
 
@@ -1641,7 +1641,7 @@ describe("relay panel server", () => {
 		expect(job.phase).toBe("done");
 		expect(job.commitOffer).toMatchObject({ branch: "main", newFile: true });
 		expect(job.commitOffer?.question).toBe(
-			"Commit .relay/blueprint.yaml on main, so teammates and CI use the same commands? Only that file is committed, and nothing is pushed.",
+			"Save the test setup to .relay/blueprint.yaml on main so your team and CI use it too? Commits only that file, pushes nothing.",
 		);
 		expect(job.commitOffer?.diff).toContain("+version: 1");
 		expect(job.commitOffer?.later).toBe(`Asked once. ${APP_NAME} blueprint commit commits it later.`);
