@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { isMap, isScalar, isSeq, parse, parseDocument, stringify } from "yaml";
+import { type MissingTool, readMissingTool } from "./missing-tool.js";
 
 /** Where a repository describes how relay prepares and verifies it, relative to the repository root. */
 export const BLUEPRINT_PATH = ".relay/blueprint.yaml";
@@ -881,9 +882,7 @@ export function renderBlueprint(
 		);
 	}
 	for (const deferred of notes.deferred ?? []) {
-		header.push(
-			`${deferredNote(deferred.field, deferred.command)}: ${deferred.reason}. The next relay queue run tries it first and adds it below if it passes; until then it is not a gate.`,
-		);
+		header.push(waitingNote(deferred.field, deferred.command, deferred.reason));
 	}
 	// Written in this relay's schema, whatever a blueprint it was given says, since this relay is what wrote it.
 	const document: Record<string, unknown> = { version: BLUEPRINT_VERSION };
@@ -1043,6 +1042,52 @@ export function noteBlueprintCommandLeftOut(text: string, field: SetupField, com
 }
 
 /**
+ * The blueprint's text with the note that `command` was left out turned into the note that it waits (25 Nov 2026): its
+ * tool is not installed, and the next run tries it first, as setup now writes for such a command. Text without that
+ * note comes back unchanged.
+ */
+export function noteBlueprintCommandWaiting(text: string, field: SetupField, command: string, reason: string): string {
+	const left = leftOutNote(field, command);
+	return text
+		.split("\n")
+		.map((line) => (line.startsWith(left) ? waitingNote(field, command, reason) : line))
+		.join("\n");
+}
+
+/** The header line of a command setup put off, or that waits for its tool: the next run tries it first. */
+function waitingNote(field: SetupField, command: string, reason: string): string {
+	return `${deferredNote(field, command)}: ${reason}. The next relay queue run tries it first and adds it below if it passes; until then it is not a gate.`;
+}
+
+/**
+ * The commands a blueprint left out only because their tool was not installed (25 Nov 2026): "# Left out of test:
+ * `python3 -m pytest` exited 1 in a clean checkout of main (… No module named pytest)." An earlier Relay wrote these,
+ * and told the person to edit the file. Setup now keeps such a command waiting for its tool instead, and the next run
+ * tries it first, so a repository set up before then is read for them and gets the same.
+ */
+export function leftOutForMissingTool(
+	text: string,
+): Array<{ field: SetupField; command: string; missing: MissingTool }> {
+	const found: Array<{ field: SetupField; command: string; missing: MissingTool }> = [];
+	for (const line of text.split("\n")) {
+		const match = /^# Left out of (initialize|test|lint|build): `(.+?)` (.*)$/u.exec(line);
+		if (!match) continue;
+		const field = match[1] as SetupField;
+		const command = match[2] ?? "";
+		const reason = match[3] ?? "";
+		const exit = /\bexit(?:ed)? (\d+)/u.exec(reason)?.[1];
+		// The command's last line of output is what the note kept, in brackets at its end.
+		const output = /\((.*)\)\.?\s*$/u.exec(reason)?.[1] ?? reason;
+		const missing =
+			field === "initialize"
+				? undefined
+				: readMissingTool(command, { exitCode: exit === undefined ? 1 : Number(exit), output: `${output}\n` });
+		if (missing) found.push({ field, command, missing });
+	}
+	return found;
+}
+
+/**
  * The blueprint's text with the note that `command` was left out, or put off, turned into the note that it is kept
  * though it fails tests on the base (D-121): it ran there, so it is in the file and is a check while no other passes.
  * Text without either note comes back unchanged.
@@ -1058,6 +1103,20 @@ export function noteBlueprintCommandFailing(text: string, field: SetupField, com
 				: line,
 		)
 		.join("\n");
+}
+
+/**
+ * The blueprint's text with `command` kept as a check though its tests fail on the base (D-121): its note says so, and
+ * it is in `field`'s list. One a run tried from outside the file (a command that waited for its tool, 25 Nov 2026) is
+ * added to the list, as detection adds one, rather than only noted.
+ */
+export function keepBlueprintCommandFailing(text: string, field: SetupField, command: string, reason: string): string {
+	if (parseBlueprint(text)[field].includes(command)) {
+		return noteBlueprintCommandFailing(text, field, command, reason);
+	}
+	// Adding it drops every note about it, so its note goes back with the others at the top, after.
+	const added = setBlueprintCommand(text, field, command);
+	return `${failingNote(field, command)} ${reason} ${FAILING_KEPT}\n${added}`;
 }
 
 /** What the note on a command kept though it fails on the base says it is for (D-121). */

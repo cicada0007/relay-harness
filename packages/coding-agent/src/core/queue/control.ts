@@ -36,13 +36,15 @@ import {
 	formatSetupStep,
 	headCommit,
 	isVerified,
+	keepBlueprintCommandFailing,
+	leftOutForMissingTool,
 	listedServicesLine,
 	loadBlueprintWithWarnings,
 	type MissingTool,
 	missingToolReason,
 	needsServicesReason,
-	noteBlueprintCommandFailing,
 	noteBlueprintCommandLeftOut,
+	noteBlueprintCommandWaiting,
 	type OmittedCommand,
 	parseBlueprint,
 	pendingSetupCommands,
@@ -435,8 +437,9 @@ export async function trySetupCommands(
 			continue;
 		}
 		if (step.outcome !== "passed" && failedTestsOnBase(step)) {
-			// D-121: it ran, and the tests failed. A note that it was left out, or put off, no longer holds.
-			text = noteBlueprintCommandFailing(
+			// D-121: it ran, and the tests failed. A note that it was left out, or put off, no longer holds, and one tried
+			// from outside the file (it waited for its tool) goes in it, as the check.
+			text = keepBlueprintCommandFailing(
 				text,
 				target.field,
 				target.command,
@@ -581,17 +584,19 @@ async function verifyChangedCommands(
 	input: SetupInput,
 	blueprint: Blueprint,
 ): Promise<{ blueprint: Blueprint; notYetVerified: DeferredCommand[]; steps: SetupStep[]; failingOnBase: string[] }> {
-	const { record, state } = await setupRecordFor(input.queueDir, blueprint);
+	const found = await setupRecordFor(input.queueDir, blueprint);
+	const { state } = found;
 	if (state === "missing") {
-		await writeSetupRecord(input.queueDir, record);
+		await writeSetupRecord(input.queueDir, found.record);
 		return { blueprint, notYetVerified: [], steps: [], failingOnBase: [] };
 	}
 	if (state === "unreadable") {
 		input.log?.(
 			`${SETUP_RECORD_FILE} beside the queue could not be read, so no command counts as verified on this machine until it passes again`,
 		);
-		await writeSetupRecord(input.queueDir, record);
+		await writeSetupRecord(input.queueDir, found.record);
 	}
+	const record = await waitingForTheirTools(input, blueprint, found.record);
 	// D-121: a test command that failed tests on the base is tried there again only once the base has moved.
 	const { pending, failingAgain } = await withoutFailingOnSameBase(
 		input,
@@ -633,6 +638,51 @@ async function verifyChangedCommands(
 		...input,
 		commands: [...pending, ...failingAgain, ...awaiting.map(({ field, command }) => ({ field, command }))],
 	});
+}
+
+/**
+ * FOR A PERSON UPGRADING (25 Nov 2026). A command an earlier Relay left out of the file only because its tool was not
+ * installed ("# Left out of test: `python3 -m pytest` exited 1 … No module named pytest") waits for its tool now, as a
+ * newly saved one does: it goes in the record's commands to try first, so this run tries it before any task, and it is
+ * added to the file once it passes. The file's note says it waits, in place of the one that told the person to edit
+ * the file. Returns the record as it now is; one with nothing of the kind comes back as it was.
+ */
+async function waitingForTheirTools(
+	input: SetupInput,
+	blueprint: Blueprint,
+	record: SetupRecord,
+): Promise<SetupRecord> {
+	const text = await readFile(join(input.identity.path, BLUEPRINT_PATH), "utf8").catch(() => "");
+	const same = (entry: { field: SetupField; command: string }) => (other: { field: SetupField; command: string }) =>
+		other.field === entry.field && other.command === entry.command;
+	const waits = leftOutForMissingTool(text).filter(
+		(entry) =>
+			!blueprint[entry.field].includes(entry.command) &&
+			!isVerified(record, entry.field, entry.command) &&
+			!record.notYetVerified.some(same(entry)),
+	);
+	if (waits.length === 0) return record;
+	const next: SetupRecord = {
+		...record,
+		notYetVerified: [
+			...record.notYetVerified,
+			...waits.map(({ field, command, missing }) => ({
+				field,
+				command,
+				reason: missingToolReason(missing),
+				missing,
+			})),
+		],
+		unverified: record.unverified.filter((entry) => !waits.some((wait) => same(wait)(entry))),
+	};
+	await writeSetupRecord(input.queueDir, next);
+	// The file says so too, in place of the note that told the person to edit it.
+	let updated = text;
+	for (const { field, command, missing } of waits) {
+		updated = noteBlueprintCommandWaiting(updated, field, command, missingToolReason(missing));
+	}
+	if (updated !== text) await writeBlueprint(input.identity.path, updated);
+	return next;
 }
 
 /**

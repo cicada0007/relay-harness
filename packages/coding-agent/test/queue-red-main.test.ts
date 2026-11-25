@@ -173,6 +173,58 @@ describe.skipIf(!hasPython())("a repository whose tests fail on main (D-121)", (
 		expect(lines.some((line) => line.startsWith(`test \`${UNITTEST}\` runs, and its tests fail already`))).toBe(true);
 	});
 
+	it("tries a command an earlier relay left out for a missing tool first, as a newly saved one is (25 Nov 2026)", async () => {
+		// What an earlier relay wrote when the runner was not installed: the command left out, and the person told to
+		// edit the file. The runner is there now.
+		await prepare();
+		const record = await readSetupRecord(queueDir);
+		writeFileSync(
+			join(queueDir, "setup.json"),
+			JSON.stringify({
+				...record,
+				unverified: record?.unverified.map(({ failsOnBase: _mark, ...entry }) => ({ ...entry, reason: "exit 1" })),
+			}),
+		);
+		writeFileSync(
+			join(repo, ".relay", "blueprint.yaml"),
+			[
+				"# Left out of test: `python3 -m unittest` exited 1 in a clean checkout of main (/usr/bin/python3: No module named unittest).",
+				"# Left out of test: `python3 -m relay_no_such_runner` exited 1 in a clean checkout of main (/usr/bin/python3: No module named relay_no_such_runner).",
+				"version: 1",
+				"test: []",
+				"lint: []",
+				"build: []",
+				"",
+			].join("\n"),
+		);
+		lines.length = 0;
+
+		const prepared = await prepare();
+
+		// Both are tried at the start of the run, without the file being edited.
+		expect(prepared.steps.map((step) => step.command)).toEqual([UNITTEST, "python3 -m relay_no_such_runner"]);
+		// The one whose runner is here now runs (its tests fail on main, so it is the check, D-121).
+		expect(gateCommands(prepared.blueprint)).toEqual([UNITTEST]);
+		expect(blueprintText()).not.toContain("# Left out of test: `python3 -m unittest`");
+		// The one whose runner is still missing waits for it, and the next run tries it first again.
+		expect(prepared.notYetVerified).toEqual([
+			expect.objectContaining({
+				field: "test",
+				command: "python3 -m relay_no_such_runner",
+				missing: expect.objectContaining({ tool: "relay_no_such_runner" }),
+			}),
+		]);
+		expect(lines).toContain(
+			"test `python3 -m relay_no_such_runner` waits for relay_no_such_runner, which isn't installed here: the next `relay queue run` tries it first",
+		);
+		expect(lines.some((line) => line.startsWith("left out of test"))).toBe(false);
+		// The file no longer tells the person to edit it for that one: it says it waits for its tool.
+		expect(blueprintText()).toContain(
+			"# Not yet verified: test `python3 -m relay_no_such_runner`: relay_no_such_runner isn't installed here (pip install relay_no_such_runner installs it). The next relay queue run tries it first",
+		);
+		expect(blueprintText()).not.toContain("# Left out of test");
+	});
+
 	it("still refuses a test command that cannot run at all, and says how it failed", async () => {
 		mkdirSync(join(repo, ".relay"), { recursive: true });
 		writeFileSync(join(repo, ".relay", "blueprint.yaml"), "version: 1\ntest:\n  - relay-no-such-test-runner\n");
