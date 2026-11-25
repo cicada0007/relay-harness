@@ -46,10 +46,21 @@ export const TASK_STATE_ORDER: readonly TaskState[] = [
  * - `said-done`: an agent says it is done; nothing is verified yet. ◇ "said done · not verified yet" (C06, C07).
  * - `verifying`: Relay runs the proof itself on a clean copy. ⠼ "Verifying 9/14" (C07, C01's Running row).
  * - `stalled`: no output for `stall_after` (90 s); the spinner stops, the timer keeps counting. ◌ (M02).
+ * - `models-failing` (25 Nov 2026): every model call fails and the agent is trying again. The task is said to wait
+ *   ("○ Waiting: Relay's models aren't answering · trying again"), not to work, until a call answers (`modelsDown`).
  *
  * A phase only goes with `running`, or with `needs-answer` while the other agents keep working (C06).
  */
-export type TaskPhase = "said-done" | "verifying" | "stalled";
+export type TaskPhase = "said-done" | "verifying" | "stalled" | "models-failing";
+
+/** Added 25 Nov 2026: whose model calls keep failing, why in plain words, and since when (`models-failing`). */
+export interface ModelsDown {
+	/** "Relay's models", or the provider's name: "Anthropic". */
+	who: string;
+	/** What goes wrong, in plain words: "their answers couldn't be read". */
+	reason: string;
+	since: number;
+}
 
 /** The vendors whose subscription plans Relay meters (E2). Status line right side (M03), C01's agents, C03's route. */
 export type PlanProvider = "claude" | "codex";
@@ -456,6 +467,8 @@ export interface TaskView {
 	 * at, in dollars, from the attempt's progress. The status line's "task $1.80 of $5". Unset on any other model.
 	 */
 	relaySpend?: { usd: number; limitUsd: number };
+	/** Added 25 Nov 2026: set while `phase` is `models-failing`: whose calls fail, and why. */
+	modelsDown?: ModelsDown;
 }
 
 /**
@@ -464,7 +477,7 @@ export interface TaskView {
  * A screen that holds a `TaskView` applies each event to it; `at` orders them.
  */
 export type TaskEvent =
-	| { type: "task.state"; taskId: string; at: number; state: TaskState; phase?: TaskPhase }
+	| { type: "task.state"; taskId: string; at: number; state: TaskState; phase?: TaskPhase; modelsDown?: ModelsDown }
 	| { type: "task.requirements"; taskId: string; at: number; requirements: TaskRequirement[] }
 	| { type: "arm.started"; taskId: string; at: number; arm: ArmView }
 	| { type: "arm.step"; taskId: string; at: number; arm: string; step: ArmPlanStep }

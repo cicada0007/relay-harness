@@ -503,6 +503,13 @@ export type TaskLogLine =
 	| { kind: "stall"; quietMs: number }
 	/** A stalled agent printed again, after `quietMs` of silence. */
 	| { kind: "active"; quietMs: number }
+	/**
+	 * Added 25 Nov 2026: an agent's model calls keep failing and it is trying again, written once per streak, not per
+	 * call. `who` is whose models in plain words ("Relay's models", "Anthropic"); `reason` what goes wrong, in plain words.
+	 */
+	| { kind: "models-failing"; who: string; reason: string }
+	/** Added 25 Nov 2026: its model calls answer again, after `failedMs` of failing. */
+	| { kind: "models-answering"; failedMs: number }
 	/** An agent says it is done. A claim, never a proof: "said done · not verified yet". */
 	| { kind: "said"; claim: "done"; change?: TaskLogChange; commit?: string }
 	/** One of Relay's checks of an agent's attempt. `passed` is null when it could not run. */

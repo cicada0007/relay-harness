@@ -154,6 +154,7 @@ export {
 	formatTaskLogLine,
 	harnessActor,
 	newRunId,
+	notAnswering,
 	parseTaskLog,
 	parseTaskLogLine,
 	RunEventLog,

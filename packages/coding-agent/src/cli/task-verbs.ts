@@ -548,13 +548,17 @@ async function watch(ports: TaskVerbPorts, ref: string | undefined, json: boolea
 	}
 }
 
-/** M01's state word, with no spaces: running, needs-answer, said-done, proven, stopped, waiting, queued, stalled. */
+/**
+ * M01's state word, with no spaces: running, needs-answer, said-done, proven, stopped, waiting, queued, stalled. A task
+ * whose model calls keep failing is "waiting models-not-answering" (25 Nov 2026).
+ */
 function plainRow(view: TaskView): PlainTaskRow {
 	const agent = view.arms.filter((arm) => !arm.ended).map((arm) => arm.name)[0] ?? view.arms[0]?.name;
 	const base = { id: view.id, name: view.name, ...(agent ? { agent } : {}) };
 	if (view.state === "running") {
 		if (view.phase === "said-done") return { ...base, state: "said-done", detail: "not-verified" };
 		if (view.phase === "stalled") return { ...base, state: "stalled" };
+		if (view.phase === "models-failing") return { ...base, state: "waiting", detail: "models-not-answering" };
 		if (view.phase === "verifying") return { ...base, state: "verifying" };
 		return {
 			...base,

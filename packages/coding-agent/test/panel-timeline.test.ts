@@ -157,6 +157,13 @@ const SAMPLES: Record<string, PanelEvent> = {
 	"arm.edit": at("arm.edit", { actor: "relay", path: "src/a.ts", added: 2, removed: 1, ...onTask }),
 	"arm.stalled": at("arm.stalled", { actor: "relay", quietMs: 90_000, ...onTask }),
 	"arm.active": at("arm.active", { actor: "relay", quietMs: 95_000, ...onTask }),
+	"models.failing": at("models.failing", {
+		actor: "relay",
+		who: "Relay's models",
+		reason: "unreadable answers",
+		...onTask,
+	}),
+	"models.answering": at("models.answering", { actor: "relay", failedMs: 80_000, ...onTask }),
 	"attempt.said": at("attempt.said", { commit: "a4c9e12f00", diff: { files: 1, added: 2, deleted: 0 }, ...onTask }),
 	"consult.request": at("consult.request", {
 		reason: "check_failed_twice",

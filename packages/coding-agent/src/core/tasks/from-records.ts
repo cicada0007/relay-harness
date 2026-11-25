@@ -250,6 +250,8 @@ export function taskViewFromRecords(records: TaskRecords): TaskView {
 	}
 	const phase = state === "running" || state === "needs-answer" ? (phaseOf(events) ?? logged?.phase) : undefined;
 	if (phase) view.phase = phase;
+	// 25 Nov 2026: while its model calls keep failing, whose they are and why, from its own log.
+	if (phase === "models-failing" && logged?.modelsDown) view.modelsDown = { ...logged.modelsDown };
 	const relaySpend = state === "running" || state === "needs-answer" ? relaySpendOf(events) : undefined;
 	if (relaySpend) view.relaySpend = relaySpend;
 	if (route && typeof route.kind === "string" && typeof route.difficulty === "string") {
@@ -369,7 +371,7 @@ function phaseOf(events: readonly LoggedTaskEvent[]): TaskPhase | undefined {
 		)
 	)
 		return "verifying";
-	// E1: `said-done` and `stalled` come from the task's log (`latestAttemptOf`).
+	// E1: `said-done`, `models-failing` and `stalled` come from the task's log (`latestAttemptOf`).
 	return undefined;
 }
 

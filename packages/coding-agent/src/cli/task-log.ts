@@ -10,6 +10,7 @@
 import { tryWord } from "@relay/supervisor";
 import type { HarnessId } from "../core/meta/types.js";
 import { windowShareShortWords } from "../core/plan-usage/words.js";
+import { modelsFailingLogWords } from "../core/queue/models-trouble.js";
 import { armName, type LoggedTaskEvent, modelId } from "../core/tasks/from-records.js";
 import type { ProofCheck, TaskEvent, TaskPhase, TaskState } from "../core/tasks/view.js";
 
@@ -38,6 +39,7 @@ const PHASE_WORDS: Record<TaskPhase, string> = {
 	"said-done": "said done · not verified yet",
 	verifying: "verifying · Relay checks the work on a clean copy",
 	stalled: "no output for a while",
+	"models-failing": "waiting · the models aren't answering",
 };
 
 /** The lines of the redesign's event stream. Plan usage belongs to no task and has no line. */
@@ -216,6 +218,18 @@ export function logLinesOfRecords(events: readonly LoggedTaskEvent[], taskId?: s
 				break;
 			case "task.paused":
 				push("paused at the end of its turn");
+				break;
+			case "models.failing":
+				// 25 Nov 2026: once per streak of failing calls, not per call.
+				push(
+					modelsFailingLogWords({
+						who: stringOr(event.who, "The models"),
+						reason: stringOr(event.reason, "an error on every call"),
+					}),
+				);
+				break;
+			case "models.answering":
+				push("the models answer again · working");
 				break;
 			case "control.applied":
 				push(`your ${stringOr(event.action, "command")} reached it`);

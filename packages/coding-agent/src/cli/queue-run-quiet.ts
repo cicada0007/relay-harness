@@ -1,8 +1,9 @@
 /**
  * WHAT `relay queue run` SAYS AT A TERMINAL (TUI craft spec §1, §2 and §6, 25 Nov 2026). A person who runs the queue
  * by hand reads one calm line per phase, in the words the chat uses, and not the run's log: no timestamps, no paths, no
- * model names. "● Checking shop-ux's tests on main…", "✓ Tests run on main · 4 pass", "● Working: <title>", then the
- * done or stopped words of the board and the cards, and one summary line with one next step.
+ * model names. "● Checking shop-ux's tests on main…", "✓ Tests run on main · 4 pass", "● Working: <title>" (or "○ Waiting:
+ * Relay's models aren't answering · trying again" while every model call fails), then the done or stopped words of the
+ * board and the cards, and one summary line with one next step.
  *
  * The log is unchanged wherever a script may read it: with --verbose, --unattended, in CI, with TERM=dumb, or when any
  * of stdin, stdout or stderr is not a terminal. Either way the run report and `relay log` keep everything.
@@ -19,6 +20,7 @@ import {
 import { isPlainOutput } from "@relay/tui";
 import { APP_NAME } from "../config.js";
 import type { PreparedBlueprint } from "../core/queue/control.js";
+import { type ModelsTrouble, modelsWaitingWords } from "../core/queue/models-trouble.js";
 import type { TaskView } from "../core/tasks/view.js";
 import { doneWords, notDoneWords, STATE_WORDS } from "../modes/interactive/components/loop-words.js";
 import { keptSentence } from "../modes/interactive/components/stop-card.js";
@@ -96,6 +98,14 @@ export function nothingRanLine(setup: Pick<SetupOutcome, "notYetVerified">): str
 		return `Nothing ran: Relay checks every task with your tests. Install ${missing.tool}, then run ${APP_NAME} queue run again.`;
 	}
 	return `Nothing ran: Relay checks every task with your tests. Put a test command that works under test: in ${BLUEPRINT_PATH}, then run ${APP_NAME} queue run again.`;
+}
+
+/**
+ * "○ Waiting: Relay's models aren't answering · trying again": a task whose every model call fails, while it tries
+ * again (25 Nov 2026). It waits; it does not work.
+ */
+export function modelsWaitingLine(trouble: Pick<ModelsTrouble, "who">): string {
+	return `${STATE_WORDS.waiting.glyph} Waiting: ${modelsWaitingWords(trouble)}`;
 }
 
 /** "● Working: Make slug() drop punctuation", and "● Trying again: …" for a task's next try (§6: "try" only then). */
@@ -239,6 +249,8 @@ function capital(text: string): string {
 export class QuietRunProgress {
 	private readonly worked = new Map<string, string>();
 	private readonly again = new Set<string>();
+	/** The tasks whose model calls fail now, said once per streak. */
+	private readonly waiting = new Set<string>();
 
 	constructor(
 		private readonly options: {
@@ -251,6 +263,21 @@ export class QuietRunProgress {
 	/** The tasks this run worked, by id, in the order they started. */
 	get workedIds(): string[] {
 		return [...this.worked.keys()];
+	}
+
+	/**
+	 * A task's model calls started failing (`trouble`), or answer again (undefined): "○ Waiting: Relay's models aren't
+	 * answering · trying again", then "● Working: <title>" once they answer. Said once each way.
+	 */
+	models(task: Task, trouble: Pick<ModelsTrouble, "who"> | undefined): void {
+		if (trouble) {
+			if (this.waiting.has(task.id)) return;
+			this.waiting.add(task.id);
+			this.options.say(modelsWaitingLine(trouble));
+			return;
+		}
+		if (!this.waiting.delete(task.id)) return;
+		this.options.say(workingLine(this.worked.get(task.id) ?? task.title));
 	}
 
 	async taskEvent(task: Task, event: { type: string }): Promise<void> {
@@ -267,6 +294,7 @@ export class QuietRunProgress {
 				return;
 			case "task.verified":
 			case "task.parked": {
+				this.waiting.delete(task.id);
 				const view = await this.options.view(task.id).catch(() => undefined);
 				const lines =
 					(view ? taskEndLines(view, this.options.now?.() ?? Date.now()) : undefined) ?? taskEndFallback(task);

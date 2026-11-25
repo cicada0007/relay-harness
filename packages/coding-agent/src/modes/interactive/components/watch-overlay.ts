@@ -33,6 +33,7 @@ import type { TaskLogLine } from "../../../cli/task-log.js";
 import { matchTask } from "../../../cli/task-verbs.js";
 import { boardOrder, taskRef } from "../../../cli/task-words.js";
 import { planSharesShortWords } from "../../../core/plan-usage/words.js";
+import { modelsFailingLogWords } from "../../../core/queue/models-trouble.js";
 import type { TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
 import { askStopInChat, latestAttemptLines, workedTaskOf } from "./arm-blocks.js";
@@ -92,6 +93,10 @@ export function watchLineOf(entry: TaskLogEntry): TaskLogLine {
 		case "stall":
 			return { ...base, text: `no output for ${Math.round(entry.quietMs / 1000)}s` };
 		case "active":
+			return { ...base, text: "working again" };
+		case "models-failing":
+			return { ...base, text: `${modelsFailingLogWords(entry)}` };
+		case "models-answering":
 			return { ...base, text: "working again" };
 		case "said":
 			return { ...base, text: `said done · ${CHECKING_WORK} · on a clean copy` };
@@ -327,6 +332,9 @@ export function watchRows(entries: readonly TaskLogEntry[], now: number): WatchR
 					target: `no output for ${formatSilence(entry.quietMs)}`,
 					bright: false,
 				});
+				continue;
+			case "models-failing":
+				rows.push({ ...base(entry), verb: "wait", target: modelsFailingLogWords(entry), bright: true });
 				continue;
 			case "state":
 				// The attempt's own start is the title's "Working"; a row says only what changed after it.

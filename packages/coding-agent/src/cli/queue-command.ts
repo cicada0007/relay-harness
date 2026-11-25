@@ -2006,6 +2006,8 @@ async function runForeground(
 			...(chatModel ? { model: chatModel } : {}),
 			// The person's rules, from the working tree's .relay/config.toml, as the blueprint is read (first-run fixes).
 			rules: () => readNeverRules(identity.path),
+			// 25 Nov 2026: a task whose model calls keep failing is said to wait, not work, while it tries again.
+			...(progress ? { onModels: (task, trouble) => progress.models(task, trouble) } : {}),
 		};
 		const runner = new QueueTaskRunner({
 			...runnerOptions,

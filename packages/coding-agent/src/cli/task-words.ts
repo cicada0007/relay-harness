@@ -12,6 +12,7 @@
 
 import { APP_NAME } from "../config.js";
 import { planSharesShortWords, planUsageShortWords } from "../core/plan-usage/words.js";
+import { modelsWaitingWords } from "../core/queue/models-trouble.js";
 import {
 	type ArmView,
 	type PlanProvider,
@@ -158,6 +159,15 @@ export function taskRow(view: TaskView, now: number, clock: Clock): TaskRow {
 		}
 		case "running": {
 			const started = view.times.startedAt ?? view.times.createdAt;
+			if (view.phase === "models-failing") {
+				// 25 Nov 2026: every model call fails and it is trying again. It waits; it does not work.
+				const who = view.modelsDown?.who ?? "The models";
+				return row(
+					STATE_WORDS.waiting.glyph,
+					`${STATE_WORDS.waiting.word} · ${modelsWaitingWords({ who })}`,
+					`${APP_NAME} log ${ref}`,
+				);
+			}
 			const usage = usageWords(view.arms);
 			const agentsLine = `${view.arms.length} ${view.arms.length === 1 ? "agent" : "agents"}`;
 			let word = `${STATE_WORDS.working.word} · ${durationWords(now - started)}`;
