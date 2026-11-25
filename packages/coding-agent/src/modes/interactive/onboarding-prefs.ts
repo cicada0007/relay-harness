@@ -23,6 +23,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { PLAN_TASK_SHARE_PCT, PLAN_WEEK_RESERVE_PCT } from "../../core/plan-usage/budget.js";
+import { readProofCommands } from "./onboarding-repo.js";
 import type { MotionMode } from "./onboarding-stepper.js";
 
 export const RELAY_CONFIG_FILE = join(".relay", "config.toml");
@@ -99,14 +100,17 @@ export function renderRelayConfig(input: {
 
 /**
  * The proof commands `.relay/config.toml` names under `[proof]`, as first run wrote them or the team changed them; none
- * when there is no file, no such line, or the line is not a list of quoted strings.
+ * when the file has no such line, or the line is not a list of quoted strings. With no file at all (the person said
+ * "not now" to saving it, 25 Nov 2026), the commands the repository's own files declare, as detection reads them, so
+ * the tests still run after a reply.
  */
 export async function readRelayConfigProof(repo: string): Promise<string[]> {
 	let text: string;
 	try {
 		text = await readFile(join(repo, RELAY_CONFIG_FILE), "utf8");
 	} catch {
-		return [];
+		const detected = await readProofCommands(repo).catch(() => ({ commands: [] }));
+		return detected.commands.map((command) => command.command);
 	}
 	let section = "";
 	for (const raw of text.split(/\r?\n/u)) {

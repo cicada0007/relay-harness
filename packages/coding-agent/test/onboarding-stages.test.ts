@@ -43,11 +43,15 @@ import {
 	writeRelayConfig,
 } from "../src/modes/interactive/onboarding-prefs.js";
 import {
+	type BaselineResult,
+	type BaselineRow,
 	formatAge,
 	formatBaselineRow,
 	formatRedLine,
+	missingToolLine,
 	OnboardingRepoFlow,
 	type OnboardingRepoPorts,
+	readMissingTool,
 	readProofCommands,
 	readTestOutput,
 	runBaseline,
@@ -617,6 +621,94 @@ describe("pick a repo, check main is green (O07)", () => {
 		).toBe("exit 0 · 412 passed · 0 failed · 0 skipped · 38s");
 	});
 
+	it("says a missing tool is missing, never failing tests or a red main (spec §2 rule 8)", async () => {
+		const run = (output: string, exitCode: number | null = 1) => ({ exitCode, output });
+		expect(readMissingTool("python3 -m pytest", run("/usr/bin/python3: No module named pytest\n"))).toEqual({
+			tool: "pytest",
+			next: "pip install pytest",
+		});
+		expect(readMissingTool("npm test", run("> vitest run\n\nsh: vitest: command not found\n", 127))).toEqual({
+			tool: "vitest",
+			next: "npm install",
+		});
+		expect(readMissingTool("pnpm test", run("/bin/sh: 1: pnpm: not found\n", 127))).toEqual({ tool: "pnpm" });
+		expect(readMissingTool("pnpm test", run("zsh: command not found: pnpm\n", 127))).toEqual({ tool: "pnpm" });
+		expect(
+			readMissingTool("pytest", run("'pytest' is not recognized as an internal or external command,\r\n")),
+		).toEqual({ tool: "pytest", next: "pip install pytest" });
+		expect(
+			readMissingTool(
+				"pnpm test",
+				run("Error: Cannot find module '/r/node_modules/vitest/vitest.mjs'\n    at Module._resolveFilename\n"),
+			),
+		).toEqual({ tool: "vitest", next: "pnpm install" });
+		expect(
+			readMissingTool("make test", run("make: pytest: No such file or directory\nmake: *** [test] Error 127\n", 2)),
+		).toEqual({
+			tool: "pytest",
+			next: "pip install pytest",
+		});
+		// Tests that ran and failed are the code failing, whatever they print; so is a plain exit 1.
+		expect(
+			readMissingTool(
+				"python3 -m pytest",
+				run("E   ModuleNotFoundError: No module named 'textutil'\n===== 2 failed, 2 passed in 0.1s =====\n"),
+			),
+		).toBeUndefined();
+		expect(readMissingTool("npm test", run("Tests  1 failed | 2 passed (3)\n"))).toBeUndefined();
+		expect(readMissingTool("npm test", run("boom\n"))).toBeUndefined();
+		expect(readMissingTool("npm test", run("sh: vitest: command not found\n", 0))).toBeUndefined();
+
+		// A real run on main where python has no such module: the row and the line say so, and main is not red.
+		const repo = gitRepo(join(scratch(), "shop"), { "test_x.py": "def test_x():\n    assert True\n" });
+		const commands = [{ kind: "test" as const, command: "python3 -m relay_missing_module_xyz", origin: "test_x.py" }];
+		const result = await runBaseline(repo, commands, () => {}, new AbortController().signal);
+		expect(result.green).toBe(false);
+		expect(result.rows[0]?.missing).toEqual({
+			tool: "relay_missing_module_xyz",
+			next: "pip install relay_missing_module_xyz",
+		});
+		expect(formatBaselineRow(result.rows[0] as BaselineRow)).toBe(
+			"relay_missing_module_xyz isn't installed here, so the tests can't run yet · → pip install relay_missing_module_xyz",
+		);
+		expect(formatRedLine(result)).toBe(
+			missingToolLine({ tool: "relay_missing_module_xyz", next: "pip install relay_missing_module_xyz" }),
+		);
+		expect(formatRedLine(result)).not.toContain("red");
+	});
+
+	it("with only a missing tool, offers to go on: nothing to fix on main or mark as known", async () => {
+		const ports: OnboardingRepoPorts = {
+			scan: async () => [{ name: "shop", path: "/r/shop", branch: "main", dirty: 0, lastCommitMs: 1 }],
+			proofCommands: async () => ({
+				commands: [{ kind: "test", command: "python3 -m pytest", origin: "test_textutil.py" }],
+			}),
+			baseline: async () => ({
+				base: "main",
+				commit: "abc",
+				green: false,
+				ms: 10,
+				rows: [
+					{
+						command: "python3 -m pytest",
+						kind: "test",
+						state: "failed",
+						exitCode: 1,
+						missing: { tool: "pytest", next: "pip install pytest" },
+					},
+				],
+			}),
+		};
+		const flow = new OnboardingRepoFlow(ports, { onChange: () => {}, onContinue: () => {}, onStop: () => {} });
+		await flow.start();
+		await flow.choose(0);
+		await flow.choose(0); // Run them now
+		expect(flow.choices().map((choice) => choice.id)).toEqual(["continue", "another"]);
+		expect(formatRedLine(flow.state.result as BaselineResult)).toBe(
+			"pytest isn't installed here, so the tests can't run yet · → pip install pytest",
+		);
+	});
+
 	it("keeps both choices once answered, and lines its columns up past a long command (O07)", () => {
 		initTheme("relay");
 		const plain = (rows: string[]) => rows.map((row) => row.replace(/\x1b\[[0-9;]*m/gu, ""));
@@ -698,6 +790,9 @@ describe("your rules (O08)", () => {
 	it("reads the proof commands back, as first run wrote them or a team changed them", async () => {
 		const repo = scratch();
 		expect(await readRelayConfigProof(repo)).toEqual([]);
+		// With no file (the person said not now), the commands the repository declares, so a reply is still checked.
+		writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { test: "vitest run" } }));
+		expect(await readRelayConfigProof(repo)).toEqual(["npm run test"]);
 		const text = renderRelayConfig({
 			repoName: "shop",
 			proof: ["python3 -m pytest", "ruff check ."],

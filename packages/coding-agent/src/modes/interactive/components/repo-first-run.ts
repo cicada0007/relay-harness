@@ -1,53 +1,32 @@
 /**
- * FIRST RUN IN A REPO (T02; 30 Oct 2026, "match the canvas exactly").
+ * THE FIRST `relay` IN A REPOSITORY (T02; rewritten 25 Nov 2026, TUI craft spec §5 tweak 2).
  *
- * After first run (O03–O09) a machine is signed in and its agents are connected. The first `relay` in a repository it
- * has not set up yet (no .relay/config.toml) says, on one screen, how Relay will work there, saves it, and asks the
- * one thing it cannot assume:
+ * The first `relay` in a repository this machine has not set up yet says, in a few plain rows, what Relay found and
+ * what it will do there, then asks before it writes anything into the repository:
  *
- *     relay 0.7  first run in scriptonia
- *     Relay drives the official claude and codex CLIs you already use, signed in as you.
+ *       shop · main
  *
- *     1  Agents        ✓ claude     your installed Claude Code · signed in · Claude Max     opus-5.5
- *     2  Proof         pnpm test · pnpm lint · pnpm typecheck   found in package.json · Relay runs them, not the agent
- *     3  Scope         allowed  edit code and tests · run the proof commands …
- *     4  Budget        a task may use up to 25% of a 5-hour window, then it pauses …
- *     5  Snapshot      scriptonia@a41e1c   Running tests · 1m 04s
- *                         install    41s   ✓
- *                         test       ⠸     312 of 412 passed · 0 failed
- *                         build      ○ queued
- *     6  GitHub        ? Install the Relay app on scriptonia so @relay works on issues?  Y yes   n not now
+ *       Tests    python3 -m pytest · 2 of 4 pass on main right now
+ *       AI       Relay's models, paid from your credits
+ *                code and prompts go via Relay to Amazon Bedrock · Relay keeps no text
+ *       Rules    edits code and tests on its own copy · never pushes to main or reads ~ or .env
  *
- *     Saved to .relay/config, commit it to share with your team. Keep the laptop plugged in; Relay keeps it awake.
- *     ───────────────────────────────────────────────────────────────────────────────────────────────────────
- *     scriptonia main · setting up · step 6 of 6          claude 5h 12% · wk 40%  │  codex 5h 3% · wk 22%    esc skip, use defaults
+ *       Save these to .relay/config.toml so your team gets them too?
+ *       y save · n not now
  *
- * The rules and budget are first run's defaults (onboarding-prefs.ts), written to .relay/config.toml as the screen
- * opens. The snapshot is the repository's own install, test and build, run once in a clean copy at its default
- * branch, never in the working tree and never by an agent; it goes on in the background once the chat opens. The
- * models are each agent's quick check, filled in as they answer.
+ * The tests row is the repository's own install and test, run once in a clean copy at its default branch in the
+ * background ("● checking main…" until it lands). A tool that is not installed here is said as missing, never as
+ * failing tests (spec §2 rule 8). Where there is a Relay app to install and the repository is on GitHub, one more
+ * question follows the first. On a Mac the rules row says Relay keeps the laptop awake.
  *
- * The GitHub question shows only where there is an app to install (the port says where to install it) and the
- * repository is on GitHub. Y opens that page; n and Esc go on. Without the question the screen ends at step 5, and
- * Enter goes on.
+ * Everything here is a pure function of its inputs; cli/repo-screens.ts runs it.
  */
 
-import type { PlanUsage } from "../onboarding-agents.js";
-import { RULES_ALLOWED, RULES_NEVER } from "../onboarding-prefs.js";
-import { formatSetupTime } from "../onboarding-stepper.js";
-import {
-	agentDescription,
-	anchorFoot,
-	budgetLines,
-	hanging,
-	ink,
-	majorMinor,
-	meterLine,
-	rewrap,
-	ruleRow,
-	type ScreenAgent,
-	splitRow,
-} from "./repo-screen-parts.js";
+import { APP_NAME } from "../../../config.js";
+import { PLAN_TASK_SHARE_PCT } from "../../../core/plan-usage/budget.js";
+import { RELAY_CONFIG_FILE } from "../onboarding-prefs.js";
+import { type MissingTool, missingToolLine } from "../onboarding-repo.js";
+import { ink, rewrap, type ScreenAgent } from "./repo-screen-parts.js";
 
 export type SnapshotStepLabel = "install" | "test" | "build";
 export type SnapshotStepState = "queued" | "running" | "passed" | "failed";
@@ -55,12 +34,17 @@ export type SnapshotStepState = "queued" | "running" | "passed" | "failed";
 export interface SnapshotStep {
 	label: SnapshotStepLabel;
 	state: SnapshotStepState;
+	/** The command the step runs: "npm ci", "python3 -m pytest". */
+	command?: string;
 	ms?: number;
 	exitCode?: number | null;
+	timedOut?: boolean;
 	/** Tests passed and failed so far, as the runner printed them; `total` once it said how many there are. */
 	passed?: number;
 	failed?: number;
 	total?: number;
+	/** It could not run: a tool it needs is not installed here. */
+	missing?: MissingTool;
 }
 
 export interface SnapshotView {
@@ -73,8 +57,13 @@ export interface SnapshotView {
 	done?: { green: boolean };
 }
 
+/** What the screen asks now: whether to save the config, then (where there is one) the GitHub app. */
+export type RepoQuestion = "save" | "github";
+
+/** How the save question was answered. */
+export type SaveAnswer = "saved" | "kept" | "not-now" | "failed";
+
 export interface RepoFirstRunData {
-	version: string;
 	repoName: string;
 	branch: string;
 	agents: readonly ScreenAgent[];
@@ -82,196 +71,173 @@ export interface RepoFirstRunData {
 	snapshot?: SnapshotView;
 	/** The GitHub question is asked: there is an app to install and the repository is on GitHub. */
 	github: boolean;
-	/** .relay/config.toml was written as the screen opened. */
-	saved: boolean;
-	usage: ReadonlyArray<PlanUsage | undefined>;
-	/** A spinner frame for what is running. */
-	spinner?: string;
+	/** The question on the screen now; none once the screen is answered. */
+	question?: RepoQuestion;
+	/** How the save question was answered, once it was. */
+	saved?: SaveAnswer;
 	/**
-	 * 24 Nov 2026: no claude or codex is signed in here, so Relay's own agent works on Relay's models, paid from credits.
-	 * A customer with neither read "Relay drives the official claude and codex CLIs you already use", 5-hour windows and
-	 * "no API bill", and nothing about the models that would do the work.
+	 * No claude or codex is signed in here, so Relay's own agent works on Relay's models, paid from credits
+	 * (24 Nov 2026).
 	 */
 	relayModels?: boolean;
 	/** Whether Relay can keep this machine awake (a Mac); a Linux box or a container is not promised it. */
 	keepsAwake?: boolean;
 }
 
-const SECTION = 17;
+/** Two spaces in, a label column of nine. */
+const INDENT = "  ";
+const LABEL = 9;
+const BODY = INDENT.length + LABEL;
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
 
-/** The spinner's frame at `ms`: ten a second, as M01 has it. */
+/** The spinner's frame at `ms`: ten a second. */
 export function spinnerAt(ms: number): string {
 	return SPINNER[Math.floor(ms / 100) % SPINNER.length] as string;
 }
 
-function section(number: number, name: string, body: string): string {
-	return `${ink.white(`${number}  ${name}`.padEnd(SECTION))}${body}`;
+function row(label: string, body: string): string {
+	return `${INDENT}${ink.white(label.padEnd(LABEL))}${body}`;
 }
 
-const under = (lines: readonly string[]) => lines.map((line) => `${" ".repeat(SECTION)}${line}`);
+const under = (body: string) => `${" ".repeat(BODY)}${body}`;
 
-/** "✓ claude     your installed Claude Code · signed in · Claude Max     opus-5.5". */
-function agentRow(agent: ScreenAgent): string {
-	if (!agent.installed) return ink.dim(`· ${agent.name.padEnd(11)}${agentDescription(agent)}`);
-	const mark = agent.signedIn ? ink.green("✓") : ink.red("✗");
-	const description = agentDescription(agent);
-	const model = agent.model ? `${" ".repeat(Math.max(2, 56 - description.length))}${ink.dim(agent.model)}` : "";
-	return `${mark} ${ink.text(`${agent.name.padEnd(11)}${description}`)}${model}`;
+/** "isn't installed here, so the build can't run yet" for a step other than the tests. */
+function missingFor(step: SnapshotStep): string {
+	const missing = step.missing as MissingTool;
+	if (step.label === "test" || step.label === "install") return missingToolLine(missing);
+	return `${missing.tool} isn't installed here, so the build can't run yet${missing.next ? ` · → ${missing.next}` : ""}`;
 }
 
-const STEP_WORDS: Record<SnapshotStepLabel, string> = { install: "install", test: "tests", build: "build" };
-
-/** "Running tests · 1m 04s", or how it ended. */
-function snapshotStatus(snapshot: SnapshotView): string {
-	const elapsed = formatSetupTime(snapshot.elapsedMs);
-	if (snapshot.done) {
-		const tests = snapshot.steps.find((step) => step.label === "test");
-		const passed = tests?.passed !== undefined ? ` · ${tests.passed} tests passed` : "";
-		return snapshot.done.green ? `main is green${passed} in ${elapsed}` : `main is red · ${elapsed}`;
+/**
+ * How main stands, as the snapshot says: "● checking main…", "2 of 4 pass on main right now", "all 4 pass on main
+ * right now", or what kept the tests from running. Empty when there is nothing to say.
+ */
+export function mainWords(snapshot: SnapshotView | undefined): string {
+	const steps = snapshot?.steps ?? [];
+	const install = steps.find((step) => step.label === "install");
+	const test = steps.find((step) => step.label === "test");
+	const build = steps.find((step) => step.label === "build");
+	if (install?.state === "failed") {
+		if (install.missing) return missingFor(install);
+		return `${install.command ?? "the install"} fails on main right now, so the tests can't run yet`;
 	}
-	const running = snapshot.steps.find((step) => step.state === "running");
-	return running ? `Running ${STEP_WORDS[running.label]} · ${elapsed}` : elapsed;
+	if (!snapshot || (!snapshot.done && (!test || test.state === "queued" || test.state === "running"))) {
+		return "● checking main…";
+	}
+	if (!test) return "";
+	let words: string;
+	if (test.state === "failed") {
+		if (test.missing) return missingFor(test);
+		if (test.timedOut) return "the tests didn't finish on main in 15 minutes";
+		const failed = test.failed ?? 0;
+		words =
+			test.passed !== undefined && failed > 0
+				? `${test.passed} of ${test.total ?? test.passed + failed} pass on main right now`
+				: "the tests fail on main right now";
+	} else if (test.state === "passed") {
+		words =
+			test.passed !== undefined && test.passed > 0
+				? `all ${test.passed} pass on main right now`
+				: "they pass on main right now";
+	} else return "● checking main…";
+	if (build?.state === "failed")
+		words += build.missing ? ` · ${missingFor(build)}` : " · the build fails on main right now";
+	return words;
 }
 
-/** One step's row: "install    41s   ✓", "test       ⠸     312 of 412 passed · 0 failed", "build      ○ queued". */
-export function snapshotStepRow(step: SnapshotStep, spinner: string): string {
-	const name = ink.text(step.label.padEnd(11));
-	if (step.state === "queued") return `${name}${ink.dim("○ queued")}`;
-	const counts =
-		step.passed !== undefined
-			? `${step.total !== undefined ? `${step.passed} of ${step.total}` : step.passed} passed · ${step.failed ?? 0} failed`
-			: "";
-	if (step.state === "running") return `${name}${ink.text(spinner.padEnd(6))}${ink.text(counts)}`.trimEnd();
-	const time = formatSetupTime(step.ms ?? 0).padEnd(6);
-	if (step.state === "passed")
-		return `${name}${ink.text(time)}${ink.green("✓")}${counts ? ink.dim(`  ${counts}`) : ""}`;
-	return `${name}${ink.text(time)}${ink.red("✗")} ${ink.dim(`exit ${step.exitCode ?? "?"}${counts ? ` · ${counts}` : ""}`)}`;
+/** "Tests    python3 -m pytest · 2 of 4 pass on main right now", and the other checks under it. */
+function testsRows(data: RepoFirstRunData): string[] {
+	const [first, ...rest] = data.proof.commands;
+	if (!first) return [row("Tests", ink.dim("none found in this repository yet"))];
+	const words = mainWords(data.snapshot);
+	const rows = [row("Tests", `${ink.text(first)}${words ? ink.dim(` · ${words}`) : ""}`)];
+	if (rest.length > 0) rows.push(under(ink.dim(`also runs ${rest.join(" · ")}`)));
+	return rows;
 }
 
-/** The step the bottom row names: 6 of 6 while the GitHub question waits, else 5 of 5. */
-export function stepOf(data: Pick<RepoFirstRunData, "github">): { step: number; of: number } {
-	return data.github ? { step: 6, of: 6 } : { step: 5, of: 5 };
+/** What claude and codex are called as programs the person installed. */
+const PROGRAM: Record<string, string> = { claude: "Claude Code", codex: "Codex CLI" };
+
+/** "Claude Code on your Claude Max plan", "Codex CLI, signed in as you". */
+function agentWords(agent: ScreenAgent): string {
+	const program = PROGRAM[agent.name] ?? agent.name;
+	return agent.plan ? `${program} on your ${agent.plan} plan` : `${program}, signed in as you`;
 }
 
-/** The screen below the command line: `rows` is the terminal's height, the last row kept for the cursor. */
-export function renderRepoFirstRun(data: RepoFirstRunData, width: number, rows: number): string[] {
-	const room = width - SECTION;
-	const spinner = data.spinner ?? SPINNER[4];
-	const lines: string[] = [
-		"",
-		`${ink.white(`relay ${majorMinor(data.version)}`)}  ${ink.dim(`first run in ${data.repoName}`)}`,
-		...hanging(
-			data.relayModels
-				? "Relay's own agent works here on Relay's models, paid from your credits. Add claude or codex any time to use the plans you have."
-				: "Relay drives the official claude and codex CLIs you already use, signed in as you.",
-			width,
-			0,
-			ink.dim,
-		),
-		"",
-	];
-	const agentRows = data.relayModels
-		? [
-				`${ink.green("✓")} ${ink.text(`${"relay".padEnd(11)}Relay's models · paid from your credits · auto picks one per task`)}`,
-			]
-		: [];
-	agentRows.push(...data.agents.map(agentRow));
-	agentRows.forEach((row, index) => {
-		lines.push(index === 0 ? section(1, "Agents", row) : `${" ".repeat(SECTION)}${row}`);
-	});
-	const loginWords = data.relayModels
-		? "On Relay's models your code and prompts go via Relay to Amazon Bedrock. Relay keeps no text."
-		: "Relay never reads, stores or proxies your logins. These runs share limits with Claude Code, claude.ai and ChatGPT. No API keys to set, no API bill.";
-	const logins =
-		room >= 78 && !data.relayModels
-			? [
-					"Relay never reads, stores or proxies your logins. These runs share limits with",
-					"Claude Code, claude.ai and ChatGPT. No API keys to set, no API bill.",
-				].map(ink.dim)
-			: hanging(loginWords, room, 0, ink.dim);
-	lines.push(...under(logins), "");
-	const proof =
-		data.proof.commands.length > 0
-			? `${ink.text(data.proof.commands.join(" · "))}${ink.dim(
-					`   ${data.proof.source ? `found in ${data.proof.source} · ` : ""}Relay runs them, not the agent`,
-				)}`
-			: ink.dim("none found · Relay runs them, not the agent");
-	lines.push(section(2, "Proof", proof), "");
-	lines.push(
-		section(3, "Scope", `${ink.dim("allowed".padEnd(9))}${ink.text(RULES_ALLOWED.join(" · "))}`),
-		...under([`${ink.dim("never".padEnd(9))}${ink.text(RULES_NEVER.join(" · "))}`]),
-		...under(
-			hanging(
-				"each agent works on this machine in its own sandboxed copy, with its own port and env",
-				room,
-				0,
-				ink.dim,
-			),
-		),
-		...under(hanging("anything outside this is parked as a question; other work keeps going", room, 0, ink.dim)),
-		"",
-	);
+/** Which AI does the work and who pays, then where the code goes or what a task may use of a plan. */
+function aiRows(data: RepoFirstRunData): string[] {
 	if (data.relayModels) {
-		lines.push(
-			section(4, "Budget", ink.text("a task stops at its credit limit, shown on the status line")),
-			...under([ink.dim("never buys more credits or falls back to a weaker model without asking")]),
-			"",
-		);
-	} else {
-		const budget = budgetLines();
-		lines.push(section(4, "Budget", budget.share), ...under([budget.reserve, budget.never]), "");
+		return [
+			row("AI", ink.text("Relay's models, paid from your credits")),
+			under(ink.dim("code and prompts go via Relay to Amazon Bedrock · Relay keeps no text")),
+		];
 	}
-	if (data.snapshot) {
-		const snapshot = data.snapshot;
-		const head = `${ink.text(`${data.repoName}@${snapshot.commit ?? "…"}`)}   ${ink.dim(snapshotStatus(snapshot))}`;
-		lines.push(
-			section(5, "Snapshot", head),
-			...snapshot.steps.map((step) => `${" ".repeat(SECTION + 3)}${snapshotStepRow(step, spinner)}`),
-			...under(hanging("runs in the background · you can start a task before it finishes", room, 0, ink.dim)),
-			"",
-		);
-	}
-	if (data.github) {
-		lines.push(
-			section(
-				6,
-				"GitHub",
-				`${ink.white(`? Install the Relay app on ${data.repoName} so @relay works on issues?`)}  ${ink.dim("Y yes   n not now")}`,
-			),
-		);
-	}
-	if (data.saved) {
-		lines.push(
-			"",
-			"",
-			...hanging(
-				data.keepsAwake === false
-					? "Saved to .relay/config, commit it to share with your team."
-					: "Saved to .relay/config, commit it to share with your team. Keep the laptop plugged in; Relay keeps it awake.",
-				width,
-				0,
-				ink.dim,
-			),
-		);
-	}
-	const { step, of } = stepOf(data);
-	const left = `${ink.white(data.repoName)} ${ink.dim(`${data.branch} · setting up · step ${step} of ${of}`)}`;
-	const keys = data.github ? "esc skip, use defaults" : "enter continue · esc skip, use defaults";
-	const foot = [ruleRow(width), splitRow(left, [ink.dim(meterLine(data.usage)), ink.dim(keys)], width)];
-	// A row wider than the screen goes on under its section's column; nothing is cut.
-	const fitted = lines.flatMap((line) => rewrap(line, width, SECTION));
-	return anchorFoot(fitted, foot, rows - 2);
+	const working = data.agents.filter((agent) => agent.installed && agent.signedIn);
+	return [
+		row("AI", ink.text(working.map(agentWords).join(" · "))),
+		under(ink.dim(`a task pauses at ${PLAN_TASK_SHARE_PCT}% of a 5-hour window · no API keys, no API bill`)),
+	];
 }
 
-export type RepoFirstRunAnswer = "install-app" | "not-now" | "defaults" | "continue" | "quit";
+/** The rules that protect the person, as the config file says them. */
+function rulesRows(data: RepoFirstRunData): string[] {
+	const rows = [
+		row("Rules", ink.text("edits code and tests on its own copy · never pushes to main or reads ~ or .env")),
+	];
+	if (data.keepsAwake) rows.push(under(ink.dim("Keep the laptop plugged in; Relay keeps it awake.")));
+	return rows;
+}
 
-/** A key on the screen: what it answers, if anything. */
-export function repoFirstRunKey(key: string, github: boolean): RepoFirstRunAnswer | undefined {
+/** The answer to the save question, as it stays on the screen. */
+function savedRow(saved: SaveAnswer): string {
+	switch (saved) {
+		case "saved":
+			return `${INDENT}${ink.green("✓")} ${ink.text(`Saved ${RELAY_CONFIG_FILE}. Commit it to share with your team.`)}`;
+		case "kept":
+			return `${INDENT}${ink.green("✓")} ${ink.text(`${RELAY_CONFIG_FILE} is already here, so it was kept as it is.`)}`;
+		case "failed":
+			return `${INDENT}${ink.red("✗")} ${ink.text(`${RELAY_CONFIG_FILE} couldn't be written. ${APP_NAME} init tries again.`)}`;
+		case "not-now":
+			return `${INDENT}${ink.dim(`Nothing saved. ${APP_NAME} init saves these any time.`)}`;
+	}
+}
+
+/** The question and its keys. */
+function questionRows(data: RepoFirstRunData): string[] {
+	if (data.question === "save") {
+		return [
+			`${INDENT}${ink.white(`Save these to ${RELAY_CONFIG_FILE} so your team gets them too?`)}`,
+			`${INDENT}${ink.dim("y save · n not now")}`,
+		];
+	}
+	if (data.question === "github") {
+		return [
+			`${INDENT}${ink.white(`Install the Relay app on ${data.repoName} so @relay works on issues?`)}`,
+			`${INDENT}${ink.dim("y yes · n not now")}`,
+		];
+	}
+	return [];
+}
+
+/** The screen, drawn under the command line. A row wider than the screen goes on under its own column. */
+export function renderRepoFirstRun(data: RepoFirstRunData, width: number): string[] {
+	const rows = [...testsRows(data), ...aiRows(data), ...rulesRows(data)];
+	const after = [...(data.saved ? [savedRow(data.saved)] : []), ...questionRows(data)];
+	return [
+		"",
+		`${INDENT}${ink.white(data.repoName)}${ink.dim(` · ${data.branch}`)}`,
+		"",
+		...rows.flatMap((line) => rewrap(line, width, BODY)),
+		...(after.length > 0 ? ["", ...after.flatMap((line) => rewrap(line, width, INDENT.length))] : []),
+	];
+}
+
+export type RepoFirstRunAnswer = "save" | "install-app" | "not-now" | "quit";
+
+/** A key on the screen: what it answers to the question asked, if anything. */
+export function repoFirstRunKey(key: string, question: RepoQuestion): RepoFirstRunAnswer | undefined {
 	if (key === "\u0003") return "quit";
-	if (key === "\u001b") return "defaults";
-	if (github && (key === "Y" || key === "y")) return "install-app";
-	if (github && (key === "n" || key === "N")) return "not-now";
-	if (!github && (key === "\r" || key === "\n")) return "continue";
+	if (key === "\u001b" || key === "n" || key === "N") return "not-now";
+	if (key === "y" || key === "Y") return question === "save" ? "save" : "install-app";
 	return undefined;
 }

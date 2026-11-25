@@ -14,12 +14,16 @@ import type { TerminalKeys } from "../src/cli/relay-sign-in-terminal.js";
 import {
 	githubAppInstallUrl,
 	InlineScreen,
+	NOT_NOW_FILE,
 	needsRepoFirstRun,
 	type RepoScreenPorts,
+	rememberNotNow,
 	runRepoFirstRun,
 	runSnapshot,
+	saidNotNow,
 	withoutFoot,
 } from "../src/cli/repo-screens.js";
+import { mainWords, type SnapshotStep } from "../src/modes/interactive/components/repo-first-run.js";
 import type { OnboardingAgentsPorts } from "../src/modes/interactive/onboarding-agents.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
 
@@ -104,7 +108,7 @@ describe("P0 · relay init's Set up once", () => {
 		expect(plainOf(drawn)).toContain("❯ 1. Looks right, save to .relay/config");
 		expect(existsSync(join(top, ".relay", "config.toml"))).toBe(true);
 		expect(readFileSync(join(top, "CLAUDE.md"), "utf8")).toBe(CLAUDE_MD_IMPORT);
-		expect(plainOf(out.join("\n"))).toBe("✓ Saved to .relay/config — commit it to share with your team");
+		expect(plainOf(out.join("\n"))).toBe("✓ Saved .relay/config.toml. Commit it to share with your team.");
 	});
 
 	it("Esc saves nothing", async () => {
@@ -148,52 +152,97 @@ describe("P0 · relay init's Set up once", () => {
 	});
 });
 
-describe("T02 · first run in a repo", () => {
-	it("writes the defaults as it opens, and Y opens the app's install page", async () => {
+describe("T02 · the first relay in a repository", () => {
+	it("asks before writing: y saves .relay/config.toml, then Y opens the app's install page", async () => {
 		const top = repo({ "README.md": "x\n" });
 		execFileSync("git", ["remote", "add", "origin", "https://github.com/relayevals/scriptonia.git"], { cwd: top });
 		const ports = { ...standInPorts(), env: { RELAY_GITHUB_APP_URL: "https://example.test/install?repo={repo}" } };
 		const opened: string[] = [];
 		let drawn = "";
+		let beforeAnswer: boolean | undefined;
 		const end = await runRepoFirstRun({
 			top,
 			ports,
-			write: (text) => (drawn += text),
-			keys: pressing("x", "Y"),
+			write: (text) => {
+				drawn += text;
+				beforeAnswer ??= existsSync(join(top, ".relay", "config.toml"));
+			},
+			keys: pressing("x", "y", "Y"),
 			size: () => ({ columns: 137, rows: 40 }),
 			open: (url) => opened.push(url),
 		});
 		expect(end).toBe("continue");
+		// Nothing was written while the question was on the screen.
+		expect(beforeAnswer).toBe(false);
 		expect(opened).toEqual(["https://example.test/install?repo=relayevals/scriptonia"]);
 		expect(existsSync(join(top, ".relay", "config.toml"))).toBe(true);
 		const screen = plainOf(drawn);
-		expect(screen).toContain("relay 0.");
-		expect(screen).toContain("first run in scriptonia");
-		expect(screen).toContain("6  GitHub        ? Install the Relay app on scriptonia so @relay works on issues?");
-		expect(screen).toContain("Saved to .relay/config, commit it to share with your team.");
-		expect(needsRepoFirstRun(top, true)).toBe(false);
+		expect(screen).toContain("  scriptonia · main");
+		expect(screen).toContain("  AI       Claude Code on your Claude Max plan · Codex CLI on your ChatGPT Pro plan");
+		expect(screen).toContain("  Save these to .relay/config.toml so your team gets them too?");
+		expect(screen).toContain("  ✓ Saved .relay/config.toml. Commit it to share with your team.");
+		expect(screen).toContain("  Install the Relay app on scriptonia so @relay works on issues?");
+		expect(screen).not.toContain("first run");
+		expect(needsRepoFirstRun(top, true, ports.agentDir)).toBe(false);
 	});
 
-	it("asks nothing about GitHub where there is no app to install, and Enter goes on", async () => {
+	it("n writes nothing, and is remembered on this machine, not in the repository", async () => {
 		const top = repo({ "README.md": "x\n" });
+		const ports = standInPorts();
 		let drawn = "";
 		const end = await runRepoFirstRun({
 			top,
-			ports: standInPorts(),
+			ports,
 			write: (text) => (drawn += text),
-			keys: pressing("n", "\r"),
-			size: () => ({ columns: 137, rows: 40 }),
+			keys: pressing("n"),
+			size: () => ({ columns: 120, rows: 40 }),
 			open: () => {},
 		});
 		expect(end).toBe("continue");
+		expect(existsSync(join(top, ".relay"))).toBe(false);
+		expect(execFileSync("git", ["status", "--porcelain"], { cwd: top, encoding: "utf8" })).toBe("");
+		expect(plainOf(drawn)).toContain("  Nothing saved. relay init saves these any time.");
 		expect(plainOf(drawn)).not.toContain("GitHub");
-		expect(githubAppInstallUrl({}, "a/b")).toBeUndefined();
+		// The screen does not come back here; another machine (another agent folder) still asks.
+		expect(needsRepoFirstRun(top, true, ports.agentDir)).toBe(false);
+		expect(needsRepoFirstRun(top, true, scratch())).toBe(true);
+		expect(existsSync(join(ports.agentDir, NOT_NOW_FILE))).toBe(true);
+	});
+
+	it("esc writes nothing and skips the GitHub question too; ctrl+c leaves and remembers nothing", async () => {
+		const top = repo({ "README.md": "x\n" });
+		execFileSync("git", ["remote", "add", "origin", "https://github.com/relayevals/scriptonia.git"], { cwd: top });
+		const ports = { ...standInPorts(), env: { RELAY_GITHUB_APP_URL: "https://example.test/install?repo={repo}" } };
+		const opened: string[] = [];
+		const run = (key: string, agentDir: string) =>
+			runRepoFirstRun({
+				top,
+				ports: { ...ports, agentDir },
+				write: () => {},
+				keys: pressing(key),
+				size: () => ({ columns: 120, rows: 40 }),
+				open: (url) => opened.push(url),
+			});
+		const quitDir = scratch();
+		expect(await run("\u0003", quitDir)).toBe("quit");
+		expect(needsRepoFirstRun(top, true, quitDir)).toBe(true);
+		expect(await run("\u001b", ports.agentDir)).toBe("continue");
+		expect(opened).toEqual([]);
+		expect(existsSync(join(top, ".relay"))).toBe(false);
+		expect(needsRepoFirstRun(top, true, ports.agentDir)).toBe(false);
 	});
 
 	it("is needed only once first run is done and the repo has no config", () => {
 		const top = repo({ "README.md": "x\n" });
 		expect(needsRepoFirstRun(top, false)).toBe(false);
 		expect(needsRepoFirstRun(top, true)).toBe(true);
+		rememberNotNow(scratch(), top);
+		const agentDir = scratch();
+		expect(saidNotNow(agentDir, top)).toBe(false);
+		rememberNotNow(agentDir, top);
+		rememberNotNow(agentDir, top);
+		expect(saidNotNow(agentDir, top)).toBe(true);
+		expect(JSON.parse(readFileSync(join(agentDir, NOT_NOW_FILE), "utf8")).repos).toHaveLength(1);
 	});
 });
 
@@ -211,6 +260,20 @@ describe("the snapshot", () => {
 			last?.steps.map((step) => `${step.label}:passed`),
 		);
 		expect(existsSync(join(top, "made-here"))).toBe(false);
+	});
+
+	it("says which tool is missing when the tests cannot run, and does not call it failing tests", async () => {
+		const top = repo({
+			"package.json": JSON.stringify({ scripts: { test: "relay-missing-tool-xyz --run" } }),
+		});
+		const views: Array<{ steps: readonly SnapshotStep[] }> = [];
+		const result = await runSnapshot(top, (view) => views.push(view), new AbortController().signal);
+		expect(result?.green).toBe(false);
+		const test = views.at(-1)?.steps.find((step) => step.label === "test");
+		expect(test).toMatchObject({ state: "failed", missing: { tool: "relay-missing-tool-xyz", next: "npm install" } });
+		expect(mainWords({ elapsedMs: 1, steps: views.at(-1)?.steps ?? [], done: { green: false } })).toBe(
+			"relay-missing-tool-xyz isn't installed here, so the tests can't run yet · → npm install",
+		);
 	});
 });
 
