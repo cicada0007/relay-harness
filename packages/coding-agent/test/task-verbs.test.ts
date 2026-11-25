@@ -347,7 +347,7 @@ describe("relay log", () => {
 			["", "first try started on relay/x from main", undefined],
 			["", "agents chosen: codex (gpt-6.1-sol), claude (opus-5.5) · feature · hard", undefined],
 			["codex", "✓ done · all checks passed", undefined],
-			["", "first try ended: verified", undefined],
+			["", "first try ended: done", undefined],
 			["", "$ pnpm test  exit 0 · 41.0s", 0],
 			["", "$ pnpm lint  exit 1 · 2.5s", 1],
 		]);

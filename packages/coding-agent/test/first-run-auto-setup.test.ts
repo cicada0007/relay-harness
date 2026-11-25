@@ -139,6 +139,9 @@ interface StartOptions {
 	claudePlanRoute?: boolean;
 }
 
+/** The full suite runs this file under load: a screen can take longer than vi.waitFor's default 1 s to draw. */
+const LOADED = { timeout: 10_000 };
+
 describe("first run sets itself up: one sign-in in the browser, no questions after it", () => {
 	const harnesses: Harness[] = [];
 	let root: string;
@@ -332,7 +335,7 @@ describe("first run sets itself up: one sign-in in the browser, no questions aft
 		signInToRelay();
 		const first = await start({ relayModels: "off" });
 		const menu = first.menu();
-		await vi.waitFor(() => expect(screen(first)).toContain("Which AI should do the work?"));
+		await vi.waitFor(() => expect(screen(first)).toContain("Which AI should do the work?"), LOADED);
 		// Relay's models are off for this account: no row for them. No "unconfigured", no "(Codex Subscription)".
 		expect(screen(first)).not.toContain("Relay's models");
 		expect(screen(first)).not.toContain("unconfigured");
@@ -365,12 +368,12 @@ describe("first run sets itself up: one sign-in in the browser, no questions aft
 		const counts = countInto(agentDir);
 		const first = await start({ relay: { responses: [CHALLENGE, STARTED], hold: true } });
 		const menu = first.menu();
-		await vi.waitFor(() => expect(screen(first)).toContain("Approve the code RLAY-A1B2-C3D4"));
+		await vi.waitFor(() => expect(screen(first)).toContain("Approve the code RLAY-A1B2-C3D4"), LOADED);
 		expect(screen(first)).toContain("Sign in with GitHub, Google or Agent ID.");
 		expect(screen(first)).toContain("● Waiting for you… c copy link · enter open again · esc cancel");
 		expect(screen(first)).not.toContain("one click");
 		menu.handleInput("\x1b"); // stops the wait
-		await vi.waitFor(() => expect(screen(first)).toContain("Sign in to start. It's free."));
+		await vi.waitFor(() => expect(screen(first)).toContain("Sign in to start. It's free."), LOADED);
 		expect(menu.getActiveStep()).toBe("relay");
 		expect(loadRelayAccount()).toBeUndefined();
 		menu.handleInput("\x03");
@@ -397,7 +400,7 @@ describe("first run sets itself up: one sign-in in the browser, no questions aft
 		signInToRelay();
 		const first = await start({ relayModels: "needs-credits" });
 		const menu = first.menu();
-		await vi.waitFor(() => expect(screen(first)).toContain("Which AI should do the work?"));
+		await vi.waitFor(() => expect(screen(first)).toContain("Which AI should do the work?"), LOADED);
 		const text = screen(first);
 		const relayAt = text.indexOf("Relay's models add credits: relay topup");
 		expect(relayAt).toBeGreaterThan(-1);

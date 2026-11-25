@@ -71,6 +71,7 @@
 - A repository whose saved `.relay/blueprint.yaml` left a test command out because its runner was not installed ("No module named pytest") gets that command tried again at the start of the next run, as a newly saved one does, instead of being told to edit the file. A test command that then runs but fails its tests on main is kept as the check, as setup keeps one.
 - When Relay's model service fails outright (an error page instead of an answer), a chat or task now says "Relay's model service had an error (HTTP 500). Relay tries again in a moment." and retries, instead of failing every call with "JSON Parse error: Unexpected identifier". A queued task shows it as waiting.
 - A task stopped by the run's own spend cap (`relay queue run --spend-cap`) now says so ("It used the $0.47 this run of the queue could spend on it…"), instead of claiming it reached the task's $5.00 limit.
+- `relay log` says a task is done, needs you, working or stopped, and that a try ended "done", instead of the record's own words ("proven", "needs-answer", "verified").
 
 ## [0.6.137] - 2026-11-24
 

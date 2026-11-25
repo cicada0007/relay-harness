@@ -171,7 +171,7 @@ export function logLinesOfRecords(events: readonly LoggedTaskEvent[], taskId?: s
 				push(`checks ran ${typeof event.kind === "string" ? `on ${event.kind}` : "elsewhere"}`);
 				break;
 			case "attempt.finished": {
-				push(`${tryWord(numberOr(event.attempt, 1))} ended: ${stringOr(event.outcome, "unknown")}`);
+				push(`${tryWord(numberOr(event.attempt, 1))} ended: ${outcomeWord(stringOr(event.outcome, "unknown"))}`);
 				for (const gate of Array.isArray(event.gates) ? event.gates : []) {
 					if (!isRecord(gate) || typeof gate.command !== "string") continue;
 					const exit = typeof gate.exitCode === "number" ? gate.exitCode : null;
@@ -247,6 +247,15 @@ export function logLinesOfRecords(events: readonly LoggedTaskEvent[], taskId?: s
 		}
 	}
 	return lines;
+}
+
+/** How a try ended, in the spec's words (§6): the record keeps "verified", "parked" and the rest. */
+function outcomeWord(outcome: string): string {
+	return (
+		{ verified: "done", parked: "needs you", error: "stopped", stopped: "stopped", failed: "checks failed" }[
+			outcome
+		] ?? outcome
+	);
 }
 
 function checkWords(check: ProofCheck): string {
