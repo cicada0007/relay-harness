@@ -262,6 +262,15 @@ function nextStepFor(tool: string, command: string, python: boolean): string | u
 	return undefined;
 }
 
+/** The module a Python test command runs: "python3 -m pytest" → pytest, "pytest -q" → pytest, "uv run pytest" → pytest. */
+function pythonRunnerOf(command: string): string | undefined {
+	const words = command.trim().split(/\s+/u);
+	const dashM = words.indexOf("-m");
+	if (dashM >= 0) return words[dashM + 1];
+	const runner = words.find((word) => !["uv", "run", "poetry", "pipenv", "python", "python3"].includes(word));
+	return runner?.split("/").pop();
+}
+
 /**
  * The tool a failed command could not find, from how it ended: exit 127, "command not found", "No module named x",
  * "is not recognized as an internal or external command", or "Cannot find module" for a package. Undefined for a run
@@ -280,9 +289,11 @@ export function readMissingTool(
 		return { tool: name, ...(next ? { next } : {}) };
 	};
 	// "sh: pytest: command not found", "/bin/sh: 1: pnpm: not found", "zsh: command not found: pnpm".
+	// Only a shell's own words: a test's output that ends in "user: not found" is not a missing tool.
 	const notFound =
-		/(?:^|\n)[^\n]*?([\w.@/+-]+): (?:command )?not found\s*(?:\n|$)/u.exec(plain)?.[1] ??
-		/command not found: ([\w.@/+-]+)/u.exec(plain)?.[1];
+		/(?:^|\n)(?:[\w./-]*\/)?(?:ba|z|da|k)?sh(?:: \d+)?: (?:line \d+: )?([\w.@/+-]+): (?:command )?not found\s*(?:\n|$)/u.exec(
+			plain,
+		)?.[1] ?? /(?:^|\n)(?:ba|z)?sh: command not found: ([\w.@/+-]+)/u.exec(plain)?.[1];
 	if (notFound) return tool(notFound.split("/").pop() as string);
 	// make: "make: pytest: No such file or directory" then "make: *** [test] Error 127".
 	const noSuchFile = /Error 127\b/u.test(plain)
@@ -291,8 +302,10 @@ export function readMissingTool(
 	if (noSuchFile) return tool(noSuchFile);
 	const windows = /'([^']+)' is not recognized as an internal or external command/u.exec(plain)?.[1];
 	if (windows) return tool(windows);
-	const module = /No module named ['"]?([\w.]+)['"]?/u.exec(plain)?.[1];
-	if (module) return tool(module.split(".")[0] as string, true);
+	// Only the runner itself ("python3 -m pytest" with no pytest): a module the code or its tests import is the code's
+	// failure to report, never a missing tool (a typo in an import must not read as "isn't installed").
+	const module = /No module named ['"]?([\w.]+)['"]?/u.exec(plain)?.[1]?.split(".")[0];
+	if (module && module === pythonRunnerOf(command)) return tool(module, true);
 	const cannot = /Cannot find (?:module|package) ['"]([^'"]+)['"]/u.exec(plain)?.[1];
 	if (cannot && !cannot.startsWith(".")) {
 		// "/repo/node_modules/vitest/vitest.mjs" or "vitest/config": the package's own name.

@@ -40,7 +40,6 @@ import {
 import { type ScreenAgent, screenAgent } from "../modes/interactive/components/repo-screen-parts.js";
 import {
 	AGENT_NAMES,
-	type AgentName,
 	defaultAgentsPorts,
 	type OnboardingAgentsPorts,
 	type PlanUsage,

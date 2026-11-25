@@ -22,6 +22,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { DEFAULT_NEVER_RULES } from "../../core/meta/arms/questions.js";
 import { PLAN_TASK_SHARE_PCT, PLAN_WEEK_RESERVE_PCT } from "../../core/plan-usage/budget.js";
 import { readProofCommands } from "./onboarding-repo.js";
 import type { MotionMode } from "./onboarding-stepper.js";
@@ -29,7 +30,7 @@ import type { MotionMode } from "./onboarding-stepper.js";
 export const RELAY_CONFIG_FILE = join(".relay", "config.toml");
 
 export const RULES_ALLOWED = ["edit code and tests", "run the proof commands"] as const;
-export const RULES_NEVER = ["push to main", "read ~ or .env", "add packages", "reach the internet"] as const;
+export const RULES_NEVER = DEFAULT_NEVER_RULES;
 
 /** Decision 4: plan % per task and a weekly reserve, for Claude and Codex subscriptions: the plan meter's (D-107). */
 export const TASK_FIVE_HOUR_PCT = PLAN_TASK_SHARE_PCT;

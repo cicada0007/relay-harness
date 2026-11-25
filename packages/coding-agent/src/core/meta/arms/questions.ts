@@ -160,13 +160,18 @@ export async function takeQuestionFile(worktree: string): Promise<ArmQuestion | 
 	return parseQuestionFile(text);
 }
 
+/** The rules every task keeps unless the repository's `.relay/config.toml` says otherwise. */
+export const DEFAULT_NEVER_RULES = ["push to main", "read ~ or .env", "add packages", "reach the internet"] as const;
+
 /**
- * The person's rules: the `never` list of the repository's `.relay/config.toml` (written by first run, O08). Empty when
- * there is no file or no list. Only that one line is read; nothing else of the file matters here.
+ * The person's rules: the `never` list of the repository's `.relay/config.toml` (written by first run, O08). With no file
+ * the default rules, which the first screen in a repository shows whether or not the person saves them (25 Nov 2026:
+ * "not now" no longer writes the file, and must not drop the rules). Empty when the file has no list. Only that one line
+ * is read; nothing else of the file matters here.
  */
 export function readNeverRules(repoDir: string): string[] {
 	const path = join(repoDir, ".relay", "config.toml");
-	if (!existsSync(path)) return [];
+	if (!existsSync(path)) return [...DEFAULT_NEVER_RULES];
 	try {
 		const text = readFileSync(path, "utf8");
 		// The [rules] table runs to the next table's header.

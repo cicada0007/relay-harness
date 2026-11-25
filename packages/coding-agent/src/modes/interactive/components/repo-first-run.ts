@@ -12,7 +12,7 @@
  *       Rules    edits code and tests on its own copy · never pushes to main or reads ~ or .env
  *
  *       Save these to .relay/config.toml so your team gets them too?
- *       y save · n not now
+ *       y or enter save · n not now
  *
  * The tests row is the repository's own install and test, run once in a clean copy at its default branch in the
  * background ("● checking main…" until it lands). A tool that is not installed here is said as missing, never as
@@ -207,7 +207,7 @@ function questionRows(data: RepoFirstRunData): string[] {
 	if (data.question === "save") {
 		return [
 			`${INDENT}${ink.white(`Save these to ${RELAY_CONFIG_FILE} so your team gets them too?`)}`,
-			`${INDENT}${ink.dim("y save · n not now")}`,
+			`${INDENT}${ink.dim("y or enter save · n not now")}`,
 		];
 	}
 	if (data.question === "github") {
@@ -239,5 +239,7 @@ export function repoFirstRunKey(key: string, question: RepoQuestion): RepoFirstR
 	if (key === "\u0003") return "quit";
 	if (key === "\u001b" || key === "n" || key === "N") return "not-now";
 	if (key === "y" || key === "Y") return question === "save" ? "save" : "install-app";
+	// Enter takes the first choice on the save question (a file the person can delete), never on installing an app.
+	if ((key === "\r" || key === "\n") && question === "save") return "save";
 	return undefined;
 }

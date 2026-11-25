@@ -57,7 +57,7 @@ describe("T02 · the first relay in a repository", () => {
 			"  Rules    edits code and tests on its own copy · never pushes to main or reads ~ or .env",
 			"",
 			"  Save these to .relay/config.toml so your team gets them too?",
-			"  y save · n not now",
+			"  y or enter save · n not now",
 		]);
 	});
 
@@ -67,7 +67,7 @@ describe("T02 · the first relay in a repository", () => {
 		for (const row of rows) expect(row).not.toContain("…");
 		expect(rows).toContain("  Rules    edits code and tests on its own copy · never pushes to main or reads");
 		expect(rows).toContain("           ~ or .env");
-		expect(rows.at(-1)).toBe("  y save · n not now");
+		expect(rows.at(-1)).toBe("  y or enter save · n not now");
 	});
 
 	it("never says the old screen's words", () => {
@@ -223,7 +223,8 @@ describe("T02 keys", () => {
 		expect(repoFirstRunKey("Y", "save")).toBe("save");
 		expect(repoFirstRunKey("n", "save")).toBe("not-now");
 		expect(repoFirstRunKey("\u001b", "save")).toBe("not-now");
-		expect(repoFirstRunKey("\r", "save")).toBeUndefined();
+		expect(repoFirstRunKey("\r", "save")).toBe("save");
+		expect(repoFirstRunKey("\r", "github")).toBeUndefined();
 		expect(repoFirstRunKey("\u0003", "save")).toBe("quit");
 		expect(repoFirstRunKey("y", "github")).toBe("install-app");
 		expect(repoFirstRunKey("n", "github")).toBe("not-now");

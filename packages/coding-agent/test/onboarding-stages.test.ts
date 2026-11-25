@@ -655,6 +655,18 @@ describe("pick a repo, check main is green (O07)", () => {
 				run("E   ModuleNotFoundError: No module named 'textutil'\n===== 2 failed, 2 passed in 0.1s =====\n"),
 			),
 		).toBeUndefined();
+		// The code's own broken import, with no tests counted (a collection error): the code's failure, not a missing tool.
+		expect(
+			readMissingTool(
+				"python3 -m pytest",
+				run(
+					"ERROR collecting test_x.py\nE   ModuleNotFoundError: No module named 'textutil'\n1 error in 0.05s\n",
+					2,
+				),
+			),
+		).toBeUndefined();
+		// A test's own output that happens to end in "not found" is not a shell saying a tool is missing.
+		expect(readMissingTool("npm test", run("lookup failed\nuser: not found\n"))).toBeUndefined();
 		expect(readMissingTool("npm test", run("Tests  1 failed | 2 passed (3)\n"))).toBeUndefined();
 		expect(readMissingTool("npm test", run("boom\n"))).toBeUndefined();
 		expect(readMissingTool("npm test", run("sh: vitest: command not found\n", 0))).toBeUndefined();

@@ -12,7 +12,6 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { CLAUDE_MD_IMPORT, runSetUpOnce } from "../src/cli/init-command.js";
 import type { TerminalKeys } from "../src/cli/relay-sign-in-terminal.js";
 import {
-	githubAppInstallUrl,
 	InlineScreen,
 	NOT_NOW_FILE,
 	needsRepoFirstRun,
