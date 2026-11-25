@@ -37,7 +37,11 @@ import {
 	welcomeBanner,
 	welcomeRows,
 } from "../src/modes/interactive/onboarding-canvas.js";
-import { renderRelayConfig, writeRelayConfig } from "../src/modes/interactive/onboarding-prefs.js";
+import {
+	readRelayConfigProof,
+	renderRelayConfig,
+	writeRelayConfig,
+} from "../src/modes/interactive/onboarding-prefs.js";
 import {
 	formatAge,
 	formatBaselineRow,
@@ -689,5 +693,26 @@ describe("your rules (O08)", () => {
 		writeFileSync(join(repo, ".relay", "config.toml"), "# ours\n");
 		expect(await writeRelayConfig(repo, text)).toMatchObject({ written: false });
 		expect(readFileSync(join(repo, ".relay", "config.toml"), "utf8")).toBe("# ours\n");
+	});
+
+	it("reads the proof commands back, as first run wrote them or a team changed them", async () => {
+		const repo = scratch();
+		expect(await readRelayConfigProof(repo)).toEqual([]);
+		const text = renderRelayConfig({
+			repoName: "shop",
+			proof: ["python3 -m pytest", "ruff check ."],
+			knownFailures: ["npm test"],
+			prefs: { bell: true, desktop: true, motion: "full" },
+		});
+		await writeRelayConfig(repo, text);
+		expect(await readRelayConfigProof(repo)).toEqual(["python3 -m pytest", "ruff check ."]);
+		// Only the [proof] section counts, and a line that is not a list of strings reads as none.
+		writeFileSync(
+			join(repo, ".relay", "config.toml"),
+			'[other]\ncommands = ["no"]\n\n[proof]\ncommands = ["pytest -q"] # ours\n',
+		);
+		expect(await readRelayConfigProof(repo)).toEqual(["pytest -q"]);
+		writeFileSync(join(repo, ".relay", "config.toml"), "[proof]\ncommands = pytest\n");
+		expect(await readRelayConfigProof(repo)).toEqual([]);
 	});
 });

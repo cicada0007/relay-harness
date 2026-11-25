@@ -20,7 +20,7 @@
  */
 
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { PLAN_TASK_SHARE_PCT, PLAN_WEEK_RESERVE_PCT } from "../../core/plan-usage/budget.js";
 import type { MotionMode } from "./onboarding-stepper.js";
@@ -95,6 +95,38 @@ export function renderRelayConfig(input: {
 		'screen = "inline"',
 		"",
 	].join("\n");
+}
+
+/**
+ * The proof commands `.relay/config.toml` names under `[proof]`, as first run wrote them or the team changed them; none
+ * when there is no file, no such line, or the line is not a list of quoted strings.
+ */
+export async function readRelayConfigProof(repo: string): Promise<string[]> {
+	let text: string;
+	try {
+		text = await readFile(join(repo, RELAY_CONFIG_FILE), "utf8");
+	} catch {
+		return [];
+	}
+	let section = "";
+	for (const raw of text.split(/\r?\n/u)) {
+		const line = raw.trim();
+		const header = /^\[([^\]]+)\]$/u.exec(line);
+		if (header) {
+			section = header[1].trim();
+			continue;
+		}
+		if (section !== "proof") continue;
+		const value = /^commands\s*=\s*(\[.*\])\s*(?:#.*)?$/u.exec(line)?.[1];
+		if (value === undefined) continue;
+		try {
+			const list: unknown = JSON.parse(value);
+			return Array.isArray(list) ? list.filter((item): item is string => typeof item === "string") : [];
+		} catch {
+			return [];
+		}
+	}
+	return [];
 }
 
 /**

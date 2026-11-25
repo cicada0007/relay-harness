@@ -25,8 +25,9 @@ import {
 import type { RunReview, TaskReview } from "./consult.js";
 import type { DependencyCache } from "./dependency-cache.js";
 import type { RunEventLog } from "./events.js";
+import { ranNoTests } from "./failing-tests.js";
 import { hasOwnGate, taskCommands } from "./fix-command.js";
-import { type GateReport, type GateRun, runGates } from "./gates.js";
+import { type GateReport, type GateRun, runEnding, runGates } from "./gates.js";
 import {
 	changedFilesBetween,
 	changedFilesSince,
@@ -2276,7 +2277,7 @@ function describeFailedRun(report: GateReport, where?: string): string {
 	if (!failed) {
 		return "No command ran.";
 	}
-	const how = failed.timedOut ? "timed out" : `exited ${failed.exitCode ?? "without a code"}`;
+	const how = runEnding(failed);
 	return `Check \`${failed.command}\` ${how}${where ? ` in ${where}` : ""}.\n\n${failed.output}`.trimEnd();
 }
 
@@ -2385,7 +2386,13 @@ function parkReason(failure: string, attempt: number): string {
 }
 
 function toGateResult(run: GateRun): GateResult {
-	return { command: run.command, exitCode: run.exitCode, timedOut: run.timedOut, durationMs: run.durationMs };
+	return {
+		command: run.command,
+		exitCode: run.exitCode,
+		timedOut: run.timedOut,
+		durationMs: run.durationMs,
+		...(run.exitCode === 0 && !run.timedOut && ranNoTests(run.output) ? { noTests: true as const } : {}),
+	};
 }
 
 /** What the dependency cache has said in this process, so each reason is logged once rather than per task. */

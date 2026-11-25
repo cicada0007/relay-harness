@@ -85,7 +85,11 @@ import {
 	uploadAgentTraceFile,
 	uploadAllAgentTraces,
 } from "../../core/agent-traces.js";
-import { formatNoModelsAvailableMessage, isNoModelsAvailableMessage } from "../../core/auth-guidance.js";
+import {
+	formatNoModelsAvailableMessage,
+	isNoModelsAvailableMessage,
+	RELAY_MODELS_READY_LINE,
+} from "../../core/auth-guidance.js";
 import { formatAuthCorruptionNotice, formatAuthRemoveFailure } from "../../core/auth-storage.js";
 import { CLAUDE_PLAN_NOTICE } from "../../core/claude-plan/auth.js";
 import {
@@ -2314,12 +2318,12 @@ export class InteractiveMode {
 			modelFallbackWarningShown = true;
 			if (action === "show" && modelFallbackMessage) {
 				// "No AI connected yet" was written before first run signed in: said again now, it names Relay's own models
-				// when they are on for the account (20 Nov 2026).
-				this.showWarning(
-					isNoModelsAvailableMessage(modelFallbackMessage)
-						? formatNoModelsAvailableMessage({ relayModels: this.relayModelsReadinessHere() })
-						: modelFallbackMessage,
-				);
+				// when they are on for the account (20 Nov 2026), and is never said while they have just not answered yet.
+				if (isNoModelsAvailableMessage(modelFallbackMessage)) this.sayNoAiUnlessRelayModelsAnswer();
+				else this.showWarning(modelFallbackMessage);
+			} else if (!modelFallbackMessage && !this.hasUsableModel()) {
+				// A chat in the background service brings no fallback message with it: no model is said the same way.
+				this.sayNoAiUnlessRelayModelsAnswer();
 			}
 		};
 
@@ -2387,6 +2391,49 @@ export class InteractiveMode {
 		};
 	}
 
+	/** Whether the chat has said "no AI" (or that Relay's models are ready) this session: it is said once. */
+	private noAiSaid = false;
+
+	/**
+	 * What the chat says when no AI is ready (25 Nov 2026). A signed-in person whose Relay models have not answered yet has
+	 * an AI: Relay asks the model service again and, when it answers, puts the chat on Relay's models and says so in one
+	 * line. Only when they are off, need credits or still do not answer does it say how to connect one. Said once a session.
+	 */
+	private sayNoAiUnlessRelayModelsAnswer(): void {
+		if (this.noAiSaid) return;
+		this.noAiSaid = true;
+		const readiness = this.relayModelsReadinessHere();
+		if (readiness !== "no-answer" && readiness !== "ready") {
+			this.showStatus(formatNoModelsAvailableMessage({ relayModels: readiness }));
+			return;
+		}
+		void (async () => {
+			// Asked now, then every 30 s for 5 minutes while there is still no AI: the line said the chat would switch.
+			let said = false;
+			for (let ask = 0; ask < 11 && !this.isShuttingDown; ask++) {
+				if (ask > 0) await new Promise((resolve) => setTimeout(resolve, 30_000).unref());
+				if (this.hasUsableModel()) return;
+				const now = await this.relayModelsForFirstRun().catch((): RelayModelsReadiness => "off");
+				if (this.hasUsableModel()) return;
+				if (now === "ready") {
+					await this.useRelayModelsAtFirstRun().catch(() => undefined);
+					if (this.hasUsableModel()) {
+						this.showStatus(RELAY_MODELS_READY_LINE);
+						this.ui.requestRender();
+						return;
+					}
+				}
+				if (!said) {
+					said = true;
+					this.showStatus(formatNoModelsAvailableMessage({ relayModels: now }));
+					this.ui.requestRender();
+				}
+				// Off or out of credits is an answer: asking again changes nothing.
+				if (now !== "no-answer") return;
+			}
+		})();
+	}
+
 	/** Whether Relay's own models can run for this account now, from files only: "ready", "needs-credits" or "off". */
 	private relayModelsReadinessHere(): RelayModelsReadiness {
 		try {
@@ -2404,7 +2451,7 @@ export class InteractiveMode {
 		// The no-models warning is a snapshot from whichever process created the
 		// session; trust the live connection over it (e.g. credentials only
 		// visible to the daemon, or added after the snapshot was taken).
-		if (isNoModelsAvailableMessage(modelFallbackMessage) && this.getCurrentModel()) {
+		if (isNoModelsAvailableMessage(modelFallbackMessage) && this.hasUsableModel()) {
 			return "suppress";
 		}
 		return "show";
@@ -2963,12 +3010,8 @@ export class InteractiveMode {
 				hide();
 				countFirstRunEnd(end === "completed" ? "COMPLETED" : end === "not_now" ? "NOT_NOW" : "LEFT");
 				if (end === "not_now") {
-					this.showStatus(
-						firstRunPutOffLine(
-							isOnboardingModelReady(this.getOnboardingState()),
-							this.relayModelsReadinessHere(),
-						),
-					);
+					if (isOnboardingModelReady(this.getOnboardingState())) this.showStatus(firstRunPutOffLine(true));
+					else this.sayNoAiUnlessRelayModelsAnswer();
 				} else if (end === "left") {
 					this.showStatus(`Setup paused. It opens at the same step the next time ${APP_NAME} starts.`);
 				} else {
@@ -4537,6 +4580,12 @@ export class InteractiveMode {
 
 	private getCurrentModel(): AgentConnectionModel | undefined {
 		return this.connectionState?.model;
+	}
+
+	/** Whether the chat has a model that can answer: the "unknown" placeholder a session gets with none does not count. */
+	private hasUsableModel(): boolean {
+		const model = this.getCurrentModel();
+		return model !== undefined && model.provider !== "unknown";
 	}
 
 	private isAgentStreaming(): boolean {
@@ -7036,6 +7085,15 @@ export class InteractiveMode {
 					this.retainSubmittedDraft(submittedDraft ?? { text }, submissionGeneration, submissionStashState);
 					submissionOutcome = "lifecycle-cancelled";
 					return;
+				}
+				// No AI yet, but signed in to Relay: its own models may only have answered late. Ask once before the message is
+				// refused with "no AI" (25 Nov 2026).
+				const relayHere =
+					!this.hasUsableModel() && isRelayAccountLinked() ? this.relayModelsReadinessHere() : "off";
+				if (relayHere === "no-answer" || relayHere === "ready") {
+					this.showStatus("Getting Relay's own models…");
+					this.ui.requestRender();
+					if (await this.useRelayModelsIfReady().catch(() => false)) this.showStatus(RELAY_MODELS_READY_LINE);
 				}
 				try {
 					await this.agentConnection.prompt(text, {

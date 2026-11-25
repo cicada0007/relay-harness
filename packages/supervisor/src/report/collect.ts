@@ -1115,6 +1115,7 @@ function gatesOf(value: unknown): GateResult[] {
 				durationMs: number(gate.durationMs) ?? 0,
 				...(where ? { where } : {}),
 				...(typeof gate.test === "boolean" ? { test: gate.test } : {}),
+				...(gate.noTests === true ? { noTests: true as const } : {}),
 			},
 		];
 	});

@@ -32,6 +32,7 @@ import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import {
 	addDetachedWorktree,
+	commandSucceeded,
 	type DetectedCommand,
 	defaultBaseBranch,
 	detectProject,
@@ -404,7 +405,7 @@ export async function runBaseline(
 					env: { CI: "1", FORCE_COLOR: "0" },
 				});
 				const read = readTestOutput(run.output);
-				const ok = run.exitCode === 0 && !run.timedOut;
+				const ok = commandSucceeded(run);
 				rows[index] = {
 					command: command.command,
 					kind: command.kind,

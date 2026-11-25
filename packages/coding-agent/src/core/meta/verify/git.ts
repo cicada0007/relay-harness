@@ -11,6 +11,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { GENERATED_PATHSPECS } from "@relay/supervisor";
 
 const execFileAsync = promisify(execFile);
 
@@ -52,7 +53,9 @@ export async function snapshotCommit(
 ): Promise<string> {
 	return withIndex(async (env, dir) => {
 		await git(worktree, ["read-tree", "HEAD"], env, signal);
-		await git(worktree, ["add", "-A", "--", "."], env, signal);
+		// Files running code leaves behind (`__pycache__`) are not the attempt's work (24 Nov 2026): a verified branch
+		// committed six .pyc files, and its reviewer said it would not merge it.
+		await git(worktree, ["add", "-A", "--", ".", ...GENERATED_PATHSPECS], env, signal);
 		await layOver(worktree, overlay, env, dir, signal);
 		const tree = await git(worktree, ["write-tree"], env, signal);
 		return git(worktree, ["commit-tree", tree, "-p", base, "-m", message], env, signal);

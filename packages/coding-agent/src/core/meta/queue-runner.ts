@@ -119,6 +119,7 @@ import {
 	RunnerNotUsed,
 	type RunRequest,
 	type RunResult,
+	runEnding,
 	runGates,
 	type Task,
 	type TaskEvent,
@@ -1182,9 +1183,7 @@ export class MetaTaskRunner implements TaskRunner {
 			});
 			if (!report.passed) {
 				const failed = report.runs.at(-1);
-				return failed
-					? `\`${failed.command}\` ${failed.timedOut ? "timed out" : `exited ${failed.exitCode ?? "without a code"}`}`
-					: "a command failed";
+				return failed ? `\`${failed.command}\` ${runEnding(failed)}` : "a command failed";
 			}
 		}
 		return undefined;

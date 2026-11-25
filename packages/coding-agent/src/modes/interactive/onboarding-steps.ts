@@ -87,7 +87,7 @@ export const API_KEY_ROW = { label: "API key", detail: "bills your platform acco
  */
 export function firstRunPutOffLine(
 	modelReady: boolean,
-	relayModels: "off" | "ready" | "needs-credits" = "off",
+	relayModels: "off" | "ready" | "needs-credits" | "no-answer" = "off",
 ): string {
 	return modelReady
 		? "Setup closed. Your AI is connected, so start typing."

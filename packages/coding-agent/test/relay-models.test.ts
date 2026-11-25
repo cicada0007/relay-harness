@@ -57,6 +57,7 @@ import {
 	type RelayModelsState,
 	refreshRelayRoster,
 	relayModelsKnownOn,
+	relayModelsReadiness,
 	relayModelsState,
 	relayRosterCachePath,
 } from "../src/core/relay-models/roster.js";
@@ -119,7 +120,11 @@ describe("when Relay models are offered", () => {
 		expect(relayModelsState({ agentDir, env: {} })).toEqual({
 			on: false,
 			why: "Relay's model service has not answered this machine yet",
+			pending: true,
 		});
+		// Not answered yet is not "off": nothing may tell a signed-in person there is no AI (25 Nov 2026).
+		expect(relayModelsReadiness(relayModelsState({ agentDir, env: {} }))).toBe("no-answer");
+		expect(relayModelsReadiness(relayModelsState({ agentDir, env: { RELAY_MODELS: "0" } }))).toBe("off");
 		const state = relayModelsState({ agentDir, env: { RELAY_MODELS: "1" } });
 		expect(state).toMatchObject({ on: true, source: "built-in", plan: "pro" });
 		expect(state.on && state.models.map((model) => model.slug)).toHaveLength(10);

@@ -610,6 +610,9 @@ relay_install_method="${RELAY_INSTALL_METHOD:-auto}"
 relay_binary_platform_name=
 relay_method=npm
 relay_binary_fallback_note=
+# Set when installing Node.js for the npm path uses sudo (apt, apk, or libstdc++ for the musl build): the header then
+# says so instead of "no sudo".
+relay_node_sudo=0
 
 # Whether this is a CI job: nobody is there to ask, and the PATH is the job's own business.
 relay_is_ci() {
@@ -893,11 +896,19 @@ relay_header_phase() {
 		printf '%sInstalled%s%s · 5 of 5 · %s%s' "$relay_c_white" "$relay_c_reset" "$relay_c_dim" "$relay_done_elapsed" "$relay_c_reset"
 		return
 	fi
-	relay_hp_step=1
+	# The step in progress: the one running, else (between two steps) the first one not done yet. Never a step that
+	# finished: drawn between "✓ Verified checksum" and step 4 starting, the header used to fall back to "step 1".
+	relay_hp_step=
+	relay_hp_next=
 	for relay_hp_i in 1 2 3 4 5; do
 		eval "relay_hp_state=\$relay_st_$relay_hp_i"
-		[ "$relay_hp_state" = running ] && relay_hp_step="$relay_hp_i"
+		case "$relay_hp_state" in
+			running) [ -n "$relay_hp_step" ] || relay_hp_step="$relay_hp_i" ;;
+			done) ;;
+			*) [ -n "$relay_hp_next" ] || relay_hp_next="$relay_hp_i" ;;
+		esac
 	done
+	relay_hp_step="${relay_hp_step:-${relay_hp_next:-5}}"
 	relay_hp_secs=0
 	if [ -n "${relay_install_started_ds:-}" ]; then
 		relay_hp_secs=$((($(relay_now_ds) - relay_install_started_ds) / 10))
@@ -906,10 +917,13 @@ relay_header_phase() {
 }
 
 # The header's third row: "one native binary · no sudo · nothing sent" when the native build is going in and the
-# terminal has room for it (O01), "no sudo · nothing sent" otherwise.
+# terminal has room for it (O01), "sudo for Node.js only · nothing sent" when installing Node.js for npm uses sudo,
+# "no sudo · nothing sent" otherwise.
 relay_header_promise() {
 	relay_capsule_span
-	if [ "$relay_method" = binary ] && [ "$relay_screen_cols" -gt $(($(relay_capsule_label_col) + 42)) ]; then
+	if [ "$relay_node_sudo" = 1 ]; then
+		printf 'sudo for Node.js only · nothing sent'
+	elif [ "$relay_method" = binary ] && [ "$relay_screen_cols" -gt $(($(relay_capsule_label_col) + 42)) ]; then
 		printf 'one native binary · no sudo · nothing sent'
 	else
 		printf 'no sudo · nothing sent'
@@ -1354,10 +1368,21 @@ relay_install_node_inline() {
 		homebrew) relay_in_label="Homebrew" ;;
 		apt) relay_in_label="apt" ;;
 		apk) relay_in_label="apk" ;;
+		musl) relay_in_label="the musl build from unofficial-builds.nodejs.org" ;;
+		none)
+			# Stops before anything is downloaded: no Node.js that runs here can be installed for this machine.
+			relay_count_step=INSTALL_NODE_MISSING
+			relay_stop 1 "" "$(relay_x "stopped · relay needs Node.js $relay_min_node or newer, and there is none to install for $(relay_linux_name) on $(relay_os_arch)")" \
+				"  cause: $(relay_node_offered_text)" \
+				"$(relay_nothing "nothing was downloaded or installed" "$(relay_untouched)")" \
+				"  next: install Node.js $relay_min_node or newer yourself, then run the same command again"
+			;;
 		*) relay_in_method=standalone; relay_in_label="standalone Node.js" ;;
 	esac
 	relay_node_install_attempted=1
 	if node_install_needs_sudo "$relay_in_method"; then
+		# The header's "no sudo" is about relay itself; this install of Node.js does use sudo, so the header says so.
+		relay_node_sudo=1
 		if [ "$relay_live" != 1 ] || ! ( : <>/dev/tty ) 2>/dev/null; then
 			relay_count_step=INSTALL_NODE_MISSING
 			relay_stop 1 "" "$(relay_x "stopped · relay needs Node.js $relay_min_node or newer, and installing it with $relay_in_label needs sudo")" \
@@ -1366,8 +1391,14 @@ relay_install_node_inline() {
 				"  next: install Node.js $relay_min_node or newer, then run the same command again"
 		fi
 		relay_live_clear
-		printf 'Relay needs Node.js %s or newer. Installing it with %s needs your password (sudo); nothing else will ask.\n' \
-			"$relay_min_node" "$relay_in_label"
+		if [ "$relay_in_method" = musl ]; then
+			printf 'Relay needs Node.js %s or newer, which %s does not have. It installs the Node.js musl build into %s;\n' \
+				"$relay_min_node" "$(relay_linux_name)" "$(relay_display_path "$(node_standalone_base_dir)")"
+			printf 'adding libstdc++, which that needs, with apk needs your password (sudo); nothing else will ask.\n'
+		else
+			printf 'Relay needs Node.js %s or newer. Installing it with %s needs your password (sudo); nothing else will ask.\n' \
+				"$relay_min_node" "$relay_in_label"
+		fi
 		sudo -v </dev/tty
 		relay_live_start
 	fi
@@ -1381,24 +1412,30 @@ relay_install_node_inline() {
 		relay_count_step=INSTALL_NODE_MISSING
 		relay_in_tail=$(tail -n 6 "$relay_in_dir/output" 2>/dev/null | sed 's/^/    /')
 		rm -rf "$relay_in_dir"
+		relay_in_cause="$relay_in_label on this machine, not Relay"
+		[ "$relay_in_method" = musl ] && relay_in_cause="the Node.js download or apk on this machine, not Relay"
 		relay_stop 1 "" "$(relay_x "stopped · installing Node.js with $relay_in_label failed (exit $relay_in_status)")" \
-			"  cause: $relay_in_label on this machine, not Relay" \
+			"  cause: $relay_in_cause" \
 			"$relay_in_tail" \
 			"  nothing else was installed · $(relay_untouched)" \
-			"  next: install Node.js $relay_min_node or newer yourself, then run the same command again"
+			"  next: install Node.js $relay_min_node or newer yourself$(relay_alpine_hint), then run the same command again"
 	fi
 	rm -rf "$relay_in_dir"
-	if [ "$relay_in_method" = standalone ]; then
+	if [ "$relay_in_method" = standalone ] || [ "$relay_in_method" = musl ]; then
 		load_standalone_node
 		RELAY_NODE_INSTALLED_STANDALONE=1
 	fi
 	hash -r 2>/dev/null || :
 	if ! relay_node_ready; then
+		# The Node.js that was installed is first on this shell's PATH, so a new terminal would not do better: say what
+		# it printed instead.
 		relay_count_step=INSTALL_NODE_MISSING
-		relay_stop 1 "" "$(relay_x "stopped · Node.js was installed with $relay_in_label, but this shell still can't run Node.js $relay_min_node or newer")" \
+		relay_in_said=$(node --version 2>&1 </dev/null | tail -n 3 | sed 's/^/    node --version: /' || :)
+		relay_stop 1 "" "$(relay_x "stopped · Node.js was installed with $relay_in_label, but it can't run Node.js $relay_min_node or newer here")" \
 			"  cause: the Node.js on this machine, not Relay" \
+			"${relay_in_said:-    node --version: no node on PATH}" \
 			"  nothing else was installed · $(relay_untouched)" \
-			"  next: open a new terminal and run the same command again"
+			"  next: install Node.js $relay_min_node or newer yourself$(relay_alpine_hint), then run the same command again"
 	fi
 	relay_os_line="$relay_os_line · Node.js $(relay_node_version) (installed with $relay_in_label)"
 }
@@ -1424,6 +1461,15 @@ relay_path_step() {
 	relay_pl_5="Add $relay_ps_where to PATH in $relay_profile_display"
 	relay_path_paren=
 	if original_relay_path=$(resolve_relay_with_original_path) && [ "$original_relay_path" -ef "$relay_installed_bin" ]; then
+		# An earlier installer's line at the end of ~/.bashrc is found by this terminal but not by `ssh host relay`,
+		# `bash -lc relay` or cron: in a terminal, it moves to the top. Nothing else changes.
+		if [ "$relay_live" = 1 ] && profile=$(detect_shell_profile) && [ "$profile" = "${HOME:-/nonexistent}/.bashrc" ] &&
+			[ -f "$profile" ] && relay_ap_has_block_in "$profile" &&
+			[ "$(sed -n 2p "$profile")" != "$(relay_path_line)" ]; then
+			relay_add_path_lines "$profile"
+			relay_path_step_wrote
+			return 0
+		fi
 		relay_step_set 5 done "PATH already finds $relay_cmd" " · nothing changed"
 		[ "$relay_plain" = 1 ] && relay_say "PATH already finds $relay_cmd · nothing changed"
 		relay_path_head="PATH already finds $relay_cmd"
@@ -1455,19 +1501,28 @@ relay_path_step() {
 		relay_path_paren="(add the line below)"
 		return 0
 	fi
-	if shell_profile_has_relay_path "$profile"; then
+	relay_add_path_lines "$profile"
+	if [ "$relay_ap_count" = 0 ]; then
 		relay_step_set 5 done "PATH line already in $relay_profile_display"
 		relay_path_head="PATH line already in $relay_profile_display"
 		return 0
 	fi
-	mkdir -p "$(dirname "$profile")"
-	{
-		printf '\n# %s\n' "$relay_path_comment"
-		printf '%s\n' "$(relay_path_line)"
-	} >>"$profile"
-	relay_step_set 5 done "Added $relay_ps_where to PATH in $relay_profile_display" " · 1 line"
-	relay_path_head="PATH added to $relay_profile_display"
-	relay_path_paren="(1 line)"
+	relay_path_step_wrote
+}
+
+# Step 5's line and the summary's PATH row once relay_add_path_lines changed a file.
+relay_path_step_wrote() {
+	if [ "$relay_ap_verb" = Moved ]; then
+		relay_step_set 5 done "Moved the PATH line to the top of $relay_ap_changed" " · so every bash finds $relay_cmd"
+		relay_path_head="PATH line moved to the top of $relay_ap_changed"
+		relay_path_paren=
+		return 0
+	fi
+	relay_ap_lines="1 line"
+	[ "$relay_ap_count" -gt 1 ] && relay_ap_lines="$relay_ap_count lines"
+	relay_step_set 5 done "Added $relay_ps_where to PATH in $relay_ap_changed" " · $relay_ap_lines"
+	relay_path_head="PATH added to $relay_ap_changed"
+	relay_path_paren="($relay_ap_lines)"
 }
 
 # ── The summary the block collapses to (O01), and what comes next (O03) ──
@@ -2146,6 +2201,8 @@ relay_binary_fallback() {
 	relay_sl_5="Add relay to PATH in $relay_profile_display"
 	relay_pl_4="$relay_sl_4"
 	relay_pl_5="$relay_sl_5"
+	# The download waits while Node.js is checked (and installed) on step 1, so the header and the list show step 1.
+	relay_step_set 2 pending "$relay_pl_2"
 	# The Node checks keep their own `version`; the release's is put back after them.
 	relay_bf_version="$1"
 	relay_node_step
@@ -3081,6 +3138,13 @@ install_node_npm_interactive() {
 		apt) label="apt" ;;
 		apk) label="apk" ;;
 		standalone) label="standalone Node.js" ;;
+		musl) label="the musl build from unofficial-builds.nodejs.org" ;;
+		none)
+			printf 'Relay needs Node.js %s or newer: %s, and there is no Node.js build for %s to install.\n' \
+				"$relay_min_node" "$(relay_node_offered_text)" "$(uname -m)"
+			printf 'Install Node.js %s or newer yourself, then run this installer again.\n' "$relay_min_node"
+			return 1
+			;;
 		*)
 			method=standalone
 			label="standalone Node.js"
@@ -3139,6 +3203,14 @@ detect_node_install_method() {
 				printf 'apt'
 			elif command -v apk >/dev/null 2>&1 && apk_node_candidate_is_new_enough; then
 				printf 'apk'
+			elif relay_is_musl; then
+				# nodejs.org's own Linux builds need glibc and cannot run here (Alpine 3.20: "No such file or directory").
+				# The Node.js project's musl build does, for x64 and arm64; anything else has no Node.js Relay can install.
+				if node_musl_arch >/dev/null; then
+					printf 'musl'
+				else
+					printf 'none'
+				fi
 			else
 				printf 'standalone'
 			fi
@@ -3155,8 +3227,62 @@ apt_node_candidate_is_new_enough() {
 }
 
 apk_node_candidate_is_new_enough() {
-	version=$(apk search -x nodejs 2>/dev/null | awk -F- '/^nodejs-/ { print $2; exit }')
+	version=$(apk_node_candidate_version)
 	[ -n "$version" ] && node_version_string_is_new_enough "$version"
+}
+
+# The nodejs version apk would install ("20.15.1" on Alpine 3.20), or nothing. A machine whose package index was never
+# downloaded (a fresh container, or packages added with --no-cache) has no local index, and an account that is not
+# root cannot write one, so then apk reads the index over the network without keeping it.
+apk_node_candidate_version() {
+	apk_node_found=$(apk search -x nodejs 2>/dev/null | sed -n 's/^nodejs-\([0-9][0-9.]*\)-r[0-9]*$/\1/p' | sed -n 1p)
+	if [ -z "$apk_node_found" ]; then
+		apk_node_found=$(apk --no-cache search -x nodejs 2>/dev/null | sed -n 's/^nodejs-\([0-9][0-9.]*\)-r[0-9]*$/\1/p' | sed -n 1p)
+	fi
+	printf '%s' "$apk_node_found"
+}
+
+# The CPU name of the Node.js project's musl builds for this machine (x64 or arm64), or a failure when there is none.
+node_musl_arch() {
+	case "$(uname -m)" in
+		x86_64|amd64) printf 'x64' ;;
+		arm64|aarch64) printf 'arm64' ;;
+		*) return 1 ;;
+	esac
+}
+
+# Whether the C++ runtime the musl build of Node.js links against is here (Alpine leaves it out of its base image).
+node_musl_has_libstdcxx() {
+	for node_musl_lib in /usr/lib/libstdc++.so.6 /lib/libstdc++.so.6 /usr/local/lib/libstdc++.so.6; do
+		[ -e "$node_musl_lib" ] && return 0
+	done
+	return 1
+}
+
+# "Alpine Linux 3.20", or "this Linux" when /etc/os-release does not say.
+relay_linux_name() {
+	relay_ln_name=$( (. /etc/os-release 2>/dev/null && printf '%s %s' "${NAME:-}" "${VERSION_ID:-}") 2>/dev/null || :)
+	relay_ln_name=$(printf '%s' "$relay_ln_name" | sed 's/^ *//; s/ *$//')
+	printf '%s' "${relay_ln_name:-this Linux}"
+}
+
+# What Node.js this machine's packages offer, for a stop: "Alpine Linux 3.20.3 offers Node.js 20.15.1 (apk)".
+relay_node_offered_text() {
+	relay_no_version=
+	if command -v apk >/dev/null 2>&1; then
+		relay_no_version=$(apk_node_candidate_version)
+	fi
+	if [ -n "$relay_no_version" ]; then
+		printf '%s offers Node.js %s (apk), older than %s' "$(relay_linux_name)" "$relay_no_version" "$relay_min_node"
+	else
+		printf '%s offers no Node.js %s or newer' "$(relay_linux_name)" "$relay_min_node"
+	fi
+}
+
+# On Alpine, where Node.js 22 comes from: " (Alpine 3.21 and newer have it: apk add nodejs npm)"; nothing elsewhere.
+relay_alpine_hint() {
+	[ -f /etc/alpine-release ] || return 0
+	printf ' (Alpine 3.21 and newer have it: apk add nodejs npm)'
 }
 
 node_version_string_is_new_enough() {
@@ -3200,7 +3326,7 @@ install_node_npm() {
 			"Installing Node.js and npm" \
 			"Using $label." \
 			run_node_install_method "$method"
-		if [ "$method" = standalone ]; then
+		if [ "$method" = standalone ] || [ "$method" = musl ]; then
 			load_standalone_node
 			RELAY_NODE_INSTALLED_STANDALONE=1
 		fi
@@ -3226,7 +3352,7 @@ Preparing Relay setup."
 			run_node_install_method "$method"
 	fi
 
-	if [ "$method" = standalone ]; then
+	if [ "$method" = standalone ] || [ "$method" = musl ]; then
 		load_standalone_node
 		RELAY_NODE_INSTALLED_STANDALONE=1
 	fi
@@ -3252,6 +3378,10 @@ node_install_needs_sudo() {
 			command -v xz >/dev/null 2>&1 && return 1
 			command -v apt-get >/dev/null 2>&1 || command -v apk >/dev/null 2>&1
 			;;
+		musl)
+			# Only for libstdc++, with apk; Node.js itself goes into a folder this account owns.
+			! node_musl_has_libstdcxx && command -v apk >/dev/null 2>&1
+			;;
 		*)
 			return 1
 			;;
@@ -3276,6 +3406,7 @@ run_node_install_method() {
 		apt) install_node_with_apt ;;
 		apk) install_node_with_apk ;;
 		standalone) install_node_standalone ;;
+		musl) install_node_musl ;;
 	esac
 }
 
@@ -3350,6 +3481,76 @@ install_node_standalone() {
 	rm -rf "$node_dir"
 	printf 'Extracting Node.js to %s\n' "$node_dir"
 	tar -xf "$node_tmp_dir/$node_file" -C "$node_base_dir"
+	rm -f "$node_base_dir/current"
+	ln -s "$node_dir" "$node_base_dir/current"
+	rm -rf "$node_tmp_dir"
+	printf 'Node.js installed at %s\n' "$node_dir"
+}
+
+# Node.js 22 for a musl Linux (Alpine): the Node.js project's musl build from unofficial-builds.nodejs.org, checked
+# against that release's SHASUMS256.txt like the nodejs.org download above, into the same folder this account owns.
+# nodejs.org's own Linux builds need glibc, so they are never used here. The build links libstdc++, which Alpine's
+# base image leaves out: apk adds it (the one step that needs sudo).
+install_node_musl() {
+	node_arch=$(node_musl_arch) || {
+		printf 'There is no musl build of Node.js for %s.\n' "$(uname -m)"
+		return 1
+	}
+	node_dist_base="https://unofficial-builds.nodejs.org/download/release"
+	node_base_dir=$(node_standalone_base_dir)
+	node_tmp_dir=$(create_temp_dir)
+	mkdir -p "$node_tmp_dir" "$node_base_dir"
+
+	printf 'Finding the newest Node.js 22 musl build for %s\n' "$node_arch"
+	curl -fsSL "$node_dist_base/index.json" -o "$node_tmp_dir/index.json" || {
+		printf 'Could not read %s/index.json\n' "$node_dist_base"
+		rm -rf "$node_tmp_dir"
+		return 1
+	}
+	# One release per line, newest first: the first v22 that lists this machine's musl build.
+	node_version=$(awk -v want="\"linux-$node_arch-musl\"" '
+		index($0, "\"version\":\"v22.") && index($0, want) { sub(/.*"version":"/, ""); sub(/".*/, ""); print; exit }
+	' "$node_tmp_dir/index.json")
+	case "$node_version" in
+		v22.[0-9]*.[0-9]*) ;;
+		*)
+			printf 'unofficial-builds.nodejs.org lists no Node.js 22 musl build for %s.\n' "$node_arch"
+			rm -rf "$node_tmp_dir"
+			return 1
+			;;
+	esac
+	case "$node_version" in
+		*[!v0-9.]*)
+			printf 'Unexpected Node.js version in the release list: %s\n' "$node_version"
+			rm -rf "$node_tmp_dir"
+			return 1
+			;;
+	esac
+	if ! node_version_string_is_new_enough "$node_version"; then
+		printf 'The newest Node.js 22 musl build is %s, older than the %s Relay needs.\n' "$node_version" "$relay_min_node"
+		rm -rf "$node_tmp_dir"
+		return 1
+	fi
+	node_file="node-$node_version-linux-$node_arch-musl.tar.gz"
+	curl -fsSL "$node_dist_base/$node_version/SHASUMS256.txt" -o "$node_tmp_dir/SHASUMS256.txt"
+	if ! awk -v file="$node_file" '$2 == file { found = 1 } END { exit found ? 0 : 1 }' "$node_tmp_dir/SHASUMS256.txt"; then
+		printf '%s is not in its release'"'"'s SHASUMS256.txt.\n' "$node_file"
+		rm -rf "$node_tmp_dir"
+		return 1
+	fi
+
+	printf 'Downloading Node.js %s\n' "${node_file%.tar.gz}"
+	curl -fsSL "$node_dist_base/$node_version/$node_file" -o "$node_tmp_dir/$node_file"
+	verify_node_standalone_download "$node_tmp_dir" "$node_file"
+	if ! node_musl_has_libstdcxx; then
+		printf 'Installing libstdc++, which Node.js needs, with apk\n'
+		run_with_sudo apk add --update-cache libstdc++
+	fi
+
+	node_dir="$node_base_dir/${node_file%.tar.gz}"
+	rm -rf "$node_dir"
+	printf 'Extracting Node.js to %s\n' "$node_dir"
+	tar -xzf "$node_tmp_dir/$node_file" -C "$node_base_dir"
 	rm -f "$node_base_dir/current"
 	ln -s "$node_dir" "$node_base_dir/current"
 	rm -rf "$node_tmp_dir"
@@ -3511,15 +3712,13 @@ configure_relay_path_quietly() {
 		print_relay_path_manual_instructions
 		return 0
 	}
-	if shell_profile_has_relay_path "$profile"; then
+	relay_add_path_lines "$profile"
+	if [ "$relay_ap_count" = 0 ]; then
 		relay_step_done "Your PATH line for Relay is already in $(relay_display_path "$profile")"
+	elif [ "$relay_ap_verb" = Moved ]; then
+		relay_step_done "Moved your PATH line for Relay to the top of $relay_ap_changed"
 	else
-		mkdir -p "$(dirname "$profile")"
-		{
-			printf '\n# %s\n' "$relay_path_comment"
-			printf '%s\n' "$(relay_path_line)"
-		} >>"$profile"
-		relay_step_done "Added Relay to your PATH in $(relay_display_path "$profile")"
+		relay_step_done "Added Relay to your PATH in $relay_ap_changed"
 	fi
 	print_retired_alias_note
 	print_relay_claude_plan_reminder
@@ -3573,9 +3772,127 @@ shell_profile_has_relay_path() {
 	[ -f "$profile" ] && grep -F "$relay_path_bin" "$profile" >/dev/null 2>&1
 }
 
+# Writes the PATH line ("# <comment>" then the export) where the shell reads it, once. Leaves which files changed in
+# relay_ap_changed ("~/.bashrc and ~/.profile"), how many in relay_ap_count (0: it was all there already), and
+# relay_ap_verb: "Added", or "Moved" when the only change was moving an earlier line to the top of ~/.bashrc.
+#
+# bash: Debian's and Ubuntu's ~/.bashrc begin with "case $- in *i*) ;; *) return;; esac", so a line at its end never
+# runs for `ssh host relay`, `bash -lc relay`, cron or CI. The line goes at the top of ~/.bashrc instead, above that
+# check (an earlier installer's line at the end is moved there), and into the file bash reads for login shells
+# (~/.bash_profile, else ~/.bash_login, else ~/.profile) unless that file reads ~/.bashrc itself. ~/.bash_profile is
+# never created: bash would stop reading ~/.profile. zsh and every other shell: appended to the profile, as before.
+#   $1 the profile
+relay_add_path_lines() {
+	relay_ap_changed=
+	relay_ap_count=0
+	relay_ap_verb=Added
+	relay_ap_comment="# $relay_path_comment"
+	relay_ap_export=$(relay_path_line)
+	if [ -n "${HOME:-}" ] && [ "$1" = "$HOME/.bashrc" ]; then
+		relay_add_path_bashrc "$1"
+		relay_add_path_bash_login
+		return 0
+	fi
+	shell_profile_has_relay_path "$1" && return 0
+	mkdir -p "$(dirname "$1")"
+	printf '\n%s\n%s\n' "$relay_ap_comment" "$relay_ap_export" >>"$1"
+	relay_ap_note "$1"
+}
+
+relay_ap_note() {
+	relay_ap_count=$((relay_ap_count + 1))
+	relay_ap_changed="${relay_ap_changed:+$relay_ap_changed and }$(relay_display_path "$1")"
+}
+
+# The line at the top of ~/.bashrc, then a blank line, then the file as it was.   $1 ~/.bashrc
+relay_add_path_bashrc() {
+	if [ -f "$1" ] && [ "$(sed -n 1p "$1")" = "$relay_ap_comment" ] && [ "$(sed -n 2p "$1")" = "$relay_ap_export" ]; then
+		return 0
+	fi
+	relay_ap_moved=0
+	if shell_profile_has_relay_path "$1"; then
+		# The person's own line for this folder stays as it is; only the installer's own (its comment, then its export)
+		# moves to the top.
+		relay_ap_has_block "$1" || return 0
+		relay_ap_moved=1
+	fi
+	relay_ap_tmp="$1.relay-path.$$"
+	{
+		printf '%s\n%s\n' "$relay_ap_comment" "$relay_ap_export"
+		if [ -s "$1" ]; then
+			printf '\n'
+			relay_ap_without_block "$1"
+		fi
+	} >"$relay_ap_tmp" || {
+		rm -f "$relay_ap_tmp"
+		return 1
+	}
+	# Written through, not renamed over: a ~/.bashrc that is a link to a dotfiles repository stays a link.
+	cat "$relay_ap_tmp" >"$1"
+	rm -f "$relay_ap_tmp"
+	[ "$relay_ap_moved" = 1 ] && relay_ap_verb=Moved
+	relay_ap_note "$1"
+}
+
+# relay_ap_has_block, for a caller that has not set the comment and the line yet.   $1 the file
+relay_ap_has_block_in() {
+	relay_ap_comment="# $relay_path_comment"
+	relay_ap_export=$(relay_path_line)
+	relay_ap_has_block "$1"
+}
+
+# Whether the file holds the installer's own block for this folder: its comment line, then its export line.
+relay_ap_has_block() {
+	relay_ap_c="$relay_ap_comment" relay_ap_e="$relay_ap_export" awk '
+		prev == ENVIRON["relay_ap_c"] && $0 == ENVIRON["relay_ap_e"] { found = 1 }
+		{ prev = $0 }
+		END { exit found ? 0 : 1 }
+	' "$1"
+}
+
+# The file without the installer's own block for this folder (and the blank line above it).
+relay_ap_without_block() {
+	relay_ap_c="$relay_ap_comment" relay_ap_e="$relay_ap_export" awk '
+		{ line[NR] = $0 }
+		END {
+			for (i = 1; i < NR; i++) {
+				if (line[i] == ENVIRON["relay_ap_c"] && line[i + 1] == ENVIRON["relay_ap_e"]) {
+					drop[i] = 1; drop[i + 1] = 1
+					if (i > 1 && line[i - 1] == "") drop[i - 1] = 1
+				}
+			}
+			for (i = 1; i <= NR; i++) if (!drop[i]) print line[i]
+		}
+	' "$1"
+}
+
+# Login shells (`bash -l`, a new Terminal tab on a Mac) read the first of these that exists, and not ~/.bashrc.
+relay_add_path_bash_login() {
+	relay_ap_login=
+	for relay_ap_try in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+		if [ -f "$relay_ap_try" ]; then
+			relay_ap_login="$relay_ap_try"
+			break
+		fi
+	done
+	if [ -z "$relay_ap_login" ]; then
+		# None: ~/.profile, which bash reads only when there is no ~/.bash_profile or ~/.bash_login.
+		relay_ap_login="$HOME/.profile"
+		printf '%s\n%s\n' "$relay_ap_comment" "$relay_ap_export" >"$relay_ap_login"
+		relay_ap_verb=Added
+		relay_ap_note "$relay_ap_login"
+		return 0
+	fi
+	shell_profile_has_relay_path "$relay_ap_login" && return 0
+	# It reads ~/.bashrc (Debian's and Ubuntu's ~/.profile do), whose first line is now this one.
+	grep -E '^[^#]*(\.|source)[[:space:]]+[^#]*\.bashrc' "$relay_ap_login" >/dev/null 2>&1 && return 0
+	printf '\n%s\n%s\n' "$relay_ap_comment" "$relay_ap_export" >>"$relay_ap_login"
+	relay_ap_verb=Added
+	relay_ap_note "$relay_ap_login"
+}
+
 prompt_add_relay_path() {
 	profile="$1"
-	path_line=$(relay_path_line)
 
 	if ! relay_prompt_yes_no \
 		"Add $relay_path_label to your PATH?" \
@@ -3589,15 +3906,11 @@ prompt_add_relay_path() {
 		return 0
 	fi
 
-	mkdir -p "$(dirname "$profile")"
-	{
-		printf '\n# %s\n' "$relay_path_comment"
-		printf '%s\n' "$path_line"
-	} >>"$profile"
+	relay_add_path_lines "$profile"
 	if [ "$relay_screen_enabled" = 1 ]; then
 		relay_screen "Relay installed" "" "Run: $(relay_source_profile_command "$profile")" ""
 	else
-		printf 'Added %s to %s.\n' "$relay_path_bin" "$profile"
+		printf 'Added %s to %s.\n' "$relay_path_bin" "${relay_ap_changed:-$profile}"
 		printf 'Restart your shell or run: %s\n' "$(relay_source_profile_command "$profile")"
 	fi
 }
@@ -4178,7 +4491,7 @@ confirm_kernel_runtime_setup() {
 
 	if relay_prompt_yes_no \
 		"Prepare Python runtime now?" \
-		"Installs uv, Python 3.11, and the Relay runtime." \
+		"Installs uv, Python 3.11 and the Relay runtime in ~/.relay." \
 		"Prepare? [Y/n]"; then
 		relay_bootstrap_kernel_on_install=1
 		return

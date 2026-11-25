@@ -1245,7 +1245,7 @@ export class QueueTaskRunner implements TaskRunner {
 		});
 		this.options.log?.(
 			answer.error
-				? `${task.id}: the request check could not be used: ${answer.error}`
+				? `${task.id}: the request check was skipped: ${requestCheckErrorWords(answer.error)}`
 				: unmet.length > 0
 					? `${task.id}: the request check found ${unmet.length} detail${unmet.length === 1 ? "" : "s"} the changes may not meet`
 					: `${task.id}: the request check found every stated detail met`,
@@ -1666,4 +1666,15 @@ function formatUsd(value: number): string {
 /** How a turn's message ended, when it is the model's. */
 function stopReasonOf(message: { role: string }): string | undefined {
 	return message.role === "assistant" ? (message as AssistantMessage).stopReason : undefined;
+}
+
+/**
+ * Why the request check could not be used, in words for the person reading the log (24 Nov 2026): a customer read "its
+ * answer failed the check twice: The answer holds no JSON object." The model's malformed answer is Relay's problem, and
+ * the task is still held to Relay's other checks.
+ */
+export function requestCheckErrorWords(error: string): string {
+	return /JSON|failed the check|could not be read|schema/iu.test(error)
+		? "its model did not answer in a form Relay could read; the task is still held to Relay's other checks"
+		: error;
 }

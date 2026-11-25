@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { GENERATED_PATHSPECS } from "./generated-paths.js";
 
 const execFileAsync = promisify(execFile);
 const MAX_BUFFER = 64 * 1024 * 1024;
@@ -153,14 +154,15 @@ export async function filesSetupLeft(worktree: string): Promise<Map<string, stri
 
 /**
  * Commits everything in a supervisor-owned worktree. Returns the commit sha, or undefined when there was nothing to
- * commit. Files in `leaveOut` (from `filesSetupLeft`) stay out while their content is still what setup left.
+ * commit. Files in `leaveOut` (from `filesSetupLeft`) stay out while their content is still what setup left, and so do
+ * the files running code leaves behind (`__pycache__`, `.pytest_cache`: `GENERATED_PATHSPECS`, 24 Nov 2026).
  */
 export async function commitAll(
 	worktree: string,
 	message: string,
 	leaveOut?: ReadonlyMap<string, string>,
 ): Promise<string | undefined> {
-	await git(worktree, ["add", "-A"]);
+	await git(worktree, ["add", "-A", "--", ".", ...GENERATED_PATHSPECS]);
 	for (const [path, hash] of leaveOut ?? []) {
 		const now = await git(worktree, ["hash-object", "--", path]).catch(() => undefined);
 		if (now === hash) await git(worktree, ["reset", "-q", "--", path]).catch(() => undefined);

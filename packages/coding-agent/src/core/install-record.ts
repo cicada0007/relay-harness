@@ -1,14 +1,14 @@
 /**
- * What Relay installed outside its own folders, so `relay uninstall` removes exactly that and nothing else.
+ * What an earlier Relay installed outside its own folders, so `relay uninstall` removes exactly that and nothing else.
  *
- * Relay's Python runtime needs uv. When uv is missing, Relay runs uv's own installer, which puts uv in ~/.local/bin and
- * adds a line to the shell profiles, and then asks uv for Python 3.11. None of that was written down, so nothing could
- * tell Relay's uv from one the person installed. This record, `~/.relay/installed-by-relay.json`, keeps the files uv's
- * installer created, the lines it added and the Python folders Relay's uv created. A uv or Python that was there
- * before is never in it (24 Oct 2026, the customer-journey plan).
+ * Until 25 Nov 2026 Relay ran uv's installer with its defaults when uv was missing, which put uv in ~/.local/bin and
+ * added a line to the shell profiles, and uv then put Python 3.11 in ~/.local/share/uv. Releases from 24 Oct 2026 wrote
+ * what they created to `~/.relay/installed-by-relay.json`: the files uv's installer created, the lines it added and the
+ * Python folders Relay's uv created. A uv or Python that was there before is never in it. Relay now keeps
+ * uv and its Python inside ~/.relay/agent/uv and writes nothing outside it, so this record is only read.
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CONFIG_DIR_NAME } from "../config.js";
@@ -49,46 +49,6 @@ export function shellProfileFiles(home: string = os.homedir(), env: NodeJS.Proce
 	return files;
 }
 
-/** The files uv's installer creates, for this home. */
-export function uvInstallerFiles(home: string = os.homedir(), env: NodeJS.ProcessEnv = process.env): string[] {
-	const bin = env.XDG_BIN_HOME || path.join(home, ".local", "bin");
-	const exe = process.platform === "win32" ? ".exe" : "";
-	const files = [`uv${exe}`, `uvx${exe}`, "env", "env.fish"].map((name) => path.join(bin, name));
-	files.push(path.join(env.XDG_CONFIG_HOME || path.join(home, ".config"), "uv", "uv-receipt.json"));
-	return files;
-}
-
-/** uv's cache folder, for this home. */
-export function uvCacheDir(home: string = os.homedir(), env: NodeJS.ProcessEnv = process.env): string {
-	return env.UV_CACHE_DIR || path.join(env.XDG_CACHE_HOME || path.join(home, ".cache"), "uv");
-}
-
-export type FileSnapshot = Map<string, string | undefined>;
-
-export function snapshotFiles(files: readonly string[]): FileSnapshot {
-	const snapshot: FileSnapshot = new Map();
-	for (const file of files) {
-		try {
-			snapshot.set(file, readFileSync(file, "utf8"));
-		} catch {
-			snapshot.set(file, undefined);
-		}
-	}
-	return snapshot;
-}
-
-/** What was added to each file between two snapshots: appended text, or the whole of a file that is new. */
-export function addedText(before: FileSnapshot, after: FileSnapshot): ProfileLine[] {
-	const added: ProfileLine[] = [];
-	for (const [file, now] of after) {
-		const was = before.get(file);
-		if (now === undefined || now === was) continue;
-		if (was === undefined) added.push({ file, text: now });
-		else if (now.startsWith(was)) added.push({ file, text: now.slice(was.length) });
-	}
-	return added.filter((line) => line.text.trim().length > 0);
-}
-
 export function installRecordPath(home: string = os.homedir()): string {
 	return path.join(home, CONFIG_DIR_NAME.split("/")[0]!, "installed-by-relay.json");
 }
@@ -101,26 +61,6 @@ export function readInstallRecord(home: string = os.homedir()): InstallRecord {
 		// No record, or one that cannot be read: nothing is known to be Relay's.
 	}
 	return { version: 1 };
-}
-
-export function updateInstallRecord(change: (record: InstallRecord) => void, home: string = os.homedir()): void {
-	const file = installRecordPath(home);
-	const record = readInstallRecord(home);
-	change(record);
-	mkdirSync(path.dirname(file), { recursive: true });
-	const temp = `${file}.${process.pid}.tmp`;
-	writeFileSync(temp, `${JSON.stringify(record, null, "\t")}\n`, { mode: 0o600 });
-	renameSync(temp, file);
-}
-
-/** The entries of a folder, or none when it is not there. */
-export function listFolder(dir: string): string[] {
-	if (!existsSync(dir)) return [];
-	try {
-		return readdirSync(dir).map((name) => path.join(dir, name));
-	} catch {
-		return [];
-	}
 }
 
 /** A path as a person reads it: under the home folder as ~/... */

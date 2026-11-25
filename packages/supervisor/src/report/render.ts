@@ -1034,6 +1034,7 @@ function pullRequestLabel(url: string, fullName: string | undefined): string {
 
 function describeGate(gate: GateResult): string {
 	if (gate.timedOut) return "timed out";
+	if (gate.noTests) return "ran no tests";
 	return gate.exitCode === 0 ? "passed" : `exited ${gate.exitCode ?? "without a code"}`;
 }
 

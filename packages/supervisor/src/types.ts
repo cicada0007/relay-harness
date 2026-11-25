@@ -56,6 +56,13 @@ export interface GateResult {
 	where?: string;
 	/** Whether the blueprint lists it under `test`. Absent in records that did not say. */
 	test?: boolean;
+	/** It exited 0 but ran no tests ("Ran 0 tests"), so it did not pass (24 Nov 2026). Absent otherwise. */
+	noTests?: true;
+}
+
+/** A recorded check that passed: it exited 0 in time and ran tests if it is a test run (24 Nov 2026). */
+export function gateResultPassed(gate: Pick<GateResult, "exitCode" | "timedOut" | "noTests">): boolean {
+	return gate.exitCode === 0 && !gate.timedOut && gate.noTests !== true;
 }
 
 /** A gate's JUnit output, copied into the run's artifacts (D-45). */

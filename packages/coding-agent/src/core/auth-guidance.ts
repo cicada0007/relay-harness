@@ -31,6 +31,13 @@ export function getProviderLoginHelp(): string {
 	return CONNECT_HINT;
 }
 
+/** Said when the person is signed in but Relay's own models have not answered this machine yet. */
+export const RELAY_MODELS_NO_ANSWER =
+	"Relay's own models have not answered yet. Wait a moment and the chat switches to them, or type /login to connect Claude, ChatGPT or an API key.";
+
+/** Said once when the chat moves onto Relay's own models after they answer late. */
+export const RELAY_MODELS_READY_LINE = "Relay's own models are ready, paid from your credits. Type a task to start.";
+
 /** How every "no AI" message starts, so a message from another process is still known for one. */
 const NO_MODELS_LEAD = "No AI connected yet.";
 
@@ -39,8 +46,10 @@ const NO_MODELS_LEAD = "No AI connected yet.";
  * with no credits, the command that adds some; with credits, /model.
  */
 export function formatNoModelsAvailableMessage(
-	options: { relayModels?: "off" | "ready" | "needs-credits" } = {},
+	options: { relayModels?: "off" | "ready" | "needs-credits" | "no-answer" } = {},
 ): string {
+	// Signed in, and Relay's own models have not answered yet: that is not "no AI" (25 Nov 2026).
+	if (options.relayModels === "no-answer") return RELAY_MODELS_NO_ANSWER;
 	const relay =
 		options.relayModels === "needs-credits"
 			? ` Or use Relay's own models, no key needed: add credits with ${APP_NAME} topup.`

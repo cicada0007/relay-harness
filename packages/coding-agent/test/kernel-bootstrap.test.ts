@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os, { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	DEFAULT_RLM_EXTRA_IMPORT_NAMES,
 	DEFAULT_RLM_EXTRA_UV_ARGS,
 	ensureKernelPython,
+	getKernelUvDir,
 	getKernelVenvDir,
 	type KernelPythonSkill,
 	resolveRuntimeIdentity,
@@ -153,6 +154,8 @@ describe("kernel bootstrap", () => {
 		originalEnv = { ...process.env };
 		tempDir = mkdtempSync(join(tmpdir(), "relay-kernel-bootstrap-"));
 		process.env.HOME = tempDir;
+		// process.env is replaced after each test, so HOME no longer reaches os.homedir(); point it here directly.
+		vi.spyOn(os, "homedir").mockReturnValue(tempDir);
 		process.env.PATH = originalEnv.PATH ?? "";
 		delete process.env.RELAY_KERNEL_PYTHON;
 		delete process.env.RELAY_KERNEL_VENV;
@@ -160,6 +163,7 @@ describe("kernel bootstrap", () => {
 	});
 
 	afterEach(() => {
+		vi.restoreAllMocks();
 		process.env = originalEnv;
 		if (tempDir) {
 			rmSync(tempDir, { recursive: true, force: true });
@@ -225,6 +229,91 @@ describe("kernel bootstrap", () => {
 		expect(progress).toEqual(expect.arrayContaining(["› setting up python kernel (one-time, ~30s)…", "✓ ready"]));
 		expect(stderrWrite).not.toHaveBeenCalledWith(expect.stringContaining("setting up python kernel"));
 		expect(stderrWrite).not.toHaveBeenCalledWith(expect.stringContaining("ready"));
+	});
+
+	it("keeps uv's Python, its links and its cache in Relay's uv folder on every uv call", async () => {
+		const logPath = installFakeUv();
+		const binDir = join(tempDir, "bin");
+		// The fake uv also says which folders each call was given.
+		writeExecutable(
+			join(tempDir, "uv-env-wrapper"),
+			`#!/bin/sh\nprintf "env %s %s %s %s %s\\n" "$UV_PYTHON_INSTALL_DIR" "$UV_PYTHON_BIN_DIR" "$UV_PYTHON_INSTALL_BIN" "$UV_CACHE_DIR" "$UV_PYTHON_PREFERENCE" >> "$UV_LOG"\nexec "${join(binDir, "uv-real")}" "$@"\n`,
+		);
+		writeFileSync(join(binDir, "uv-real"), readFileSync(join(binDir, "uv")));
+		chmodSync(join(binDir, "uv-real"), 0o755);
+		writeFileSync(join(binDir, "uv"), readFileSync(join(tempDir, "uv-env-wrapper")));
+		const venv = join(tempDir, "kernel-venv");
+		process.env.RELAY_KERNEL_VENV = venv;
+		process.env.UV_CACHE_DIR = join(tempDir, "person-cache");
+
+		await expect(ensureKernelPython()).resolves.toBe(join(venv, "bin", "python"));
+
+		const uvDir = join(tempDir, ".relay", "agent", "uv");
+		expect(getKernelUvDir(venv)).toBe(uvDir);
+		const envLines = readFileSync(logPath, "utf8")
+			.split("\n")
+			.filter((line) => line.startsWith("env "));
+		expect(envLines.length).toBeGreaterThanOrEqual(4);
+		for (const line of envLines) {
+			expect(line).toBe(
+				`env ${join(uvDir, "python")} ${join(uvDir, "python-bin")} 0 ${join(uvDir, "cache")} only-managed`,
+			);
+		}
+	});
+
+	it("puts the kernel's uv beside the default venv", () => {
+		expect(getKernelUvDir()).toBe(join(tempDir, ".relay", "agent", "uv"));
+		expect(getKernelUvDir(join(tempDir, ".local", "share", "relay", "agent", "kernel-venv"))).toBe(
+			join(tempDir, ".local", "share", "relay", "agent", "uv"),
+		);
+	});
+
+	it("installs uv into Relay's own folder without touching PATH or shell files when there is none", async () => {
+		const fakeBin = join(tempDir, "fake-bin");
+		mkdirSync(fakeBin, { recursive: true });
+		const logPath = join(tempDir, "installer.log");
+		process.env.UV_LOG = logPath;
+		// A stand-in for curl: prints an installer that records its environment and drops a fake uv where it was told.
+		const fakeUv = [
+			"#!/bin/sh",
+			'if [ "$1" = "venv" ]; then mkdir -p "$2/bin"; printf "#!/bin/sh\\nexit 0\\n" > "$2/bin/python"; chmod +x "$2/bin/python"; fi',
+			"exit 0",
+		].join("\\n");
+		writeExecutable(
+			join(fakeBin, "curl"),
+			[
+				"#!/bin/sh",
+				'printf "curl %s\\n" "$*" >> "$UV_LOG"',
+				"cat <<'SH'",
+				'printf "installer %s %s %s\\n" "$UV_UNMANAGED_INSTALL" "$UV_NO_MODIFY_PATH" "$INSTALLER_NO_MODIFY_PATH" >> "$UV_LOG"',
+				`printf '${fakeUv}\\n' > "$UV_UNMANAGED_INSTALL/uv"`,
+				'chmod +x "$UV_UNMANAGED_INSTALL/uv"',
+				"SH",
+				"",
+			].join("\n"),
+		);
+		process.env.PATH = `${fakeBin}:/usr/bin:/bin`;
+		process.env.RELAY_INSTALL_UV = "1";
+		writeFileSync(join(tempDir, ".bashrc"), "# mine\n");
+		const venv = join(tempDir, "kernel-venv");
+		process.env.RELAY_KERNEL_VENV = venv;
+		const stderrWrite = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+		try {
+			await expect(ensureKernelPython({ onProgress: () => {} })).resolves.toBe(join(venv, "bin", "python"));
+		} finally {
+			stderrWrite.mockRestore();
+		}
+
+		const uvBin = join(tempDir, ".relay", "agent", "uv", "bin");
+		const log = readFileSync(logPath, "utf8");
+		expect(log).toContain("curl -LsSf https://astral.sh/uv/0.13.9/install.sh");
+		expect(log).toContain(`installer ${uvBin} 1 1`);
+		expect(existsSync(join(uvBin, "uv"))).toBe(true);
+		expect(existsSync(join(tempDir, ".local"))).toBe(false);
+		expect(existsSync(join(tempDir, ".config"))).toBe(false);
+		expect(readFileSync(join(tempDir, ".bashrc"), "utf8")).toBe("# mine\n");
+		expect(existsSync(join(tempDir, ".relay", "installed-by-relay.json"))).toBe(false);
 	});
 
 	it("installs Python skills into the bootstrapped venv", async () => {

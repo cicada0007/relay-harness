@@ -7,8 +7,18 @@
  * code block carries no line numbers, so Relay draws the code four columns in without them.
  */
 
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { isGeneratedPath } from "@relay/supervisor";
 import { beforeAll, describe, expect, test } from "vitest";
-import { AnswerLine, answerLinePart, familyOf } from "../../../src/modes/interactive/components/answer-line.js";
+import {
+	AnswerLine,
+	answerLinePart,
+	type CheckLine,
+	checkWords,
+	familyOf,
+} from "../../../src/modes/interactive/components/answer-line.js";
 import { AssistantMessageComponent } from "../../../src/modes/interactive/components/assistant-message.js";
 import { ChatSurface, type ChatSurfaceHost } from "../../../src/modes/interactive/components/chat-surface.js";
 import { IPythonCellComponent } from "../../../src/modes/interactive/components/ipython-cell.js";
@@ -88,6 +98,170 @@ describe("C02 · Asking about the code", () => {
 		expect(plainRows((chat[0] as AnswerLine).render(140))[1]).toBe(
 			"  answered from the repo by relay · 1 tool call · 1 file changed",
 		);
+	});
+
+	test("an edit no tool reported is still a changed file, and files a run leaves behind are not (24 Nov 2026)", () => {
+		// A customer's chat: GLM-4.7 fixed calc.py with `open("calc.py", "w").write(...)` through ipython, no diff
+		// display, and the line said "nothing was changed".
+		const chat: unknown[] = [];
+		const host = {
+			appendToChat: (component: unknown) => chat.push(component),
+			cwd: () => "/repo",
+		} as unknown as ChatSurfaceHost;
+		const surface = new ChatSurface();
+		let since: string[] = [];
+		surface.attach(host, [
+			answerLinePart({
+				planPct: () => undefined,
+				gitChanges: () => ({ root: "/repo", since: () => since }),
+				testCommand: async () => undefined,
+			}),
+		]);
+		surface.publishAgentEvent({ type: "agent_start" });
+		for (let call = 0; call < 11; call += 1)
+			surface.publishAgentEvent({ type: "tool_execution_end", toolName: "ipython" });
+		since = ["calc.py"];
+		surface.publishAgentEvent({ type: "agent_end", messages: [{ role: "assistant", provider: "relay" }] });
+		expect(plainRows((chat[0] as AnswerLine).render(140))[1]).toBe(
+			"  answered from the repo by relay · 11 tool calls · 1 file changed",
+		);
+
+		// A reply that only answered, with no tool calls, changed nothing whatever the worktree holds.
+		surface.publishAgentEvent({ type: "agent_start" });
+		surface.publishAgentEvent({ type: "agent_end", messages: [{ role: "assistant", provider: "relay" }] });
+		expect(plainRows((chat[1] as AnswerLine).render(140))[1]).toBe("  answered by relay · nothing was changed");
+
+		expect(isGeneratedPath("__pycache__/calc.cpython-310.pyc")).toBe(true);
+		expect(isGeneratedPath("pkg/sub/__pycache__/x.pyc")).toBe(true);
+		expect(isGeneratedPath(".pytest_cache/v/cache/nodeids")).toBe(true);
+		expect(isGeneratedPath("calc.py")).toBe(false);
+		expect(isGeneratedPath("docs/pycache-notes.md")).toBe(false);
+	});
+
+	test("after a reply that changed files, Relay runs the repository's tests and says what it saw (24 Nov 2026)", async () => {
+		// The customer's chat: "All 1 test passed ✓" after running one of two test files, two tests still failing.
+		const chat: unknown[] = [];
+		const host = {
+			appendToChat: (component: unknown) => chat.push(component),
+			cwd: () => "/repo",
+			requestRender: () => {},
+		} as unknown as ChatSurfaceHost;
+		const ran: string[] = [];
+		const output =
+			"FAILED test_text.py::test_punctuation - AssertionError\nFAILED test_text.py::test_spaces - AssertionError\n========= 2 failed, 2 passed in 0.02s =========\n";
+		const surface = new ChatSurface();
+		surface.attach(host, [
+			answerLinePart({
+				planPct: () => undefined,
+				gitChanges: () => ({ root: "/repo", since: () => ["calc.py"] }),
+				testCommand: async () => "python3 -m pytest",
+				runCheck: async (command, root) => {
+					ran.push(`${command} in ${root}`);
+					return { command, exitCode: 1, timedOut: false, durationMs: 20, output };
+				},
+			}),
+		]);
+		surface.publishAgentEvent({ type: "agent_start" });
+		surface.publishAgentEvent({ type: "tool_execution_end", toolName: "ipython" });
+		surface.publishAgentEvent({ type: "agent_end", messages: [{ role: "assistant", provider: "relay" }] });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(ran).toEqual(["python3 -m pytest in /repo"]);
+		expect(plainRows((chat[1] as CheckLine).render(160))[0]).toBe(
+			"  ✗ Relay ran `python3 -m pytest`: 2 failed, 2 passed · test_text.py::test_punctuation, test_text.py::test_spaces",
+		);
+
+		expect(
+			checkWords("python3 -m pytest", {
+				command: "",
+				exitCode: 0,
+				timedOut: false,
+				durationMs: 1,
+				output: "4 passed in 0.01s",
+			}).text,
+		).toBe("✓ Relay ran `python3 -m pytest`: 4 passed");
+		expect(
+			checkWords("python3 -m unittest", {
+				command: "",
+				exitCode: 0,
+				timedOut: false,
+				durationMs: 1,
+				output: "Ran 0 tests in 0.000s\n\nOK\n",
+			}).text,
+		).toBe("Relay ran `python3 -m unittest`: it ran no tests");
+		expect(checkWords("npm test", undefined, true).text).toBe("Relay stopped `npm test`: a new message came first");
+	});
+
+	test("before setup writes a blueprint, the check runs the proof command first run saved in .relay/config.toml", async () => {
+		const root = mkdtempSync(join(tmpdir(), "relay-c02-config-"));
+		try {
+			mkdirSync(join(root, ".relay"));
+			writeFileSync(
+				join(root, ".relay", "config.toml"),
+				'[proof]\n# Relay runs these itself, never an agent.\ncommands = ["python3 -m pytest"]\n',
+			);
+			const chat: unknown[] = [];
+			const host = {
+				appendToChat: (component: unknown) => chat.push(component),
+				cwd: () => root,
+				requestRender: () => {},
+			} as unknown as ChatSurfaceHost;
+			const ran: string[] = [];
+			const surface = new ChatSurface();
+			surface.attach(host, [
+				answerLinePart({
+					planPct: () => undefined,
+					gitChanges: () => ({ root, since: () => ["textutil.py"] }),
+					runCheck: async (command) => {
+						ran.push(command);
+						return { command, exitCode: 0, timedOut: false, durationMs: 5, output: "4 passed in 0.01s\n" };
+					},
+				}),
+			]);
+			surface.publishAgentEvent({ type: "agent_start" });
+			surface.publishAgentEvent({ type: "tool_execution_end", toolName: "ipython" });
+			surface.publishAgentEvent({ type: "agent_end", messages: [{ role: "assistant", provider: "relay" }] });
+			for (let i = 0; i < 50 && ran.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(ran).toEqual(["python3 -m pytest"]);
+			expect(plainRows((chat[1] as CheckLine).render(160))[0]).toBe("  ✓ Relay ran `python3 -m pytest`: 4 passed");
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("a reply that changed nothing, or a repository with no test command, runs no check", async () => {
+		const chat: unknown[] = [];
+		const host = {
+			appendToChat: (component: unknown) => chat.push(component),
+			cwd: () => "/repo",
+			requestRender: () => {},
+		} as unknown as ChatSurfaceHost;
+		let runs = 0;
+		let since: string[] = [];
+		let command: string | undefined = "npm test";
+		const surface = new ChatSurface();
+		surface.attach(host, [
+			answerLinePart({
+				planPct: () => undefined,
+				gitChanges: () => ({ root: "/repo", since: () => since }),
+				testCommand: async () => command,
+				runCheck: async (each) => {
+					runs += 1;
+					return { command: each, exitCode: 0, timedOut: false, durationMs: 1, output: "1 passed" };
+				},
+			}),
+		]);
+		surface.publishAgentEvent({ type: "agent_start" });
+		surface.publishAgentEvent({ type: "tool_execution_end", toolName: "read" });
+		surface.publishAgentEvent({ type: "agent_end", messages: [{ role: "assistant", provider: "relay" }] });
+		since = ["a.ts"];
+		command = undefined;
+		surface.publishAgentEvent({ type: "agent_start" });
+		surface.publishAgentEvent({ type: "tool_execution_end", toolName: "edit" });
+		surface.publishAgentEvent({ type: "agent_end", messages: [{ role: "assistant", provider: "relay" }] });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(runs).toBe(0);
+		expect(chat).toHaveLength(2);
 	});
 
 	test("a provider that is not claude or codex is named as it is", () => {

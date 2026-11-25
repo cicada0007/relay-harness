@@ -125,3 +125,30 @@ export function runTestCounts(output: string): TestCounts | undefined {
 	if (!counts && tapPass !== undefined) counts = { passed: tapPass, failed: tapFail ?? 0 };
 	return counts;
 }
+
+/** The lines a runner prints when it found no tests and still exits 0. */
+const NO_TESTS_LINES = [
+	// unittest: "Ran 0 tests in 0.000s" then "OK"; 3.12+ also prints "NO TESTS RAN" (and exits 5).
+	/^Ran 0 tests in /mu,
+	/^NO TESTS RAN\b/mu,
+	// pytest exits 5 here already; kept so the words below read right whatever the exit code.
+	/^=*\s*no tests ran in /mu,
+	// jest and vitest with --passWithNoTests.
+	/No tests found, exiting with code 0/u,
+	/No test files found, exiting with code 0/u,
+];
+
+/**
+ * Whether a test run ran no tests (24 Nov 2026). A customer's proof command, `python3 -m unittest` over pytest-style
+ * test functions, printed "Ran 0 tests in 0.000s / OK" and exited 0: setup said "main is green" and a task was
+ * "proven" while two tests failed. A run like that proves nothing, so it does not pass.
+ *
+ * Only when nothing else in the output says tests ran: a command that runs several suites, one of them empty, still
+ * ran the others.
+ */
+export function ranNoTests(output: string): boolean {
+	const text = output.replace(ANSI, "");
+	if (!NO_TESTS_LINES.some((line) => line.test(text))) return false;
+	if (/^Ran [1-9]\d* tests? in /mu.test(text)) return false;
+	return (runTestCounts(text)?.passed ?? 0) === 0 && (runTestCounts(text)?.failed ?? 0) === 0;
+}

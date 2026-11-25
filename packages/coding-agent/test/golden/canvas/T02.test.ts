@@ -100,3 +100,37 @@ describe("T02 keys", () => {
 		expect(repoFirstRunKey("Y", false)).toBeUndefined();
 	});
 });
+
+describe("T02 for a customer on Relay's models (24 Nov 2026)", () => {
+	// A clean Ubuntu machine, signed in to Relay, no claude or codex: the screen spoke of their CLIs and 5-hour windows.
+	const data: RepoFirstRunData = {
+		...T02_DATA,
+		repoName: "myapp",
+		agents: [
+			{ name: "claude", installed: false, signedIn: false },
+			{ name: "codex", installed: false, signedIn: false },
+		],
+		proof: { commands: ["python3 -m pytest"], source: "test_calc.py" },
+		github: false,
+		usage: [],
+		relayModels: true,
+		keepsAwake: false,
+	};
+
+	it("says Relay's models do the work, paid from credits, and promises no window or keep-awake", () => {
+		const text = plain(renderRepoFirstRun(data, 120, 40).join("\n"));
+		expect(text).toContain("Relay's own agent works here on Relay's models, paid from your credits.");
+		expect(text).toContain("relay      Relay's models · paid from your credits · auto picks one per task");
+		expect(text).toContain("go via Relay to Amazon Bedrock. Relay keeps no text.");
+		expect(text).toContain("a task stops at its credit limit, shown on the status line");
+		expect(text).toContain("Saved to .relay/config, commit it to share with your team.");
+		for (const gone of [
+			"drives the official claude and codex",
+			"5-hour window",
+			"no API bill",
+			"Keep the laptop plugged in",
+		]) {
+			expect(text).not.toContain(gone);
+		}
+	});
+});
