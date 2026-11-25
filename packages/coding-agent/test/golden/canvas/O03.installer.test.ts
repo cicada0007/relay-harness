@@ -5,6 +5,10 @@
  *
  * Since 23 Nov 2026 there is no "Set up now?" (O02): in a terminal relay starts right away and sets itself up after one
  * sign-in, so the design's question row is one line saying so.
+ *
+ * Decision 28 (tui-craft-spec §3.1, §5.4) rewords the summary: "✓ Relay <version> is installed and signed.", the
+ * checksum and the signature said once (no "✓ · signed by Relay ✓" marks), no uninstall line, what is and is not sent
+ * in place of "new terminals will find relay; …", and the one line under it from §3.1.
  */
 
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -15,7 +19,14 @@ import { block, designRows, goldenBlock, roleMismatches } from "./canvas-golden.
 import { finishedInstall, installerScreen, runInstaller, shellRows } from "./installer.js";
 import { ansiBlock } from "./terminal.js";
 
-const STARTING = "→ Starting relay · approve the sign-in in your browser; it sets up the rest";
+// Decision 28 (tui-craft-spec §3.1): the line under the summary, and the summary's rows 2–5 (DO_NOT_TRACK=1 in these runs).
+const STARTING = "→ Starting it now. Next time, type relay in any terminal.";
+const SUMMARY = [
+	"✓ Relay 0.6.122 is installed and signed.",
+	"  ~/.relay/bin/relay · sha256 9f2c…e1a0 · 4.2s",
+	"  PATH added to ~/.zshrc (1 line)",
+	"  nothing was sent during install, and nothing was counted",
+];
 
 describe("O03 · the installer's half: done, then handed to relay", () => {
 	const run = runInstaller(finishedInstall(139, "relay_block_draw done\nrelay_block_draw now\nprintf '\\n'"));
@@ -27,20 +38,28 @@ describe("O03 · the installer's half: done, then handed to relay", () => {
 		expect(run.err).toBe("");
 		const design = goldenBlock("O03");
 		const rows = block(screen);
-		expect(rows.slice(0, questionRow)).toEqual(design.slice(0, questionRow));
+		expect(rows.slice(0, questionRow)).toEqual([...design.slice(0, 2), ...SUMMARY, design[6]]);
 		expect(rows[questionRow]).toBe(STARTING);
 		expect(design[installerRows]).toBe("");
 	});
 
 	it("colours each run in the design's role (the shell's own two rows and the question row aside)", () => {
-		const design = designRows("O03").filter((row) => row.row < questionRow);
+		// Decision 28: the marks after the checksum ("✓ · signed by Relay ✓", from column 40 of row 3) are gone.
+		const design = designRows("O03")
+			.filter((row) => row.row < questionRow)
+			.map((row) => (row.row === 3 ? { ...row, runs: row.runs.filter((run) => run.col < 40) } : row));
 		expect(roleMismatches(design, ansiBlock(screen), { skipRows: [0, 1] })).toEqual([]);
 	});
 
 	it("RELAY_INSTALL_SETUP=later says how to start it, on the same line", () => {
+		// Decision 28 (tui-craft-spec §3.1): this terminal finds relay in the sample data, so no exec $SHELL.
 		const later = runInstaller(finishedInstall(139, "relay_block_draw done\nrelay_block_draw later"));
-		expect(block(installerScreen("", later.out, 139)).at(-1)).toBe(
-			"→ Run relay to start · approve the sign-in in your browser; it sets up the rest",
+		expect(block(installerScreen("", later.out, 139)).at(-1)).toBe("→ Type relay to start.");
+		const newShell = runInstaller(
+			finishedInstall(139, "relay_on_current_path() { return 1; }\nrelay_block_draw done\nrelay_block_draw later"),
+		);
+		expect(block(installerScreen("", newShell.out, 139)).at(-1)).toBe(
+			"→ In this terminal, run exec $SHELL first, or open a new one. Then type relay.",
 		);
 	});
 

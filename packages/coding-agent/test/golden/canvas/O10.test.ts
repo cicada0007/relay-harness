@@ -72,8 +72,10 @@ relay_fail_fetch 2 "relay 0.6.122" https://relayevals.com/releases/v0.6.122/rela
 		expect(run.status).toBe(1);
 		const { rows, design } = snippetRows(0);
 		const screen = installerScreen(shellRows("Last login: Tue Oct 27 09:20:47 on ttys003"), run.out, 77, PROMPT);
-		expect(block(screen)).toEqual(rows);
-		expect(roleMismatches(design, ansiBlock(screen), { skipRows: [0, 1, 2, 15] })).toEqual([]);
+		// Decision 28 (tui-craft-spec §2.2, no blame): the design's row 7 "cause: your network or a proxy, not Relay".
+		const expected = [...rows.slice(0, 7), "  This looks like a network or proxy problem.", ...rows.slice(8)];
+		expect(block(screen)).toEqual(expected);
+		expect(roleMismatches(design, ansiBlock(screen), { skipRows: [0, 1, 2, 7, 15] })).toEqual([]);
 	});
 
 	it("3 · unsupported system: stopped at the first check (decision 11: no promise of notifications elsewhere)", () => {
@@ -89,13 +91,16 @@ relay_check_machine`),
 		const { rows, design } = snippetRows(1);
 		const screen = installerScreen(shellRows("Last login: Tue Oct 27 10:02:11 on ttys000"), run.out, 77, PROMPT);
 		// Decision 11: the design's rows 13–14 are one row here; the prompt moves up one.
+		// Decision 28 (tui-craft-spec §2, "✓ Found macOS …" → plain): row 3 names the machine without "Found".
 		const expected = [
-			...rows.slice(0, 13),
+			...rows.slice(0, 3),
+			"  ✗ macOS 12.7 · Intel · zsh stopped",
+			...rows.slice(4, 13),
 			"        or run relay on a supported machine · relayevals.com/docs/systems",
 			...rows.slice(15),
 		];
 		expect(block(screen)).toEqual(expected);
-		expect(roleMismatches(design, ansiBlock(screen), { skipRows: [0, 1, 2, 13, 14, 15, 16] })).toEqual([]);
+		expect(roleMismatches(design, ansiBlock(screen), { skipRows: [0, 1, 2, 3, 13, 14, 15, 16] })).toEqual([]);
 	});
 
 	it("4 · CI, not a terminal: plain lines, no colour, exit 0", () => {
@@ -142,7 +147,14 @@ relay_main_inline`,
 				.replace(/\n$/u, "")
 				.split("\n");
 			const { rows } = snippetRows(2);
-			expect(["$ curl -fsSL https://relayevals.com/install.sh | bash", ...lines]).toEqual(rows.slice(0, 13));
+			// Decision 28 (tui-craft-spec §2, §5.4): the machine without "found"; what is sent said truly (DO_NOT_TRACK=1
+			// here, so nothing is counted either), where the design said "telemetry off"; no "relay ci --help", which
+			// is not a command.
+			const expected = rows.slice(0, 13);
+			expected[3] = "relay-install: Linux x86_64 · bash";
+			expected[10] = "relay-install: nothing was sent during install, and nothing was counted";
+			expected[12] = "relay-install: next: relay --version";
+			expect(["$ curl -fsSL https://relayevals.com/install.sh | bash", ...lines]).toEqual(expected);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}

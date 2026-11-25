@@ -57,9 +57,9 @@ export class ReleaseSignatureError extends Error {}
 
 export interface ReleaseTarballVerification {
 	signature: ReleaseSignatureCheck;
-	/** The one line to show about the signature, if any: "✓ Verified: signed by Relay", or a warning. */
+	/** The one line to show about the signature, if any: "✓ Verified: signed by Relay". */
 	line?: string;
-	tone?: "verified" | "warning";
+	tone?: "verified";
 }
 
 /**
@@ -70,10 +70,11 @@ export interface ReleaseTarballVerification {
  * passes, so npm only ever sees a verified local file.
  *
  * Once release keys are pinned (D-78), SHA256SUMS's signatures are checked as
- * well, and the manifest against the line SHA256SUMS keeps for it. Warn-only, the
- * default, installs what passed its checksum and returns a warning to show;
- * `RELAY_REQUIRE_SIGNATURE=1` throws ReleaseSignatureError before the tarball is
- * downloaded. With no key pinned nothing more is fetched or said.
+ * well, and the manifest against the line SHA256SUMS keeps for it. A signature
+ * that is missing or does not verify throws ReleaseSignatureError before the
+ * tarball is downloaded, so nothing is installed (never "installing it anyway").
+ * With no key pinned nothing more is fetched or said, unless
+ * `RELAY_REQUIRE_SIGNATURE=1` asks for a signature, which then refuses too.
  */
 export async function downloadVerifiedReleaseTarball(
 	release: SelfUpdateRelease,
@@ -124,6 +125,8 @@ export async function downloadVerifiedReleaseTarball(
 		);
 	}
 	writeFileSync(destinationPath, tarball, { mode: 0o600 });
-	const shown = decision.tone === "verified" || decision.tone === "warning" ? decision.tone : undefined;
-	return { signature, ...(decision.line && shown ? { line: decision.line, tone: shown } : {}) };
+	return {
+		signature,
+		...(decision.line && decision.tone === "verified" ? { line: decision.line, tone: "verified" as const } : {}),
+	};
 }
