@@ -366,7 +366,7 @@ describe("relay watch", () => {
 		expect(sleeps).toBe(2);
 		await expect(text(printed)).toMatchFileSnapshot(`${GOLDEN}/watch-upload-limits.txt`);
 		expect(printed.at(-1)).toBe(
-			"✓ upload-limits proven L1 by codex · relay diff upload-limits · relay merge upload-limits",
+			"✓ upload-limits done · tests pass · by codex · relay diff upload-limits · relay merge upload-limits",
 		);
 	});
 
@@ -490,7 +490,7 @@ describe("relay open, merge, diff, retry and stop", () => {
 
 	it("refuses to open what has no pull request", async () => {
 		await expect(run("open", ["214"], { boards: [BOARD] })).rejects.toThrow(
-			"#214 has no pull request yet: it is stopped. A pull request opens once it is proven.",
+			"#214 has no pull request yet: it is stopped. A pull request opens once it is done and its tests pass.",
 		);
 	});
 
@@ -499,7 +499,7 @@ describe("relay open, merge, diff, retry and stop", () => {
 		expect(merged).toEqual(["upload-limits"]);
 		expect(printed).toEqual(["✓ Merged PR #231 · Per-user rate limit on POST /api/upload · squash into main"]);
 		await expect(run("merge", ["230"], { boards: [BOARD] })).rejects.toThrow(
-			"#230 is needs-answer, not proven, so Relay won't merge it. relay why 230 says where it is.",
+			"#230 is needs-answer, not done, so Relay won't merge it. relay why 230 says where it is.",
 		);
 	});
 
@@ -563,7 +563,7 @@ describe("relay open, merge, diff, retry and stop", () => {
 		expect(retried).toEqual(["214"]);
 		expect(printed).toEqual(["#214 is back in the queue for its second try  Login loops on Safari"]);
 		await expect(run("retry", ["231"], { boards: [BOARD] })).rejects.toThrow(
-			"upload-limits is already proven; there is nothing to retry.",
+			"upload-limits is already done; there is nothing to retry.",
 		);
 		const removed = { ...issue214, stop: { cause: "taken off the queue by hand", whose: "you" as const } };
 		await expect(run("retry", ["214"], { boards: [[removed]] })).rejects.toThrow(

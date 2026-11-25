@@ -144,7 +144,7 @@ export class ArmTranscript extends FullView {
 			return { inner, size: visibleWidth(inner), colour: on ? agentColour(name) : ("borderMuted" as const) };
 		});
 		const proven = task.view.state === "proven";
-		const proofInner = `${proven ? theme.fg("success", "✓") : theme.fg("muted", "○")} ${theme.fg(this.tab === task.arms.length ? "text" : "muted", "proof")}`;
+		const proofInner = `${proven ? theme.fg("success", "✓") : theme.fg("muted", "○")} ${theme.fg(this.tab === task.arms.length ? "text" : "muted", "checks")}`;
 		const proof = {
 			inner: proofInner,
 			size: visibleWidth(proofInner),
@@ -173,11 +173,11 @@ export class ArmTranscript extends FullView {
 		];
 	}
 
-	/** " claude  opus-5.5, no fallback · your Claude plan · sandbox b · 6m 40s · 7% of 5h · pauses at 25% of 5h". */
+	/** " claude  opus-5.5, no fallback · your Claude plan · 6m 40s · 7% of 5h · pauses at 25% of 5h". */
 	private header(task: WorkedTask, room: number): string {
 		const activity = this.activity();
 		if (!activity) {
-			return `${theme.bold(theme.fg("text", " proof "))} ${theme.fg("muted", `Relay's own checks of ${task.view.name}, on a clean copy`)}`;
+			return `${theme.bold(theme.fg("text", " checks "))} ${theme.fg("muted", `Relay's own checks of ${task.view.name}, on a clean copy`)}`;
 		}
 		const { arm } = activity;
 		const elapsed =
@@ -185,7 +185,6 @@ export class ArmTranscript extends FullView {
 		const words = [
 			arm.model && arm.model !== "default" ? `${shortModelName(arm.model)}, no fallback` : "",
 			planPhrase(arm) ?? "",
-			`sandbox ${arm.sandbox}`,
 			elapsed === undefined ? "" : formatElapsed(elapsed),
 			arm.usage5hPct === undefined
 				? ""
@@ -434,8 +433,8 @@ function proofRows(entry: TaskLogEntry): string[] {
 		case "verdict":
 			return [
 				entry.verdict === "proven"
-					? `${theme.fg("success", "✓")} ${theme.fg("text", `${about}proven${entry.level ? ` ${entry.level}` : ""}${entry.requirements ? ` · ${entry.requirements}` : ""}`)}`
-					: `${theme.fg("error", "✗")} ${theme.fg("text", `${about}proof failed${entry.failed?.length ? ` · ${entry.failed.join(", ")}` : ""}`)}`,
+					? `${theme.fg("success", "✓")} ${theme.fg("text", `${about}tests pass${entry.requirements ? ` · ${entry.requirements}` : ""}`)}`
+					: `${theme.fg("error", "✗")} ${theme.fg("text", `${about}checks failed${entry.failed?.length ? ` · ${entry.failed.join(", ")}` : ""}`)}`,
 			];
 		case "run":
 			return entry.clean
@@ -445,7 +444,7 @@ function proofRows(entry: TaskLogEntry): string[] {
 				: [];
 		case "said":
 			return [
-				`${theme.fg("muted", "◇")} ${theme.fg("text", `${entry.actor} said done`)}${theme.fg("muted", " · not verified yet · Relay checks it on a clean copy")}`,
+				`${theme.fg("muted", "●")} ${theme.fg("text", `${entry.actor} said done`)}${theme.fg("muted", " · Checking the work… · on a clean copy")}`,
 			];
 		case "state":
 			return [

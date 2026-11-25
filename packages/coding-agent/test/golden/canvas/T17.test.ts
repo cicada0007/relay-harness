@@ -136,6 +136,13 @@ describe("T17 · /why", () => {
 		golden[21] = golden[21]!.replace("agent-outcomes.jsonl", "arm-outcomes.jsonl");
 		// Decision 28 (TUI craft spec §6): the plan's rule and the weekly reserve in their one wording.
 		golden[8] = "  budget   a task pauses at 25% of a 5-hour window · Relay keeps 20% of each week for you";
+		// Decision 28 (§6): results say what was checked (never proven, proof or a level).
+		golden[4] = "  agent    model          plan           passed    usage per pass      median time    decision";
+		golden[5] = golden[5]!.replace("best proven rate", "best pass rate");
+		golden[10] = "Why this pick  tests pass › complete › smallest › least usage";
+		golden[12] =
+			"  codex    ✓ tests pass         Relay's tests on a clean copy · exit 0 · 14 passed · 0 failed   ← settled here";
+		golden[13] = "  claude   ✗ checks failed 1 failing   R4, after one repair · anonymous uploads shared one key";
 		expect(rows).toEqual(golden);
 	});
 
@@ -156,12 +163,12 @@ describe("T17 · /why", () => {
 		expectRole(lines[2], "router · feature · TypeScript · scriptonia · from 14 finished tasks", "dim");
 		expectRole(lines[4], plain[4]!, "dim");
 		expectRole(lines[5], "picked", "white");
-		expectRole(lines[5], "  best proven rate", "dim");
+		expectRole(lines[5], "  best pass rate", "dim");
 		expectRole(lines[8], "  budget   ", "dim");
 		expectRole(lines[10], "Why this pick", "white");
-		expectRole(lines[12], "proven ✓ L1", "green");
+		expectRole(lines[12], "✓", "green");
 		expectRole(lines[12], "Relay's tests on a clean copy · exit 0 · 14 passed · 0 failed   ← settled here", "dim");
-		expectRole(lines[13], "proof failed ✗", "red");
+		expectRole(lines[13], "✗", "red");
 		expectRole(lines[13], " 1 failing", "text");
 		expectRole(lines[15], "What it used", "white");
 		expectRole(lines[17], "total", "dim");

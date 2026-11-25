@@ -716,7 +716,7 @@ describe("queue tasks with the meta-harness on and off (D-98)", () => {
 		expect(sandbox).toMatchObject({ arm: "a1", inSpend: true, usd: 0.05 });
 		const report = publisher.published[0]?.context.report ?? "";
 		expect(report).toContain("| $0.25, $0.05 of it E2B |");
-		expect(report).toContain("of which $0.05, for attempts worked at once, is in the spend above");
+		expect(report).toContain("of which $0.05, for tries run at the same time, is in the spend above");
 	});
 
 	it("puts the table of attempts in the pull request itself when the report could not be written", () => {

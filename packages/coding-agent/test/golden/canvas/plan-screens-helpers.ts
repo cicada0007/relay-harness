@@ -122,7 +122,8 @@ export function expectCanvas(
 			.join("")
 			.trimEnd();
 		if (exception?.pastTheEdge !== undefined) {
-			const design = exception.tForm ? tFormRow(rows[at] ?? "") : (rows[at] ?? "");
+			// Decision 28 (TUI craft spec §1.3): one separator in a row, " · ", never "│".
+			const design = exception.tForm ? tFormRow(rows[at] ?? "").replaceAll("│", "·") : (rows[at] ?? "");
 			got.push(squeeze(text));
 			want.push(squeeze(design));
 			gotRoles.push(`${at}: ${squeeze(letters(line))}`);

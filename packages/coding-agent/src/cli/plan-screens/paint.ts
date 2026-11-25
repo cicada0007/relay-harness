@@ -250,7 +250,7 @@ export function statusLine(
 	};
 	const parts = right.filter(Boolean);
 	for (;;) {
-		const rightText = parts.join("  │  ");
+		const rightText = parts.join(" · ");
 		const gap = columns - leftText.length - rightText.length;
 		if (parts.length === 0 || gap >= 2) {
 			if (parts.length === 0) return paint(leftText.slice(0, columns));

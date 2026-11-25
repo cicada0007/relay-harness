@@ -43,7 +43,14 @@ function designExceptions() {
 			if (row === 10 || row === 15) return { row, instead: null, decision: "board" as const };
 			// Decision 11: no phone until phone push is built: no pairing code, no QR, no phone choice or line.
 			if (row === 21 || row === 22) return { row, instead: null, decision: 11 as const };
-			// Decision 28 (TUI craft spec §6, 25 Nov 2026): the plan's rule and the weekly reserve in their one wording.
+			// Decision 28 (TUI craft spec §6, 25 Nov 2026): the plan's rule and the weekly reserve in their one wording, and
+			// a task is done, never proven.
+			if (text.includes("when a task is proven"))
+				return {
+					row,
+					instead: "  Tell me   when a task is done, stopped, has a question, or hits a limit",
+					decision: 28 as const,
+				};
 			if (text.includes("a task may use up to"))
 				return { row, instead: "  Budget    a task pauses at 25% of a 5-hour window", decision: 28 as const };
 			if (text.includes("of each weekly limit for your own work"))

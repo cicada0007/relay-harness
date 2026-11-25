@@ -31,6 +31,7 @@ import { APP_NAME } from "../config.js";
 import { OUTCOMES_FILE } from "../core/meta/router/store.js";
 import { planTaskRuleWords, weeklyReserveWords, windowShareShortWords } from "../core/plan-usage/words.js";
 import type { ArmView, TaskView } from "../core/tasks/view.js";
+import { checkedWords } from "../modes/interactive/components/loop-words.js";
 import { armResult, PLAN_WORDS, taskRef } from "./task-words.js";
 import type { WhyEvidence } from "./why-evidence.js";
 
@@ -95,7 +96,7 @@ function decisionWhy(view: TaskView, arm: ArmView, index: number, evidence: WhyE
 		mine === Math.max(...rates) &&
 		view.arms.findIndex((each) => rate(each.name) === mine) === index
 	) {
-		return "best proven rate";
+		return "best pass rate";
 	}
 	if (view.profile?.difficulty === "hard" && index > 0) return "start rule: hard tasks get a second agent";
 	return "";
@@ -116,7 +117,7 @@ function agentsTable(view: TaskView, evidence: WhyEvidence | undefined): WhyRow[
 			record?.medianMs === undefined ? "" : shortDuration(record.medianMs),
 		];
 	});
-	const head = ["agent", "model", "plan", "proven", "usage per proven", "median time"];
+	const head = ["agent", "model", "plan", "passed", "usage per pass", "median time"];
 	const widths = TABLE_WIDTHS.map((least, column) =>
 		Math.max(least, ...[head, ...cells].map((row) => (row[column] ?? "").length + 3)),
 	);
@@ -144,7 +145,7 @@ function resultRow(view: TaskView, arm: ArmView): WhyRow {
 	const ended = arm.ended;
 	if (ended?.proven === false) {
 		const failing = (arm.checks ?? []).filter((check) => check.passed === false).length;
-		const result = [run("proof failed ✗", "red"), ...(failing > 0 ? [run(` ${failing} failing`)] : [])];
+		const result = [run("✗", "red"), run(" checks failed"), ...(failing > 0 ? [run(` ${failing} failing`)] : [])];
 		const length = result.reduce((sum, each) => sum + each.text.length, 0);
 		return [
 			name,
@@ -158,7 +159,8 @@ function resultRow(view: TaskView, arm: ArmView): WhyRow {
 function pickRows(view: TaskView): WhyRow[] {
 	const proof = view.proof;
 	if (view.state === "proven" && proof) {
-		const proven = `proven ✓${proof.level ? ` ${proof.level}` : ""}`;
+		// §6: what was checked, never a level.
+		const proven = `✓ ${checkedWords(view).join(" · ")}`;
 		const tests = testWords(view);
 		const passed = proof.checks.filter((check) => check.passed === true).length;
 		const how = tests
@@ -167,7 +169,9 @@ function pickRows(view: TaskView): WhyRow[] {
 		const rows: WhyRow[] = [
 			[
 				run(`  ${(proof.by ?? "it").padEnd(AGENT_WIDTH)}`),
-				run(proven, "green"),
+				// §1.1: the glyph carries the colour, never the whole line.
+				run("✓", "green"),
+				run(proven.slice(1)),
 				run(" ".repeat(Math.max(RESULT_WIDTH, proven.length) + 3 - proven.length)),
 				run(`${how}   ← settled here`, "dim"),
 			],
@@ -181,9 +185,9 @@ function pickRows(view: TaskView): WhyRow[] {
 	if (view.state === "stopped") {
 		const stop = view.stop;
 		const rows: WhyRow[] = view.arms.filter((arm) => arm.ended).map((arm) => resultRow(view, arm));
-		rows.push([run(`  Nothing was proven, so nothing was picked: ${stop?.cause ?? "the task stopped"}.`)]);
+		rows.push([run(`  Nothing passed, so nothing was picked: ${stop?.cause ?? "the task stopped"}.`)]);
 		if (stop?.branch) rows.push([run(`  The closest work is kept on ${stop.branch}.`)]);
-		if (stop?.next) rows.push([run(`  To get it proven: ${stop.next}`)]);
+		if (stop?.next) rows.push([run(`  To try again: ${stop.next}`)]);
 		return rows;
 	}
 	return [[run("  Nothing is picked until an agent's work passes Relay's own checks.")]];
@@ -255,7 +259,7 @@ export function whyRows(view: TaskView, evidence?: WhyEvidence, options: WhyOpti
 	}
 	rows.push(
 		[],
-		[run("Why this pick", "white"), run("  "), run("proven › complete › smallest › least usage", "dim")],
+		[run("Why this pick", "white"), run("  "), run("tests pass › complete › smallest › least usage", "dim")],
 		[],
 		...pickRows(view),
 	);

@@ -1270,7 +1270,7 @@ describe("a task's attempts at once (D-98, amended 25 Oct 2026)", () => {
 		// The table ends the Tasks section, before Tests.
 		expect(text.indexOf(ATTEMPTS_HEADING)).toBeLessThan(text.indexOf("## Tests"));
 		expect(text).toContain(
-			"E2B: the tasks' sandboxes and their checks ran 10 min in your E2B account, about $0.02 at E2B's published prices, of which $0.02, for attempts worked at once, is in the spend above and the rest beside it.",
+			"E2B: the tasks' sandboxes and their checks ran 10 min in your E2B account, about $0.02 at E2B's published prices, of which $0.02, for tries run at the same time, is in the spend above and the rest beside it.",
 		);
 
 		// A pull request whose proof shows the same rows leaves the table out, and nothing else.

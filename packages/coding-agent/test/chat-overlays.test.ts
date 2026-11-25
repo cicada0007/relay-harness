@@ -591,7 +591,7 @@ describe("T17 why", () => {
 	test("prints relay why's own lines into the chat, with Relay's ✓", () => {
 		const text = plain(new WhyBlock(proven).render(137)).join("\n");
 		expect(text).toContain("Why these agents");
-		expect(text).toContain("Why this pick  proven › complete › smallest › least usage");
+		expect(text).toContain("Why this pick  tests pass › complete › smallest › least usage");
 		expect(text).toContain("settled here");
 	});
 });

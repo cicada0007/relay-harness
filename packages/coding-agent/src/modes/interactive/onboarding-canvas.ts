@@ -523,7 +523,7 @@ export function agentsOptionalRow(missing: readonly string[] = ["claude", "codex
 export function relayHowTaskRunsRows(): string[] {
 	return [
 		`${G2}${ink.white("How a task runs")}`,
-		`${G2}${ink.text("Relay picks the right model for each task by itself. If a first attempt fails Relay's checks, another tries next.")}`,
+		`${G2}${ink.text("Relay picks the right model for each task by itself. If a first try fails Relay's checks, another follows.")}`,
 		`${G2}${ink.text('An agent saying "done" counts for nothing until your tests pass.')} ${ink.dim("Each task stops at its spend limit, with its work kept.")}`,
 	];
 }
@@ -614,28 +614,28 @@ export function howTaskRunsRows(agents: readonly string[]): string[] {
 			`${G2}${ink.text("Each task starts with one of them. If it fails Relay's checks, the other tries next.")}`,
 			"",
 			`    ${ink.text(`task ─┬─ ${pad(a, 8)}`)}${ink.dim("works in its own copy")} ${ink.text("─┐")}`,
-			`          ${ink.text("│                                 ├─ Relay runs your tests on each ─→ ")}${ink.green("proven ✓")} ${ink.text("or")} ${ink.red("proof failed ✗")}`,
+			`          ${ink.text("│                                 ├─ Relay runs your tests on each ─→ ")}${ink.green("✓")} ${ink.text("done or")} ${ink.red("✗")} ${ink.text("checks failed")}`,
 			`          ${ink.text(`└─ ${pad(b, 8)}`)}${ink.dim("works in its own copy")} ${ink.text("─┘")}`,
 			"",
-			`${G2}${ink.text('An agent saying "done" counts for nothing until your tests pass.')} ${ink.dim("The first proven result becomes the PR;")}`,
+			`${G2}${ink.text('An agent saying "done" counts for nothing until your tests pass.')} ${ink.dim("The first to pass becomes the PR;")}`,
 			`${G2}${ink.dim(`Trying both at once is a setting (meta.race). Each agent spends its own plan's limits, and ${planTaskRuleWords()}.`)}`,
 			"",
-			`${G2}${ink.dim(`Only one agent connected? Relay still works: a second attempt of the same agent tries if the first fails. Add the other any time: ${APP_NAME} agents`)}`,
+			`${G2}${ink.dim(`Only one agent connected? Relay still works: a second try by the same agent follows if the first fails. Add the other any time: ${APP_NAME} agents`)}`,
 		];
 	}
 	const only = agents[0] ?? "Relay's agent";
 	return [
 		`${G2}${ink.white("How a task runs")}`,
-		`${G2}${ink.text("Each task starts with one attempt. If it fails Relay's checks, a second tries next.")}`,
+		`${G2}${ink.text("Each task starts with one try. If it fails Relay's checks, a second try follows.")}`,
 		"",
 		`    ${ink.text(`task ─┬─ ${pad(only, 8)}`)}${ink.dim("works in its own copy")} ${ink.text("─┐")}`,
-		`          ${ink.text("│                                 ├─ Relay runs your tests on each ─→ ")}${ink.green("proven ✓")} ${ink.text("or")} ${ink.red("proof failed ✗")}`,
+		`          ${ink.text("│                                 ├─ Relay runs your tests on each ─→ ")}${ink.green("✓")} ${ink.text("done or")} ${ink.red("✗")} ${ink.text("checks failed")}`,
 		`          ${ink.text(`└─ ${pad(only, 8)}`)}${ink.dim("works in its own copy")} ${ink.text("─┘")}`,
 		"",
-		`${G2}${ink.text('An agent saying "done" counts for nothing until your tests pass.')} ${ink.dim("The first proven result becomes the PR;")}`,
+		`${G2}${ink.text('An agent saying "done" counts for nothing until your tests pass.')} ${ink.dim("The first to pass becomes the PR;")}`,
 		`${G2}${ink.dim(`Trying both at once is a setting (meta.race). Each agent spends its own plan's limits, and ${planTaskRuleWords()}.`)}`,
 		"",
-		`${G2}${ink.dim(`Only one agent connected? Relay still works: a second attempt of the same agent tries if the first fails. Add the other any time: ${APP_NAME} agents`)}`,
+		`${G2}${ink.dim(`Only one agent connected? Relay still works: a second try by the same agent follows if the first fails. Add the other any time: ${APP_NAME} agents`)}`,
 	];
 }
 
@@ -646,7 +646,7 @@ export function agentsFoldedRows(checks: readonly CheckView[], agents: readonly 
 		ink.dim(
 			agents.length >= 2
 				? "Each task starts with one of them. If it fails Relay's checks, the other tries next."
-				: "Each task starts with one attempt. If it fails Relay's checks, a second tries next.",
+				: "Each task starts with one try. If it fails Relay's checks, a second try follows.",
 		),
 	];
 }
@@ -763,7 +763,7 @@ export function baselineFootRows(commit: string): string[] {
 	return [
 		`${G2}${ink.dim(`main @ ${commit} · ran in a clean copy, not your working tree · full output: relay log baseline`)}`,
 		`${G2}${ink.dim("If main is red, Relay says which tests fail and why, and stops here. It can't prove changes on a red main:")}`,
-		`${G2}${ink.dim("fix it first, or mark the known failures (they're listed in the proof of every PR that relies on them).")}`,
+		`${G2}${ink.dim("fix it first, or mark the known failures (every PR that relies on them lists them).")}`,
 	];
 }
 
@@ -822,7 +822,7 @@ export function rulesRows(view: RulesView): string[] {
 		"",
 		...budgetRows(view),
 		"",
-		`${G2}${label("Tell me")}${ink.text("when a task is proven, stopped, has a question, or hits a limit")}`,
+		`${G2}${label("Tell me")}${ink.text("when a task is done, stopped, has a question, or hits a limit")}`,
 		`${G2}${" ".repeat(10)}${tick(view.bell)} ${ink.text("this terminal")} ${ink.dim("(bell)")}   ${tick(view.desktop)} ${ink.text("desktop")}`,
 		"",
 		`${G2}${label("Look")}${ink.text(`theme auto · motion ${view.motion} · inline`)}`,
@@ -893,14 +893,14 @@ export interface StarterView {
 	why: string;
 }
 
-/** "● Try a small task first   ~5 min · ~3% of your Claude 5-hour window · proven by your tests, like every task". */
+/** "● Try a small task first   ~5 min · ~3% of your Claude 5-hour window · checked by your tests, like every task". */
 export function firstTaskRows(
 	width: number,
 	input: { repoName: string; estimate?: string; starters: readonly StarterView[]; selected: number },
 ): string[] {
 	const count = ["no", "one", "two", "three", "four", "five"][input.starters.length] ?? String(input.starters.length);
 	const rows = [
-		`${ink.green("●")} ${ink.text("Try a small task first")}   ${ink.dim(`${input.estimate ? `${input.estimate} · ` : ""}proven by your tests, like every task`)}`,
+		`${ink.green("●")} ${ink.text("Try a small task first")}   ${ink.dim(`${input.estimate ? `${input.estimate} · ` : ""}checked by your tests, like every task`)}`,
 		`${G2}${ink.dim(`Relay read ${input.repoName} and found ${count} good starter${input.starters.length === 1 ? "" : "s"}:`)}`,
 		"",
 	];

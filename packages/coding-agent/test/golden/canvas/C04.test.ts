@@ -71,6 +71,13 @@ describe("C04 · agents racing, chat still open", () => {
 					"● Task upload-limits · feature · hard · R1–R4 · a task pauses at 25% of a 5-hour window · Ctrl+T shows details",
 				),
 				d28(
+					13,
+					"§6: the agents by name, never a sandbox",
+					"● Started 2 agents on this laptop, each in its own copy of main · codex / claude · 09:14",
+				),
+				d28(15, "§6", "│  codex  gpt-6.1-sol · your ChatGPT plan · 4% of 5h"),
+				d28(24, "§6", "│  claude  opus-5.5 · your Claude plan · 5% of 5h"),
+				d28(
 					22,
 					"§2.3: never 'proof'",
 					"│ ⠿ Bash pnpm test tests/api  Running tests · 38s · the agent's own run; Relay runs your tests itself at the end",
@@ -115,8 +122,8 @@ describe("C04 · agents racing, chat still open", () => {
 		expect(rows()[2]).toMatch(/^● Started/u);
 		expect(blocks.handleKey("\x14", keys)).toBe(true);
 		expect(rows().slice(2, 5)).toEqual([
-			"● Understood    feature · hard · R1–R4                          /why to expand",
-			"● Snapshot      snap_9f2c · cached",
+			"● Understood    feature · hard · R1–R4                          /why shows details",
+			"● Setup         ready · cached",
 			"● Route         codex + claude · a task pauses at 25% of a 5-hour window",
 		]);
 		blocks.handleKey("\x14", keys);

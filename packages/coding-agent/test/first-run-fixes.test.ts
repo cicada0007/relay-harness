@@ -351,7 +351,7 @@ describe("6 · first-run lines wrap; none is cut with ...", () => {
 		for (const meta of [true, false]) {
 			const how = howATaskRuns(meta);
 			for (const row of how.diagram) expect(visibleWidth(row)).toBeLessThanOrEqual(92);
-			expect(how.narrow.join(" ")).toContain("proven ✓ or proof failed ✗");
+			expect(how.narrow.join(" ")).toContain("✓ done or ✗ checks failed");
 		}
 	});
 });

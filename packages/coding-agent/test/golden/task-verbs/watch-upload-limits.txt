@@ -23,4 +23,4 @@
 09:23:04  codex   finished · proven ✓ · picked
 09:23:04  claude  superseded · stopped when codex was proven · 1 of 7 checks done · kept on relay/upload-limits-claude
 09:23:04  relay   proven ✓ L1 · codex on a4c9e12
-✓ upload-limits proven L1 by codex · relay diff upload-limits · relay merge upload-limits
+✓ upload-limits done · tests pass · by codex · relay diff upload-limits · relay merge upload-limits

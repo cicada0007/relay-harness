@@ -600,7 +600,7 @@ describe("an arm still working when another attempt is proven is stopped (round 
 		// What it did so far is still there, and said how it ended.
 		expect(second?.diff).toContain("a2.txt");
 		expect(lines).toContain("t0001 arm a2 (Relay, its own model) was stopped: another attempt, a1, was proven first");
-		expect(armRows(attempts, "a1")[1]?.words.ending).toBe("stopped: another attempt was proven first");
+		expect(armRows(attempts, "a1")[1]?.words.ending).toBe("stopped: another try passed first");
 	});
 
 	it("checks the stand-in's attempts as they end, and picks with those checks", async () => {
@@ -640,7 +640,7 @@ describe("an arm still working when another attempt is proven is stopped (round 
 		]);
 		expect(pick.picked).toBe("a2");
 		expect(checked).toEqual(["a2", "a3"]);
-		expect(pick.reason).toContain("a1 was stopped before it finished, as another attempt was proven first");
+		expect(pick.reason).toContain("a1 was stopped before it finished, as another try passed first");
 	});
 
 	it("counts a run with a superseded arm for its whole set of arms, neither for nor against that arm", () => {
@@ -773,7 +773,7 @@ describe("a queue run that stops the other arms once one is proven (round 3)", (
 		expect(picked?.picked).toBe("a1");
 		expect(picked?.attempts.map((row) => [row.arm, row.words.ending])).toEqual([
 			["a1", "finished"],
-			["a2", "stopped: another attempt was proven first"],
+			["a2", "stopped: another try passed first"],
 		]);
 	});
 });

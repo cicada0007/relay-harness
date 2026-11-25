@@ -346,20 +346,20 @@ export function howATaskRuns(meta: boolean): { lead: string; diagram: string[]; 
 			lead: "Each task starts with one of them. If it fails Relay's checks, the other tries next.",
 			diagram: [
 				"  task ─┬─ claude  works in its own copy ─┐",
-				"        │                                 ├─ your tests run on each ─→ proven ✓ or failed ✗",
+				"        │                                 ├─ your tests on each ─→ ✓ done or ✗ checks failed",
 				"        └─ codex   works in its own copy ─┘",
 			],
 			narrow: [
 				"  · claude and codex each work in their own copy",
-				"  · Relay runs your tests on each: proven ✓ or proof failed ✗",
+				"  · Relay runs your tests on each: ✓ done or ✗ checks failed",
 			],
-			after: 'An agent saying "done" counts for nothing until your tests pass. The first proven result becomes the PR; racing both at once is a setting (meta.race).',
+			after: 'An agent saying "done" counts for nothing until your tests pass. The first to pass becomes the PR; trying both at once is a setting (meta.race).',
 		};
 	}
 	return {
 		lead: "Relay's own agent works each task on the AI the chat is connected to.",
-		diagram: ["  task ── Relay's agent works in its own copy ── your tests run ─→ proven ✓ or failed ✗"],
-		narrow: ["  · Relay's agent works in its own copy", "  · Relay runs your tests: proven ✓ or proof failed ✗"],
-		after: 'An agent saying "done" counts for nothing until your tests pass. The proven change becomes the PR.',
+		diagram: ["  task ── Relay's agent works in its own copy ── your tests ─→ ✓ done or ✗ checks failed"],
+		narrow: ["  · Relay's agent works in its own copy", "  · Relay runs your tests: ✓ done or ✗ checks failed"],
+		after: 'An agent saying "done" counts for nothing until your tests pass. The change that passes becomes the PR.',
 	};
 }

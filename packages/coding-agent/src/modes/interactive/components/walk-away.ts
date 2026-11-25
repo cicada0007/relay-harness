@@ -10,8 +10,8 @@
  *       ○ queued    #219 dark mode flicker  next
  *
  *       You can close this window, lock the laptop and go home. Leave it plugged in; Relay keeps it awake.
- *       One ping, here, only when a task is proven, stops, has a question or hits a limit:
- *         relay · upload-limits proven (claude) · PR ready for review
+ *       One ping, here, only when a task is done, stops, has a question or hits a limit:
+ *         relay · upload-limits done (claude) · PR ready for review
  *
  * - The board is this repository's running, waiting and queued tasks, read live from the chat surface (the same
  *   `TaskView`s `relay status` prints); a running task lists its agents with their status word and share (no token count: craft spec §1.6).
@@ -122,11 +122,11 @@ export class WalkAwayCard implements Component {
 			"",
 			`  ${theme.fg("text", "You can close this window, lock the laptop and go home.")} ${theme.fg("muted", "Leave it plugged in; Relay keeps it awake.")}`,
 			// Decision 11: the bell (and the desktop notice) until phone push exists.
-			theme.fg("muted", "  One ping, here, only when a task is proven, stops, has a question or hits a limit:"),
+			theme.fg("muted", "  One ping, here, only when a task is done, stops, has a question or hits a limit:"),
 		);
 		if (running) {
 			lines.push(
-				theme.fg("muted", `    relay · ${running.name} proven${agent ? ` (${agent})` : ""} · PR ready for review`),
+				theme.fg("muted", `    relay · ${running.name} done${agent ? ` (${agent})` : ""} · PR ready for review`),
 			);
 		}
 		return lines.map((line) => truncateToWidth(line, width, ""));

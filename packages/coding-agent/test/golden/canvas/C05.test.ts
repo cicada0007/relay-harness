@@ -47,11 +47,22 @@ describe("C05 · inside one agent", () => {
 		// Decision 28 (TUI craft spec §6, 25 Nov 2026): the plan's share and rule in §6's short forms.
 		expectGoldenRows("C05", rows.slice(0, 3), {
 			at: 0,
+			// §2.3: never a sandbox's letter or "proof": the last tab is Relay's checks.
 			exceptions: [
+				d28(
+					0,
+					"§2.3",
+					"                                                                                                                 ╭────────╮╭─────────╮ ╭────────╮",
+				),
 				d28(
 					1,
 					"§6",
-					" claude  opus-5.5, no fallback · your Claude plan · sandbox b · 6m 40s · 7% of 5h · pauses at 25% of 5h           │⠿ codex ││ ⠿ claude│ │○ proof│",
+					" claude  opus-5.5, no fallback · your Claude plan · 6m 40s · 7% of 5h · pauses at 25% of 5h                      │⠿ codex ││ ⠿ claude│ │○ checks│",
+				),
+				d28(
+					2,
+					"§2.3",
+					"                                                                                                                 ╰────────╯╰─────────╯ ╰────────╯",
 				),
 			],
 		});

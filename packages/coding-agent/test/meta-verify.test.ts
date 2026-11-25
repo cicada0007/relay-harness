@@ -1645,7 +1645,7 @@ describe("the proof on the pull request (D-99)", () => {
 			"Written from the request alone, before any attempt was read: `test/repro.test.js`, run with `node test/repro.test.js`. It fails on the base commit:\n\n```\nError: expected true\n```",
 		);
 		expect(proof).toContain("````\nassert(expired(0, 60)); // ``` fence\n````");
-		expect(proof).toContain("| Attempt | Harness | Model | How it worked | Where | Ended | Cost | Time |");
+		expect(proof).toContain("| Try | Agent | Model | How it worked | Where | Ended | Cost | Time |");
 		expect(proof).toContain(
 			"| a1 | Relay | Sonnet 5.5 | straight to the change | this machine | finished | $0.42 | 6 min |",
 		);

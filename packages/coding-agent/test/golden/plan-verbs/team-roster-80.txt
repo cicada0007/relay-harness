@@ -24,4 +24,4 @@ Scriptonia · Team · October
 
   Cloud caps, the policy and invites are on the Team page:
   https://relayevals.com/control/team
-scriptonia main                           Claude 34% of 5h  │  ChatGPT 18% of 5h
+scriptonia main  Claude 34% of 5h · ChatGPT 18% of 5h · cloud 16h · pool 41h 40m

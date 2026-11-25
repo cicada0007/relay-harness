@@ -951,7 +951,7 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 		expect(body).not.toContain("How this change was chosen");
 		expect(body.indexOf("## Proof")).toBeLessThan(body.indexOf("Opened by `relay queue`"));
 		// D-98's amendment: each arm in a row, said once on the pull request (the proof's), and on the task's report.
-		expect(body).toContain("| Attempt | Harness | Model | How it worked | Where | Ended | Cost | Time |");
+		expect(body).toContain("| Try | Agent | Model | How it worked | Where | Ended | Cost | Time |");
 		expect(body).toMatch(
 			/\| a2 \(picked\) \| Claude Code \| Sonnet 5\.5 \| straight to the change \| this machine \| finished \|/u,
 		);

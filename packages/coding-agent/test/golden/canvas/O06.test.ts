@@ -15,7 +15,8 @@ describe("O06", () => {
 	it("draws the design's rows and colours", () => {
 		expectScreen("O06", o06(), {
 			// D-116 (17 Nov 2026): a task starts one attempt, and the other tries only if it fails; racing is meta.race.
-			// Row 23 also takes decision 28's words (TUI craft spec §6): never "task budget", the plan's rule instead.
+			// Rows 19, 22, 23 and 25 also take decision 28's words (TUI craft spec §6): done / checks failed / try, never
+			// proven, proof or attempt; never "task budget", the plan's rule instead.
 			exceptions: [
 				{
 					row: 16,
@@ -25,13 +26,13 @@ describe("O06", () => {
 				{
 					row: 19,
 					instead:
-						"          │                                 ├─ Relay runs your tests on each ─→ proven ✓ or proof failed ✗",
+						"          │                                 ├─ Relay runs your tests on each ─→ ✓ done or ✗ checks failed",
 					decision: "D-116",
 				},
 				{
 					row: 22,
 					instead:
-						'  An agent saying "done" counts for nothing until your tests pass. The first proven result becomes the PR;',
+						'  An agent saying "done" counts for nothing until your tests pass. The first to pass becomes the PR;',
 					decision: "D-116",
 				},
 				{
@@ -43,7 +44,7 @@ describe("O06", () => {
 				{
 					row: 25,
 					instead:
-						"  Only one agent connected? Relay still works: a second attempt of the same agent tries if the first fails. Add the other any time: relay agents",
+						"  Only one agent connected? Relay still works: a second try by the same agent follows if the first fails. Add the other any time: relay agents",
 					decision: "D-116",
 				},
 			],
@@ -67,15 +68,15 @@ describe("O06", () => {
 				relay(11, "  ✓ claude · opus-5.5 · Claude Max · answered in 1.2s"),
 				relay(12, null),
 				relay(13, null),
-				relay(16, "  Each task starts with one attempt. If it fails Relay's checks, a second tries next."),
+				relay(16, "  Each task starts with one try. If it fails Relay's checks, a second try follows."),
 				d116(
 					19,
-					"          │                                 ├─ Relay runs your tests on each ─→ proven ✓ or proof failed ✗",
+					"          │                                 ├─ Relay runs your tests on each ─→ ✓ done or ✗ checks failed",
 				),
 				relay(20, "          └─ claude  works in its own copy ─┘"),
 				d116(
 					22,
-					'  An agent saying "done" counts for nothing until your tests pass. The first proven result becomes the PR;',
+					'  An agent saying "done" counts for nothing until your tests pass. The first to pass becomes the PR;',
 				),
 				d116(
 					23,
@@ -83,7 +84,7 @@ describe("O06", () => {
 				),
 				d116(
 					25,
-					"  Only one agent connected? Relay still works: a second attempt of the same agent tries if the first fails. Add the other any time: relay agents",
+					"  Only one agent connected? Relay still works: a second try by the same agent follows if the first fails. Add the other any time: relay agents",
 				),
 			],
 		});

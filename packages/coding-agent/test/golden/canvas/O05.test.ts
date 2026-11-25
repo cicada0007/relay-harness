@@ -29,7 +29,7 @@ describe("O05", () => {
 				relay(11, "  How a task runs"),
 				relay(
 					12,
-					"  Relay picks the right model for each task by itself. If a first attempt fails Relay's checks, another tries next.",
+					"  Relay picks the right model for each task by itself. If a first try fails Relay's checks, another follows.",
 				),
 				relay(
 					13,

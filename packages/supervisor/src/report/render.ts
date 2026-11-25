@@ -889,7 +889,7 @@ function costLines(data: ReportData): string[] {
 		// D-98's amendment: an attempt worked at once with others counts its sandbox in its spend.
 		const inSpend = data.tasks.reduce((total, task) => total + (task.e2b?.inSpendUsd ?? 0), 0);
 		lines.push(
-			`E2B: the tasks' sandboxes and their checks ran ${formatMinutes(Math.ceil(e2b.seconds / 60))} min in your E2B account, about ${formatUsd(e2b.usd)} at E2B's published prices, ${inSpend > 0 ? `of which ${formatUsd(inSpend)}, for attempts worked at once, is in the spend above and the rest beside it` : "beside the model spend above"}.`,
+			`E2B: the tasks' sandboxes and their checks ran ${formatMinutes(Math.ceil(e2b.seconds / 60))} min in your E2B account, about ${formatUsd(e2b.usd)} at E2B's published prices, ${inSpend > 0 ? `of which ${formatUsd(inSpend)}, for tries run at the same time, is in the spend above and the rest beside it` : "beside the model spend above"}.`,
 		);
 	}
 	lines.push(...releaseLines(data));

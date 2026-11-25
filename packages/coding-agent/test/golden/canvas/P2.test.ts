@@ -90,11 +90,12 @@ describe("P2 · walk away", () => {
 				// Decision 28 (TUI craft spec §1.6, §6): no token counts unless asked; the plan's name and share in §6's form.
 				d28(21, "§1.6", "                ⠿ claude  Editing src/middleware/rateLimit.ts · Claude 4% of 5h"),
 				d28(22, "§1.6", "                ⠿ codex   Running tests · ChatGPT 3% of 5h"),
+				d28(32, "§6", "    relay · upload-limits done (claude) · PR ready for review"),
 			],
 			skipRows: [23],
 		});
 		expect(rows[5]).toContain("for your Claude limit to reset at 21:00");
-		expect(rows[13]).toContain("One ping, here, only when a task is proven");
+		expect(rows[13]).toContain("One ping, here, only when a task is done");
 	});
 
 	test("the projections come from the board: plans at their reset, and when the board is done", () => {

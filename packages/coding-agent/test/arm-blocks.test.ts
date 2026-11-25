@@ -197,7 +197,9 @@ describe("the agents of a worked task, from its view and its log", () => {
 		);
 		const text = plain(added[0]?.render(140) ?? []).join("\n");
 		blocks.dispose();
-		expect(text).toContain(" claude  your Claude plan · sandbox b");
+		expect(text).toContain(" claude  your Claude plan");
+		// §6: never a sandbox's letter.
+		expect(text).not.toContain("sandbox");
 		expect(text).not.toContain("default");
 	});
 
@@ -366,10 +368,8 @@ describe("the live arm blocks", () => {
 		]);
 		const block = plain(added[0]!.render(140));
 		expect(block[1]).toMatch(/^● Task upload-limits/u);
-		expect(block[2]).toMatch(/^● Started 2 agents on this (laptop|machine), each in its own sandboxed copy of /u);
-		expect(
-			block.some((line) => line.startsWith("│  codex  gpt-6.1-sol · your ChatGPT plan · sandbox a · 4% of 5h")),
-		).toBe(true);
+		expect(block[2]).toMatch(/^● Started 2 agents on this (laptop|machine), each in its own copy of /u);
+		expect(block.some((line) => line.startsWith("│  codex  gpt-6.1-sol · your ChatGPT plan · 4% of 5h"))).toBe(true);
 	});
 
 	test("T23 at 80×24: rows drop their columns from the right, nothing wider than 80", () => {
@@ -489,7 +489,7 @@ describe("C05: one agent's transcript (ctrl+o)", () => {
 		expect(view.selected()).toBe(1);
 		view.handleInput("\x1b[C");
 		expect(view.selected()).toBe(2);
-		expect(plain(view.render(137))[1]).toContain(" proof ");
+		expect(plain(view.render(137))[1]).toContain(" checks ");
 	});
 });
 

@@ -5,7 +5,8 @@
  * candidate's checks as they run, from the task's view (`ArmView.checks`, else the proof's own for the agent it is
  * about).
  *
- * From 140 columns (Chat UI · full, C07) a box with one column per candidate, then the live line under it:
+ * From 140 columns (Chat UI · full, C07), no box (a status, §1.5): the ● state line, one column per candidate under it,
+ * and what Relay runs at the foot. The canvas drew it in a box:
  *
  *     ╭─Checking the work… · Relay runs your tests itself, not the agent · clean copy of each final commit────╮
  *     │  codex  gpt-6.1-sol · commit a4c9e12                       claude  opus-5.5 · commit 7b31d08           │
@@ -33,7 +34,7 @@ import { planSharesShortWords } from "../../../core/plan-usage/words.js";
 import type { ArmView, ProofCheck, TaskView } from "../../../core/tasks/view.js";
 import { shortModelName } from "../onboarding-agents.js";
 import { theme } from "../theme/theme.js";
-import { agentChip, box, boxed, files, pad, requirementRange, took } from "./card-frame.js";
+import { agentChip, boxed, files, pad, requirementRange, took } from "./card-frame.js";
 import { type CardContext, ChatCard, clockWords, cutCells } from "./chat-card.js";
 import type { ChatSurfaceHost } from "./chat-surface.js";
 import { CHECKING_WORK } from "./loop-words.js";
@@ -210,7 +211,10 @@ export class VerifyCard extends ChatCard {
 		return rows;
 	}
 
-	/** C07: the box, two candidates side by side, then the live line. */
+	/**
+	 * C07, without its box (TUI craft spec §1.5: boxes only around a decision, never a status): the ● state line, the
+	 * candidates side by side under it, and what Relay runs, quiet, at the foot. The rows keep the box's columns.
+	 */
 	private boxedRows(context: CardContext): string[] {
 		const view = this.view;
 		const lead = leader(view);
@@ -227,11 +231,15 @@ export class VerifyCard extends ChatCard {
 				rows.push(two ? `${one}${" ".repeat(Math.max(1, COLUMN - visibleWidth(one)))}${two}` : one);
 			}
 		}
-		const title = `${theme.bold(theme.fg("text", CHECKING_WORK))}${theme.fg("muted", " · Relay runs your tests itself, not the agent · clean copy of each final commit")}`;
 		return [
 			...saidDoneLines(view, context.width),
-			...box(context.width, "rule", title, rows),
 			this.liveLine(context),
+			...rows.map((row) => cutCells(`  ${row}`, context.width)),
+			"",
+			cutCells(
+				`  ${theme.fg("muted", "Relay runs your tests itself on a clean copy of each final commit, not the agent")}`,
+				context.width,
+			),
 		];
 	}
 
@@ -250,8 +258,9 @@ export class VerifyCard extends ChatCard {
 		const used = usage(view);
 		if (used) parts.push(used);
 		parts.push("esc to interrupt", "ctrl+o full log");
+		// §1.1: the state's colour is the glyph's alone.
 		return cutCells(
-			`${theme.fg("success", `${glyph} ${CHECKING_WORK}`)} ${theme.fg("muted", `· ${parts.join(" · ")}`)}`,
+			`${theme.fg("success", glyph)} ${theme.fg("text", CHECKING_WORK)} ${theme.fg("muted", `· ${parts.join(" · ")}`)}`,
 			context.width,
 		);
 	}

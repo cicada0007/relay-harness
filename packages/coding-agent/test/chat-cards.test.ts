@@ -662,10 +662,9 @@ describe("C07, T12 the verifying card", () => {
 	test("each candidate's checks as they run, what is done of each, and the live line", () => {
 		const { card } = shown((host) => new VerifyCard(host, uploadLimitsVerifying, undefined));
 		const text = plain(card, 140).join("\n");
-		// §6: "Checking the work…", and Relay runs your tests, never "the proof".
-		expect(text).toContain(
-			"╭─Checking the work… · Relay runs your tests itself, not the agent · clean copy of each final commit─",
-		);
+		// §6: "Checking the work…", and Relay runs your tests, never "the proof"; §1.5: a status is never boxed.
+		expect(text).toContain("  Relay runs your tests itself on a clean copy of each final commit, not the agent");
+		expect(text).not.toMatch(/[╭╰]/u);
 		expect(text).toMatch(/✓ Reproduce\s+R1–R4 fail on main a41e1c/u);
 		expect(text).toMatch(/✓ Test integrity\s+0 existing tests changed, skipped or deleted/u);
 		expect(text).toContain("○ Cross-review by opus-5.5");

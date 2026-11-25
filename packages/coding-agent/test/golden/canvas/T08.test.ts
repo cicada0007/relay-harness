@@ -46,7 +46,16 @@ describe("T08 · running, live region", () => {
 		// Decision 28 (TUI craft spec §6): the plan's rule in its one wording.
 		expectGoldenRows("T08", stepsAt(t08Board, at(4, 12)), {
 			at: 1,
-			exceptions: [d28(4, "§6", "● Route         codex + claude · a task pauses at 25% of a 5-hour window")],
+			exceptions: [
+				d28(2, "§6", "● Understood    feature · hard · R1–R4                          /why shows details"),
+				d28(3, "§2.3", "● Setup         ready · cached"),
+				d28(4, "§6", "● Route         codex + claude · a task pauses at 25% of a 5-hour window"),
+				d28(
+					5,
+					"§6",
+					"● Started       2 agents · codex, claude on this machine · 09:14 · gpt-6.1-sol and opus-5.5, as configured",
+				),
+			],
 		});
 	});
 
@@ -78,9 +87,15 @@ describe("T10 · stopping an agent (s)", () => {
 				amend: [2, 3, 4, 5].map((row) => {
 					// Row 4 also takes decision 28's words: the plan's rule in its one wording (§6).
 					const text =
-						row === 4
-							? "● Route         codex + claude · a task pauses at 25% of a 5-hour window"
-							: design[row]!.replace(/^✓/u, "●").trimEnd();
+						(
+							{
+								3: "● Setup         ready · cached",
+								4: "● Route         codex + claude · a task pauses at 25% of a 5-hour window",
+							} as Record<number, string>
+						)[row] ??
+						design[row]!.replace(/^✓/u, "●")
+							.replace("sandbox a, b on this machine", "codex, claude on this machine")
+							.trimEnd();
 					const label = text.slice(2, 16).trimEnd();
 					return {
 						row,

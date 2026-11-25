@@ -20,6 +20,7 @@ import {
 	type TaskState,
 	type TaskView,
 } from "../core/tasks/view.js";
+import { CHECKING_WORK, checkedWords, STATE_WORDS } from "../modes/interactive/components/loop-words.js";
 import { changeWords, type TaskLogLine } from "./task-log.js";
 
 /** How a verb's output says a time of day: "09:14" or "09:14:05". The ports give one in the person's time zone. */
@@ -144,12 +145,11 @@ export function taskRow(view: TaskView, now: number, clock: Clock): TaskRow {
 			return row(GLYPH[view.state], `stopped · ${cause}`, next);
 		}
 		case "proven": {
-			const proof = view.proof;
+			// §6: what was checked, never a level. The row stays short enough for its command: the agents column names
+			// who worked it, "tests pass" says the count's news, and the merge command names the pull request.
 			const parts = [
-				`proven${proof?.level ? ` ${proof.level}` : ""}`,
-				...(proof?.by ? [proof.by] : []),
-				...(proof?.tests ? [`${proof.tests.passed} passed`] : []),
-				...(view.pullRequest ? [`PR #${view.pullRequest.number}${view.pullRequest.draft ? " draft" : ""}`] : []),
+				[STATE_WORDS.done.word, ...checkedWords(view)].join(" · "),
+				...(view.pullRequest?.draft ? ["draft PR"] : []),
 			];
 			return row(
 				GLYPH[view.state],
@@ -164,11 +164,11 @@ export function taskRow(view: TaskView, now: number, clock: Clock): TaskRow {
 			let word = `Working ${durationWords(now - started)}`;
 			if (view.phase === "verifying") {
 				const checking = view.arms.filter((arm) => arm.phase === "verifying").map((arm) => arm.name);
-				word = `Verifying${checking.length > 0 ? ` ${checking.join(" · ")}` : ""} · ${durationWords(now - started)}`;
+				word = `${CHECKING_WORK}${checking.length > 0 ? ` ${checking.join(" · ")}` : ""} · ${durationWords(now - started)}`;
 			} else if (view.phase === "stalled") {
 				word = `no output for ${durationWords(now - view.times.updatedAt)} · ${durationWords(now - started)}`;
 			} else if (view.phase === "said-done") {
-				word = `said done · not verified yet · ${durationWords(now - started)}`;
+				word = `${CHECKING_WORK} · ${durationWords(now - started)}`;
 			}
 			return row(
 				view.phase ? PHASE_GLYPH[view.phase] : GLYPH[view.state],
@@ -298,27 +298,27 @@ export function watchEndLine(view: TaskView): string | undefined {
 		case "stopped":
 			return `✗ ${view.name} stopped: ${view.stop?.cause ?? "stopped"} · ${view.stop?.next ?? `${APP_NAME} why ${ref}`}`;
 		case "proven":
-			return `✓ ${view.name} proven${view.proof?.level ? ` ${view.proof.level}` : ""}${view.proof?.by ? ` by ${view.proof.by}` : ""} · ${APP_NAME} diff ${ref}${view.pullRequest ? ` · ${APP_NAME} merge ${ref}` : ""}`;
+			return `✓ ${view.name} done · ${checkedWords(view).join(" · ")}${view.proof?.by ? ` · by ${view.proof.by}` : ""} · ${APP_NAME} diff ${ref}${view.pullRequest ? ` · ${APP_NAME} merge ${ref}` : ""}`;
 		default:
 			return undefined;
 	}
 }
 
-/** What one agent's run came to on a task, in the words `relay why` uses: "picked · proven ✓ L1", "proof failed ✗". */
+/** What one agent's run came to on a task, in the words `relay why` uses: "picked · ✓ tests pass", "✗ checks failed". */
 export function armResult(view: TaskView, arm: ArmView): string {
 	const ended = arm.ended;
 	if (!ended) {
 		if (arm.phase === "verifying") return "being checked";
-		if (arm.phase === "said-done") return "said done · not verified yet";
+		if (arm.phase === "said-done") return CHECKING_WORK;
 		if (arm.phase === "stalled") return "no output for a while";
 		return arm.step ? `working · plan ${arm.step.index}/${arm.step.of}` : "working";
 	}
 	if (ended.picked && (ended.proven === true || view.state === "proven")) {
-		return `picked · proven ✓${view.proof?.level ? ` ${view.proof.level}` : ""}`;
+		return `picked · ✓ ${checkedWords(view).join(" · ")}`;
 	}
-	if (ended.proven === true) return "proven ✓";
-	if (ended.proven === false) return `proof failed ✗${ended.why ? ` · ${ended.why}` : ""}`;
-	if (ended.ending === "superseded") return ended.why ?? "stopped when another was proven";
+	if (ended.proven === true) return "✓ tests pass";
+	if (ended.proven === false) return `✗ checks failed${ended.why ? ` · ${ended.why}` : ""}`;
+	if (ended.ending === "superseded") return ended.why ?? "stopped when another try passed";
 	return `${ended.ending}${ended.why ? ` · ${ended.why}` : ""}`;
 }
 

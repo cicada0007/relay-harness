@@ -7,3 +7,8 @@
 - Every key that shows more in the chat reads "<Key> shows details" / "<Key> hides details", said once a session (or on the latest tool row), instead of "(Ctrl+O to expand)" on every row. Diff counts use the real minus sign everywhere ("+3 −3").
 - A Python cell that edited one file names it once, with its counts, on its own line ("✓ Edited app.py +3 −3"), instead of again on a "╰─ app.py +3 -3" row under it.
 - The plan's first-task row reads "Checks" and the offer "checked by your tests", instead of "Proof" and "proven by your tests".
+- `relay status`, `relay watch` and `relay why` say done · tests pass, Checking the work… and ✗ checks failed, never proven L1/L2, Verifying or "proof failed"; merge and retry say a task is done, not proven.
+- First run's "How a task runs" says ✓ done or ✗ checks failed, and "try" instead of "attempt".
+- The race rows name the agents (codex / claude) instead of sandbox letters, show "Setup" instead of the snapshot's id, and "/why shows details"; an agent's transcript has a "checks" tab instead of "proof".
+- The checking card is plain rows under its ● line, no longer a box around a status.
+- The pull request's table of tries reads "| Try | Agent |", the walk-away ping says a task is done, and the plan screens' status line separates parts with " · ".

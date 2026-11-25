@@ -81,10 +81,11 @@ export function clockAt(at: number): string {
 /** C04's first row: how many agents started, where, on which branch's copy, in which sandboxes, when. */
 export function startedLine(task: WorkedTask, base: string | undefined, machine: string): string {
 	const count = task.arms.length;
-	const sandboxes = task.arms.map((activity) => activity.arm.sandbox).join(" / ");
+	// §6: the agents by their own names, never the sandbox's letter.
+	const names = task.arms.map((activity) => activity.arm.name).join(" / ");
 	const startedAt = task.view.times.startedAt;
-	const words = `Started ${count} agent${count === 1 ? "" : "s"} on this ${machine}, ${count === 1 ? "in its" : "each in its"} own sandboxed copy of `;
-	const tail = [`sandbox ${sandboxes}`, startedAt === undefined ? "" : clockAt(startedAt)].filter(Boolean).join(" · ");
+	const words = `Started ${count} agent${count === 1 ? "" : "s"} on this ${machine}, ${count === 1 ? "in its" : "each in its"} own copy of `;
+	const tail = [names, startedAt === undefined ? "" : clockAt(startedAt)].filter(Boolean).join(" · ");
 	return `${theme.fg("success", "●")} ${theme.fg("text", words)}${theme.fg("text", base ?? "main")}${theme.fg("muted", ` · ${tail}`)}`;
 }
 
@@ -157,9 +158,10 @@ export function stepRows(
 	};
 	const rows: string[] = [];
 	const understood = understoodWords(task);
-	if (understood) rows.push(row("Understood", understood, done ? undefined : "/why to expand"));
+	if (understood) rows.push(row("Understood", understood, done ? undefined : "/why shows details"));
 	if (options.snapshot) {
-		rows.push(row("Snapshot", `${options.snapshot.id}${options.snapshot.cached ? " · cached" : ""}`));
+		// §2.3: the task's setup, never "snapshot" or its id.
+		rows.push(row("Setup", `ready${options.snapshot.cached ? " · cached" : ""}`));
 	}
 	if (task.arms.length > 0) {
 		const window = windowWords(task);
@@ -169,11 +171,11 @@ export function stepRows(
 	}
 	if (options.started !== false && task.arms.length > 0) {
 		const count = task.arms.length;
-		const sandboxes = task.arms.map((activity) => activity.arm.sandbox).join(", ");
+		const names = task.arms.map((activity) => activity.arm.name).join(", ");
 		const startedAt = task.view.times.startedAt;
 		const where = [
 			`${count} agent${count === 1 ? "" : "s"}`,
-			`sandbox ${sandboxes} on this ${options.machine}`,
+			`${names} on this ${options.machine}`,
 			startedAt === undefined ? "" : clockAt(startedAt),
 		]
 			.filter(Boolean)
@@ -228,7 +230,6 @@ export function armBlockRows(activity: ArmActivity, now: number, tick: number, o
 	const header = [
 		arm.model && arm.model !== "default" ? shortModelName(arm.model) : "",
 		planPhrase(arm) ?? "",
-		`sandbox ${arm.sandbox}`,
 		arm.usage5hPct === undefined ? "" : windowShareShortWords(arm.usage5hPct),
 	]
 		.filter(Boolean)
