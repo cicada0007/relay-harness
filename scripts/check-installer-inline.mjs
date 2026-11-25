@@ -9,6 +9,9 @@
 //   - the capsule: arrows that move with the frame, and a still ● under reduced motion (the spinner too);
 //   - the block: 11 rows in a wide terminal, 6 in a narrow one, each inside the terminal's width;
 //   - no "Set up now?" (23 Nov 2026): in a terminal relay starts right away, whatever keys are waiting, and says so;
+//   - the last screen (spec §3.1, §5.4): "installed and signed." only when the signature was verified, the checksum and
+//     the signature said once, what is and is not sent said once and truly, "exec $SHELL" only when the installer does
+//     not start relay and this terminal would not find it, no uninstall line, at most 12 rows;
 //   - the count left for Relay: one line per install, the last 20 kept, Ctrl+C as INSTALL_CANCELLED, nothing at all
 //     under DO_NOT_TRACK=1 or with telemetry off in Relay's settings.
 import { spawnSync } from "node:child_process";
@@ -77,7 +80,7 @@ printf 'PASSED %s\\n' "$relay_os_line"`;
 		const old = run(gate("Darwin", "x86_64", "12.7"));
 		check(old.status === 1, `macOS 12.7: expected exit 1, got ${old.status}\n${old.out}`);
 		for (const line of [
-			"relay-install: ✗ Found macOS 12.7 · Intel · zsh stopped",
+			"relay-install: ✗ macOS 12.7 · Intel · zsh stopped",
 			"relay-install: ✗ stopped · relay needs macOS 13 or later · this Mac has 12.7",
 			"relay-install:   nothing was downloaded or installed · ~/.zshrc untouched",
 			"relay-install:   supported  macOS 13+ (Apple silicon or Intel)",
@@ -86,11 +89,11 @@ printf 'PASSED %s\\n' "$relay_os_line"`;
 			check(old.out.includes(line), `macOS 12.7: expected "${line}"\n${old.out}`);
 		}
 		const ok = run(gate("Darwin", "arm64", "15.1"));
-		check(ok.out.includes("PASSED Found macOS 15 · Apple silicon · zsh"), `macOS 15: expected it to pass\n${ok.out}`);
+		check(ok.out.includes("PASSED macOS 15 · Apple silicon · zsh"), `macOS 15: expected it to pass\n${ok.out}`);
 		const thirteen = run(gate("Darwin", "x86_64", "13.0"));
-		check(thirteen.out.includes("PASSED Found macOS 13 · Intel · zsh"), `macOS 13: expected it to pass\n${thirteen.out}`);
+		check(thirteen.out.includes("PASSED macOS 13 · Intel · zsh"), `macOS 13: expected it to pass\n${thirteen.out}`);
 		const linux = run(gate("Linux", "aarch64"));
-		check(linux.out.includes("PASSED Found Linux aarch64 · zsh"), `Linux arm64: expected it to pass\n${linux.out}`);
+		check(linux.out.includes("PASSED Linux aarch64 · zsh"), `Linux arm64: expected it to pass\n${linux.out}`);
 		const i686 = run(gate("Linux", "i686"));
 		check(
 			i686.status === 1 && i686.out.includes("relay needs Linux on x86_64 or arm64 · this machine is i686"),
@@ -137,7 +140,7 @@ relay_fetch https://relayevals.com/stable "$TMPDIR/out" || relay_fail_fetch 2 "t
 		for (const line of [
 			"relay-install: ✗ Download relay 9.9.9 stopped · 3 tries, 10s each",
 			"relay-install: ✗ couldn't reach relayevals.com · connection timed out",
-			"relay-install:   cause: your network or a proxy, not Relay",
+			"relay-install:   This looks like a network or proxy problem.",
 			"relay-install:   nothing was installed · nothing was downloaded · ~/.zshrc untouched",
 			"relay-install:     export HTTPS_PROXY=http://proxy.yourcompany.com:8080",
 			"relay-install:   no proxy? check your connection · service status: status.relayevals.com",
@@ -152,7 +155,7 @@ relay_fetch https://relayevals.com/releases/v9.9.9/x.tgz "$TMPDIR/out" || relay_
 		check(readFileSync(join(missing.dir, "calls"), "utf-8").trim() === "1", "a 404: expected one try only");
 		check(
 			missing.out.includes("relay-install: ✗ stopped · relay 9.9.9 isn't at https://relayevals.com/releases/v9.9.9/x.tgz · HTTP 404") &&
-				missing.out.includes("cause: Relay's release server, not your machine"),
+				missing.out.includes("This looks like a problem on Relay's release server."),
 			`a 404: expected the missing-release copy\n${missing.out}`,
 		);
 
@@ -236,10 +239,10 @@ relay_screen_cols=${cols}
 [ ${cols} -lt 64 ] && relay_live_wide=0
 relay_count_version=0.6.122
 relay_live_phase="step 2 of 5 · downloading"
-relay_st_1=done relay_sl_1="Found macOS 15 · Apple silicon · zsh"
+relay_st_1=done relay_sl_1="macOS 15 · Apple silicon · zsh"
 relay_st_2=running relay_sl_2="Downloading relay 0.6.122" relay_sm_2=" · 18.4 MB ▓▓▓▓▓▓▓░░░░░ 62% · 6.1 MB/s · ~1s"
 [ "\$relay_live_wide" = 0 ] && relay_sm_2=" · 62% · ~1s"
-relay_sl_3="Verify checksum" relay_sl_4="Install relay (no sudo)" relay_sl_5="Add relay to PATH in ~/.zshrc"
+relay_sl_3="Verify checksum" relay_sl_4="Install relay" relay_sl_5="Add relay to PATH in ~/.zshrc"
 relay_compose_frame
 printf '%s' "$relay_frame_text"`);
 		const lines = block.out.replace(/\n$/u, "").split("\n");
@@ -250,7 +253,7 @@ printf '%s' "$relay_frame_text"`);
 		}
 		check(block.out.includes(cols < 64 ? "Relay 0.6.122 · step 2 of 5" : "Relay  0.6.122 · installer"), `${cols} columns: expected the header\n${block.out}`);
 		check(block.out.includes("○ Verify checksum"), `${cols} columns: expected a pending step\n${block.out}`);
-		check(block.out.includes("✓ Found macOS 15"), `${cols} columns: expected a done step\n${block.out}`);
+		check(block.out.includes("✓ macOS 15"), `${cols} columns: expected a done step\n${block.out}`);
 	}
 
 	// ── no "Set up now?" (23 Nov 2026): in a terminal relay starts right away, and no key is read ──
@@ -272,16 +275,100 @@ printf 'ANSWER %s\\n' "$relay_setup_answer"`,
 		);
 		check(answer.out.includes("ANSWER now"), `no question, with ${label} typed: expected relay to start\n${answer.out}`);
 		check(
-			answer.out.includes("Starting relay · approve the sign-in in your browser; it sets up the rest") &&
+			answer.out.includes("→ Starting it now. Next time, type relay in a new terminal.") &&
 				!answer.out.includes("Set up now?"),
 			`no question: expected the one line that says relay is starting\n${answer.out}`,
 		);
 	}
 	{
-		const later = run(`relay_live=1; relay_ask_setup; printf 'ANSWER %s\\n' "$relay_setup_answer"`, {
+		const later = run(`relay_live=1 version=0.6.122; relay_ask_setup; printf 'ANSWER %s\\n' "$relay_setup_answer"`, {
 			RELAY_INSTALL_SETUP: "later",
+			RELAY_INSTALL_HOLD: "0",
 		});
-		check(later.out.trim() === "ANSWER later", `RELAY_INSTALL_SETUP=later: expected later without asking\n${later.out}`);
+		check(later.out.trim().endsWith("ANSWER later"), `RELAY_INSTALL_SETUP=later: expected later without asking\n${later.out}`);
+	}
+
+	// ── the last screen (spec §3.1, §5.4): one fact once, every promise literally true ──
+	{
+		const finished = (then, env = {}) =>
+			run(
+				`
+relay_live=1
+version=0.6.122 relay_done_elapsed=4.2s relay_digest=9f2c0000e1a0 relay_installed_bin="$HOME/.relay/bin/relay"
+relay_path_head="PATH added to ~/.zshrc" relay_path_paren="(1 line)"
+${then}`,
+				{ RELAY_INSTALL_HOLD: "0", ...env },
+			);
+		const lines = (out) => out.replace(/\r/gu, "").split("\n").filter((line) => line.trim() !== "");
+		const sent =
+			"nothing was sent during install · Relay counts installs anonymously, and tells you before sending any · DO_NOT_TRACK=1 turns that off";
+
+		const signedNow = finished("relay_signature_ok=1\nrelay_block_draw now");
+		for (const line of [
+			"✓ Relay 0.6.122 is installed and signed.",
+			"  ~/.relay/bin/relay · sha256 9f2c…e1a0 · 4.2s",
+			"  PATH added to ~/.zshrc (1 line)",
+			`  ${sent}`,
+			"→ Starting it now. Next time, type relay in a new terminal.",
+		]) {
+			check(lines(signedNow.out).includes(line), `starting relay, signed: expected "${line}"\n${signedNow.out}`);
+		}
+		for (const [label, out] of [["signed, starting", signedNow.out]]) {
+			check((out.match(/sign/gu) ?? []).length === 1, `${label}: the signature said more than once\n${out}`);
+			check((out.match(/sha256/gu) ?? []).length === 1, `${label}: the checksum said more than once\n${out}`);
+			for (const gone of ["uninstall", "exec $SHELL", "not Relay", "nothing is sent", "Found "]) {
+				check(!out.includes(gone), `${label}: still says "${gone}"\n${out}`);
+			}
+		}
+
+		const unsignedNow = finished("relay_on_current_path() { return 0; }\nrelay_block_draw now");
+		check(
+			lines(unsignedNow.out)[0] === "✓ Relay 0.6.122 is installed." && !unsignedNow.out.includes("signed"),
+			`not signed: expected no word about a signature\n${unsignedNow.out}`,
+		);
+		check(
+			unsignedNow.out.includes("→ Starting it now. Next time, type relay in any terminal."),
+			`starting relay, this terminal finds it: expected "any terminal"\n${unsignedNow.out}`,
+		);
+
+		const laterNew = finished("relay_block_draw later");
+		check(
+			laterNew.out.includes("→ In this terminal, run exec $SHELL first, or open a new one. Then type relay.") &&
+				!laterNew.out.includes("Starting"),
+			`not starting relay, this terminal does not find it: expected exec $SHELL\n${laterNew.out}`,
+		);
+		const laterHere = finished("relay_on_current_path() { return 0; }\nrelay_block_draw later");
+		check(
+			laterHere.out.includes("→ Type relay to start.") && !laterHere.out.includes("exec $SHELL"),
+			`not starting relay, this terminal finds it: expected no exec $SHELL\n${laterHere.out}`,
+		);
+		const shadowed = finished("relay_count_outcome=INSTALL_NOT_ON_PATH\nrelay_block_draw later\nrelay_block_draw now");
+		check(
+			shadowed.out.includes("→ Run ~/.relay/bin/relay to start.") && shadowed.out.includes("→ Starting it now.\n"),
+			`another relay first on PATH: expected the full path, and no promise about next time\n${shadowed.out}`,
+		);
+		const notCounted = finished("relay_block_draw later", { DO_NOT_TRACK: "1" });
+		check(
+			notCounted.out.includes("  nothing was sent during install, and nothing was counted") && !notCounted.out.includes("DO_NOT_TRACK"),
+			`DO_NOT_TRACK=1: expected "nothing was counted"\n${notCounted.out}`,
+		);
+		for (const [label, out] of [
+			["starting relay", signedNow.out],
+			["not starting relay", laterNew.out],
+		]) {
+			check(lines(out).length <= 12, `${label}: more than 12 rows\n${out}`);
+		}
+
+		const plain = run(`
+version=0.6.122 relay_install_started_ds=0 relay_digest=9f2c0000e1a0 relay_installed_bin="$HOME/.relay/bin/relay"
+relay_summary`);
+		check(
+			plain.out.includes(`relay-install: ${sent}`) &&
+				plain.out.includes("relay-install: next: relay --version\n") &&
+				!plain.out.includes("ci --help") &&
+				!plain.out.includes("telemetry off"),
+			`plain lines: expected what is sent, and relay --version as the next step\n${plain.out}`,
+		);
 	}
 	// ── what relay's first run reads its keys from: never the /dev/tty alias when the terminal can be named ──
 	{
@@ -298,8 +385,11 @@ printf 'ANSWER %s\\n' "$relay_setup_answer"`,
 		check(source.includes('exec "$relay_installed_bin" <"$relay_ss_input"'), "install.sh: expected relay's first run on relay_setup_input");
 	}
 	{
-		const env = run(`relay_live=1; relay_ask_setup; printf 'ANSWER %s\\n' "$relay_setup_answer"`, { RELAY_INSTALL_SETUP: "now" });
-		check(env.out.trim() === "ANSWER now", `RELAY_INSTALL_SETUP=now: expected now without asking\n${env.out}`);
+		const env = run(`relay_live=1 version=0.6.122; relay_ask_setup; printf 'ANSWER %s\\n' "$relay_setup_answer"`, {
+			RELAY_INSTALL_SETUP: "now",
+			RELAY_INSTALL_HOLD: "0",
+		});
+		check(env.out.trim().endsWith("ANSWER now"), `RELAY_INSTALL_SETUP=now: expected now without asking\n${env.out}`);
 		const plain = run(`relay_ask_setup; printf 'ANSWER %s\\n' "$relay_setup_answer"`);
 		check(plain.out.trim() === "ANSWER later", `no terminal: expected later without asking\n${plain.out}`);
 	}
