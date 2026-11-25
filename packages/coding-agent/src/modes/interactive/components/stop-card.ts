@@ -57,7 +57,7 @@ import {
 	stepsOfCommand,
 } from "./chat-card.js";
 import type { ChatSurfaceHost } from "./chat-surface.js";
-import { endingWords } from "./loop-words.js";
+import { endingWords, notDoneWords } from "./loop-words.js";
 import { projectChecks } from "./proven-card.js";
 
 /** Values in the flat card fold at this measure, as T15 draws its Cause. */
@@ -549,12 +549,7 @@ export class StopCard extends ChatCard {
 		const view = this.view;
 		const width = context.width;
 		const measure = Math.min(MEASURE, width) - 2;
-		const cause = (view.stop?.cause ?? "Relay did not say why").replace(/[.\s]+$/u, "");
-		// Rewrite 8 reads on after the colon: "Not done: 2 tests still fail …", so a sentence's capital goes (not a name's).
-		const lead = /^(?:The|A|An|Every|Each|Both|Neither|No|None|Nothing|It|Its|This|All)\b/u.test(cause)
-			? `${cause.charAt(0).toLowerCase()}${cause.slice(1)}`
-			: cause;
-		const head = fold(`Not done: ${lead}.`, measure - 2);
+		const head = fold(notDoneWords(view), measure - 2);
 		const lines = [
 			"",
 			...head.map((part, index) =>

@@ -575,4 +575,35 @@ describe("detectBlueprint with the model pass (REPO-05)", () => {
 		expect(detected.failingOnBase.map((entry) => entry.command)).toEqual(["npm run test"]);
 		expect(detected.omitted.map((entry) => entry.command)).not.toContain("npm run test");
 	});
+
+	it("asks for no fix when the test runner isn't installed, and keeps the command waiting for it (spec §2 rule 8)", async () => {
+		// 25 Nov 2026: `python3 -m pytest` with no pytest here was handed to a model, which answered `pip install -e .`.
+		commit({ Makefile: makefile({ test: "sh -c 'relay-missing-runner-xyz -q'", lint: "true" }) });
+		const advisor = new StubAdvisor([], () => ({
+			field: "test",
+			command: "pip install -e . && make test",
+			because: "pytest not installed",
+		}));
+		const lines: string[] = [];
+
+		const detected = await detect(advisor, lines);
+
+		expect(advisor.fixes.map((request) => request.field)).not.toContain("test");
+		expect(detected.blueprint.test).toEqual([]);
+		expect(detected.blueprint.lint).toEqual(["make lint"]);
+		// Not left out as a command that fails: put off until the tool is here, so the next run tries it first.
+		expect(detected.omitted.map((entry) => entry.command)).not.toContain("make test");
+		expect(detected.deferred).toEqual([
+			{
+				field: "test",
+				command: "make test",
+				reason: "relay-missing-runner-xyz isn't installed here",
+				missing: { tool: "relay-missing-runner-xyz" },
+			},
+		]);
+		expect(lines).toContain(
+			"test `make test` waits for relay-missing-runner-xyz, which isn't installed here: no other command is asked for, and the next `relay queue run` tries it first",
+		);
+		expect(lines.some((line) => line.includes("in place of test"))).toBe(false);
+	});
 });

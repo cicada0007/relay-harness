@@ -198,7 +198,11 @@ export function formatDeferred(command: DeferredCommand): string {
 		"·",
 		command.field,
 		command.command,
-		command.needsServices ? "needs services: not verified here" : "not yet verified",
+		command.needsServices
+			? "needs services: not verified here"
+			: command.missing
+				? `${command.missing.tool} isn't installed here`
+				: "not yet verified",
 	);
 }
 

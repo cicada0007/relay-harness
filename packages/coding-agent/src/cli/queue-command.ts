@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { isRelayModelName } from "@relay/ai";
 import {
@@ -139,6 +139,7 @@ import {
 	FAILED_WHEN_TRIED,
 	type PreparedBlueprint,
 	prepareBlueprint,
+	type SetupProgress,
 	startUnattendedRun,
 	stopQueueRun,
 	stopWhenAsked,
@@ -215,6 +216,14 @@ import { queuedRow } from "./queued-row.js";
 /** Kept here for callers that read it from the queue command; it lives with the other issue rules (D-06, D-28). */
 export { priorityFromLabels };
 
+import {
+	nothingRanLine,
+	QuietRunProgress,
+	quietRunWanted,
+	runSummaryLines,
+	setupResultLine,
+	setupStartLine,
+} from "./queue-run-quiet.js";
 import { runQueueRunnable } from "./queue-runnable.js";
 import { chooseRepository, reposHome, repositoryAt } from "./repository-step.js";
 import { askInTerminal } from "./terminal-question.js";
@@ -1118,8 +1127,9 @@ async function queueList(args: string[], cwd: string): Promise<number> {
 	}
 
 	const tasks = orderedTasks(queue.tasks).filter((task) => task.status !== "removed");
+	// Where, as the status line says it (§1.7): "shop-ux · main · not running".
 	console.log(
-		`${displayName(identity)}  ·  base ${queue.baseBranch}  ·  ${describeRun(run?.pid, run ? Date.now() - run.heartbeatAt : undefined, "running")}`,
+		`${placeName(identity)} · ${queue.baseBranch} · ${describeRun(run?.pid, run ? Date.now() - run.heartbeatAt : undefined, "running")}`,
 	);
 	if (tasks.length === 0) {
 		console.log(`No tasks. Add one with: ${APP_NAME} queue add "<what to do>"`);
@@ -1130,10 +1140,10 @@ async function queueList(args: string[], cwd: string): Promise<number> {
 		["id", "status", "priority", ...(verbose ? ["tier"] : []), "tries", "task", ""],
 		...tasks.map((task) => [
 			task.id,
-			statusWord(task.status),
+			listWord(task.status),
 			task.priority,
 			...(verbose ? [task.route?.tier ?? "–"] : []),
-			`${task.attempts}/${task.maxAttempts}`,
+			`${task.attempts} of ${task.maxAttempts} tries`,
 			truncate(task.title, MAX_TITLE_COLUMN),
 			describeTask(task),
 		]),
@@ -1156,9 +1166,26 @@ async function queueList(args: string[], cwd: string): Promise<number> {
 		0,
 	);
 	console.log(
-		`\n${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}: ${[...counts].map(([status, count]) => `${count} ${statusWord(status)}`).join(", ")}${spent > 0 ? `  ·  ${formatUsd(spent)} spent` : ""}`,
+		`\n${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}: ${[...counts].map(([status, count]) => `${count} ${listWord(status)}`).join(", ")}${spent > 0 ? ` · ${formatUsd(spent)} spent` : ""}`,
 	);
 	return 0;
+}
+
+/**
+ * A task's status in `relay queue list`, in the words `relay status` uses (§6): queued, working, done, needs you. A
+ * parked task needs the person whatever stopped it; `relay status` says which.
+ */
+function listWord(status: Task["status"]): string {
+	switch (status) {
+		case "running":
+			return "working";
+		case "verified":
+			return "done";
+		case "parked":
+			return "needs you";
+		default:
+			return status;
+	}
 }
 
 async function queueRemove(args: string[], cwd: string): Promise<number> {
@@ -1559,7 +1586,14 @@ async function queueRun(args: string[], cwd: string): Promise<number> {
 	if (values.unattended) {
 		return startUnattended(queue, deadline, spendCapUsd, plan, verbose);
 	}
-	return runForeground(queue, deadline, spendCapUsd, plan, attachedTo, startedUnattended, verbose, chatModel);
+	/* A PERSON AT A TERMINAL READS PROGRESS LINES, NOT THE LOG (TUI craft spec, 25 Nov 2026). Everywhere else, and with
+	   --verbose, the log is as it was, since scripts read it; the run report and `relay log` keep it all either way. */
+	quietRun = quietRunWanted({ verbose, attended: personAtTerminal(attachedTo) && !startedUnattended });
+	try {
+		return await runForeground(queue, deadline, spendCapUsd, plan, attachedTo, startedUnattended, verbose, chatModel);
+	} finally {
+		quietRun = false;
+	}
 }
 
 /** Starts a detached `relay queue run` that outlives this terminal (D-22), logging next to the queue. */
@@ -1606,6 +1640,9 @@ async function runForeground(
 	/** The chat's model (`--model`, with `--attached-to`): every task runs on it, as the chat does. */
 	chatModel?: string,
 ): Promise<number> {
+	// Set by queueRun: progress lines at a person's terminal, the log everywhere else.
+	const quiet = quietRun;
+	const say = (line: string) => console.log(line);
 	let policy = await policyOf(await store.read());
 	// Nothing checks an autonomy level the engine does not enforce, so a run under one does not start.
 	checkAutonomyEnforced(policy.autonomy.value);
@@ -1649,6 +1686,18 @@ async function runForeground(
 	let failure: string | undefined;
 	// The first result (F6), printed last, after the run's own lines and the queue's status.
 	let firstResult: string[] | undefined;
+	// A quiet run's last words, said after everything else (they replace the queue's status and the first result).
+	let quietEnd: string[] | undefined;
+	// A quiet run's task lines, and its tasks as the board shows them.
+	const progress = quiet
+		? new QuietRunProgress({
+				say,
+				view: async (taskId) => {
+					const { queueTaskPorts } = await import("./task-ports.js");
+					return (await queueTaskPorts(identity.path).board())?.views.find((view) => view.id === taskId);
+				},
+			})
+		: undefined;
 	try {
 		const queue = await store.read();
 		// Made once, when first needed: by setup's model pass (REPO-05), which most runs never need, or by the run.
@@ -1678,6 +1727,7 @@ async function runForeground(
 			console.error(runtime.message);
 			return 1;
 		}
+		let setupSaid = false;
 		const prepared = await ensureBlueprint(
 			identity,
 			dir,
@@ -1690,7 +1740,15 @@ async function runForeground(
 				log,
 				signal: stop.signal,
 			}),
+			quiet
+				? (event) => {
+						if (setupSaid || (event.type !== "detected" && event.type !== "running")) return;
+						setupSaid = true;
+						say(setupStartLine(placeName(identity), queue.baseBranch));
+					}
+				: undefined,
 		);
+		if (setupSaid) say(setupResultLine(prepared, queue.baseBranch));
 		const blueprint = prepared.blueprint;
 		const gates = gateCommands(blueprint);
 		// D-121: main is red, and nothing else passes there, so the failing test command is every task's check.
@@ -1729,7 +1787,8 @@ async function runForeground(
 				parkedSetUp?.status === "parked"
 					? `${SET_UP_PARKED_REASON}, so nothing after it can be checked yet. Send it back with \`${APP_NAME} queue retry ${parkedSetUp.id}\` and run the queue again.`
 					: noGatesMessage(prepared);
-			console.error(failure);
+			// The run report keeps the whole message; a person at the terminal reads why nothing ran, and the one step.
+			console.error(quiet && parkedSetUp?.status !== "parked" ? nothingRanLine(prepared) : failure);
 			return 1;
 		}
 		const contract = first
@@ -2285,6 +2344,7 @@ async function runForeground(
 					attached: attachedTo !== undefined,
 				});
 				runner.recordTaskEvent(task, event);
+				return progress?.taskEvent(task, event);
 			},
 			readLearning: async (task) => readTaskLearning(task.sessionFile, startedAt),
 			// TEAM-15: the organization's policy decides whether this run splits its tasks between the learning arms.
@@ -2327,6 +2387,18 @@ async function runForeground(
 			`finished (${why}): ${summary.verified - partly} verified, ${partly > 0 ? `${partly} partly proven, ` : ""}${summary.parked} set aside, ${summary.retried} retried, ${summary.interrupted} interrupted${summary.paused ? ` (${summary.paused} paused)` : ""}, ${summary.cancelled ?? 0} cancelled, ${formatUsd(summary.costUsd)} spent`,
 		);
 		for (const line of proofSummary(summary).lines) log(line);
+		if (progress) {
+			const { queueTaskPorts } = await import("./task-ports.js");
+			const board = await queueTaskPorts(identity.path)
+				.board()
+				.catch(() => undefined);
+			const views = progress.workedIds.flatMap((id) => board?.views.find((view) => view.id === id) ?? []);
+			quietEnd = runSummaryLines({
+				views,
+				summary,
+				...(spendCapUsd === undefined ? {} : { spendCapUsd }),
+			});
+		}
 		// D-117: how the run combined Relay models, when it worked on them.
 		if (relayCombination) {
 			const planned = (await store.read()).tasks.some((task) => task.planId !== undefined);
@@ -2383,12 +2455,16 @@ async function runForeground(
 		}
 		stopHeartbeat();
 		await release();
-		const status = await queueStatusLines(identity.path).catch(() => []);
-		if (status.length > 0) {
-			console.log(status.join("\n"));
-		}
-		if (firstResult) {
-			console.log(["", ...firstResult].join("\n"));
+		if (quiet) {
+			if (quietEnd) say(["", ...quietEnd].join("\n"));
+		} else {
+			const status = await queueStatusLines(identity.path).catch(() => []);
+			if (status.length > 0) {
+				console.log(status.join("\n"));
+			}
+			if (firstResult) {
+				console.log(["", ...firstResult].join("\n"));
+			}
 		}
 	}
 }
@@ -2645,8 +2721,17 @@ async function ensureBlueprint(
 	baseBranch: string,
 	signal: AbortSignal,
 	advisor: SetupAdvisor,
+	onProgress?: (progress: SetupProgress) => void,
 ): Promise<PreparedBlueprint> {
-	return prepareBlueprint({ identity, queueDir: dir, baseBranch, signal, log, advisor });
+	return prepareBlueprint({
+		identity,
+		queueDir: dir,
+		baseBranch,
+		signal,
+		log,
+		advisor,
+		...(onProgress ? { onProgress } : {}),
+	});
 }
 
 /**
@@ -2668,9 +2753,15 @@ export function noGatesMessage(prepared: Pick<PreparedBlueprint, "notYetVerified
 	const waiting = prepared.notYetVerified
 		.map(
 			(command) =>
-				`${command.field} \`${command.command}\`${command.needsServices ? " (needs services)" : command.reason.startsWith(FAILED_WHEN_TRIED) ? ` (${command.reason})` : ""}`,
+				`${command.field} \`${command.command}\`${command.needsServices ? " (needs services)" : command.missing ? ` (${command.missing.tool} isn't installed here)` : command.reason.startsWith(FAILED_WHEN_TRIED) ? ` (${command.reason})` : ""}`,
 		)
 		.join(", ");
+	// Spec §2 rule 8: a command that waits for a tool is not fixed in the file; it runs once the tool is installed.
+	if (prepared.notYetVerified.every((command) => command.missing)) {
+		const tools = [...new Set(prepared.notYetVerified.map((command) => command.missing?.tool ?? ""))];
+		const next = prepared.notYetVerified.find((command) => command.missing?.next)?.missing?.next;
+		return `${BLUEPRINT_PATH} has no test, lint or build command verified on this machine yet, so no task could be verified. Not yet verified: ${waiting}. Install ${andList(tools)}${next ? ` (${next})` : ""} and run \`${APP_NAME} queue run\` again, which tries ${prepared.notYetVerified.length === 1 ? "it" : "each"} first.`;
+	}
 	// REPO-08: a command waiting for its services is not fixed in the file; it waits for them to come up here.
 	const services = prepared.notYetVerified.find((command) => command.needsServices);
 	const why = services ? ` A command that needs services waits until they can be up here: it ${services.reason}.` : "";
@@ -2746,6 +2837,11 @@ function describeRun(pid: number | undefined, heartbeatAgeMs: number | undefined
 		return `run not responding (pid ${pid}, silent for ${formatDuration(heartbeatAgeMs)})`;
 	}
 	return `${running} (pid ${pid})`;
+}
+
+/** The repository as a person names it, as `relay status` does: "shop-ux", never local/shop-ux-a20b00a8. */
+function placeName(identity: RepoIdentity): string {
+	return identity.github ? identity.name : basename(identity.path);
 }
 
 function displayName(identity: RepoIdentity): string {
@@ -2922,7 +3018,11 @@ function truncate(text: string, max: number): string {
 	return text.length > max ? `${text.slice(0, max - 3)}...` : text;
 }
 
+/** A quiet run (queue-run-quiet.ts) keeps the log off the terminal: its progress lines say the run instead. */
+let quietRun = false;
+
 function log(line: string): void {
+	if (quietRun) return;
 	console.error(`[${new Date().toISOString()}] ${line}`);
 }
 

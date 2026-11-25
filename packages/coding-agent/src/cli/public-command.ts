@@ -4,6 +4,7 @@ import { APP_NAME, SELF_UPDATE_INTERACTIVE_CHILD_ENV } from "../config.js";
 import { AuthStorage } from "../core/auth-storage.js";
 import { runMcpManagementCommand } from "../core/mcp/mcp-command.js";
 import { SettingsManager } from "../core/settings-manager.js";
+import { defaultDaemonSocketPath, normalizeSocketPath } from "../modes/daemon/daemon-socket.js";
 import { handlePackageCommand, isSelfUpdateSource } from "../package-manager-cli.js";
 import { runAgentsCommand } from "./agents-command.js";
 import { runArchCommand } from "./arch-command.js";
@@ -21,6 +22,7 @@ import {
 } from "./command-registry.js";
 import { handleDaemonCommand } from "./daemon-command.js";
 import { runPs, runShutdownAll, stopOwnBackgroundServices } from "./daemon-ps.js";
+import { type DaemonServiceState, readDaemonServiceState } from "./daemon-service-state.js";
 import { promptYesNoWithDefault } from "./daemon-stop-confirm.js";
 import { DAEMON_UPDATE_RESTART_COORDINATOR_FLAG } from "./daemon-update-restart.js";
 import { runEnvCommand } from "./env-command.js";
@@ -543,10 +545,22 @@ async function runTaskCommand(verb: TaskVerb, args: string[]): Promise<PublicCom
 	});
 	const code = await runTaskVerb(verb, args, ports);
 	if (verb === "status" && !args.includes("--json")) {
-		// The old `relay status`, the background service, is one command away.
-		console.log(`\nBackground service: ${APP_NAME} service status`);
+		// The background service is named only when it is down (§2: only if it must be named).
+		const state = await readDaemonServiceState(normalizeSocketPath(defaultDaemonSocketPath())).catch(() => undefined);
+		const line = state ? backgroundServiceLine(state) : undefined;
+		if (line) console.log(`\n${line}`);
 	}
 	return finish(code);
+}
+
+/**
+ * What `relay status` says of Relay's background service: nothing while it answers, or while it is simply not started
+ * (the next chat starts it); one line and its fix when it holds its lock and does not answer.
+ */
+export function backgroundServiceLine(state: DaemonServiceState): string | undefined {
+	return state.kind === "stuck" || state.kind === "locked"
+		? `Relay's background service isn't answering · ${APP_NAME} doctor --fix`
+		: undefined;
 }
 
 async function namesTaskHere(ref: string | undefined): Promise<boolean> {

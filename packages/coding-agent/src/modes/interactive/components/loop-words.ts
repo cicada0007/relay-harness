@@ -37,6 +37,18 @@ export function doneWords(view: TaskView): string {
 }
 
 /**
+ * Rewrite 8's first sentence, "Not done: 2 tests still fail after the changes (test_punctuation, test_spaces).", from a
+ * stopped task's cause. It reads on after the colon, so a sentence's capital goes (not a name's).
+ */
+export function notDoneWords(view: TaskView): string {
+	const cause = (view.stop?.cause ?? "Relay did not say why").replace(/[.\s]+$/u, "");
+	const lead = /^(?:The|A|An|Every|Each|Both|Neither|No|None|Nothing|It|Its|This|All)\b/u.test(cause)
+		? `${cause.charAt(0).toLowerCase()}${cause.slice(1)}`
+		: cause;
+	return `Not done: ${lead}.`;
+}
+
+/**
  * How one agent's run ended, in plain words (never the engine's enum): "stopped when codex passed" for a try another
  * one beat, "ran out of time", "paused at 25% of 5h".
  */

@@ -1,18 +1,18 @@
 scriptonia · 1 running · 3 need you
 
 Needs you
-  ? #230           Export timezones                claude          needs your answer · "Should exported dates use UTC or the viewer's ti…
-  ✗ #214           Login loops on Safari           codex · claude  stopped · Relay's sandbox has no WebKit, so R1 couldn't be reproduced
-  ✓ upload-limits  Per-user rate limit on POST /…  codex · claude  done · tests pass · your CI passed   relay merge upload-limits
+  ? Export timezones                         claude          needs you · "Should exported dates use UTC or t…   relay answer 230 <answer>
+  ✗ Login loops on Safari                    codex · claude  stopped · Relay's sandbox h…   relay sandbox --add webkit && relay retry 214
+  ✓ Per-user rate limit on POST /api/upload  codex · claude  done · tests pass · your CI passed   relay merge upload-limits
 
 Running
-  ◌ #229           PDF render                      codex           no output for 1m 30s · 5m 00s · 1 agent · ChatGPT 3% of 5h
+  ● PDF render                               codex           no output for 1m 30s · 5m 00s · 1 agent · ChatGPT 3% of 5h   relay watch 229
 
 Waiting
-  ◷ #224           CSV unicode                     claude          waiting · claude resets 11:40 · work saved
+  ○ CSV unicode                              claude          waiting · claude resets 11:40 · work saved
 
 Queued
-  ○ #219           Dark mode flicker                               queued · from GitHub
+  ○ Dark mode flicker                                        queued · from GitHub #219
 
 Claude 44% of 5h · ChatGPT 29% of 5h
 

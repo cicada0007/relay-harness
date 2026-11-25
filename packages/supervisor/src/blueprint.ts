@@ -251,6 +251,11 @@ export interface DeferredCommand {
 	 * or a service did not start. Its line says `needs services: not verified here`.
 	 */
 	needsServices?: boolean;
+	/**
+	 * Waits for a tool that is not on this machine (spec §2 rule 8, 25 Nov 2026): "pytest isn't installed here". Not a
+	 * failing command, so it is tried again first by every run until it passes, and no model is asked to replace it.
+	 */
+	missing?: { tool: string; next?: string };
 }
 
 /**

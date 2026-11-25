@@ -4,9 +4,10 @@
  * same. Plain text, no colour, so the same lines read in a terminal, a script and CI; each verb's `--json` prints the
  * records these are made from.
  *
- * Rows follow M02: one glyph per state (? ✗ ✓ ⠹ ◷ ○, ◌ when stalled, ◇ said done), the task's name, its title, its
- * agents and a plain word, then the shell command that moves it on. At a narrow width columns drop from the right and
- * nothing wraps (T23).
+ * Rows follow M02 in the TUI craft spec's glyphs (§1.2, §6, 25 Nov 2026): one glyph per state, ? ✗ ✓ ● ○, at every
+ * width; the task's title, its agents and the state's words, then the shell command that moves it on. The task's name
+ * is said only in that command, where the person types it, never as a column beside a cut title. At a narrow width
+ * columns drop from the right and nothing wraps (T23).
  */
 
 import { APP_NAME } from "../config.js";
@@ -16,7 +17,6 @@ import {
 	type PlanProvider,
 	type PlanUsage,
 	TASK_STATE_ORDER,
-	type TaskPhase,
 	type TaskState,
 	type TaskView,
 } from "../core/tasks/view.js";
@@ -27,24 +27,25 @@ import { changeWords, type TaskLogLine } from "./task-log.js";
 export type Clock = (at: number, seconds?: boolean) => string;
 
 const NAME_COLUMN = 14;
-const TITLE_COLUMN = 30;
-const NARROW_TITLE_COLUMN = 20;
+const TITLE_COLUMN = 44;
+const NARROW_TITLE_COLUMN = 34;
+/** The fewest columns of a row's words kept when its command is kept beside them. */
+const MIN_DETAIL = 24;
 /** Below this many columns a row keeps its glyph, name, title and words, and drops the agents column (T23). */
 const NARROW_WIDTH = 100;
 
+/** §1.2: a printed row is still, so a running task is ● (the chat's moving cell is the TUI's), and waiting is ○. */
 const GLYPH: Record<TaskState, string> = {
-	"needs-answer": "?",
-	stopped: "✗",
-	proven: "✓",
-	running: "⠹",
-	waiting: "◷",
-	queued: "○",
+	"needs-answer": STATE_WORDS.needsYou.glyph,
+	stopped: STATE_WORDS.stopped.glyph,
+	proven: STATE_WORDS.done.glyph,
+	running: STATE_WORDS.working.glyph,
+	waiting: STATE_WORDS.waiting.glyph,
+	queued: STATE_WORDS.waiting.glyph,
 };
 
 /** Whose plan an agent runs on, before the plan-usage meter (E2) names the plan itself. */
 export const PLAN_WORDS: Record<PlanProvider, string> = { claude: "your Claude plan", codex: "your ChatGPT plan" };
-
-const PHASE_GLYPH: Record<TaskPhase, string> = { "said-done": "◇", verifying: "⠼", stalled: "◌" };
 
 /** The board's sections, in the urgency order of M02. Proven tasks need the person too: a merge. */
 const SECTIONS: ReadonlyArray<{ title: string; states: readonly TaskState[] }> = [
@@ -108,10 +109,9 @@ export function planUsageLine(usage: readonly PlanUsage[]): string {
 		.join(" · ");
 }
 
-/** One task as a board row: its glyph, name, title, agents, what is happening, and the command that moves it on. */
+/** One task as a board row: its glyph, title, agents, what is happening, and the command that moves it on. */
 export interface TaskRow {
 	glyph: string;
-	name: string;
 	title: string;
 	agents: string;
 	detail: string;
@@ -123,7 +123,6 @@ export function taskRow(view: TaskView, now: number, clock: Clock): TaskRow {
 	const agents = view.arms.map((arm) => arm.name).join(" · ");
 	const row = (glyph: string, detail: string, next?: string): TaskRow => ({
 		glyph,
-		name: view.name,
 		title: view.title,
 		agents,
 		detail,
@@ -134,7 +133,7 @@ export function taskRow(view: TaskView, now: number, clock: Clock): TaskRow {
 			const question = view.question;
 			return row(
 				GLYPH[view.state],
-				question ? `needs your answer · "${question.text}"` : "needs your answer",
+				question ? `${STATE_WORDS.needsYou.word} · "${question.text}"` : STATE_WORDS.needsYou.word,
 				`${APP_NAME} answer ${ref} <answer>`,
 			);
 		}
@@ -161,7 +160,7 @@ export function taskRow(view: TaskView, now: number, clock: Clock): TaskRow {
 			const started = view.times.startedAt ?? view.times.createdAt;
 			const usage = usageWords(view.arms);
 			const agentsLine = `${view.arms.length} ${view.arms.length === 1 ? "agent" : "agents"}`;
-			let word = `Working ${durationWords(now - started)}`;
+			let word = `${STATE_WORDS.working.word} · ${durationWords(now - started)}`;
 			if (view.phase === "verifying") {
 				const checking = view.arms.filter((arm) => arm.phase === "verifying").map((arm) => arm.name);
 				word = `${CHECKING_WORK}${checking.length > 0 ? ` ${checking.join(" · ")}` : ""} · ${durationWords(now - started)}`;
@@ -171,7 +170,7 @@ export function taskRow(view: TaskView, now: number, clock: Clock): TaskRow {
 				word = `${CHECKING_WORK} · ${durationWords(now - started)}`;
 			}
 			return row(
-				view.phase ? PHASE_GLYPH[view.phase] : GLYPH[view.state],
+				GLYPH[view.state],
 				[word, ...(view.arms.length > 0 ? [agentsLine] : []), ...(usage ? [usage] : [])].join(" · "),
 				`${APP_NAME} watch ${ref}`,
 			);
@@ -180,31 +179,34 @@ export function taskRow(view: TaskView, now: number, clock: Clock): TaskRow {
 			const provider = view.arms.find((arm) => arm.plan)?.plan?.provider;
 			const resets =
 				view.resumesAt === undefined ? "" : ` · ${provider ?? "the plan"} resets ${clock(view.resumesAt)}`;
-			return row(GLYPH[view.state], `waiting${resets} · work saved`);
+			return row(GLYPH[view.state], `${STATE_WORDS.waiting.word}${resets} · work saved`);
 		}
 		case "queued":
-			return row(GLYPH[view.state], `queued${view.name.startsWith("#") ? " · from GitHub" : ""}`);
+			return row(GLYPH[view.state], `queued${view.name.startsWith("#") ? ` · from GitHub ${view.name}` : ""}`);
 	}
 	return row("·", view.state);
 }
 
 /**
- * Lays rows out in shared columns. When a line would pass `width`, the next command drops first, then the line is cut,
- * so the glyph, name and title always show (T23). Below 100 columns the title column narrows and the agents go.
+ * Lays rows out in shared columns. When a line would pass `width`, its words are cut to keep the command, which names
+ * the task, while at least a few of them still fit; past that the command drops, then the line is cut, so the glyph and
+ * title always show (T23). Below 100 columns the title column narrows and the agents go.
  */
 export function formatRows(rows: readonly TaskRow[], width?: number): string[] {
 	if (rows.length === 0) return [];
 	const narrow = width !== undefined && width < NARROW_WIDTH;
 	const titleColumn = narrow ? NARROW_TITLE_COLUMN : TITLE_COLUMN;
-	const nameWidth = Math.min(NAME_COLUMN, Math.max(...rows.map((row) => row.name.length)));
 	const titleWidth = Math.min(titleColumn, Math.max(...rows.map((row) => row.title.length)));
 	// Narrow, the agents column goes before the words do: they say what is happening.
 	const agentsWidth = narrow ? 0 : Math.max(...rows.map((row) => row.agents.length));
 	return rows.map((row) => {
-		const head = `  ${row.glyph} ${cut(row.name, nameWidth).padEnd(nameWidth)}  ${cut(row.title, titleWidth).padEnd(titleWidth)}  `;
-		const line = `${head}${agentsWidth > 0 ? `${row.agents.padEnd(agentsWidth)}  ` : ""}${row.detail}`;
+		const head = `  ${row.glyph} ${cut(row.title, titleWidth).padEnd(titleWidth)}  ${agentsWidth > 0 ? `${row.agents.padEnd(agentsWidth)}  ` : ""}`;
+		const line = `${head}${row.detail}`;
 		const full = row.next ? `${line}   ${row.next}` : line;
 		if (width === undefined || full.length <= width) return full;
+		// The command names the task, so it stays while the words can be cut and still say something.
+		const room = row.next ? width - head.length - row.next.length - 3 : 0;
+		if (row.next && room >= MIN_DETAIL) return `${head}${cut(row.detail, room).padEnd(room)}   ${row.next}`;
 		return cut(line, width);
 	});
 }

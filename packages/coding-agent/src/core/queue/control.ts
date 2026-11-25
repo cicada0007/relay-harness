@@ -38,6 +38,8 @@ import {
 	isVerified,
 	listedServicesLine,
 	loadBlueprintWithWarnings,
+	type MissingTool,
+	missingToolReason,
 	needsServicesReason,
 	noteBlueprintCommandFailing,
 	noteBlueprintCommandLeftOut,
@@ -61,6 +63,7 @@ import {
 	type SetupStep,
 	setBlueprintCommand,
 	setupRecordPath,
+	stepMissingTool,
 	verifiedBlueprint,
 	type WorkingTreeState,
 	withServices,
@@ -441,6 +444,10 @@ export async function trySetupCommands(
 			);
 			continue;
 		}
+		if (step.outcome !== "passed" && stepMissingTool(step)) {
+			// Spec §2 rule 8: its tool is not here. It waits for it, not left out, so the run after the install tries it.
+			continue;
+		}
 		if (step.outcome !== "passed") {
 			// A command the guard put off said the next run would try it. It has now failed, and nothing tries it again on
 			// its own, so its note says it was left out, as a command detection left out says.
@@ -479,6 +486,12 @@ export async function trySetupCommands(
 		relay: VERSION,
 		...(services ? { services: { ...services, at } } : {}),
 	};
+	// Spec §2 rule 8: a check whose tool is not here waits for the tool, as one waits for its services.
+	for (const step of results) {
+		const missing = stepMissingTool(step);
+		if (missing)
+			waiting.push({ field: step.field, command: step.command, reason: missingToolReason(missing), missing });
+	}
 	// Waiting, not failed: each is tried again by the next run, first, and is a gate once it passes with its services. A
 	// command verified here already stays verified: it passed with its services up before.
 	const waits = waiting.filter((put) => !isVerified(record, put.field, put.command));
@@ -501,6 +514,11 @@ export async function trySetupCommands(
 				step.outcome === "passed"
 					? `${target.field} \`${target.command}\` passes on ${input.baseBranch} now, so it is a check from this run on (it had passed on ${pass.branch})`
 					: `${target.field} \`${target.command}\` still fails on ${input.baseBranch}, so it is not a check yet: it passes on ${pass.branch}, and becomes a check once that branch is merged`,
+			);
+		} else if (step && stepMissingTool(step)) {
+			const missing = stepMissingTool(step) as MissingTool;
+			log(
+				`${target.field} \`${target.command}\` waits for ${missing.tool}, which isn't installed here: the next \`${APP_NAME} queue run\` tries it first`,
 			);
 		} else if (step && step.outcome !== "passed" && failingOnBase.includes(target.command)) {
 			log(failingOnBaseLine(target.field, target.command, describeOutcome(step)));

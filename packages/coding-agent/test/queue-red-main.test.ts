@@ -194,8 +194,10 @@ describe.skipIf(!hasPython())("a repository whose tests fail on main (D-121)", (
 		expect(prepared.steps.map((step) => [step.command, step.exitCode])).toEqual([["relay-no-such-test-runner", 127]]);
 		expect(gateCommands(prepared.blueprint)).toEqual([]);
 		expect(prepared.failingOnBase).toEqual([]);
+		// Spec §2 rule 8 (25 Nov 2026): a command the shell cannot find is a tool that is not here, said as missing, and
+		// it waits for it: the next run tries it first.
 		expect(noGatesMessage(prepared)).toBe(
-			".relay/blueprint.yaml has no test, lint or build command verified on this machine yet, so no task could be verified. Not yet verified: test `relay-no-such-test-runner` (failed when tried: exit 127). Fix what failed in the file and run `relay queue run` again; each is tried once on the base branch first.",
+			".relay/blueprint.yaml has no test, lint or build command verified on this machine yet, so no task could be verified. Not yet verified: test `relay-no-such-test-runner` (relay-no-such-test-runner isn't installed here). Install relay-no-such-test-runner and run `relay queue run` again, which tries it first.",
 		);
 	});
 
