@@ -1,0 +1,9 @@
+- Money, a plan's share, the task rule, the weekly reserve and cloud time now come from one place, so the status line, the board, the cards, first run, `relay why`, `relay plans` and `/settings` say each fact the same way: "Claude 12% of 5h", "a task pauses at 25% of a 5-hour window", "Relay keeps 20% of each week for you". A plan is named as you know it ("ChatGPT", not "codex"); a spending limit is "$25" or "no limit", never a "cap".
+- The card shown while Relay checks an agent's work says "Checking the work…", that Relay runs your tests itself, and what you will see next (your tests, then your CI, then your review), instead of "Verifying", "the proof" and L1/L2/L3.
+- A task that stops after its checks fail says what failed in plain words ("2 tests still fail after the changes (test_punctuation, test_spaces)"), and the card says where the changes are kept, instead of "Relay made 2 attempts at once …".
+- Follow-ups and race rows say Relay "runs your tests itself" or "checks the work with your tests", never "proves the result".
+- The watch view, the walk-away card and `relay log` no longer put a token count on a working row or title; the log spells it "tokens".
+- The morning report and the task report say done, needs you and stopped in their timelines, and "try" instead of "attempt"; the table of tries is headed "Tries" (older reports' "Attempts at once" tables are still recognised).
+- Every key that shows more in the chat reads "<Key> shows details" / "<Key> hides details", said once a session (or on the latest tool row), instead of "(Ctrl+O to expand)" on every row. Diff counts use the real minus sign everywhere ("+3 −3").
+- A Python cell that edited one file names it once, with its counts, on its own line ("✓ Edited app.py +3 −3"), instead of again on a "╰─ app.py +3 -3" row under it.
+- The plan's first-task row reads "Checks" and the offer "checked by your tests", instead of "Proof" and "proven by your tests".
