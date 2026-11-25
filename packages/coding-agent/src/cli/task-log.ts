@@ -75,7 +75,8 @@ export function logLinesOfEvents(events: readonly TaskEvent[]): TaskLogLine[] {
 				return parts.length > 0 ? [line(parts.join(" · "), event.arm)] : [];
 			}
 			case "arm.ended": {
-				const proven = event.ended.proven === true ? "proven ✓" : event.ended.proven === false ? "not proven" : "";
+				const proven =
+					event.ended.proven === true ? "✓ tests pass" : event.ended.proven === false ? "✗ checks failed" : "";
 				const parts = [
 					event.ended.ending,
 					...(proven ? [proven] : []),
@@ -96,7 +97,7 @@ export function logLinesOfEvents(events: readonly TaskEvent[]): TaskLogLine[] {
 			case "task.proven":
 				return [
 					line(
-						`proven ✓${event.proof.level ? ` ${event.proof.level}` : ""}${event.proof.by ? ` · ${event.proof.by}` : ""}${event.proof.commit ? ` on ${event.proof.commit}` : ""}`,
+						`✓ done · tests pass${event.proof.by ? ` · ${event.proof.by}` : ""}${event.proof.commit ? ` on ${event.proof.commit}` : ""}`,
 					),
 				];
 			case "task.stopped":
@@ -183,7 +184,7 @@ export function logLinesOfRecords(events: readonly LoggedTaskEvent[], taskId?: s
 			}
 			case "meta.proven":
 				push(
-					`proven ✓${typeof event.reason === "string" && event.reason ? ` · ${event.reason}` : ""}`,
+					`✓ done${typeof event.reason === "string" && event.reason ? ` · ${event.reason}` : ""}`,
 					arm(event.arm),
 				);
 				break;
@@ -191,7 +192,7 @@ export function logLinesOfRecords(events: readonly LoggedTaskEvent[], taskId?: s
 				push(typeof event.picked === "string" ? `picked ${arm(event.picked)}` : "no attempt picked");
 				break;
 			case "task.verified":
-				push(`proven ✓${typeof event.pullRequest === "string" ? ` · ${event.pullRequest}` : ""}`);
+				push(`✓ done${typeof event.pullRequest === "string" ? ` · ${event.pullRequest}` : ""}`);
 				break;
 			case "task.parked":
 				push(`stopped ✗ · ${stringOr(event.reason, "set aside")}`);

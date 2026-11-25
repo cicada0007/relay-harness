@@ -37,7 +37,7 @@ describe("C11 · upload-limits in focus", () => {
 			["why", "relay why 231"],
 			["log", "relay log upload-limits"],
 		]);
-		expect(onTask.find((item) => item.name === "merge")?.text).toBe("Merge PR #231 · proven ✓ L2");
+		expect(onTask.find((item) => item.name === "merge")?.text).toBe("Merge PR #231 · tests pass");
 		// Nothing missing, nothing twice: the whole set is there.
 		expect(items.map((item) => item.name).sort()).toEqual(
 			commandSetItems()

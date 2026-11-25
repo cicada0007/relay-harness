@@ -16,7 +16,7 @@
  *              R1  6th anonymous upload in 60s from one IP returns 429
  *              R2  signed-in uploads are never limited by this rule
  *
- *            proven ✓ when Relay runs both as tests on a clean copy and they pass · scope: src/api/upload.ts and its tests
+ *            ✓ done when Relay runs both as tests on a clean copy and they pass · scope: src/api/upload.ts and its tests
  *            small · 1 agent · ~4% of your codex 5-hour window · runs alongside the 1 task already running
  *
  *     ? Start it as a task?   Y start   e edit requirements   n keep chatting
@@ -198,11 +198,11 @@ function shareWords(route: readonly DraftRoute[]): string | undefined {
 		: planSharesShortWords(shares, { about: true });
 }
 
-/** "proven ✓ when Relay runs both as tests on a clean copy and they pass · scope: src/api/upload.ts and its tests". */
+/** "✓ done when Relay runs both as tests on a clean copy and they pass · scope: src/api/upload.ts and its tests". */
 export function proofWords(draft: TaskDraft): string {
 	const count = draft.requirements.length;
 	const which = count === 1 ? "it" : count === 2 ? "both" : `all ${numberWord(count)}`;
-	const proof = `proven ✓ when Relay runs ${which} as tests on a clean copy and they pass`;
+	const proof = `✓ done when Relay runs ${which} as tests on a clean copy and they pass`;
 	if (!draft.size) return proof;
 	const scope = /\s/u.test(draft.size) ? draft.size : `${draft.size} and its tests`;
 	return `${proof} · scope: ${scope}`;

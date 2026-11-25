@@ -59,8 +59,15 @@ describe("T20 · /chat, and turning it into a task", () => {
 		return { chat, lines: lines.slice(first) };
 	}
 
-	// Decision 28 (TUI craft spec §6, 25 Nov 2026): a plan's share names the plan as the person knows it ("ChatGPT").
+	// Decision 28 (TUI craft spec §6, 25 Nov 2026): a done task says "✓ done", never "proven ✓"; a plan's share names the
+	// plan as the person knows it ("ChatGPT").
 	const DECISION_28: RowException[] = [
+		{
+			row: 21,
+			instead:
+				"       ✓ done when Relay runs both as tests on a clean copy and they pass · scope: src/api/upload.ts and its tests",
+			decision: "decision 28",
+		},
 		{
 			row: 22,
 			instead:

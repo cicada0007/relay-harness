@@ -21,7 +21,7 @@ upload-limits  Per-user rate limit on POST /api/upload · proven · 25 lines
 09:22:35  codex   ✓ R4  anonymous limited by IP
 09:22:40  codex   ✓ Cross-review by opus-5.5  would merge
 09:22:41  claude  ✓ Reproduce  R1–R4 fail on main a41e1c
-09:23:04  codex   finished · proven ✓ · picked
+09:23:04  codex   finished · ✓ tests pass · picked
 09:23:04  claude  superseded · stopped when codex was proven · 1 of 7 checks done · kept on relay/upload-limits-claude
-09:23:04  relay   proven ✓ L1 · codex on a4c9e12
+09:23:04  relay   ✓ done · tests pass · codex on a4c9e12
 09:23:20  relay   PR #231 (draft) · https://github.com/scriptonia/scriptonia/pull/231

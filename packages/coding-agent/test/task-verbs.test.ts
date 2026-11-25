@@ -346,7 +346,7 @@ describe("relay log", () => {
 		expect(logLinesOfRecords(records, "t0001").map((line) => [line.who ?? "", line.text, line.exit])).toEqual([
 			["", "first try started on relay/x from main", undefined],
 			["", "agents chosen: codex (gpt-6.1-sol), claude (opus-5.5) · feature · hard", undefined],
-			["codex", "proven ✓ · all checks passed", undefined],
+			["codex", "✓ done · all checks passed", undefined],
 			["", "first try ended: verified", undefined],
 			["", "$ pnpm test  exit 0 · 41.0s", 0],
 			["", "$ pnpm lint  exit 1 · 2.5s", 1],
