@@ -556,7 +556,7 @@ describe("the panel's sign-in, then its test", () => {
 		});
 		expect(setup.rows).toEqual({
 			apiKey: { label: "API key", detail: "bills your platform account" },
-			skip: { label: "Skip", detail: "I will connect AI later with /connect" },
+			skip: { label: "Skip", detail: "I will connect AI later with /login" },
 		});
 		expect(setup.steps[0]).toMatchObject({ id: "connect", title: "Sign in to a model provider" });
 		expect(setup.steps[0]?.detail).toContain("or use an API key, which bills your platform account");

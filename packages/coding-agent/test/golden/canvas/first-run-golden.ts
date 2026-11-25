@@ -17,9 +17,9 @@ export interface Exception {
 	 * board's own logo gives way to the master logo (01-foundations §12 K23: the install's capsule, O01); "D-116" where
 	 * the words said both agents race, and since 17 Nov 2026 a task starts one attempt and races only with `meta.race`;
 	 * "D-119" where Relay's own models are ready, so first run asks for nothing and claude and codex are optional (zero
-	 * setup, 18 Nov 2026).
+	 * setup, 18 Nov 2026); 28 where the TUI craft spec (25 Nov 2026) rewords a row.
 	 */
-	decision: 9 | 10 | 11 | 12 | 27 | "board" | "K23" | "D-116" | "D-119";
+	decision: 9 | 10 | 11 | 12 | 27 | 28 | "board" | "K23" | "D-116" | "D-119";
 }
 
 export interface ScreenOptions {

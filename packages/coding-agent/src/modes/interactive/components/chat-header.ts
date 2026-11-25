@@ -134,9 +134,17 @@ export function greeting(now: Date): string {
 	return "Good evening";
 }
 
+/**
+ * "Good morning, Sathwik.", or "Good morning." with no name: the first name only, never a handle or "@" (the TUI craft
+ * spec §2.7 and §3.4, decision 28).
+ */
+export function greetingLine(now: Date, first: string | null | undefined): string {
+	return first ? `${greeting(now)}, ${first}.` : `${greeting(now)}.`;
+}
+
 export interface BannerView {
 	now: Date;
-	/** "@sathwik", when the machine is signed in with a name. */
+	/** The person's first name ("Sathwik"), when the machine is signed in with one: said with no "@" (decision 28). */
 	account?: string | null | undefined;
 	/** The baton's column inside the capsule; at rest when left out. */
 	baton?: number;
@@ -147,7 +155,7 @@ export interface BannerView {
  * version, a greeting by name, the agents and where Relay is. Five rows, the same on every start.
  *
  *        ▄▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄      Relay 0.6.131
- *      ▄▀                   ▀▄    Good evening, @sathwik
+ *      ▄▀                   ▀▄    Good evening, Sathwik.
  *      █      · · →          █
  *      ▀▄        ▄▄▄        ▄▀    claude ✓ Claude Max   codex ✓ ChatGPT Pro
  *        ▀▀▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▀▀      ~/code/scriptonia · main
@@ -170,10 +178,9 @@ export function bannerLines(data: ChatHeaderData, width: number, view: BannerVie
 	const branch = data.branch();
 	const tail = branch ? ` · ${branch}` : "";
 	const where = `${middleCut(homeRelative(data.cwd()), Math.max(1, room - visibleWidth(tail)))}${tail}`;
-	const who = view.account ? `, ${view.account}` : "";
 	const right = [
 		`${brand.title("Relay")} ${theme.fg("muted", data.version)}`,
-		theme.fg("text", `${greeting(view.now)}${who}`),
+		theme.fg("text", greetingLine(view.now, view.account)),
 		"",
 		agentsRow,
 		theme.fg("muted", where),

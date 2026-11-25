@@ -35,9 +35,9 @@ describe("O03", () => {
 			"",
 			// D-116 (17 Nov 2026): a task starts one attempt; "in parallel" was no longer true.
 			// 20 Nov 2026: Relay's own models are launched, so the welcome names them beside claude and codex.
+			// 25 Nov 2026 (the TUI craft spec): plain words for the checks, and no "You can walk away".
 			"  Give it a task. It works with Relay's own models or your claude or codex,",
-			"  proves the result with your tests, and opens a PR.",
-			"  You can walk away.",
+			"  checks the work with your tests, and opens a PR.",
 			"",
 			"  ● Sign in   ○ Connect agents   ○ Pick a repo   ○ First task        step 1 of 4 · about 2 min",
 			"",
@@ -56,20 +56,18 @@ describe("O03", () => {
 		]);
 	});
 
-	it("D-119: with Relay's models known to be on, says they need nothing set up, and claude and codex are extras", () => {
+	it("draws one welcome whether or not Relay's models have answered: nothing swaps under the reader (25 Nov 2026)", () => {
+		const before = o03().map((row) => stripAnsi(row));
 		setRelayWelcome(true);
 		try {
 			const rows = o03().map((row) => stripAnsi(row));
 			const at = rows.indexOf("  Welcome to Relay  v0.6.122");
-			expect(rows.slice(at + 2, at + 5)).toEqual([
-				"  Give it a task. It does the work with Relay's own models,",
-				"  proves the result with your tests, and opens a PR.",
-				"  Nothing to set up. It uses Claude Code or Codex too, if you have them.",
-			]);
+			expect(rows.slice(at, at + 4)).toEqual(before.slice(at, at + 4));
+			expect(rows.join("\n")).not.toContain("any key skips");
+			// The ways in, listed after Esc only, still say what comes next on Relay's models.
 			expect(rows).toContain("  Opens relayevals.com in your browser.");
 			expect(rows).toContain("  On Relay's models they go via Relay to Amazon Bedrock. Relay keeps no text.");
 			expect(rows.join("\n")).not.toContain("logins stay yours");
-			expect(rows.join("\n")).not.toContain("never sees your code,");
 		} finally {
 			setRelayWelcome(false);
 		}
@@ -79,7 +77,7 @@ describe("O03", () => {
 		const rows = o03();
 		expect(rows[3]).toContain("\x1b[38;2;185;173;255m");
 		expect(rows[7]).toContain("\x1b[38;2;110;86;207m");
-		expect(stripAnsi(rows[22])).toContain("❯ 1. Continue with GitHub");
-		expect(rows[22]).not.toBe(stripAnsi(rows[22]));
+		expect(stripAnsi(rows[21])).toContain("❯ 1. Continue with GitHub");
+		expect(rows[21]).not.toBe(stripAnsi(rows[21]));
 	});
 });

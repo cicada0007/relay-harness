@@ -18,8 +18,6 @@
  * Everything here is a pure function of its inputs, so each screen is tested without a terminal.
  */
 
-import { relayWelcomeOn } from "./relay-welcome.js";
-
 export type FirstRunStage = 0 | 1 | 2 | 3;
 
 export const FIRST_RUN_STAGES = ["Sign in", "Connect agents", "Pick a repo", "First task"] as const;
@@ -127,45 +125,24 @@ export function bannerFrame(frame: number, motion: MotionMode = "full"): string[
 /**
  * The lines under the banner, on the first screen only (O03).
  *
- * **Amendment, 17 Nov 2026 (D-116).** A task starts one attempt, and races only with `meta.race`: the welcome no longer
- * says claude and codex run "in parallel".
+ * **Amendment, 25 Nov 2026 (the TUI craft spec).** One text whether or not Relay's models have answered (it swapped
+ * under the reader before), "checks the work" in place of "proves the result", and no "You can walk away".
  *
- * **Amendment, 30 Oct 2026 (first-run fixes).** Racing claude and codex is the meta-harness's, so the welcome says so
- * only while it is on (`RELAY_META`; on by default since 30 Oct 2026, decision 10). With `RELAY_META=0` a task is worked
- * by Relay's own agent on the AI the chat is connected to, and the welcome says that instead of a promise the run does
- * not keep.
+ * **Amendment, 30 Oct 2026 (first-run fixes).** With `RELAY_META=0` a task is worked by Relay's own agent on the AI the
+ * chat is connected to, and the welcome says that instead of a promise the run does not keep.
  */
-export function welcomeLines(meta: boolean, relayOn = relayWelcomeOn()): readonly string[] {
-	// D-119: while Relay's models are known to be on, they need nothing set up; Claude Code and Codex are extras.
-	if (relayOn) {
-		return [
-			"Give it a task.",
-			"It does the work with Relay's own models, proves the result with your tests, and opens a PR.",
-			"Nothing to set up. It uses Claude Code or Codex too, if you have them.",
-		];
-	}
+export function welcomeLines(meta: boolean): readonly string[] {
 	return [
 		"Give it a task.",
 		meta
-			? "It works with Relay's own models or your claude or codex, proves the result with your tests, and opens a PR."
-			: "It works in its own copy of your repo, proves the result with your tests, and opens a PR.",
-		"You can walk away.",
+			? "It works with Relay's own models or your claude or codex, checks the work with your tests, and opens a PR."
+			: "It works in its own copy of your repo, checks the work with your tests, and opens a PR.",
 	];
 }
 
 /** The one-line welcome a short terminal gets instead (fewer than 26 rows). */
-export function shortWelcomeLine(meta: boolean, relayOn = relayWelcomeOn()): string {
-	if (relayOn) {
-		return "Give it a task: it does the work with Relay's own models, proves the result with your tests, and opens a PR.";
-	}
+export function shortWelcomeLine(meta: boolean): string {
 	return meta
-		? "Give it a task: it works with Relay's own models or your claude or codex, proves the result with your tests, and opens a PR."
-		: "Give it a task: it works in its own copy, proves the result with your tests, and opens a PR.";
-}
-
-/** The line under "Welcome to Relay": the version, and that this banner will not be back. */
-export function welcomeSubline(version: string, motion: MotionMode, frame: number): string {
-	if (motion !== "full" || frame >= BANNER_FRAMES - 1)
-		return `relay ${version} · first run · this banner won't come back`;
-	return `relay ${version} · first run · any key skips`;
+		? "Give it a task: it works with Relay's own models or your claude or codex, checks the work with your tests, and opens a PR."
+		: "Give it a task: it works in its own copy, checks the work with your tests, and opens a PR.";
 }

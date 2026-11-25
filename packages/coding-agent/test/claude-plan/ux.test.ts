@@ -301,7 +301,7 @@ describe("/login", () => {
 		await expect(result).resolves.toEqual({ status: "failed" });
 		expect(openSignInPage).not.toHaveBeenCalled();
 		expect(authStorage.get(CLAUDE_PLAN_PROVIDER)).toBeUndefined();
-		expect(errorMessages).toEqual(["Claude isn't signed in. /connect, then Claude Pro/Max, opens the sign-in page."]);
+		expect(errorMessages).toEqual(["Claude isn't signed in. /login, then Claude, opens the sign-in page."]);
 	});
 
 	it("says a failed sign-in in the dialog, where it is seen, and connects nothing", async () => {
@@ -470,10 +470,10 @@ describe("first run", () => {
 	it("keeps its rows with the route off, and leads with Claude Pro/Max with it on", () => {
 		expect(onboardingConnectActions(false).map((action) => action.id)).toEqual(["api-key", "other"]);
 		expect(onboardingConnectActions(true).map((action) => action.id)).toEqual(["claude-plan", "api-key", "other"]);
-		// Named for what the person has, in plain words.
+		// Named for what the person has, in plain words (the TUI craft spec §3.3, 25 Nov 2026).
 		expect(onboardingConnectActions(true)[0]).toMatchObject({
-			label: "Claude Pro/Max",
-			detail: "sign in with your Claude account",
+			label: "Claude",
+			detail: "your Pro or Max plan",
 			first: true,
 		});
 		expect(onboardingConnectActions(true)[0]?.label).toBe(ONBOARDING_CLAUDE_PLAN_ROW.label);
@@ -512,15 +512,22 @@ describe("first run", () => {
 		text
 			.split("\n")
 			.map((line) => line.trim())
-			.filter((line) => /^(›\s*)?(ChatGPT|API key|Claude Pro\/Max|Other…)/.test(line.replace(/^[>›▶]\s*/, "")))
+			.filter((line) =>
+				/^(›\s*)?(ChatGPT|An API key|Claude|Something else)(\s{2,}|$)/.test(line.replace(/^[>›▶]\s*/, "")),
+			)
 			.map((line) => line.replace(/^[>›▶]\s*/, "").split(/\s{2,}/)[0]);
 
 	it("shows the same connect screen with the route off as before, and Claude Pro/Max first, selected, when given", () => {
 		const before = rows(screen(menu()));
-		expect(before).toEqual(["ChatGPT", "API key", "Other…"]);
+		expect(before).toEqual(["ChatGPT", "An API key", "Something else"]);
 		const onClaudePlan = vi.fn();
 		const withPlan = menu(onClaudePlan);
-		expect(rows(screen(withPlan))).toEqual([ONBOARDING_CLAUDE_PLAN_ROW.label, "ChatGPT", "API key", "Other…"]);
+		expect(rows(screen(withPlan))).toEqual([
+			ONBOARDING_CLAUDE_PLAN_ROW.label,
+			"ChatGPT",
+			"An API key",
+			"Something else",
+		]);
 		// The main way in: Enter alone picks it.
 		withPlan.handleInput(ENTER);
 		expect(onClaudePlan).toHaveBeenCalledTimes(1);

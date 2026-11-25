@@ -9,6 +9,10 @@
  *     the GitHub login  →  the name given at sign-in  →  the name in the plan's answer  →  none, as before
  *
  * Reads files only (account.json and plan.json), never the network.
+ *
+ * **Amendment, 25 Nov 2026 (the TUI craft spec §2.7 and §3.4, decision 28).** A greeting says the person's first name
+ * and nothing else: "Good morning, Sathwik." It replaces the "@Maya Rao" rule. The name the person gave comes first
+ * there (a GitHub login is a handle, not a name), and only its first word is said.
  */
 
 import { getAgentDir } from "../../config.js";
@@ -24,7 +28,21 @@ export function signedInName(agentDir: string = getAgentDir(), now: number = Dat
 	return cachedPlan(agentDir, now).plan.displayName ?? null;
 }
 
-/** "@maya", or "@Maya Rao" for a name with a space: as the canvas draws it. Undefined when there is no name. */
-export function atName(name: string | null | undefined): string | undefined {
-	return name ? `@${name}` : undefined;
+/**
+ * "Sathwik" of "Sathwik R", "maya" of the login "maya", "sam" of "sam@example.com": the first word, as a greeting says
+ * it. Undefined when there is no name.
+ */
+export function firstName(name: string | null | undefined): string | undefined {
+	const word = name?.trim().split(/\s+/u)[0]?.split("@")[0]?.trim();
+	return word ? word : undefined;
+}
+
+/**
+ * The name a greeting uses: the first word of the name the person gave at sign-in or in the plan, else the GitHub
+ * login. Undefined when signed out or the site never said one.
+ */
+export function greetingName(agentDir: string = getAgentDir(), now: number = Date.now()): string | undefined {
+	const account = loadRelayAccount(relayAccountPath(agentDir));
+	if (account === undefined) return undefined;
+	return firstName(account.displayName ?? cachedPlan(agentDir, now).plan.displayName ?? account.githubLogin);
 }

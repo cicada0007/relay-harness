@@ -13,8 +13,9 @@ import type { AuthSelectorProvider } from "./components/oauth-selector.js";
  *
  * 1. The Relay account ("relay"), on a machine not signed in, with sign in first on (the default): the sign-in starts
  *    by itself and opens the browser, where the person approves it. It is required (`RelaySignInOptions.required`).
- * 2. Connect AI ("connect"), only when this computer has no AI to use and Relay's models are not on for the account:
- *    one list (Claude Pro/Max, ChatGPT, an API key, Other…).
+ * 2. The picker ("connect", "Which AI should do the work?"), only when this computer has no AI to use and Relay's
+ *    models are not ready for the account: one list (Relay's models first whenever they are on, then Claude, ChatGPT,
+ *    an API key, Something else). With credits on Relay's models there is no picker at all (spec §4, product call 3).
  * 3. The model ("choose"), only when one cannot be chosen for the AI connected.
  *
  * The agents (claude and codex), the repository and its rules are no steps any more: claude and codex are used when
@@ -77,9 +78,16 @@ export const RELAY_MODELS_PRIVACY = "On Relay's models they go via Relay to Amaz
 /**
  * The first-run API-key row (D-64). Listed after every subscription sign-in and never the one selected when the list
  * opens: a first run still leads with signing in to an account the person already has, and a key is the visible way
- * on when that is not possible or not wanted. It opens the masked key entry, whose prompt says the same thing.
+ * on when that is not possible or not wanted. It opens the masked key entry, whose prompt says the same thing. The
+ * panel's Get started shows it as it is; the terminal's picker words it as PICKER_API_KEY_ROW.
  */
 export const API_KEY_ROW = { label: "API key", detail: "bills your platform account" } as const;
+
+/**
+ * The API-key row as the terminal's picker says it (the TUI craft spec §3.3, 25 Nov 2026): the platforms whose keys it
+ * takes. Which bill a key lands on is said where the key is typed.
+ */
+export const PICKER_API_KEY_ROW = { label: "An API key", detail: "Anthropic, OpenAI or Google" } as const;
 
 /**
  * What the chat says when first run is put off (Skip or Esc). With no model yet it says how to connect one; with one, that
@@ -95,7 +103,7 @@ export function firstRunPutOffLine(
 }
 
 /** The Skip row: first run is put off, not failed, and says where to pick it up. */
-export const SKIP_ROW = { label: "Skip", detail: "I will connect AI later with /connect" } as const;
+export const SKIP_ROW = { label: "Skip", detail: "I will connect AI later with /login" } as const;
 
 /**
  * The providers the panel's API-key row offers, in order: the platforms PLAN F1 names. Every other key provider stays

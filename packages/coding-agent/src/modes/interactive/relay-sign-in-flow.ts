@@ -268,6 +268,7 @@ export class RelaySignInDriver {
 				phase: "linked",
 				account: outcome.githubLogin ?? outcome.displayName ?? null,
 				producerId: outcome.producerId,
+				...(outcome.displayName ? { name: outcome.displayName } : {}),
 			});
 		} catch (error) {
 			this.clearCountdown(countdown);

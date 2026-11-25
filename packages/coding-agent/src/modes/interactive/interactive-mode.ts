@@ -189,7 +189,7 @@ import { startUnattendedRun } from "../../core/queue/control.js";
 import { readOrgPolicy, writeOrgPolicy, writeSpendCeilings } from "../../core/queue/policy.js";
 import type { DeviceLoginPorts, DeviceLoginReason, SignInProvider } from "../../core/relay-account/device-login.js";
 import { describeRelayLogout, logOutOfRelay } from "../../core/relay-account/logout.js";
-import { signedInName } from "../../core/relay-account/name.js";
+import { firstName, greetingName, signedInName } from "../../core/relay-account/name.js";
 import { cachedPlan } from "../../core/relay-account/plan.js";
 import { signInFirstEnabled } from "../../core/relay-account/sign-in-first.js";
 import { resolveRelayAccountStatus } from "../../core/relay-account/status.js";
@@ -378,7 +378,7 @@ import { formatKeyText, keyHint, keyText, rawKeyHint } from "./components/keybin
 import { MenuList, MenuPanel, MenuRow } from "./components/menu-panel.js";
 import { createMermaidMarkdownTransform } from "./components/mermaid.js";
 import type { AuthSelectorProvider } from "./components/oauth-selector.js";
-import { OnboardingMenuComponent } from "./components/onboarding-menu.js";
+import { OnboardingMenuComponent, type PickerRelayModels } from "./components/onboarding-menu.js";
 import { chatOverlayPorts } from "./components/overlay-ports.js";
 import { openTaskOverlay } from "./components/overlays-part.js";
 import { providerRetryHub } from "./components/provider-retry.js";
@@ -455,11 +455,10 @@ import {
 	npmNotFound,
 	type OnboardingAgentsPorts,
 } from "./onboarding-agents.js";
-import { firstTaskPlaceholder } from "./onboarding-canvas.js";
+import { firstTaskPlaceholder, signedInLine } from "./onboarding-canvas.js";
 import { displayPath, readRepo } from "./onboarding-repo.js";
 import { motionFromEnv } from "./onboarding-stepper.js";
 import {
-	API_KEY_ROW,
 	FIRST_RUN_SPEND_CAP,
 	firstRunPutOffLine,
 	getConnectProviderOptions,
@@ -2016,12 +2015,19 @@ export class InteractiveMode {
 			// 20 Nov 2026: the first run is the banner too. C01's box drew only what Home had (agents, the folder, tasks), so
 			// with no claude or codex and no task yet it was an empty frame around a path; the banner always has the capsule,
 			// the greeting and the folder. A first run that just finished here keeps its steps as the top instead (O09).
-			const login = () => this.signedInLogin();
+			// The greeting says the first name only, with no "@" (the TUI craft spec §3.4, decision 28); read again every
+			// few seconds, as the banner draws on every frame.
+			let greeted: { at: number; name: string | undefined } | undefined;
+			const firstNameNow = () => {
+				const now = Date.now();
+				if (!greeted || now - greeted.at >= 5_000) greeted = { at: now, name: greetingName(undefined, now) };
+				return greeted.name;
+			};
 			const news = this.welcome === "updated" ? this.whatsNewShort() : [];
 			header.addChild(
 				new ChatBanner(headerData, {
 					rows: () => this.ui.terminal.rows,
-					account: () => (login() ? `@${login()}` : undefined),
+					account: firstNameNow,
 					...(news.length > 0 ? { news: { version: this.version, lines: news } } : {}),
 					...(motionFromEnv() === "full" ? { slide: { requestRender: () => this.ui.requestRender() } } : {}),
 				}),
@@ -2892,8 +2898,9 @@ export class InteractiveMode {
 		let outcome: TelemetryOnboardingOutcome = "aborted";
 		let flow: OnboardingFlowOutcome | undefined;
 		try {
-			// D-119: the welcome says "Relay's own models, nothing to set up" only when they are known to be on. Asked
-			// beside the first screen, never before it (1.5 s at most, while the banner plays): any failure is off.
+			// D-119: whether Relay's models are known to be on, asked beside the first screen, never before it; any failure
+			// is off. Only the ways in (listed after Esc stops a wait) read it: the welcome is one text either way (25 Nov
+			// 2026), so nothing already drawn changes under the reader when the answer comes.
 			setRelayWelcome(false);
 			void relayModelsKnownOn({ agentDir: getAgentDir() })
 				.then((on) => {
@@ -3030,11 +3037,12 @@ export class InteractiveMode {
 								? { kind: "own", name: chatName ?? model.name }
 								: undefined;
 				}
+				// The sign-in gate asks straight after (requireSignIn, right after first run), so the line says so.
 				if (relayFirst && !isRelayAccountLinked() && end !== "left") {
 					this.showStatus(
 						relayProblem
-							? `Not signed in to Relay: ${relayProblem} You'll be asked again before your first task.`
-							: "Not signed in to Relay yet. You'll be asked again before your first task.",
+							? `Not signed in to Relay: ${relayProblem} Sign in to start.`
+							: "Not signed in to Relay yet. Sign in to start.",
 					);
 				}
 				resolve({ completed: end === "completed", notNow: end === "not_now", lastStep, providerConnected });
@@ -3144,7 +3152,7 @@ export class InteractiveMode {
 						authType: "api_key",
 						modelProvidersOnly: true,
 						title: "Connect AI with an API key",
-						subtitle: `A key ${API_KEY_ROW.detail}, not a subscription. Choose whose key it is.`,
+						subtitle: "A key bills your platform account, not a subscription. Choose whose key it is.",
 					})
 					.then((result) => {
 						if (result.status === "failed") countConnectFailed(undefined);
@@ -3156,10 +3164,37 @@ export class InteractiveMode {
 					});
 			};
 
-			/** Connect AI, as one list: nothing on this computer or the account could be used (auto-setup.ts). */
-			const askForAi = () => {
+			/**
+			 * The picker, "Which AI should do the work?": nothing on this computer or the account could be used by itself
+			 * (auto-setup.ts). Relay's models lead it whenever they are on for the account, said before it opens so the list
+			 * never changes under the reader (the TUI craft spec §3.3).
+			 */
+			const askForAi = (relay: RelayModelsReadiness = this.relayModelsReadinessHere()) => {
 				if (settled) return;
+				const agentDir = getAgentDir();
+				menu.setRelayModels(
+					relay === "ready"
+						? { state: "ready", balance: cachedCredits(agentDir)?.credits.balance }
+						: relay === "needs-credits"
+							? { state: "needs-credits" }
+							: undefined,
+				);
 				goTo("connect");
+			};
+			/** The Relay's models row: on them now, or (no credits yet) the chat opens and says how to add some. */
+			const useRelayModelsRow = (relay: PickerRelayModels) => {
+				if (settled) return;
+				if (relay.state === "needs-credits") {
+					finish("not_now");
+					return;
+				}
+				void (async () => {
+					await this.useRelayModelsAtFirstRun().catch(() => undefined);
+					if (settled) return;
+					handle?.focus();
+					if (isOnboardingModelReady(this.getOnboardingState())) afterModel();
+					else this.showError("Relay's models did not answer. Try again in a moment, or choose another AI.");
+				})();
 			};
 			/**
 			 * Uses an AI with no question: the sign-in first run already has for it, which finds it signed in. Resolves
@@ -3174,10 +3209,11 @@ export class InteractiveMode {
 				return true;
 			};
 			/** The AI, decided for the person (auto-setup.ts): asks only when there is nothing to use. */
-			const setUpAi = async (signedInAs?: string) => {
+			const setUpAi = async (signedIn?: { first: string | undefined }) => {
 				if (settled) return;
 				reach("connect");
-				menu.showWorking(`${signedInAs ? `✓ Signed in as ${signedInAs}. ` : ""}Getting Relay ready…`);
+				// The first name only, or "✓ Signed in." with none: never the machine's id (the TUI craft spec §3.2).
+				menu.showWorking(`${signedIn ? `✓ ${signedInLine(signedIn.first)} ` : ""}Getting Relay ready…`);
 				const decision = await decideAutoAi({
 					modelReady: () => isOnboardingModelReady(this.getOnboardingState()),
 					found: () => found,
@@ -3217,7 +3253,7 @@ export class InteractiveMode {
 						return;
 					}
 					case "ask":
-						askForAi();
+						askForAi(decision.needsCredits ? "needs-credits" : "off");
 						return;
 				}
 			};
@@ -3233,7 +3269,7 @@ export class InteractiveMode {
 					// The credits are asked for now, so the line at the end says them (auto-setup.ts).
 					this.firstRunCredits = refreshCredits({ agentDir: getAgentDir() }).catch(() => undefined);
 					menu.markStepComplete("relay");
-					void setUpAi(state.account ?? state.producerId);
+					void setUpAi({ first: firstName(state.name ?? state.account) });
 				} else if (state.phase === "failed") {
 					relayProblem = state.message;
 				}
@@ -3308,6 +3344,7 @@ export class InteractiveMode {
 				requestRender: () => this.ui.requestRender(),
 				onSelectProvider: connect,
 				onApiKey: connectWithKey,
+				onRelayModels: useRelayModelsRow,
 				...(claudePlanOption ? { onClaudePlan: () => connect(claudePlanOption) } : {}),
 				...(noBrowser ? { noBrowserSubtitle: noBrowserLead(noBrowser) } : {}),
 				onSelectModel: (model) => {

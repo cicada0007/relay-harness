@@ -128,7 +128,7 @@ describe("the stepper and the banner (O03)", () => {
 			expect(settled.split("→")).toHaveLength(2);
 			expect(settled).toContain("\x1b[38;2;185;173;255m");
 			expect(welcomeBanner(0, "reduced")).toEqual(welcomeBanner(15, "full"));
-			expect(welcomeRows("0.6.124", false)[0]).toContain("\x1b[38;2;139;124;246m");
+			expect(welcomeRows("0.6.124")[0]).toContain("\x1b[38;2;139;124;246m");
 		} finally {
 			chalk.level = level;
 		}

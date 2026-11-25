@@ -19,7 +19,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { formatNoModelsAvailableMessage, isNoModelsAvailableMessage } from "../src/core/auth-guidance.js";
 import { parseRelayRoster, relayModelsReadiness } from "../src/core/relay-models/roster.js";
 import { agentsFolded, OnboardingAgentsPanel } from "../src/modes/interactive/components/onboarding-agents-panel.js";
-import { CONNECT_AI_SUBTITLE } from "../src/modes/interactive/components/onboarding-menu.js";
+import { CONNECT_AI_SUBTITLE, CONNECT_AI_TITLE } from "../src/modes/interactive/components/onboarding-menu.js";
 import {
 	type AgentStatus,
 	OnboardingAgentsFlow,
@@ -80,7 +80,7 @@ function expectBoxesWhole(rows: readonly string[], width: number): void {
 
 describe("1 · the welcome names Relay's models", () => {
 	it("says Relay works with its own models or your claude or codex, before the site has answered", () => {
-		const rows = plain(welcomeRows("0.6.135", false, false));
+		const rows = plain(welcomeRows("0.6.135"));
 		expect(rows).toContain("  Give it a task. It works with Relay's own models or your claude or codex,");
 		expect(rows.join("\n")).not.toContain("It runs claude or codex on it");
 	});
@@ -99,10 +99,11 @@ describe("2 · privacy and billing say what is true", () => {
 		}
 	});
 
-	it("Connect AI no longer says Relay never bills for models", () => {
-		expect(CONNECT_AI_SUBTITLE).toBe(
-			"Use an AI you already have. This uses your own account, so Relay bills nothing for it.",
-		);
+	it("the picker no longer says Relay never bills for models, nor that it uses only an AI you already have", () => {
+		// 25 Nov 2026 (the TUI craft spec §3.3): Relay's models lead the list when they are on, so the title asks the
+		// question and nothing under it claims the list is only the person's own AI.
+		expect(CONNECT_AI_TITLE).toBe("Which AI should do the work?");
+		expect(CONNECT_AI_SUBTITLE).toBe("");
 		expect(CONNECT_AI_SUBTITLE).not.toContain("never bills");
 	});
 });

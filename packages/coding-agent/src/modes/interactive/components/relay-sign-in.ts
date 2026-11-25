@@ -9,6 +9,7 @@
 
 import { type Component, Container, type Focusable, getKeybindings, Input, Spacer, Text } from "@relay/tui";
 import type { SignInProvider } from "../../../core/relay-account/device-login.js";
+import { firstName } from "../../../core/relay-account/name.js";
 import type { ClipboardTarget } from "../../../utils/clipboard.js";
 import { describeCodeCopy } from "../../../utils/device-code-clipboard.js";
 import { emailSentLine, RELAY_CODE_REQUEST } from "../relay-sign-in-flow.js";
@@ -45,7 +46,14 @@ export type RelaySignInState =
 			triesLeft: number;
 			message?: string | undefined;
 	  }
-	| { phase: "linked"; account: string | null; producerId: string }
+	| {
+			phase: "linked";
+			/** The GitHub login, else the name given at sign-in. */
+			account: string | null;
+			producerId: string;
+			/** The name the person gave at sign-in, when the site sent one: the greeting's first name comes from it. */
+			name?: string | null;
+	  }
 	/** `codeEnded`: the code expired or was declined, and a new one is one keypress away (PLAN §8). */
 	| { phase: "failed"; message: string; codeEnded?: "expired" | "denied" };
 
@@ -114,10 +122,7 @@ export interface RelaySignInOptions {
 	 * with that provider, and Esc is "not now". A failed sign-in tries the same way again.
 	 */
 	ways?: readonly SignInWay[];
-	/**
-	 * The waiting screen in one line, as first run draws it: "Opened your browser · or use code RLAY-7Q2K at
-	 * relayevals.com/device" (or, with no browser here, where to open it on another device).
-	 */
+	/** The waiting screen without its blank row, as first run draws it (the same words: the TUI craft spec §3.2). */
 	compactWaiting?: boolean;
 	/**
 	 * Signing in cannot be skipped (first run since the founder made the account required right after install): no
@@ -339,40 +344,37 @@ export class RelaySignInComponent extends Container implements Focusable {
 			case "starting":
 				return [theme.fg("muted", "Contacting the sign-in service…")];
 			case "waiting": {
-				if (this.compactWaiting) {
-					const page = state.verificationUri.replace(/^https?:\/\//u, "");
-					const code = theme.bold(theme.fg("accent", state.userCode));
+				// 25 Nov 2026 (the TUI craft spec §3.2): one code line, "● Waiting for you…", and how long the code works,
+				// quietly. The page opened here may carry the code; it is never shown.
+				const page = state.verificationUri.replace(/^https?:\/\//u, "").replace(/\/$/u, "");
+				const code = theme.bold(theme.fg("accent", state.userCode));
+				const copied = state.codeCopied ? [theme.fg("success", describeCodeCopy(state.codeCopied))] : [];
+				const wait = `${theme.fg("accent", "●")} ${theme.fg("text", "Waiting for you…")}`;
+				const left = theme.fg("dim", `The code works for ${minutesLeftWords(state.secondsRemaining)}.`);
+				if (this.openBrowser) {
 					return [
-						this.openBrowser
-							? `${theme.fg("text", "Opened your browser")}${theme.fg("muted", " · or use code ")}${code}${theme.fg("muted", ` at ${page}`)}`
-							: `${theme.fg("text", `Open ${page} on any device`)}${theme.fg("muted", " and enter ")}${code}`,
-						...(state.codeCopied ? [theme.fg("success", describeCodeCopy(state.codeCopied))] : []),
-						theme.fg("muted", `Waiting for you to approve it · ${formatRemaining(state.secondsRemaining)} left`),
+						theme.fg("text", `Your browser is open at ${page}.`),
+						`${theme.fg("text", "Approve the code")}   ${code}`,
+						...copied,
+						...(this.compactWaiting ? [] : [""]),
+						wait,
+						left,
 					];
 				}
-				// The code is its own emphasised line, under the short page a person types on
-				// another device. The page opened here may carry the code; it is never shown.
 				return [
-					`${theme.fg("muted", "Open        ")}${theme.fg("text", state.verificationUri)}${this.openBrowser ? "" : theme.fg("muted", "  on any device")}`,
-					`${theme.fg("muted", "Enter code  ")}${theme.bold(theme.fg("accent", state.userCode))}`,
-					...(state.codeCopied
-						? [`${" ".repeat(12)}${theme.fg("success", describeCodeCopy(state.codeCopied))}`]
-						: []),
-					"",
-					theme.fg(
-						"muted",
-						`Waiting for approval in your browser — ${formatRemaining(state.secondsRemaining)} left`,
-					),
+					`${theme.fg("text", `Open ${page} on any device and approve the code`)}   ${code}`,
+					...copied,
+					...(this.compactWaiting ? [] : [""]),
+					wait,
+					left,
 				];
 			}
 			case "email":
 				return [];
 			case "linked": {
-				const who = state.account ? `@${state.account}` : "this machine";
-				return [
-					`${theme.fg("success", "✓ ")}${theme.fg("text", `Signed in as ${who}`)}`,
-					`${theme.fg("muted", "Machine     ")}${theme.fg("text", abbreviate(state.producerId))}`,
-				];
+				// The first name only, never the machine's id (the TUI craft spec §3.2).
+				const first = firstName(state.name ?? state.account);
+				return [`${theme.fg("success", "✓ ")}${theme.fg("text", first ? `Signed in as ${first}.` : "Signed in.")}`];
 			}
 			case "failed":
 				return state.codeEnded
@@ -490,12 +492,8 @@ export class RelaySignInComponent extends Container implements Focusable {
 	}
 }
 
-function formatRemaining(seconds: number): string {
-	const safe = Math.max(0, Math.floor(seconds));
-	return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, "0")}`;
-}
-
-function abbreviate(producerId: string): string {
-	const hex = producerId.replace(/^producer:/u, "");
-	return hex.length > 16 ? `producer:${hex.slice(0, 8)}…${hex.slice(-4)}` : producerId;
+/** "14 more minutes", "1 more minute": how long a code works, in whole minutes rounded up. */
+export function minutesLeftWords(seconds: number): string {
+	const minutes = Math.max(1, Math.ceil(Math.max(0, seconds) / 60));
+	return `${minutes} more ${minutes === 1 ? "minute" : "minutes"}`;
 }

@@ -40,9 +40,29 @@ describe("the /account login screen", () => {
 			).render(160),
 		);
 
-		expect(output).toContain("https://relayevals.com/device");
-		expect(output).toContain("RLAY-A1B2-C3D4");
-		expect(output).toContain("2:05 left");
+		// The TUI craft spec §3.2 (25 Nov 2026): the page as a person types it, one code line, and the wait.
+		expect(output).toContain("Your browser is open at relayevals.com/device.");
+		expect(output).toContain("Approve the code   RLAY-A1B2-C3D4");
+		expect(output).toContain("● Waiting for you…");
+		expect(output).toContain("The code works for 3 more minutes.");
+	});
+
+	it("with no browser here, names the page for any device on the code's own line", () => {
+		const output = plain(
+			new RelaySignInComponent(
+				{
+					phase: "waiting",
+					userCode: "RLAY-A1B2-C3D4",
+					verificationUri: "https://relayevals.com/device",
+					secondsRemaining: 840,
+				},
+				() => {},
+				{ openBrowser: false },
+			).render(160),
+		);
+		expect(output).toContain("Open relayevals.com/device on any device and approve the code   RLAY-A1B2-C3D4");
+		expect(output).not.toContain("Your browser is open");
+		expect(output).toContain("The code works for 14 more minutes.");
 	});
 
 	it("names the signed-in account and offers a way back from a revoked token", () => {
@@ -53,8 +73,18 @@ describe("the /account login screen", () => {
 			).render(160),
 		);
 
-		expect(output).toContain("Signed in as @octocat");
+		// The first name only, never "@" and never the machine's id (the TUI craft spec §3.2, decision 28).
+		expect(output).toContain("Signed in as octocat.");
+		expect(output).not.toContain("@octocat");
+		expect(output).not.toContain("producer:");
 		expect(output).toContain("Sign in again");
+		const named = plain(
+			new RelaySignInComponent(
+				{ phase: "linked", account: "octocat", name: "Maya Rao", producerId: "producer:abc" },
+				() => {},
+			).render(160),
+		);
+		expect(named).toContain("Signed in as Maya.");
 	});
 
 	it("says what went wrong and offers to try again", () => {

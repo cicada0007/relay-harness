@@ -20,6 +20,7 @@ import { truncateToWidth, visibleWidth } from "@relay/tui";
 import chalk from "chalk";
 import { APP_NAME } from "../../config.js";
 import { wrapHanging, wrapRow } from "./components/onboarding-wrap.js";
+import { minutesLeftWords } from "./components/relay-sign-in.js";
 import { ink } from "./components/repo-screen-parts.js";
 import { BANNER_FRAMES, FIRST_RUN_STAGES, type FirstRunStage, type MotionMode } from "./onboarding-stepper.js";
 import { OWN_AI_PRIVACY, RELAY_MODELS_PRIVACY } from "./onboarding-steps.js";
@@ -300,26 +301,19 @@ export function welcomeBanner(frame: number, motion: MotionMode): string[] {
 }
 
 /**
- * "Welcome to Relay" and what it does, under the banner (O03). Amended 18 Nov 2026 (D-119): while Relay's models are
- * known to be on, Relay works on them with nothing to set up, and uses Claude Code or Codex too when the person has
- * them; otherwise the words are as before.
+ * "Welcome to Relay" and what it does, under the banner (O03).
+ *
+ * **Amendment, 25 Nov 2026 (the TUI craft spec, §2).** One text, true whether or not Relay's models have answered yet:
+ * it used to start with one wording and swap to another under the reader once the model service said they were on.
+ * "proves the result" is said in plain words, the version stays put while the banner plays (no "any key skips" as the
+ * first thing said; any key still settles it), and there is no "You can walk away" promise.
  */
-export function welcomeRows(version: string, playing: boolean, relayOn = relayWelcomeOn()): string[] {
+export function welcomeRows(version: string): string[] {
 	return [
-		`${G2}${brand.title("Welcome to Relay")}  ${ink.dim(playing ? "any key skips" : `v${version}`)}`,
+		`${G2}${brand.title("Welcome to Relay")}  ${ink.dim(`v${version}`)}`,
 		"",
-		...(relayOn
-			? [
-					`${G2}${ink.white("Give it a task.")} ${ink.text("It does the work with Relay's own models,")}`,
-					`${G2}${ink.text("proves the result with your tests, and opens a PR.")}`,
-					`${G2}${ink.dim("Nothing to set up. It uses Claude Code or Codex too, if you have them.")}`,
-				]
-			: [
-					// 20 Nov 2026: Relay's own models are launched, so the welcome names them even before the site has said so.
-					`${G2}${ink.white("Give it a task.")} ${ink.text("It works with Relay's own models or your claude or codex,")}`,
-					`${G2}${ink.text("proves the result with your tests, and opens a PR.")}`,
-					`${G2}${ink.dim("You can walk away.")}`,
-				]),
+		`${G2}${ink.white("Give it a task.")} ${ink.text("It works with Relay's own models or your claude or codex,")}`,
+		`${G2}${ink.text("checks the work with your tests, and opens a PR.")}`,
 	];
 }
 
@@ -355,9 +349,12 @@ export function signInChoiceRows(
 	];
 }
 
-/** The keys while the browser has the sign-in: what Enter and Esc do here, in their own words. */
+/**
+ * The keys row while the sign-in waits (25 Nov 2026, the TUI craft spec): the wait's own keys are on its line, once
+ * ("● Waiting for you…   c copy link · esc cancel"), so the last row only says how to quit.
+ */
 export function signInWaitingKeys(): string {
-	return "enter open again · c copy link · esc cancel · ctrl+c quit";
+	return "ctrl+c quit";
 }
 
 /** The keys under the ways in: nothing to go back to, and no skip (decision 9). */
@@ -378,47 +375,45 @@ export function signInIntroRows(): string[] {
 }
 
 export interface DeviceCodeView {
-	/** The page to approve on, without the scheme: "relayevals.com/activate". */
+	/** The page to approve on, without the scheme: "relayevals.com/device". */
 	page: string;
 	code: string;
-	/** Whether the browser was opened here; on a machine with none, the page is named for another device. */
+	/** Whether the browser was opened here; on a machine with none, the page is named for any device. */
 	opened: boolean;
-	/** Ways in the page offers. */
-	ways?: string;
 	/** The way picked in the terminal ("Google"): the page opens on it. */
 	way?: string;
 }
 
-/** The device code, in its box, and the keys for it (O04). There is no "s skip" (decision 9). */
+/**
+ * The page and the code (O04; rewritten 25 Nov 2026 by the TUI craft spec §3.2): one clear code line.
+ *
+ *     Your browser is open at relayevals.com/device.
+ *     Approve the code   RLAY-FTHW-HGH6
+ *
+ * With no browser here, one line names the page for any device:
+ *
+ *     Open relayevals.com/device on any device and approve the code   RLAY-FTHW-HGH6
+ */
 export function deviceCodeRows(view: DeviceCodeView): string[] {
-	const ways = view.ways ?? "GitHub · Google · Agent ID";
-	// 69 wide as drawn; a longer code widens the box rather than breaking it.
-	const boxWidth = Math.max(69, 14 + visibleWidth(view.code) + 3 + 39 + 4);
-	return [
-		// 24 Nov 2026: with no browser here, "Open relayevals.com/device in a browser" left the founder asking "where to
-		// approve, in Brave or somewhere?". Any browser on any device works, and the terminal goes on by itself.
-		`${G2}${ink.text(view.opened ? "Opening " : "Open ")}${ink.text(view.page)} ${ink.text(view.opened ? "in your browser…" : "in any browser, on this computer or your phone")}`,
-		...boxRows(
-			boxWidth,
-			[
-				`${ink.dim(pad("code", 14))}${ink.white(view.code)}   ${ink.dim("check it matches the page, then approve")}`,
-				view.way
-					? `${ink.dim(pad("with", 14))}${ink.text(view.way)} ${ink.dim("· or pick another way on the page")}`
-					: `${ink.dim(pad("on the page", 14))}${ink.text(ways)} ${ink.dim("· SSO for teams")}`,
-			],
-			ink.faint,
-			2,
-		),
-		`${G2}${ink.dim("c copy link · enter open again")}`,
-		view.opened
-			? `${G2}${ink.dim(`browser on another machine? open ${view.page} there and type the code`)}`
-			: `${G2}${ink.dim("sign in on that page, type the code and approve; this terminal goes on by itself")}`,
-	];
+	const code = ink.white(view.code);
+	const rows = view.opened
+		? [`${G2}${ink.text(`Your browser is open at ${view.page}.`)}`, `${G2}${ink.text("Approve the code")}   ${code}`]
+		: [`${G2}${ink.text(`Open ${view.page} on any device and approve the code`)}   ${code}`];
+	if (view.way) rows.push(`${G2}${ink.dim(`The page opens on ${view.way}; the other ways are there too.`)}`);
+	return rows;
 }
 
-/** "⠼ Waiting for approval in the browser 41s · code good for 14 more min · esc cancel". */
-export function waitingRow(spinner: string, seconds: number, minutesLeft: number): string {
-	return `${G2}${ink.white(spinner)} ${ink.text("Waiting for approval in the browser")} ${ink.white(`${seconds}s`)} ${ink.dim(`· code good for ${minutesLeft} more min · esc cancel`)}`;
+/**
+ * "● Waiting for you…   c copy link · esc cancel", the keys said once; "enter open again" only where a browser opens
+ * here. Under it, quietly, how long the code works: it matters, but it is not the thing to do.
+ */
+export function waitingRows(opened: boolean, secondsLeft: number): string[] {
+	const keys = opened ? "c copy link · enter open again · esc cancel" : "c copy link · esc cancel";
+	const minutes = minutesLeftWords(secondsLeft);
+	return [
+		`${G2}${theme.fg("accent", "●")} ${ink.text("Waiting for you…")}   ${ink.dim(keys)}`,
+		`${G2}${ink.faint(opened ? `The code works for ${minutes}, on this computer or any other.` : `The code works for ${minutes}.`)}`,
+	];
 }
 
 export interface SignedInView {
@@ -428,6 +423,11 @@ export interface SignedInView {
 	plan?: string;
 	/** A trial the account started: its length in days and when it ends ("Nov 10"). */
 	trial?: { days: number; ends: string };
+}
+
+/** "Signed in as Sathwik.", or "Signed in." when there is no name: never a machine id (TUI craft spec §3.2). */
+export function signedInLine(first: string | undefined | null): string {
+	return first ? `Signed in as ${first}.` : "Signed in.";
 }
 
 /** The signed-in lines (O04), and the one line a later screen keeps (O05). */

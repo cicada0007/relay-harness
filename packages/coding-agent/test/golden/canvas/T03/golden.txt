@@ -2,7 +2,7 @@
                                                                                                                                          
 relay 0.7 · claude ✓ Claude Max · codex ✓ ChatGPT Pro · ~/code/scriptonia · main                                                         
                                                                                                                                          
-Nothing needs you. Nothing is running.                                                                                                   
+What should we work on?                                                                                                                  
                                                                                                                                          
 From this repo                                                                                                                           
   1  TODO      api/export.ts:88      stream large exports instead of buffering      hard     2 agents   ~15% of a 5h window              

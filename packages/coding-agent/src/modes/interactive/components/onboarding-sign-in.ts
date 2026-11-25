@@ -10,30 +10,34 @@
  * have their own keys from before (g GitHub, G Google, a Agent ID, e email), for anyone who knows them.
  *
  * **Amendment, 23 Nov 2026 (auto-setup.ts).** First run starts the sign-in by itself: the browser opens on the page
- * with the code in it, where one click approves it, and the ways in are listed here only after Esc stopped a wait.
+ * with the code in it, and the ways in are listed here only after Esc stopped a wait.
+ *
+ * **Amendment, 25 Nov 2026 (the TUI craft spec §3.2).** No "one click" promise; one code line; "● Waiting for you…" with
+ * its keys said once; how long the code works on a quiet line under it; "✓ Signed in as <First>." with the first name
+ * only, or "✓ Signed in." when the account gave none, never the machine's id.
  */
 
 import { type Component, type Focusable, getKeybindings } from "@relay/tui";
+import { firstName } from "../../../core/relay-account/name.js";
 import { copyToClipboard } from "../../../utils/clipboard.js";
 import {
 	deviceCodeRows,
 	firstRunKeys,
 	ink,
+	signedInLine,
 	signInChoiceKeys,
 	signInChoiceRows,
 	signInWaitingKeys,
-	waitingRow,
+	waitingRows,
 } from "../onboarding-canvas.js";
 import type { RelaySignInAction, RelaySignInState } from "./relay-sign-in.js";
 import { SIGN_IN_CHOICES, SIGN_IN_WAYS } from "./relay-sign-in.js";
-
-const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 /** What the sign-in says above its code: the one thing first run asks of the person, and that it is free. */
 export function autoSignInRows(): string[] {
 	return [
 		`  ${ink.white("Sign in to Relay")} ${ink.dim("· free")}`,
-		`  ${ink.text("Approve it in your browser: one click with GitHub, Google or Agent ID. Relay sets up the rest.")}`,
+		`  ${ink.text("Sign in with GitHub, Google or Agent ID. Relay sets up the rest.")}`,
 	];
 }
 
@@ -47,14 +51,12 @@ export interface FirstRunSignInOptions {
 	onAction: (action: RelaySignInAction, provider?: (typeof SIGN_IN_WAYS)[number]["provider"]) => void;
 	/** False where no browser can be used: the page is named for another device. */
 	openBrowser: boolean;
-	now?: () => number;
 	copy?: (text: string) => Promise<unknown>;
 }
 
 export class FirstRunSignInBody implements Component, Focusable {
 	focused = false;
 	private state: RelaySignInState = { phase: "idle" };
-	private waitingSince: number | undefined;
 	/** The way in last picked by its key, so "enter try again" uses the same one. */
 	private lastWay: (typeof SIGN_IN_WAYS)[number]["provider"] | undefined;
 	/** The row of the ways in the cursor is on. */
@@ -65,17 +67,11 @@ export class FirstRunSignInBody implements Component, Focusable {
 	invalidate(): void {}
 
 	setState(state: RelaySignInState): void {
-		if (state.phase === "waiting" && this.state.phase !== "waiting") this.waitingSince = this.now();
-		if (state.phase !== "waiting") this.waitingSince = undefined;
 		this.state = state;
 	}
 
 	getState(): RelaySignInState {
 		return this.state;
-	}
-
-	private now(): number {
-		return this.options.now?.() ?? Date.now();
 	}
 
 	/** The keys row as drawn: first run's keys, without "s skip" (decision 9); the wait's own keys are on its lines. */
@@ -95,7 +91,6 @@ export class FirstRunSignInBody implements Component, Focusable {
 		if (state.phase === "starting") {
 			lines.push(`  ${ink.dim("Asking relayevals.com for a code…")}`);
 		} else if (state.phase === "waiting") {
-			const elapsed = Math.max(0, Math.floor((this.now() - (this.waitingSince ?? this.now())) / 1000));
 			const wayName = SIGN_IN_WAYS.find((way) => way.provider === this.lastWay)?.label;
 			lines.push(
 				...deviceCodeRows({
@@ -105,11 +100,7 @@ export class FirstRunSignInBody implements Component, Focusable {
 					...(wayName ? { way: wayName } : {}),
 				}),
 				"",
-				waitingRow(
-					SPINNER[elapsed % SPINNER.length],
-					elapsed,
-					Math.max(0, Math.floor(state.secondsRemaining / 60)),
-				),
+				...waitingRows(this.options.openBrowser, state.secondsRemaining),
 			);
 		} else if (state.phase === "failed") {
 			lines.push(`  ${ink.red("✗")} ${ink.text(state.message)}`, `  ${ink.dim("enter try again")}`);
@@ -118,7 +109,7 @@ export class FirstRunSignInBody implements Component, Focusable {
 				`  ${ink.dim(`Check ${state.sentTo ?? "your email"} for the code, or open ${shortPage(state.verificationUri)}`)}`,
 			);
 		} else if (state.phase === "linked") {
-			lines.push(`  ${ink.green("✓")} ${ink.white(`Signed in as ${state.account ?? state.producerId}`)}`);
+			lines.push(`  ${ink.green("✓")} ${ink.white(signedInLine(firstName(state.name ?? state.account)))}`);
 		}
 		return lines;
 	}
@@ -159,8 +150,10 @@ export class FirstRunSignInBody implements Component, Focusable {
 			return;
 		}
 		if (state.phase === "waiting") {
-			if (kb.matches(data, "tui.select.confirm")) this.options.onAction("open-browser");
-			else if (data === "c" || data === "C")
+			if (kb.matches(data, "tui.select.confirm")) {
+				// Enter opens the page again only where a browser can open; the line says so only there.
+				if (this.options.openBrowser) this.options.onAction("open-browser");
+			} else if (data === "c" || data === "C")
 				void (this.options.copy ?? copyToClipboard)(state.verificationUriComplete ?? state.verificationUri).catch(
 					() => {},
 				);
