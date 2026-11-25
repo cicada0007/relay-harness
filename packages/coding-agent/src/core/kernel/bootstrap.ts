@@ -830,7 +830,10 @@ async function bootstrapVenv(
 	await runUv(uv, ["venv", venv, "--python", PYTHON_VERSION, "--seed"]);
 	// Third-party packages come only from the hash-pinned lock. The runtime itself
 	// comes only from the bundled source, with --no-deps so nothing is resolved by name.
-	reportPhase(options, `${PYTHON_SETUP_LEAD}: installing pandas, numpy and ${DEFAULT_RLM_EXTRA_PACKAGES.length - 2} more`);
+	reportPhase(
+		options,
+		`${PYTHON_SETUP_LEAD}: installing pandas, numpy and ${DEFAULT_RLM_EXTRA_PACKAGES.length - 2} more`,
+	);
 	await runUv(uv, ["pip", "install", "--python", python, "--require-hashes", "-r", runtime.lockFile]);
 	reportPhase(options, `${PYTHON_SETUP_LEAD}: installing Relay's Python tools`);
 	try {
