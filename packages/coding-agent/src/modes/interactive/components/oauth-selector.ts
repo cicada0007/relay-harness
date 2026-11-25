@@ -38,6 +38,11 @@ export type AuthSelectorProvider = {
 	signIn?: "device-code" | "browser";
 	/** Listed right after this entry whenever both are in the list, whatever else sorts them. */
 	listedAfter?: { id: string; authType: AuthSelectorProvider["authType"] };
+	/**
+	 * What the row says beside the name, in place of "subscription" or "api key" (first run's picker: "ChatGPT   your
+	 * Plus or Pro plan"). With no browser here, how it signs in is still added.
+	 */
+	detail?: string;
 };
 
 /** Moves each entry that names a `listedAfter` to just after that entry, when it is in the list. */
@@ -147,7 +152,7 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 	private choiceIndex = 0;
 	private readonly groupByProvider: boolean;
 	private readonly preferDeviceCode: boolean;
-	private readonly actions: ReadonlyArray<AuthSelectorAction>;
+	private actions: ReadonlyArray<AuthSelectorAction>;
 	private readonly onSelectAction: ((action: AuthSelectorAction) => void) | undefined;
 	private selectedIndex: number = 0;
 	private searchQuery = "";
@@ -327,7 +332,7 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 		}
 		return [...byId.values()].map((entries) => {
 			// The shortest variant is the provider's plain name; longer ones carry an
-			// auth-type qualifier (e.g. "ChatGPT Plus/Pro (Codex Subscription)").
+			// auth-type qualifier (e.g. "… (API key)").
 			const named = entries.reduce((best, entry) => (entry.name.length < best.name.length ? entry : best));
 			return {
 				name: named.name,
@@ -349,9 +354,21 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 
 	/** "subscription" or "api key"; with no browser here, a subscription also says how it signs in. */
 	private entryLabel(provider: AuthSelectorProvider): string {
-		if (provider.authType === "api_key") return "api key";
-		if (!this.preferDeviceCode) return "subscription";
-		return provider.signIn === "device-code" ? "subscription, device code" : "subscription, needs a browser";
+		if (provider.authType === "api_key") return provider.detail ?? "api key";
+		const what = provider.detail ?? "subscription";
+		if (!this.preferDeviceCode) return what;
+		return provider.signIn === "device-code" ? `${what}, device code` : `${what}, needs a browser`;
+	}
+
+	/**
+	 * The rows that are not providers, changed in place: first run's picker adds Relay's models at the top once it knows
+	 * they are on for the account. The selection goes back to the first row that may be pre-selected.
+	 */
+	setActions(actions: ReadonlyArray<AuthSelectorAction>): void {
+		this.actions = actions;
+		this.filterProviders(this.searchInput.getValue());
+		this.selectedIndex = this.defaultIndex();
+		this.updateList();
 	}
 
 	private sortProviders(providers: AuthSelectorProvider[]): AuthSelectorProvider[] {
@@ -498,7 +515,7 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 				this.allProviders.length === 0
 					? this.mode === "login"
 						? "No providers available"
-						: "No providers logged in. Use /connect first."
+						: "No providers logged in. Use /login first."
 					: "No matching providers";
 			this.listContainer.addChild(new TruncatedText(theme.fg("muted", message), 1, 0));
 		}
@@ -534,7 +551,7 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 	/**
 	 * A grouped row reports one state for the whole provider: expired, the
 	 * configured credential's own label ("configured" in the success role, or the
-	 * env/models.json source), or "unconfigured" — never the warning-colored
+	 * env/models.json source), or nothing — never the warning-colored
 	 * "subscription configured" that a per-auth-type row shows when the stored
 	 * credential belongs to the other row.
 	 */
@@ -549,12 +566,11 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 			return theme.fg("warning", this.getAuthStatus(stale.id).label ?? "expired");
 		}
 		const configured = row.entries.filter((entry) => this.isProviderConfigured(entry));
-		if (configured.length === 0) {
-			return theme.fg("muted", "unconfigured");
-		}
+		// Nothing set up says nothing (the TUI craft spec §2.3: "unconfigured" never reaches the screen).
+		if (configured.length === 0) return "";
 		const credential = this.authStorage.get(row.entries[0]?.id ?? "");
 		const match = configured.find((entry) => credential?.type === entry.authType) ?? configured[0];
-		return match ? this.formatStatusIndicator(match) : theme.fg("muted", "unconfigured");
+		return match ? this.formatStatusIndicator(match) : "";
 	}
 
 	/** In the auth-type chooser, an entry the credential does not belong to stays quiet. */
@@ -577,9 +593,7 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 		}
 
 		if (status.source && status.source !== "stored") {
-			return provider.authType === "api_key"
-				? this.formatApiKeyStatusIndicator(status)
-				: theme.fg("muted", "unconfigured");
+			return provider.authType === "api_key" ? this.formatApiKeyStatusIndicator(status) : "";
 		}
 
 		if (credential?.type === provider.authType) return theme.fg("success", "configured");
@@ -587,7 +601,7 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 			const label = credential.type === "oauth" ? "subscription configured" : "API key configured";
 			return theme.fg("warning", label);
 		}
-		if (provider.authType !== "api_key") return theme.fg("muted", "unconfigured");
+		if (provider.authType !== "api_key") return "";
 
 		return this.formatApiKeyStatusIndicator(status);
 	}
@@ -605,7 +619,7 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 			case "models_json_command":
 				return theme.fg("success", "command in models.json");
 			default:
-				return theme.fg("muted", "unconfigured");
+				return "";
 		}
 	}
 

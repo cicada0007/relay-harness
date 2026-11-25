@@ -5,13 +5,13 @@ import { taskLimitUsd } from "../src/core/relay-credits/limits.js";
 import type { AuthSelectorProvider } from "../src/modes/interactive/components/oauth-selector.js";
 import { onboardingConnectActions } from "../src/modes/interactive/components/onboarding-menu.js";
 import {
-	API_KEY_ROW,
 	describeSpendCap,
 	FIRST_RUN_API_KEY_PROVIDERS,
 	FIRST_RUN_SPEND_CAP,
 	getConnectProviderOptions,
 	getRecommendedModels,
 	onboardingSteps,
+	PICKER_API_KEY_ROW,
 	proposedSpendCap,
 	RECOMMENDED_CONNECT_PROVIDERS,
 	relayTaskLimitStatusLabel,
@@ -63,22 +63,42 @@ describe("getConnectProviderOptions", () => {
 	   them, "API key — bills your platform account", which is never the row selected when the list opens. Since 24 Oct
 	   2026 (D-81's amendment) Other… follows it, the way to every provider, and Esc is the way out: there is no Skip
 	   row. With the Claude plan route on, Claude Pro/Max leads. */
-	it("offers subscription sign-ins first, then one API-key row that says whose bill it is, then Other…", () => {
+	it("offers subscription sign-ins first, then one API-key row that names its platforms, then Something else", () => {
 		const authTypes = getConnectProviderOptions(all).map((o) => o.authType);
 
 		expect(authTypes).not.toContain("api_key");
 		expect(authTypes.every((t) => t === "oauth")).toBe(true);
+		// Worded by the TUI craft spec §3.3 (25 Nov 2026).
 		expect(onboardingConnectActions(false).map((action) => `${action.label} — ${action.detail}`)).toEqual([
-			"API key — bills your platform account",
-			"Other… — every provider Relay supports",
+			"An API key — Anthropic, OpenAI or Google",
+			"Something else — every provider Relay supports",
 		]);
-		expect(onboardingConnectActions(false)[0]).toMatchObject({ label: API_KEY_ROW.label, neverPreselected: true });
+		expect(onboardingConnectActions(false)[0]).toMatchObject({
+			label: PICKER_API_KEY_ROW.label,
+			neverPreselected: true,
+		});
 		expect(onboardingConnectActions(true).map((action) => action.label)).toEqual([
-			"Claude Pro/Max",
-			"API key",
-			"Other…",
+			"Claude",
+			"An API key",
+			"Something else",
 		]);
 		expect(onboardingConnectActions(true)[0]).toMatchObject({ first: true });
+		// Relay's models lead whenever they are on, ready or needing credits (spec §4, product call 3).
+		expect(
+			onboardingConnectActions(true, { state: "ready", balance: 9.55 }).map(
+				(action) => `${action.label} — ${action.detail}`,
+			),
+		).toEqual([
+			"Relay's models — $9.55 of credits, nothing to set up",
+			"Claude — your Pro or Max plan",
+			"An API key — Anthropic, OpenAI or Google",
+			"Something else — every provider Relay supports",
+		]);
+		expect(onboardingConnectActions(false, { state: "needs-credits" })[0]).toMatchObject({
+			label: "Relay's models",
+			detail: "add credits: relay topup",
+			first: true,
+		});
 	});
 
 	it("shows three choices at most before Other…: one sign-in beside Claude Pro/Max, two without it", () => {

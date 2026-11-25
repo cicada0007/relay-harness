@@ -3,11 +3,17 @@ import type { AppKeybinding } from "../../core/keybindings.js";
 export interface FeatureHintContext {
 	getKeybinding(action: AppKeybinding): string | undefined;
 	isResidentSession: boolean;
+	/** Whether this machine has shown a once-per-machine hint before; none has when not given. */
+	shownBefore?(id: string): boolean;
+	/** Records that a once-per-machine hint has been shown. */
+	markShown?(id: string): void;
 }
 
 interface FeatureHintDefinition {
 	id: string;
 	getText(context: FeatureHintContext): string | undefined;
+	/** Said once per machine, never on every run (25 Nov 2026). */
+	oncePerMachine?: boolean;
 }
 
 export interface FeatureHint {
@@ -98,8 +104,11 @@ export const FEATURE_HINTS: readonly FeatureHintDefinition[] = [
 		id: "background-running",
 		getText: ({ isResidentSession }) =>
 			isResidentSession ? "You can close the terminal while your agent keeps running in the background." : undefined,
+		oncePerMachine: true,
 	},
 ] as const;
+
+const ONCE_PER_MACHINE = new Set(FEATURE_HINTS.filter((hint) => hint.oncePerMachine).map((hint) => hint.id));
 
 export class FeatureHintDeck {
 	private remaining: FeatureHint[] = [];
@@ -112,12 +121,14 @@ export class FeatureHintDeck {
 		const hint = this.remaining.pop();
 		if (hint) {
 			this.previousId = hint.id;
+			if (ONCE_PER_MACHINE.has(hint.id)) context.markShown?.(hint.id);
 		}
 		return hint;
 	}
 
 	private refill(context: FeatureHintContext): void {
 		const hints = FEATURE_HINTS.flatMap((hint) => {
+			if (hint.oncePerMachine && context.shownBefore?.(hint.id)) return [];
 			const text = hint.getText(context);
 			return text ? [{ id: hint.id, text }] : [];
 		});

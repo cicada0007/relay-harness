@@ -36,7 +36,7 @@ Pin both public keys. Open `scripts/release-trust.json` and add one entry per ke
 
 Run `node scripts/sync-release-trust.mjs`. It copies the keys into `install.sh` and into Relay itself, and refuses anything that is not a hardware key. Commit the change and merge it like any other.
 
-**From the release that carries the keys on, every release must be signed**: the publish script refuses to publish one that is not, and installers and `relay update` warn about any release that is not signed.
+**From the release that carries the keys on, every release must be signed**: the publish script refuses to publish one that is not, and the installer and `relay update` refuse to install one that is not.
 
 ## Each release: sign it
 
@@ -79,7 +79,7 @@ Relay is stricter than `ssh-keygen` in one way: a hardware-key signature must sa
 
 ## Turn the switch on
 
-Until you change it, the check is **warn-only**: a release that is not signed, or whose signatures do not verify, is installed with one warning, because it still passed its SHA-256 checksum. Before release keys are pinned there is no check at all, and nothing new is printed.
+Once keys are pinned, the installer and `relay update` never install a release whose signature is missing or does not verify (product call, 25 Nov 2026): they stop, install nothing, and ask the person to try again in a few minutes. Before release keys are pinned there is no check at all, and nothing new is printed.
 
 Try the strict mode on your own machine first; this changes nothing for anyone else:
 
@@ -88,7 +88,7 @@ RELAY_REQUIRE_SIGNATURE=1 relay update
 curl -fsSL https://relayevals.com/install.sh | RELAY_REQUIRE_SIGNATURE=1 sh
 ```
 
-To make it the default for everyone, set `"requireSignatureByDefault": true` in `scripts/release-trust.json`, run `node scripts/sync-release-trust.mjs`, and release. From then on a release without enough valid signatures is refused. A person can still install an old unsigned version on purpose with `RELAY_REQUIRE_SIGNATURE=0`.
+To make it the default for everyone, set `"requireSignatureByDefault": true` in `scripts/release-trust.json`, run `node scripts/sync-release-trust.mjs`, and release. This matters only for a build with no keys pinned: it then refuses every release, since it has nothing to check one with. `RELAY_REQUIRE_SIGNATURE=0` is still accepted, but it cannot turn off the check of a pinned key.
 
 ## Withdraw a bad version
 
@@ -110,7 +110,7 @@ The check is off until you switch it on: `"checkWithdrawnByDefault": true` in `s
 
 - **You still have your spare.** Sign with it: it counts as you. Then, in `scripts/release-trust.json`, delete the lost key, add a new spare, sync, and release. That release is checked against the keys people already have, which still include your spare, and it brings the new list with it.
 - **A key may have been stolen.** Do the same, the same day. One key alone can never sign a release, because both of you must sign.
-- **Both of your keys are gone.** No release can reach 2 people any more, so installed copies of Relay cannot check a new one: warn-only, they install it with a warning; once the switch is on, `relay update` refuses it. Pin new keys, release signed with them, and ask people to reinstall with the installer (`curl -fsSL https://relayevals.com/install.sh | sh`), which carries the new keys. Keeping the spare safe is what avoids this.
+- **Both of your keys are gone.** No release can reach 2 people any more, so installed copies of Relay cannot check a new one: `relay update` and the installer refuse it. Pin new keys, release signed with them, and ask people to reinstall with the installer (`curl -fsSL https://relayevals.com/install.sh | sh`), which carries the new keys. Keeping the spare safe is what avoids this.
 - **A founder leaves.** Remove their keys and set `required` to the number of people who will sign, in the same change. Their last signature is needed for that release, or the spare's.
 
 The installer is downloaded over HTTPS from relayevals.com and is not itself signed: the keys it carries are as trustworthy as that download. Installed copies of Relay check every update against the keys they already have.

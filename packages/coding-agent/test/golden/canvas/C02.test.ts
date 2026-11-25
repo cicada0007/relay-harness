@@ -1,5 +1,7 @@
 /**
- * C02 · Asking about the code (140×44). Row 39, the answer line, is drawn by the answer-line part. Rows 14–20 are the
+ * C02 · Asking about the code (140×44). Row 39, the canvas's answer line, is blank since the TUI craft spec (§3.5,
+ * 25 Nov 2026): a reply that changed nothing draws no row under it. The row under a reply that did change files is
+ * drawn by the answer-line part and tested here too. Rows 14–20 are the
  * chat's tool rows (`tool-row.ts`, a kernel cell of one shell command drawn as a tool call), rows 12 and 22–37 the
  * reply's words (`assistant-message.ts`, "● " on the first row). Rows 40–43 are the prompt's and the status line's.
  *
@@ -10,20 +12,24 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { GateRun } from "@relay/supervisor";
 import { isGeneratedPath } from "@relay/supervisor";
 import { beforeAll, describe, expect, test } from "vitest";
 import {
-	AnswerLine,
 	answerLinePart,
-	type CheckLine,
-	checkWords,
+	type CheckState,
 	familyOf,
+	filesWords,
+	ReplyRow,
+	replyFiles,
+	replyRowWords,
+	shortTestName,
 } from "../../../src/modes/interactive/components/answer-line.js";
 import { AssistantMessageComponent } from "../../../src/modes/interactive/components/assistant-message.js";
 import { ChatSurface, type ChatSurfaceHost } from "../../../src/modes/interactive/components/chat-surface.js";
 import { IPythonCellComponent } from "../../../src/modes/interactive/components/ipython-cell.js";
 import { renderToolRow, toolRowOf } from "../../../src/modes/interactive/components/tool-row.js";
-import { initTheme } from "../../../src/modes/interactive/theme/theme.js";
+import { initTheme, theme } from "../../../src/modes/interactive/theme/theme.js";
 import { golden, goldenRows, plainRows, roleDiffs, rowDiffs } from "./task-in/golden.js";
 
 beforeAll(() => {
@@ -32,19 +38,100 @@ beforeAll(() => {
 
 describe("C02 · Asking about the code", () => {
 	const g = golden("C02");
-	const line = () =>
-		new AnswerLine({ by: "claude", toolCalls: 4, writes: 0, share: { provider: "claude", pct: 0.3 } })
-			.render(140)
-			.slice(1);
+	const run = (exitCode: number, output: string, timedOut = false): GateRun => ({
+		command: "",
+		exitCode,
+		timedOut,
+		durationMs: 1,
+		output,
+	});
+	const done = (command: string, each: GateRun): CheckState => ({ kind: "done", command, run: each });
+	const one = [{ path: "textutil.py", added: 4, removed: 0 }];
 
-	test("row 39, the answer line, is the canvas's, word for word and colour", () => {
-		expect(rowDiffs(plainRows(line()), goldenRows(g, 39, 39), 39)).toEqual([]);
-		expect(roleDiffs(g, 39, 39, line())).toEqual([]);
+	test("row 39: a reply that only answered draws no row under it, the plan share under 5% included", () => {
+		const row = new ReplyRow({ toolCalls: 4, files: [], share: { provider: "claude", pct: 0.3 } });
+		expect(row.empty).toBe(true);
+		expect(row.render(140)).toEqual([]);
+		expect(goldenRows(g, 39, 39)).toEqual([""]);
+		expect(roleDiffs(g, 39, 39, [""])).toEqual([]);
 	});
 
-	test("the part counts the reply's tool calls and writes, and reads the plan share before and after", () => {
+	test("the row's words: passing, failing, no tests command, nothing changed (spec §3.5)", () => {
+		const two = [{ path: "textutil.py", added: 6, removed: 2 }];
+		expect(replyRowWords({ toolCalls: 6, files: one }, done("python3 -m pytest", run(0, "5 passed in 0.02s")))).toBe(
+			"✓ Tests pass (5) · textutil.py +4",
+		);
+		const failing =
+			"FAILED test_text.py::test_punctuation - AssertionError\nFAILED test_text.py::test_spaces - AssertionError\n===== 2 failed, 2 passed in 0.02s =====\n";
+		expect(replyRowWords({ toolCalls: 6, files: two }, done("python3 -m pytest", run(1, failing)))).toBe(
+			"✗ 2 of 4 tests fail: test_punctuation, test_spaces · textutil.py +6 −2",
+		);
+		expect(replyRowWords({ toolCalls: 3, files: one })).toBe("textutil.py +4");
+		expect(
+			filesWords([
+				{ path: "a.py", added: 8, removed: 4 },
+				{ path: "b.py", added: 3, removed: 0 },
+				{ path: "c.py", added: 1, removed: 0 },
+			]),
+		).toBe("3 files +12 −4");
+		expect(filesWords([{ path: "notes.md", added: 0, removed: 0 }])).toBe("notes.md");
+		expect(replyRowWords({ toolCalls: 0, files: [] })).toBe("");
+		expect(replyRowWords({ toolCalls: 2, files: [], share: { provider: "codex", pct: 12.4 } })).toBe(
+			"12% of your ChatGPT 5-hour window",
+		);
+		expect(replyRowWords({ toolCalls: 2, files: one }, { kind: "running", command: "npm test" })).toBe(
+			"● Running your tests…",
+		);
+	});
+
+	test("the check's other ends: no tests ran, a timeout, a stop, a missing tool, and long name lists", () => {
+		expect(
+			replyRowWords(
+				{ toolCalls: 1, files: one },
+				done("python3 -m unittest", run(0, "Ran 0 tests in 0.000s\n\nOK\n")),
+			),
+		).toBe("✗ The tests ran nothing (python3 -m unittest found no tests) · textutil.py +4");
+		expect(replyRowWords({ toolCalls: 1, files: one }, done("npm test", run(1, "", true)))).toBe(
+			"✗ Tests did not finish in 5 min · textutil.py +4",
+		);
+		expect(replyRowWords({ toolCalls: 1, files: one }, { kind: "stopped", command: "npm test" })).toBe(
+			"○ Test check stopped · textutil.py +4",
+		);
+		expect(
+			replyRowWords(
+				{ toolCalls: 1, files: one },
+				done("python3 -m pytest", run(1, "/usr/bin/python3: No module named pytest\n")),
+			),
+		).toBe("? pytest isn't installed here, so the tests can't run yet · textutil.py +4");
+		const many = ["a", "b", "c", "d", "e"].map((name) => `FAILED t.py::test_${name} - x`).join("\n");
+		expect(replyRowWords({ toolCalls: 1, files: one }, done("pytest", run(1, `${many}\n5 failed, 1 passed`)))).toBe(
+			"✗ 5 of 6 tests fail: test_a, test_b, test_c and 2 more · textutil.py +4",
+		);
+		expect(
+			replyRowWords({ toolCalls: 1, files: one }, done("pytest", run(1, "FAILED t.py::test_a\n1 failed, 3 passed"))),
+		).toBe("✗ 1 of 4 tests fails: test_a · textutil.py +4");
+		expect(shortTestName("test_spaces (test_text.TextTests)")).toBe("test_spaces");
+		expect(shortTestName("tests.test_text.TextTests.test_spaces")).toBe("test_spaces");
+	});
+
+	test("out of credits stays visible, in the text ink, never muted", () => {
+		expect(replyRowWords({ outOfCredits: true, toolCalls: 0, files: [] })).toBe("? Not sent · out of credits");
+		expect(replyRowWords({ outOfCredits: true, toolCalls: 2, files: one })).toBe(
+			"? Stopped · out of credits · textutil.py +4",
+		);
+		const rendered = new ReplyRow({ outOfCredits: true, toolCalls: 0, files: [] }).render(140)[1] ?? "";
+		expect(rendered).toContain(theme.fg("text", "Not sent · out of credits"));
+		const quiet = new ReplyRow({ toolCalls: 1, files: one }).render(140)[1] ?? "";
+		expect(quiet).toContain(theme.fg("muted", "textutil.py +4"));
+	});
+
+	test("the part names what changed from git and the tools, and reads the plan share before and after", () => {
 		const chat: unknown[] = [];
-		const host = { appendToChat: (component: unknown) => chat.push(component) } as unknown as ChatSurfaceHost;
+		const host = {
+			appendToChat: (component: unknown) => chat.push(component),
+			cwd: () => "/repo",
+			requestRender: () => {},
+		} as unknown as ChatSurfaceHost;
 		const surface = new ChatSurface();
 		let pct = 34;
 		surface.attach(host, [answerLinePart({ planPct: () => pct })]);
@@ -56,28 +143,24 @@ describe("C02 · Asking about the code", () => {
 			type: "agent_end",
 			messages: [{ role: "user" }, { role: "assistant", provider: "claude-plan" }],
 		});
-		const text = plainRows((chat[0] as AnswerLine).render(140));
-		expect(text[1]).toBe(
-			"  answered from the repo by claude · 4 tool calls · under 1% of your Claude 5-hour window · nothing was changed",
-		);
+		// Nothing changed and under 5% of the window: no row at all.
+		expect(chat).toHaveLength(0);
 		surface.publishAgentEvent({ type: "agent_start" });
-		surface.publishAgentEvent({ type: "tool_execution_end", toolName: "edit" });
-		surface.publishAgentEvent({ type: "agent_end", messages: [{ role: "assistant", provider: "openai-codex" }] });
-		expect(plainRows((chat[1] as AnswerLine).render(140))[1]).toBe(
-			"  answered from the repo by codex · 1 tool call · under 1% of your ChatGPT 5-hour window · 1 edit made",
-		);
+		pct = 47;
+		surface.publishAgentEvent({ type: "agent_end", messages: [{ role: "assistant", provider: "anthropic" }] });
+		expect(plainRows((chat[0] as ReplyRow).render(140))).toEqual(["", "  13% of your Claude 5-hour window"]);
 		expect(familyOf("anthropic").by).toBe("claude");
 	});
 
-	test("an edit through the Python kernel is a changed file, never 'nothing was changed' (20 Nov 2026)", () => {
-		// The e2e: "answered from the repo by relay · 8 tool calls · nothing was changed", then "1 file changed | +1 -1".
+	test("an edit through the Python kernel is a changed file, with its lines (20 Nov 2026)", () => {
 		const chat: unknown[] = [];
 		const host = {
 			appendToChat: (component: unknown) => chat.push(component),
 			cwd: () => "/repo",
+			requestRender: () => {},
 		} as unknown as ChatSurfaceHost;
 		const surface = new ChatSurface();
-		surface.attach(host, [answerLinePart({ planPct: () => undefined })]);
+		surface.attach(host, [answerLinePart({ planPct: () => undefined, gitChanges: () => undefined })]);
 		surface.publishAgentEvent({ type: "agent_start" });
 		surface.publishAgentEvent({ type: "tool_execution_end", toolName: "ipython" });
 		surface.publishAgentEvent({
@@ -95,9 +178,7 @@ describe("C02 · Asking about the code", () => {
 			],
 		});
 		surface.publishAgentEvent({ type: "agent_end", messages: [{ role: "assistant", provider: "relay" }] });
-		expect(plainRows((chat[0] as AnswerLine).render(140))[1]).toBe(
-			"  answered from the repo by relay · 1 tool call · 1 file changed",
-		);
+		expect(plainRows((chat[0] as ReplyRow).render(140))[1]).toBe("  calc.py +1 −1");
 	});
 
 	test("an edit no tool reported is still a changed file, and files a run leaves behind are not (24 Nov 2026)", () => {
@@ -107,13 +188,18 @@ describe("C02 · Asking about the code", () => {
 		const host = {
 			appendToChat: (component: unknown) => chat.push(component),
 			cwd: () => "/repo",
+			requestRender: () => {},
 		} as unknown as ChatSurfaceHost;
 		const surface = new ChatSurface();
 		let since: string[] = [];
 		surface.attach(host, [
 			answerLinePart({
 				planPct: () => undefined,
-				gitChanges: () => ({ root: "/repo", since: () => since }),
+				gitChanges: () => ({
+					root: "/repo",
+					since: () => since,
+					lines: () => since.map((path) => ({ path, added: 2, removed: 1 })),
+				}),
 				testCommand: async () => undefined,
 			}),
 		]);
@@ -122,14 +208,12 @@ describe("C02 · Asking about the code", () => {
 			surface.publishAgentEvent({ type: "tool_execution_end", toolName: "ipython" });
 		since = ["calc.py"];
 		surface.publishAgentEvent({ type: "agent_end", messages: [{ role: "assistant", provider: "relay" }] });
-		expect(plainRows((chat[0] as AnswerLine).render(140))[1]).toBe(
-			"  answered from the repo by relay · 11 tool calls · 1 file changed",
-		);
+		expect(plainRows((chat[0] as ReplyRow).render(140))[1]).toBe("  calc.py +2 −1");
 
-		// A reply that only answered, with no tool calls, changed nothing whatever the worktree holds.
+		// A reply that only answered, with no tool calls, changed nothing whatever the worktree holds: no row.
 		surface.publishAgentEvent({ type: "agent_start" });
 		surface.publishAgentEvent({ type: "agent_end", messages: [{ role: "assistant", provider: "relay" }] });
-		expect(plainRows((chat[1] as AnswerLine).render(140))[1]).toBe("  answered by relay · nothing was changed");
+		expect(chat).toHaveLength(1);
 
 		expect(isGeneratedPath("__pycache__/calc.cpython-310.pyc")).toBe(true);
 		expect(isGeneratedPath("pkg/sub/__pycache__/x.pyc")).toBe(true);
@@ -138,7 +222,26 @@ describe("C02 · Asking about the code", () => {
 		expect(isGeneratedPath("docs/pycache-notes.md")).toBe(false);
 	});
 
-	test("after a reply that changed files, Relay runs the repository's tests and says what it saw (24 Nov 2026)", async () => {
+	test("git's view wins; a file git says is as it was is not named, one outside the repository is", () => {
+		const reported = new Map([
+			["/repo/a.py", { path: "a.py", added: 9, removed: 9 }],
+			["/repo/reverted.py", { path: "reverted.py", added: 1, removed: 0 }],
+			["/elsewhere/x.txt", { path: "/elsewhere/x.txt", added: 1, removed: 0 }],
+		]);
+		expect(
+			replyFiles(
+				reported,
+				{ root: "/repo", paths: ["a.py", "src/b.py"], lines: [{ path: "a.py", added: 2, removed: 0 }] },
+				"/repo",
+			),
+		).toEqual([
+			{ path: "a.py", added: 2, removed: 0 },
+			{ path: "src/b.py", added: 0, removed: 0 },
+			{ path: "x.txt", added: 1, removed: 0 },
+		]);
+	});
+
+	test("after a reply that changed files, Relay runs the repository's tests and the row says what it saw (24 Nov 2026)", async () => {
 		// The customer's chat: "All 1 test passed ✓" after running one of two test files, two tests still failing.
 		const chat: unknown[] = [];
 		const host = {
@@ -149,46 +252,65 @@ describe("C02 · Asking about the code", () => {
 		const ran: string[] = [];
 		const output =
 			"FAILED test_text.py::test_punctuation - AssertionError\nFAILED test_text.py::test_spaces - AssertionError\n========= 2 failed, 2 passed in 0.02s =========\n";
+		let finish: (each: GateRun) => void = () => {};
 		const surface = new ChatSurface();
 		surface.attach(host, [
 			answerLinePart({
 				planPct: () => undefined,
-				gitChanges: () => ({ root: "/repo", since: () => ["calc.py"] }),
+				gitChanges: () => ({
+					root: "/repo",
+					since: () => ["textutil.py"],
+					lines: () => [{ path: "textutil.py", added: 6, removed: 2 }],
+				}),
 				testCommand: async () => "python3 -m pytest",
-				runCheck: async (command, root) => {
+				runCheck: (command, root) => {
 					ran.push(`${command} in ${root}`);
-					return { command, exitCode: 1, timedOut: false, durationMs: 20, output };
+					return new Promise((resolve) => {
+						finish = resolve;
+					});
 				},
 			}),
 		]);
 		surface.publishAgentEvent({ type: "agent_start" });
 		surface.publishAgentEvent({ type: "tool_execution_end", toolName: "ipython" });
 		surface.publishAgentEvent({ type: "agent_end", messages: [{ role: "assistant", provider: "relay" }] });
+		const row = chat[0] as ReplyRow;
+		expect(plainRows(row.render(160))[1]).toBe("  textutil.py +6 −2");
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(ran).toEqual(["python3 -m pytest in /repo"]);
-		expect(plainRows((chat[1] as CheckLine).render(160))[0]).toBe(
-			"  ✗ Relay ran `python3 -m pytest`: 2 failed, 2 passed · test_text.py::test_punctuation, test_text.py::test_spaces",
+		expect(plainRows(row.render(160))[1]).toBe("  ● Running your tests…");
+		finish({ command: "python3 -m pytest", exitCode: 1, timedOut: false, durationMs: 20, output });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(chat).toHaveLength(1);
+		expect(plainRows(row.render(160))[1]).toBe(
+			"  ✗ 2 of 4 tests fail: test_punctuation, test_spaces · textutil.py +6 −2",
 		);
+	});
 
-		expect(
-			checkWords("python3 -m pytest", {
-				command: "",
-				exitCode: 0,
-				timedOut: false,
-				durationMs: 1,
-				output: "4 passed in 0.01s",
-			}).text,
-		).toBe("✓ Relay ran `python3 -m pytest`: 4 passed");
-		expect(
-			checkWords("python3 -m unittest", {
-				command: "",
-				exitCode: 0,
-				timedOut: false,
-				durationMs: 1,
-				output: "Ran 0 tests in 0.000s\n\nOK\n",
-			}).text,
-		).toBe("Relay ran `python3 -m unittest`: it ran no tests");
-		expect(checkWords("npm test", undefined, true).text).toBe("Relay stopped `npm test`: a new message came first");
+	test("a new message stops the check of the last reply, and the row says so quietly", async () => {
+		const chat: unknown[] = [];
+		const host = {
+			appendToChat: (component: unknown) => chat.push(component),
+			cwd: () => "/repo",
+			requestRender: () => {},
+		} as unknown as ChatSurfaceHost;
+		const surface = new ChatSurface();
+		surface.attach(host, [
+			answerLinePart({
+				planPct: () => undefined,
+				gitChanges: () => ({ root: "/repo", since: () => ["a.ts"] }),
+				testCommand: async () => "npm test",
+				runCheck: (_command, _root, signal) =>
+					new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("stopped")))),
+			}),
+		]);
+		surface.publishAgentEvent({ type: "agent_start" });
+		surface.publishAgentEvent({ type: "tool_execution_end", toolName: "edit" });
+		surface.publishAgentEvent({ type: "agent_end", messages: [{ role: "assistant", provider: "relay" }] });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		surface.publishAgentEvent({ type: "agent_start" });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(plainRows((chat[0] as ReplyRow).render(140))[1]).toBe("  ○ Test check stopped · a.ts");
 	});
 
 	test("before setup writes a blueprint, the check runs the proof command first run saved in .relay/config.toml", async () => {
@@ -210,7 +332,11 @@ describe("C02 · Asking about the code", () => {
 			surface.attach(host, [
 				answerLinePart({
 					planPct: () => undefined,
-					gitChanges: () => ({ root, since: () => ["textutil.py"] }),
+					gitChanges: () => ({
+						root,
+						since: () => ["textutil.py"],
+						lines: () => [{ path: "textutil.py", added: 4, removed: 0 }],
+					}),
 					runCheck: async (command) => {
 						ran.push(command);
 						return { command, exitCode: 0, timedOut: false, durationMs: 5, output: "4 passed in 0.01s\n" };
@@ -223,7 +349,7 @@ describe("C02 · Asking about the code", () => {
 			for (let i = 0; i < 50 && ran.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 10));
 			await new Promise((resolve) => setTimeout(resolve, 0));
 			expect(ran).toEqual(["python3 -m pytest"]);
-			expect(plainRows((chat[1] as CheckLine).render(160))[0]).toBe("  ✓ Relay ran `python3 -m pytest`: 4 passed");
+			expect(plainRows((chat[0] as ReplyRow).render(160))[1]).toBe("  ✓ Tests pass (4) · textutil.py +4");
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
@@ -261,7 +387,9 @@ describe("C02 · Asking about the code", () => {
 		surface.publishAgentEvent({ type: "agent_end", messages: [{ role: "assistant", provider: "relay" }] });
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(runs).toBe(0);
-		expect(chat).toHaveLength(2);
+		// The first reply changed nothing: no row. The second changed a.ts in a repository with no tests: its name alone.
+		expect(chat).toHaveLength(1);
+		expect(plainRows((chat[0] as ReplyRow).render(140))[1]).toBe("  a.ts");
 	});
 
 	test("a provider that is not claude or codex is named as it is", () => {

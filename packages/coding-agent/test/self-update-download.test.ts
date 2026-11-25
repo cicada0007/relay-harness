@@ -161,23 +161,28 @@ describe("downloadVerifiedReleaseTarball with release signatures (D-78)", () => 
 		["no signature", undefined, "has no release signature"],
 		["one founder's signature", "one", "1 of the 2 people"],
 		["a stranger's signature", "stranger", "not one of Relay's release keys"],
-	] as const)("warns and installs on %s when warn-only", async (_name, which, expected) => {
+	] as const)("refuses %s with a key pinned, RELAY_REQUIRE_SIGNATURE unset or 0", async (_name, which, expected) => {
 		release.signature = which === undefined ? undefined : which === "one" ? signed([arnav]) : signed([stranger]);
-		vi.stubGlobal("fetch", fakeReleaseFetch(release));
+		for (const env of [{}, { RELAY_REQUIRE_SIGNATURE: "0" }]) {
+			const fetchMock = fakeReleaseFetch(release);
+			vi.stubGlobal("fetch", fetchMock);
 
-		const result = await downloadVerifiedReleaseTarball(toSelfUpdateRelease(release), destination, "1.2.3", {
-			trust,
-			env: {},
-		});
+			const attempt = downloadVerifiedReleaseTarball(toSelfUpdateRelease(release), destination, "1.2.3", {
+				trust,
+				env,
+			});
 
-		expect(result.tone).toBe("warning");
-		expect(result.line).toContain(expected);
-		expect(result.line).toContain("Installing it anyway: it passed its SHA-256 checksum.");
-		expect(readFileSync(destination)).toEqual(release.tarball);
+			await expect(attempt).rejects.toThrow(ReleaseSignatureError);
+			await expect(attempt).rejects.toThrow(expected);
+			await expect(attempt).rejects.toThrow("Nothing was installed. Try the update again in a few minutes");
+			await expect(attempt).rejects.not.toThrow(/anyway/u);
+			expect(fetchMock.mock.calls.some(([url]) => String(url) === release.tarballUrl)).toBe(false);
+			expect(existsSync(destination)).toBe(false);
+		}
 	});
 
 	it.each([
-		["no signature", undefined, "has no release signature, and Relay requires one"],
+		["no signature", undefined, "has no release signature"],
 		["one founder's signature", "one", "1 of the 2 people"],
 		["a stranger's signature", "stranger", "not one of Relay's release keys"],
 	] as const)(
@@ -221,8 +226,11 @@ describe("downloadVerifiedReleaseTarball with release signatures (D-78)", () => 
 		).rejects.toThrow("the signature does not match the file");
 		expect(existsSync(destination)).toBe(false);
 
-		const warned = await downloadVerifiedReleaseTarball(forgedRelease, destination, "1.2.3", { trust, env: {} });
-		expect(warned.line).toContain("the signature does not match the file");
+		// Not required: still refused, never installed anyway.
+		await expect(
+			downloadVerifiedReleaseTarball(forgedRelease, destination, "1.2.3", { trust, env: {} }),
+		).rejects.toThrow("the signature does not match the file");
+		expect(existsSync(destination)).toBe(false);
 	});
 
 	it("refuses a manifest that is not the one the signed SHA256SUMS lists", async () => {
@@ -242,11 +250,9 @@ describe("downloadVerifiedReleaseTarball with release signatures (D-78)", () => 
 	it("treats a signature that cannot be downloaded as one that does not verify", async () => {
 		vi.stubGlobal("fetch", fakeReleaseFetch(release, { signature: () => new Response("busy", { status: 503 }) }));
 
-		const result = await downloadVerifiedReleaseTarball(toSelfUpdateRelease(release), destination, "1.2.3", {
-			trust,
-			env: {},
-		});
-
-		expect(result.line).toContain("its signature could not be downloaded");
+		await expect(
+			downloadVerifiedReleaseTarball(toSelfUpdateRelease(release), destination, "1.2.3", { trust, env: {} }),
+		).rejects.toThrow("its signature could not be downloaded");
+		expect(existsSync(destination)).toBe(false);
 	});
 });

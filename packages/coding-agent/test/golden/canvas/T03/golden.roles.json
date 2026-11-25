@@ -58,11 +58,11 @@
   },
   {
    "row": 4,
-   "text": "Nothing needs you. Nothing is running.",
+   "text": "What should we work on?",
    "runs": [
     {
      "col": 0,
-     "text": "Nothing needs you. Nothing is running.",
+     "text": "What should we work on?",
      "role": "text",
      "fg": "#D6D6D6",
      "bg": null

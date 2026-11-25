@@ -1,18 +1,18 @@
 import type { Api, Model } from "@relay/ai";
 import { type Component, Container, type Focusable, getKeybindings, type TUI, visibleWidth } from "@relay/tui";
-import { VERSION } from "../../../config.js";
+import { APP_NAME, VERSION } from "../../../config.js";
 import type { AuthStorage } from "../../../core/auth-storage.js";
 import type { ModelRegistry } from "../../../core/model-registry.js";
 import type { SignInProvider } from "../../../core/relay-account/device-login.js";
 import { firstRunKeys, ink, keysRow } from "../onboarding-canvas.js";
 import { type MotionMode, stageOfStep } from "../onboarding-stepper.js";
 import {
-	API_KEY_ROW,
-	firstRunWelcome,
+	formatDollars,
 	ONBOARDING_STEPS,
 	type OnboardingStep,
 	OWN_AI_BILLING,
 	OWN_AI_PRIVACY,
+	PICKER_API_KEY_ROW,
 	RELAY_MODELS_PRIVACY,
 } from "../onboarding-steps.js";
 import { keyText } from "./keybinding-hints.js";
@@ -30,37 +30,73 @@ function relayStepSubtitle(machine: MachineWord): string {
 	return `You don't need one to start. Relay is free. Once you've done $20 of work on this ${machine}, we'll ask you to sign in with GitHub. Or do it now and never think about it again.`;
 }
 
-/** Connect AI's title when the Relay account came first and carried the welcome. */
-export const CONNECT_AI_TITLE = "Connect AI";
-
 /**
- * The line under Connect AI's title: what it uses, and who pays. It said "Relay never bills for models" until 20 Nov
- * 2026, when Relay's own models (paid from credits) made that untrue; an AI of the person's own is still never billed by
- * Relay.
+ * The picker's title (the TUI craft spec §3.3, 25 Nov 2026; it was "Connect AI" with "Use an AI you already have" under
+ * it, which stopped being the whole list once Relay's own models lead it). No line under the title: each row says what
+ * it uses.
  */
-export const CONNECT_AI_SUBTITLE = `Use an AI you already have. ${OWN_AI_BILLING}`;
+export const CONNECT_AI_TITLE = "Which AI should do the work?";
 
-/** Connect AI's line about Relay's own models, when they are on for the account but there are no credits yet. */
-export function relayModelsCreditsLine(command: string): string {
-	return `Or use Relay's own models, no key needed: add credits with ${command} topup.`;
-}
+/** Nothing under the picker's title: each row says what it uses, and "Something else" says who bills (OWN_AI_BILLING). */
+export const CONNECT_AI_SUBTITLE = "";
 
-/** The way to every provider, after the short list's three (D-81, amended 24 Oct 2026: "three choices plus Other…"). */
-export const OTHER_AI_ROW = { label: "Other…", detail: "every provider Relay supports" } as const;
+/** The way to every provider, after the short list (D-81, amended 24 Oct 2026: "three choices plus Other…"). */
+export const OTHER_AI_ROW = { label: "Something else", detail: "every provider Relay supports" } as const;
 
 /** The first-run row for people who pay for Claude Pro/Max, named for what they have. */
 export const ONBOARDING_CLAUDE_PLAN_ROW = {
-	label: "Claude Pro/Max",
-	detail: "sign in with your Claude account",
+	label: "Claude",
+	detail: "your Pro or Max plan",
 } as const;
 
+/** The ChatGPT sign-in as the picker names it: what the person has, never "(Codex Subscription)". */
+export const ONBOARDING_CHATGPT_ROW = { label: "ChatGPT", detail: "your Plus or Pro plan" } as const;
+
+/** Whether Relay's models are on for the account, as the picker's first row says it. */
+export type PickerRelayModels =
+	| { state: "ready" /** The credits, when known. */; balance?: number | undefined }
+	| { state: "needs-credits" };
+
 /**
- * The rows around the sign-ins on the short list: Claude Pro/Max first while its route is on (the default;
- * RELAY_CLAUDE_PLAN=0 or the catalogue's switch turns it off), then after the sign-ins the API key (D-64, never
- * pre-selected) and Other…, which opens every provider. Esc puts first run off; there is no Skip row.
+ * Relay's models, first whenever they are on (spec §4, product call 3): "Relay's models   $9.55 of credits, nothing
+ * to set up", or with no credits yet "Relay's models   add credits: relay topup".
  */
-export function onboardingConnectActions(withClaudePlan: boolean): ReadonlyArray<AuthSelectorAction> {
+export function relayModelsRow(relay: PickerRelayModels): { label: string; detail: string } {
+	if (relay.state === "needs-credits") return { label: "Relay's models", detail: `add credits: ${APP_NAME} topup` };
+	const balance = relay.balance;
+	return {
+		label: "Relay's models",
+		detail:
+			balance !== undefined && balance > 0
+				? `${formatDollars(Math.round(balance * 100) / 100)} of credits, nothing to set up`
+				: "nothing to set up",
+	};
+}
+
+/**
+ * The picker's own sign-in rows, named for what the person has ("ChatGPT   your Plus or Pro plan"). Every other
+ * provider keeps its name.
+ */
+export function pickerProviderOptions(options: ReadonlyArray<AuthSelectorProvider>): AuthSelectorProvider[] {
+	return options.map((option) =>
+		option.id === "openai-codex" && option.authType === "oauth"
+			? { ...option, name: ONBOARDING_CHATGPT_ROW.label, detail: ONBOARDING_CHATGPT_ROW.detail }
+			: option,
+	);
+}
+
+/**
+ * The rows around the sign-ins on the short list: Relay's models first whenever they are on for the account, then
+ * Claude while its route is on (the default; RELAY_CLAUDE_PLAN=0 or the catalogue's switch turns it off), then after
+ * the sign-ins the API key (D-64, never pre-selected) and Something else, which opens every provider. Esc decides
+ * later; there is no Skip row.
+ */
+export function onboardingConnectActions(
+	withClaudePlan: boolean,
+	relay?: PickerRelayModels,
+): ReadonlyArray<AuthSelectorAction> {
 	return [
+		...(relay ? [{ id: "relay-models", ...relayModelsRow(relay), first: true }] : []),
 		...(withClaudePlan
 			? [
 					{
@@ -71,7 +107,7 @@ export function onboardingConnectActions(withClaudePlan: boolean): ReadonlyArray
 					},
 				]
 			: []),
-		{ id: "api-key", label: API_KEY_ROW.label, detail: API_KEY_ROW.detail, neverPreselected: true },
+		{ id: "api-key", label: PICKER_API_KEY_ROW.label, detail: PICKER_API_KEY_ROW.detail, neverPreselected: true },
 		{ id: "other", label: OTHER_AI_ROW.label, detail: OTHER_AI_ROW.detail, neverPreselected: true },
 	];
 }
@@ -93,7 +129,7 @@ export const SIGN_IN_TO_RELAY_LINES = [
 function connectKeys(step: OnboardingStep): string {
 	const backKey = keyText("app.modal.back", { primaryOnly: true });
 	const cancelKey = keyText("tui.select.cancel", { primaryOnly: true });
-	return `enter continue${step === "choose" ? ` · ${backKey} back` : ""} · ${cancelKey} not now · ctrl+c quit (nothing half-done is kept)`;
+	return `enter choose${step === "choose" ? ` · ${backKey} back` : ""} · ${cancelKey} decide later`;
 }
 
 export interface OnboardingMenuOptions {
@@ -123,6 +159,8 @@ export interface OnboardingMenuOptions {
 	onApiKey: () => void;
 	/** The Claude Pro/Max row, first in the list; set only while that route is on. */
 	onClaudePlan?: () => void;
+	/** The Relay's models row, first in the list once `setRelayModels` says they are on for the account. */
+	onRelayModels?: (relay: PickerRelayModels) => void;
 	/** Set where no browser can be used: the sign-in lists put device codes first and say why (PROV-06). */
 	noBrowserSubtitle?: string;
 	/** A line under the welcome, on its own: the anonymous counts' one-time notice (D-72). */
@@ -203,6 +241,8 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 	private readonly completed = new Set<OnboardingStep>();
 	private _focused = false;
 	private renderWidth = 78;
+	/** Relay's models, once first run knows they are on for the account: the picker's first row. */
+	private relayModels: PickerRelayModels | undefined;
 	/** First run's own sign-in, as drawn (O03/O04), with sign in first. */
 	private readonly firstRunSignIn: FirstRunSignInBody | undefined;
 	/** What finished steps keep on screen above the one now (O05–O08's tops). */
@@ -232,19 +272,22 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 		const getHeaderRows = () => stepBar.getRowCount(getMenuPanelInnerWidth(this.renderWidth)) + 1;
 		const authStatus = (providerId: string) => options.modelRegistry.getProviderAuthStatus(providerId);
 		const onSelectAction = (action: AuthSelectorAction) => {
-			if (action.id === "api-key") options.onApiKey();
+			if (action.id === "relay-models") {
+				if (this.relayModels) options.onRelayModels?.(this.relayModels);
+			} else if (action.id === "api-key") options.onApiKey();
 			else if (action.id === "claude-plan") options.onClaudePlan?.();
 			else if (action.id === "other") this.showConnect("all");
 			else if (action.id === "short-list") this.showConnect("list");
 		};
-		// The welcome is on the first screen: the Relay account's with sign in first, Connect AI's without it.
-		const connectTitle = signInFirst ? CONNECT_AI_TITLE : firstRunWelcome(VERSION);
-		const connectSubtitle = `${CONNECT_AI_SUBTITLE}${options.noBrowserSubtitle ? ` ${options.noBrowserSubtitle}` : ""}${options.welcomeNotice && !signInFirst ? `\n\n${options.welcomeNotice}` : ""}`;
+		// The picker asks its one question as its title (the TUI craft spec §3.3), whichever screen came first; the
+		// welcome is the sign-in's, above it, on a fresh first run.
+		const connectTitle = CONNECT_AI_TITLE;
+		const connectSubtitle = `${[CONNECT_AI_SUBTITLE, options.noBrowserSubtitle].filter(Boolean).join(" ")}${options.welcomeNotice && !signInFirst ? `\n\n${options.welcomeNotice}` : ""}`;
 
 		const connect = new OAuthSelectorComponent(
 			"login",
 			options.authStorage,
-			options.connectOptions,
+			pickerProviderOptions(options.connectOptions),
 			options.onSelectProvider,
 			options.onCancel,
 			authStatus,
@@ -276,7 +319,7 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 				title: "Every AI provider",
 				subtitle: `Every provider Relay supports. ${OWN_AI_BILLING}`,
 				searchPlaceholder: "Search providers",
-				actions: [{ id: "short-list", label: "Back to the short list", detail: "Claude, ChatGPT, a key" }],
+				actions: [{ id: "short-list", label: "Back to the short list", detail: "Claude, ChatGPT, an API key" }],
 				onSelectAction,
 				preferDeviceCode: options.noBrowserSubtitle !== undefined,
 			},
@@ -434,6 +477,16 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 			this.working = undefined;
 			this.activeStep = step;
 		});
+	}
+
+	/**
+	 * Relay's models for the picker's first row: on (ready, or needing credits) puts them at the top, off leaves them
+	 * out. Said before the picker opens, so the list never changes under the reader.
+	 */
+	setRelayModels(relay: PickerRelayModels | undefined): void {
+		this.relayModels = relay;
+		this.bodies.connect.setActions(onboardingConnectActions(this.options.onClaudePlan !== undefined, relay));
+		this.options.requestRender();
 	}
 
 	/** First run is deciding something by itself (auto-setup.ts): one line under the header, nothing to answer. */

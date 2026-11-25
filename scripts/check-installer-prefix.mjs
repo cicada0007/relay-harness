@@ -253,7 +253,14 @@ ${run.output}`);
 		check(!existsSync(join(run.home, ".zshrc")), `${name}: edited a profile whose PATH already finds relay`);
 		assertNoRawNpmAdvice(name, run.output);
 		assertPlain(name, run.output);
-		// Nothing sent; the one count left for Relay, with no id in it.
+		// Nothing sent; the one count left for Relay, with no id in it, and the plain lines say so.
+		check(
+			run.output.includes(
+				"relay-install: nothing was sent during install · Relay counts installs anonymously, and tells you before sending any · DO_NOT_TRACK=1 turns that off",
+			),
+			`${name}: expected what is and is not sent
+${run.output}`,
+		);
 		const left = leftCounts(run.home);
 		check(
 			left.length === 1 &&
@@ -333,7 +340,7 @@ ${run.output}`,
 			`${name}: expected the $GITHUB_PATH hint
 ${run.output}`,
 		);
-		check(run.output.includes("relay-install: telemetry off (no one to ask here) · nothing was sent"), `${name}: expected the telemetry line
+		check(run.output.includes("relay-install: nothing was sent during install, and nothing was counted"), `${name}: expected what was sent
 ${run.output}`);
 		check(!existsSync(join(root, "i", "github_path")), `${name}: wrote $GITHUB_PATH itself`);
 	}
@@ -351,11 +358,16 @@ ${run.output}`);
 		);
 		for (const line of [
 			"Relay  9.9.9 · installer",
-			`✓ relay ${version} installed in `,
-			"PATH added to ~/.zshrc (1 line) · uninstall: relay uninstall",
-			"nothing is sent to Relay during install",
+			`✓ Relay ${version} is installed.`,
+			"  PATH added to ~/.zshrc (1 line)\n",
+			"  nothing was sent during install, and nothing was counted",
+			"→ In this terminal, run exec $SHELL first, or open a new one. Then type relay.",
 		]) {
 			check(run.output.includes(line), `${name}: expected "${line}"
+${run.output}`);
+		}
+		for (const gone of ["uninstall", "(no sudo)", "signed", "Found "]) {
+			check(!run.output.includes(gone), `${name}: still says "${gone}"
 ${run.output}`);
 		}
 		check(!run.output.includes("relay-install:"), `${name}: plain lines in a terminal
@@ -410,7 +422,7 @@ ${run.output}`);
 		check(linkExists(join(localBin, "relayevals")) && existsSync(wrapper), `${name}: removed the relayevals command too`);
 		check(firstRelayOnPath(path) === join(prefix, "bin", "relay"), `${name}: relay does not start this install`);
 		const note = run.output.indexOf(
-			"relay-install: Removed ~/.local/bin/relay. It started the retired relayevals CLI instead of this install; open a new terminal before you type relay.",
+			"relay-install: Removed ~/.local/bin/relay, an old relay command that started a different program. Open a new terminal before you type relay.",
 		);
 		check(note !== -1, `${name}: expected the removal note
 ${run.output}`);

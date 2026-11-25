@@ -238,7 +238,7 @@ describe("InteractiveMode streaming events", () => {
 		expect(renderChat(fakeThis.chatContainer)).toContain("───▶");
 	});
 
-	test("renders one agent-run edit total only when files changed", async () => {
+	test("says the files a run changed only on the row under the reply, never again as a total (25 Nov 2026)", async () => {
 		const fakeThis = createFakeInteractiveModeThis();
 		const handleEvent = (InteractiveMode.prototype as unknown as { handleEvent: HandleEvent }).handleEvent;
 		const message = createAssistantMessage("");
@@ -262,8 +262,8 @@ describe("InteractiveMode streaming events", () => {
 		await handleEvent.call(fakeThis, { type: "agent_end", messages: [] });
 		const recap = renderChat(fakeThis.recapContainer);
 		expect(recap).toContain("Recap: Updated files");
-		expect(recap).toContain("1 file changed | +1 -1");
-		expect(recap.indexOf("1 file changed")).toBeLessThan(recap.indexOf("Recap:"));
+		expect(recap).not.toContain("file changed");
+		expect([...fakeThis.agentRunFileChanges.values()]).toEqual([{ path: "a.ts", added: 1, removed: 1 }]);
 		expect(renderChat(fakeThis.chatContainer)).not.toContain("file changed");
 
 		const unchanged = createFakeInteractiveModeThis();
@@ -297,7 +297,7 @@ describe("InteractiveMode streaming events", () => {
 		fakeThis.agentRunFileChanges.set("/tmp/a.ts", { path: "a.ts", added: 1, removed: 1 });
 		const handleEvent = (InteractiveMode.prototype as unknown as { handleEvent: HandleEvent }).handleEvent;
 		await handleEvent.call(fakeThis, { type: "agent_end", messages: [] });
-		expect(renderChat(fakeThis.recapContainer)).toContain("1 file changed");
+		expect(fakeThis.agentRunFileChanges.size).toBe(1);
 
 		await handleEvent.call(fakeThis, {
 			type: "message_start",

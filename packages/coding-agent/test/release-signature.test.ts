@@ -184,12 +184,14 @@ describe("what a check means for an install", () => {
 		const failed = checkReleaseSignature(message, arnav.sign(message), trust());
 		expect(missing).toEqual({ status: "missing" });
 		expect(failed).toMatchObject({ status: "failed" });
+		// Never "installing it anyway" (product call, 25 Nov 2026): with a key pinned, required or not, both refuse.
 		for (const check of [missing, failed]) {
-			expect(signatureDecision(check, "9.9.9", false)).toMatchObject({ proceed: true, tone: "warning" });
+			expect(signatureDecision(check, "9.9.9", false)).toMatchObject({ proceed: false, tone: "error" });
 			expect(signatureDecision(check, "9.9.9", true)).toMatchObject({ proceed: false, tone: "error" });
+			expect(signatureDecision(check, "9.9.9", false).line).not.toMatch(/anyway|Warning|RELAY_REQUIRE_SIGNATURE/u);
 		}
 		expect(signatureDecision(missing, "9.9.9", false).line).toBe(
-			"Warning: Relay v9.9.9 has no release signature. Installing it anyway: it passed its SHA-256 checksum.",
+			"Relay v9.9.9 has no release signature. Nothing was installed. Try the update again in a few minutes; fails twice? Report it: relayevals.com/security",
 		);
 	});
 

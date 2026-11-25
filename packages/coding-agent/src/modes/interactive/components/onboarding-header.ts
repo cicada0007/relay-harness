@@ -86,11 +86,11 @@ export class OnboardingHeaderComponent implements Component {
 			// the words: under 34 rows the banner goes, under 26 the welcome folds into one line.
 			if (rows >= 34) lines.push(...welcomeBanner(playing ? this.frame : BANNER_FRAMES, this.options.motion), "");
 			if (rows >= 26) {
-				lines.push(...welcomeRows(this.options.version, playing));
+				lines.push(...welcomeRows(this.options.version));
 			} else {
 				lines.push(
 					...wrapTextWithAnsi(
-						`  ${theme.bold(theme.fg("text", "Welcome to Relay"))}${theme.fg("muted", ` · relay ${this.options.version} · first run`)}`,
+						`  ${theme.bold(theme.fg("text", "Welcome to Relay"))}  ${theme.fg("muted", `v${this.options.version}`)}`,
 						safe,
 					),
 				);

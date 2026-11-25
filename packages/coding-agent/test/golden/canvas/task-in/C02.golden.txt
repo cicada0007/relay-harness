@@ -37,7 +37,7 @@
   limit uploads to 10/min per signed-in user and 5/min per IP for anonymous ones,                                                           
   returning 429 with Retry-After.                                                                                                           
                                                                                                                                             
-  answered from the repo by claude · 4 tool calls · under 1% of your Claude 5-hour window · nothing was changed                             
+                                                                                                                                            
 ╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ › yes do that, 10/min per user, 429 with retry-after, anonymous by IP                        enter send · ctrl+j newline · ctrl+g editor      │
 ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

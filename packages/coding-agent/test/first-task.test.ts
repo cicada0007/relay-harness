@@ -119,20 +119,17 @@ describe("what first run offers", () => {
 		expect(codexOnly[0]).toContain("~2% of your ChatGPT 5-hour window");
 	});
 
-	it("says so in one line when there is nothing to suggest, or the suggester takes too long", async () => {
+	it("just asks what to work on when there is nothing to suggest, or the suggester takes too long", async () => {
 		const repo = repoWithCode();
 		const none = await readFirstTasks(repo, { supervisorHome: join(root, "home"), suggest: suggest([]) });
 		expect(none.kind).toBe("nothing");
-		expect(formatFirstTaskOffer(none)[0]).toMatch(/Type what you want me to do\.$/u);
+		expect(formatFirstTaskOffer(none)[0]).toBe("What should we work on?");
 		const slow = await readFirstTasks(repo, {
 			supervisorHome: join(root, "home"),
 			suggest: () => new Promise(() => {}),
 			timeoutMs: 20,
 		});
-		expect(slow).toEqual({
-			kind: "nothing",
-			line: "I couldn't find a first task in acme-api. Type what you want me to do.",
-		});
+		expect(slow).toEqual({ kind: "nothing", line: "What should we work on?" });
 	});
 
 	it("offers D-84's set-up task in an empty folder, and in a repository with nothing to build or test", async () => {

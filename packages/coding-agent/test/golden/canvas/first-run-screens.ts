@@ -54,7 +54,7 @@ import {
 	telemetryRows,
 	vendorLine,
 	vendorLoginHead,
-	waitingRow,
+	waitingRows,
 	welcomeBanner,
 	welcomeRows,
 } from "../../../src/modes/interactive/onboarding-canvas.js";
@@ -79,7 +79,7 @@ export function o03(): string[] {
 	return [
 		...welcomeBanner(15, "full"),
 		"",
-		...welcomeRows(VERSION, false),
+		...welcomeRows(VERSION),
 		"",
 		stepperRow(0, stepperNote(0)),
 		"",
@@ -91,7 +91,7 @@ export function o03(): string[] {
 
 export function o04(): string[] {
 	return [
-		...welcomeRows(VERSION, false).slice(3),
+		...welcomeRows(VERSION).slice(3),
 		"",
 		stepperRow(0, stepperNote(0)),
 		"",
@@ -99,7 +99,7 @@ export function o04(): string[] {
 		"",
 		...deviceCodeRows({ page: "relayevals.com/activate", code: "KQ7M-4D2P", opened: true }),
 		"",
-		waitingRow("⠼", 41, 14),
+		...waitingRows(true, 840),
 		"",
 		...signedInRows(SIGNED_IN),
 		"",

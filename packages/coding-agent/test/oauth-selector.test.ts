@@ -398,7 +398,7 @@ describe("OAuthSelectorComponent", () => {
 		expect(output).not.toContain("unconfigured");
 	});
 
-	it("shows the Claude Pro/Max row's whole label when it fits, and its short label at 60 columns", () => {
+	it("shows the Claude Pro/Max row's whole label when it fits, and its short label when it does not", () => {
 		const selector = new OAuthSelectorComponent(
 			"login",
 			AuthStorage.inMemory(),
@@ -418,7 +418,9 @@ describe("OAuthSelectorComponent", () => {
 		const wide = stripAnsi(selector.render(120).join("\n"));
 		expect(wide).toContain(CLAUDE_PLAN_LOGIN_LABEL);
 
-		const narrow = stripAnsi(selector.render(60).join("\n"));
+		// 25 Nov 2026: a row with nothing set up says nothing on its right ("unconfigured" is gone), so the whole label
+		// fits at 60 columns now; the short one shows where it does not.
+		const narrow = stripAnsi(selector.render(52).join("\n"));
 		expect(narrow).not.toContain(CLAUDE_PLAN_LOGIN_LABEL);
 		const row = narrow.split("\n").find((line) => line.includes("Claude Pro/Max"));
 		expect(row?.trim().startsWith(`${CLAUDE_PLAN_LOGIN_SHORT_LABEL}`)).toBe(true);

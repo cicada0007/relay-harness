@@ -275,10 +275,12 @@ describe("first run sets itself up: one sign-in in the browser, no questions aft
 			githubLogin: "octocat",
 			linkedAt: "2026-09-25T12:00:00.000Z",
 		});
-	/** Whether any screen first run drew asked something: Connect AI, a model, a repo, the agents. */
+	/** Whether any screen first run drew asked something: the AI picker, a model, a repo, the agents. */
 	const asked = (first: Start): boolean =>
 		first.drawn.some((frame) =>
-			/Connect AI|Connect agents|Pick a repo|Every AI provider|Found .* on this computer/u.test(frame),
+			/Which AI should do the work\?|Connect AI|Connect agents|Pick a repo|Every AI provider|Found .* on this computer/u.test(
+				frame,
+			),
 		);
 
 	it("no AI connected and Relay's models on: the sign-in opens by itself, then no question, and the chat is ready", async () => {
@@ -286,7 +288,7 @@ describe("first run sets itself up: one sign-in in the browser, no questions aft
 		const first = await start({ relay: { responses: [CHALLENGE, STARTED, GRANTED] }, relayModels: "ready" });
 		expect(first.menu().getActiveStep()).toBe("relay");
 		await expect(first.run).resolves.toBe(true);
-		// The browser opened on the page with the code in it, with no way picked in the terminal: one click there.
+		// The browser opened on the page with the code in it, with no way picked in the terminal.
 		expect(first.opened).toEqual(["https://relay.test/device?code=RLAY-A1B2-C3D4"]);
 		expect(loadRelayAccount()).toMatchObject({ githubLogin: "octocat" });
 		expect(first.useRelayModels).toHaveBeenCalledTimes(1);
@@ -326,11 +328,15 @@ describe("first run sets itself up: one sign-in in the browser, no questions aft
 		await expect(readRepo(projectDir)).resolves.toBeUndefined();
 	});
 
-	it("nothing to use: Connect AI is the one choice, and picking from it finishes", async () => {
+	it("nothing to use: the picker is the one choice, and picking from it finishes", async () => {
 		signInToRelay();
 		const first = await start({ relayModels: "off" });
 		const menu = first.menu();
-		await vi.waitFor(() => expect(screen(first)).toContain("Use an AI you already have."));
+		await vi.waitFor(() => expect(screen(first)).toContain("Which AI should do the work?"));
+		// Relay's models are off for this account: no row for them. No "unconfigured", no "(Codex Subscription)".
+		expect(screen(first)).not.toContain("Relay's models");
+		expect(screen(first)).not.toContain("unconfigured");
+		expect(screen(first)).toContain("enter choose · Esc decide later");
 		expect(menu.getActiveStep()).toBe("connect");
 		expect(menu.getConnectView()).toBe("list");
 		expect(screen(first)).toContain("ChatGPT");
@@ -359,8 +365,10 @@ describe("first run sets itself up: one sign-in in the browser, no questions aft
 		const counts = countInto(agentDir);
 		const first = await start({ relay: { responses: [CHALLENGE, STARTED], hold: true } });
 		const menu = first.menu();
-		await vi.waitFor(() => expect(screen(first)).toContain("│ code RLAY-A1B2-C3D4"));
-		expect(screen(first)).toContain("Approve it in your browser: one click with GitHub, Google or Agent ID.");
+		await vi.waitFor(() => expect(screen(first)).toContain("Approve the code RLAY-A1B2-C3D4"));
+		expect(screen(first)).toContain("Sign in with GitHub, Google or Agent ID.");
+		expect(screen(first)).toContain("● Waiting for you… c copy link · enter open again · esc cancel");
+		expect(screen(first)).not.toContain("one click");
 		menu.handleInput("\x1b"); // stops the wait
 		await vi.waitFor(() => expect(screen(first)).toContain("Sign in to start. It's free."));
 		expect(menu.getActiveStep()).toBe("relay");
@@ -374,5 +382,50 @@ describe("first run sets itself up: one sign-in in the browser, no questions aft
 			"relay.first_run.end:LEFT",
 			"relay.blocked:ONBOARDING_LEFT",
 		]);
+	});
+
+	it("Relay's models on with credits at first run: no picker at all, the chat starts ready on them (spec §4.3)", async () => {
+		const first = await start({ relay: { responses: [CHALLENGE, STARTED, GRANTED] }, relayModels: "ready" });
+		await expect(first.run).resolves.toBe(true);
+		expect(first.useRelayModels).toHaveBeenCalledTimes(1);
+		expect(first.drawn.some((frame) => frame.includes("Which AI should do the work?"))).toBe(false);
+		expect(first.drawn.some((frame) => frame.includes("Relay's models"))).toBe(false);
+		expect(asked(first)).toBe(false);
+	});
+
+	it("Relay's models on but no credits yet: the picker leads with them, and choosing them opens the chat", async () => {
+		signInToRelay();
+		const first = await start({ relayModels: "needs-credits" });
+		const menu = first.menu();
+		await vi.waitFor(() => expect(screen(first)).toContain("Which AI should do the work?"));
+		const text = screen(first);
+		const relayAt = text.indexOf("Relay's models add credits: relay topup");
+		expect(relayAt).toBeGreaterThan(-1);
+		expect(relayAt).toBeLessThan(text.indexOf("ChatGPT your Plus or Pro plan"));
+		expect(text.indexOf("ChatGPT your Plus or Pro plan")).toBeLessThan(text.indexOf("An API key"));
+		expect(text.indexOf("An API key")).toBeLessThan(text.indexOf("Something else"));
+		menu.handleInput("\r"); // Relay's models, the first row
+		await expect(first.run).resolves.toBe(true);
+		expect(first.loginProvider).not.toHaveBeenCalled();
+		expect(first.settings.getOnboardingShown()).toBe(true);
+	});
+
+	it("says the first name the person gave when signed in, never the machine's id (spec §3.2)", async () => {
+		const named = {
+			status: 200,
+			body: { access_token: "cli-token", producer_id: "producer:abc", display_name: "Sathwik R" },
+		};
+		const first = await start({ relay: { responses: [CHALLENGE, STARTED, named] }, relayModels: "ready" });
+		await expect(first.run).resolves.toBe(true);
+		expect(first.drawn.some((frame) => frame.includes("✓ Signed in as Sathwik. Getting Relay ready…"))).toBe(true);
+		expect(first.drawn.join("\n")).not.toContain("producer:");
+	});
+
+	it("with no name at all, says only that the person is signed in", async () => {
+		const unnamed = { status: 200, body: { access_token: "cli-token", producer_id: "producer:abc" } };
+		const first = await start({ relay: { responses: [CHALLENGE, STARTED, unnamed] }, relayModels: "ready" });
+		await expect(first.run).resolves.toBe(true);
+		expect(first.drawn.some((frame) => frame.includes("✓ Signed in. Getting Relay ready…"))).toBe(true);
+		expect(first.drawn.join("\n")).not.toContain("producer:");
 	});
 });

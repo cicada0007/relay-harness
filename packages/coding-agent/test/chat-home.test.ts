@@ -361,7 +361,8 @@ describe("the Home block (C01, T03, T04, T23)", () => {
 	test("nothing going on (T03)", () => {
 		const setup = fakeHost();
 		setup.setBoard(board([]));
-		expect(home(137, setup).lines()).toEqual(["", "Nothing needs you. Nothing is running."]);
+		// The TUI craft spec §3.4 (25 Nov 2026): the empty chat asks, under the greeting above it.
+		expect(home(137, setup).lines()).toEqual(["", "What should we work on?"]);
 	});
 
 	test("outside a repository it shows nothing", () => {

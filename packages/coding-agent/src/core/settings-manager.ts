@@ -204,7 +204,7 @@ export interface Settings {
 	telemetry?: TelemetrySettings;
 	branchSummary?: BranchSummarySettings;
 	retry?: RetrySettings;
-	thinkingDisplay?: ThinkingDisplay; // How thinking blocks render in chat; default: "collapsed"
+	thinkingDisplay?: ThinkingDisplay; // How thinking blocks render in chat; default: "hidden" (spec tweak 3, 25 Nov 2026)
 	shellPath?: string; // Custom shell path (e.g., for Cygwin users on Windows)
 	quietStartup?: boolean;
 	/**
@@ -623,8 +623,9 @@ export class SettingsManager {
 		   one-line recap — and FALSE rendered the full trace. Nothing was ever
 		   hidden. So true maps to "collapsed" and false to "expanded"; reading the
 		   old name literally would both vanish the traces of everyone who turned it
-		   on and collapse the traces of everyone who left it off. "collapsed" is the
-		   new default, but only for settings files that never expressed a choice. */
+		   on and collapse the traces of everyone who left it off. Since 25 Nov 2026
+		   (TUI craft spec, tweak 3) "hidden" is the default, but only for settings
+		   files that never expressed a choice: an old choice is kept as it was. */
 		if (!("thinkingDisplay" in settings) && typeof settings.hideThinkingBlock === "boolean") {
 			settings.thinkingDisplay = settings.hideThinkingBlock ? "collapsed" : "expanded";
 		}
@@ -1444,8 +1445,9 @@ export class SettingsManager {
 		};
 	}
 
+	/** Raw thinking is hidden unless the person chose otherwise; the busy line says "Thinking" while it thinks. */
 	getThinkingDisplay(): ThinkingDisplay {
-		return this.settings.thinkingDisplay ?? "collapsed";
+		return this.settings.thinkingDisplay ?? "hidden";
 	}
 
 	setThinkingDisplay(mode: ThinkingDisplay): void {

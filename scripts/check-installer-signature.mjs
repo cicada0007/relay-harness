@@ -2,17 +2,18 @@
 // sudo and nothing written outside a temp folder. Keys are throwaway ed25519 keys ssh-keygen makes in that folder;
 // the installer under test is install.sh with those keys pinned in its trust block, exactly as
 // scripts/sync-release-trust.mjs would write it.
-//   - install.sh as it ships (no key pinned) installs a signed release and says nothing about signatures;
+//   - install.sh as it ships (no key pinned) installs a signed release, and an unsigned one (today's releases), on its
+//     SHA-256 checksum, and says nothing about signatures;
 //   - a release both founders signed installs and says so: "sha256 … ok · signature ok" in the plain lines a run with
-//     no terminal prints (O10), "signed by Relay ✓" in a terminal;
-//   - warn-only (the default): no signature, one founder's signature, a stranger's, or a SHA256SUMS changed after
-//     it was signed (tarball and all) each print one warning and install;
-//   - RELAY_REQUIRE_SIGNATURE=1 refuses each of those, in the O10 shape ("✗ stopped · …", whose it is, what next),
-//     and installs nothing;
-//   - with requireSignatureByDefault flipped, an unsigned release is refused unless RELAY_REQUIRE_SIGNATURE=0.
+//     no terminal prints (O10), "installed and signed." in a terminal;
+//   - with a key pinned there is no "installing it anyway" (product call, 25 Nov 2026): no signature, one founder's
+//     signature, a stranger's, or a SHA256SUMS changed after it was signed (tarball and all) each refuse, in the O10
+//     shape ("✗ stopped · …", what happened, one next step), whatever RELAY_REQUIRE_SIGNATURE says, and leave nothing
+//     on disk: no relay, no PATH line, no download, and (DO_NOT_TRACK=1 here) no count;
+//   - RELAY_REQUIRE_SIGNATURE=1 with no key pinned refuses too.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -137,10 +138,17 @@ function runInstaller(installer, releaseUrl, extraEnv = {}) {
 		detached: true,
 		timeout: 120_000,
 	});
+	const tmp = join(root, "tmp");
 	return {
 		status: result.status,
 		output: `${result.stdout ?? ""}${result.stderr ?? ""}`,
 		installed: existsSync(join(prefix, "bin", "relay")),
+		// What the run left on disk: anything in its HOME or npm prefix, and any download left in TMPDIR.
+		left: [
+			...readdirSync(home, { recursive: true }).map((file) => join("~", String(file))),
+			...(existsSync(prefix) ? [prefix] : []),
+			...readdirSync(tmp).filter((file) => file.startsWith("relay-install.")),
+		],
 	};
 }
 
@@ -153,7 +161,7 @@ try {
 	const swapped = packTarball("swapped", "not relay");
 	const signers = [arnav, cofounder].map(({ principal, key }) => ({ principal, key }));
 	const base = { namespace, withdrawnNamespace: "withdrawn@relayevals.com", checkWithdrawnByDefault: false, signers };
-	const warnOnly = installerWith("warn", { ...base, required: 2, requireSignatureByDefault: false });
+	const pinned = installerWith("pinned", { ...base, required: 2, requireSignatureByDefault: false });
 	const flipped = installerWith("required", { ...base, required: 2, requireSignatureByDefault: true });
 
 	const releases = {
@@ -164,19 +172,22 @@ try {
 		tampered: makeRelease("tampered", tarball, [arnav, cofounder], { swapIn: swapped }),
 	};
 
-	{
-		const name = "as shipped, no key pinned";
-		const run = runInstaller("install.sh", releases.signed);
+	for (const [label, releaseUrl] of [
+		["a signed release", releases.signed],
+		["an unsigned release", releases.unsigned],
+	]) {
+		const name = `as shipped, no key pinned, ${label}`;
+		const run = runInstaller("install.sh", releaseUrl);
 		check(run.status === 0 && run.installed, `${name}: expected an install\n${run.output}`);
 		check(
-			!run.output.includes("release signature") && !run.output.includes(VERIFIED) && !run.output.includes("release keys"),
+			!/release signature|signature ok|signed|release keys/u.test(run.output.replaceAll(root, "")),
 			`${name}: said something about signatures\n${run.output}`,
 		);
 	}
 
 	{
 		const name = "signed by both founders";
-		const run = runInstaller(warnOnly, releases.signed);
+		const run = runInstaller(pinned, releases.signed);
 		check(run.status === 0 && run.installed, `${name}: expected an install\n${run.output}`);
 		check(run.output.includes(VERIFIED), `${name}: expected "${VERIFIED}"\n${run.output}`);
 		check(!run.output.includes("Warning:"), `${name}: warned\n${run.output}`);
@@ -184,44 +195,46 @@ try {
 
 	{
 		const name = "signed by both founders, required";
-		const run = runInstaller(warnOnly, releases.signed, { RELAY_REQUIRE_SIGNATURE: "1" });
+		const run = runInstaller(pinned, releases.signed, { RELAY_REQUIRE_SIGNATURE: "1" });
 		check(run.status === 0 && run.installed && run.output.includes(VERIFIED), `${name}: expected an install\n${run.output}`);
 	}
 
 	const problems = [
-		["no signature", releases.unsigned, `Relay v${version} has no release signature`],
+		["no signature", releases.unsigned, `relay ${version} has no release signature`],
 		["one founder's signature", releases.oneFounder, "signed by 1 of the 2 people who must sign (arnav@relayevals.com)"],
 		["a stranger's signatures", releases.stranger, "not one of Relay's release keys"],
 		["SHA256SUMS changed after signing", releases.tampered, "the signature does not match the file"],
 	];
 	for (const [label, releaseUrl, expected] of problems) {
-		const warned = runInstaller(warnOnly, releaseUrl);
-		check(warned.status === 0 && warned.installed, `${label}, warn-only: expected an install\n${warned.output}`);
-		check(
-			warned.output.includes("Warning: ") && warned.output.includes(expected),
-			`${label}, warn-only: expected a warning naming "${expected}"\n${warned.output}`,
-		);
-		check(!warned.output.includes(VERIFIED), `${label}, warn-only: claimed it was verified\n${warned.output}`);
-
-		const refused = runInstaller(warnOnly, releaseUrl, { RELAY_REQUIRE_SIGNATURE: "1" });
-		check(refused.status !== 0, `${label}, required: expected a failing exit\n${refused.output}`);
-		check(!refused.installed, `${label}, required: installed anyway`);
-		check(
-			refused.output.includes("✗ stopped · ") && refused.output.includes(expected) && refused.output.includes("Nothing was installed."),
-			`${label}, required: expected the refusal naming "${expected}"\n${refused.output}`,
-		);
+		for (const [how, env] of [
+			["a key pinned", {}],
+			["RELAY_REQUIRE_SIGNATURE=1", { RELAY_REQUIRE_SIGNATURE: "1" }],
+			["RELAY_REQUIRE_SIGNATURE=0", { RELAY_REQUIRE_SIGNATURE: "0" }],
+		]) {
+			const name = `${label}, ${how}`;
+			const refused = runInstaller(pinned, releaseUrl, env);
+			check(refused.status === 1, `${name}: expected exit 1, got ${refused.status}\n${refused.output}`);
+			check(!refused.installed, `${name}: installed anyway`);
+			check(refused.left.length === 0, `${name}: left ${refused.left.join(", ")} on disk\n${refused.output}`);
+			check(
+				refused.output.includes("relay-install: ✗ stopped · ") &&
+					refused.output.includes(expected) &&
+					refused.output.includes("relay-install:   nothing was installed · the download was deleted · ~/.zshrc untouched") &&
+					refused.output.includes("relay-install:   next: run the same command again in a few minutes"),
+				`${name}: expected the refusal naming "${expected}", and one next step\n${refused.output}`,
+			);
+			check(!/anyway|Warning|not your machine|not Relay/u.test(refused.output), `${name}: expected a calm refusal\n${refused.output}`);
+			check(!refused.output.includes(VERIFIED), `${name}: claimed it was verified\n${refused.output}`);
+		}
 	}
 
 	{
 		const name = "requireSignatureByDefault flipped";
 		const refused = runInstaller(flipped, releases.unsigned);
 		check(refused.status !== 0 && !refused.installed, `${name}: an unsigned release installed\n${refused.output}`);
-		check(
-			refused.output.includes("run again with RELAY_REQUIRE_SIGNATURE=0"),
-			`${name}: expected the way to install anyway\n${refused.output}`,
-		);
+		check(!refused.output.includes("RELAY_REQUIRE_SIGNATURE=0"), `${name}: offered a way to install anyway\n${refused.output}`);
 		const overridden = runInstaller(flipped, releases.unsigned, { RELAY_REQUIRE_SIGNATURE: "0" });
-		check(overridden.status === 0 && overridden.installed, `${name}, =0: expected an install\n${overridden.output}`);
+		check(overridden.status !== 0 && !overridden.installed, `${name}, =0: installed anyway\n${overridden.output}`);
 		const signed = runInstaller(flipped, releases.signed);
 		check(signed.status === 0 && signed.output.includes(VERIFIED), `${name}: a signed release did not install\n${signed.output}`);
 	}
@@ -229,7 +242,7 @@ try {
 	{
 		const name = "required with no key pinned";
 		const run = runInstaller("install.sh", releases.signed, { RELAY_REQUIRE_SIGNATURE: "1" });
-		check(run.status !== 0 && !run.installed, `${name}: expected a refusal\n${run.output}`);
+		check(run.status !== 0 && !run.installed && run.left.length === 0, `${name}: expected a refusal that leaves nothing\n${run.output}`);
 		check(run.output.includes("has no release keys"), `${name}: expected the reason\n${run.output}`);
 	}
 } finally {

@@ -36,7 +36,6 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import {
 	defaultBaseBranch,
-	describeNothingToSuggest,
 	type FirstTaskSuggestions,
 	gateCommands,
 	gateResultPassed,
@@ -77,6 +76,9 @@ import { theme } from "./theme/theme.js";
 const execFileAsync = promisify(execFile);
 
 /** How long the suggestions may take to read before the chat says it found none, rather than wait on GitHub. */
+
+/** What an empty chat asks when Relay has no first task to offer (tui-craft-spec §3.4). */
+export const WHAT_SHOULD_WE_WORK_ON = "What should we work on?";
 export const FIRST_TASK_READ_MS = 25_000;
 /** How often a running first task is looked at. */
 export const FIRST_TASK_POLL_MS = 2_000;
@@ -148,12 +150,8 @@ export async function readFirstTasks(cwd: string, ports: FirstTaskReadPorts): Pr
 		if (timer !== undefined) clearTimeout(timer);
 	});
 	const suggestions = (found?.suggestions ?? []).slice(0, 3);
-	if (suggestions.length === 0) {
-		const why = found
-			? describeNothingToSuggest(name, found.excluded, found.testsFound)
-			: `I couldn't find a first task in ${name}.`;
-		return { kind: "nothing", line: `${why} Type what you want me to do.` };
-	}
+	// Nothing to suggest: the chat asks, plainly (decision 28). Why there was nothing is not the first thing to read.
+	if (suggestions.length === 0) return { kind: "nothing", line: WHAT_SHOULD_WE_WORK_ON };
 	return { kind: "suggestions", name, identity, suggestions };
 }
 
@@ -470,7 +468,7 @@ export class FirstTaskController {
 				...(this.host.suggest ? { suggest: this.host.suggest } : {}),
 			});
 		} catch {
-			found = { kind: "nothing", line: "Type what you want me to do." };
+			found = { kind: "nothing", line: WHAT_SHOULD_WE_WORK_ON };
 		}
 		if (this.disposed) return;
 		for (const component of looking) this.host.container.removeChild(component);

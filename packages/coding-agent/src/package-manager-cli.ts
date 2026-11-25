@@ -1781,11 +1781,7 @@ export async function handlePackageCommand(args: string[]): Promise<boolean> {
 								VERSION,
 							);
 							if (verification.line) {
-								console.log(
-									verification.tone === "verified"
-										? chalk.green(verification.line)
-										: chalk.yellow(verification.line),
-								);
+								console.log(chalk.green(verification.line));
 							}
 						} catch (error: unknown) {
 							countBlocked("UPDATE_FAILED");

@@ -6,6 +6,7 @@ import type { AgentMessage, ThinkingLevel } from "@relay/agent-core";
 import {
 	type Api,
 	type AssistantMessage,
+	getLogger,
 	type ImageContent,
 	type Message,
 	type Model,
@@ -188,7 +189,7 @@ import { startUnattendedRun } from "../../core/queue/control.js";
 import { readOrgPolicy, writeOrgPolicy, writeSpendCeilings } from "../../core/queue/policy.js";
 import type { DeviceLoginPorts, DeviceLoginReason, SignInProvider } from "../../core/relay-account/device-login.js";
 import { describeRelayLogout, logOutOfRelay } from "../../core/relay-account/logout.js";
-import { signedInName } from "../../core/relay-account/name.js";
+import { firstName, greetingName } from "../../core/relay-account/name.js";
 import { cachedPlan } from "../../core/relay-account/plan.js";
 import { signInFirstEnabled } from "../../core/relay-account/sign-in-first.js";
 import { resolveRelayAccountStatus } from "../../core/relay-account/status.js";
@@ -301,7 +302,7 @@ import {
 	formatWithdrawnNotice,
 	shouldShowUpdateHint,
 } from "../shared/startup-notices.js";
-import { AGENT_ACTIVITY_LABELS, AgentActivityTracker, formatTokenCount } from "./agent-activity.js";
+import { AGENT_ACTIVITY_LABELS, AgentActivityTracker } from "./agent-activity.js";
 import {
 	type AuthenticationResult,
 	getAnthropicSubscriptionTokenWarning,
@@ -360,7 +361,7 @@ import { noteRelaySignIn } from "./components/credits-part.js";
 import { CustomEditor, promptPlaceholder } from "./components/custom-editor.js";
 import { CustomMessageComponent } from "./components/custom-message.js";
 import { DynamicBorder } from "./components/dynamic-border.js";
-import { type FileChangeSummary, formatTotalChangeSummary, mergeTurnFileChanges } from "./components/edit-summary.js";
+import { type FileChangeSummary, mergeTurnFileChanges } from "./components/edit-summary.js";
 import { ExtensionEditorComponent } from "./components/extension-editor.js";
 import { ExtensionInputComponent } from "./components/extension-input.js";
 import { ExtensionSelectorComponent } from "./components/extension-selector.js";
@@ -377,7 +378,7 @@ import { formatKeyText, keyHint, keyText, rawKeyHint } from "./components/keybin
 import { MenuList, MenuPanel, MenuRow } from "./components/menu-panel.js";
 import { createMermaidMarkdownTransform } from "./components/mermaid.js";
 import type { AuthSelectorProvider } from "./components/oauth-selector.js";
-import { OnboardingMenuComponent } from "./components/onboarding-menu.js";
+import { OnboardingMenuComponent, type PickerRelayModels } from "./components/onboarding-menu.js";
 import { chatOverlayPorts } from "./components/overlay-ports.js";
 import { openTaskOverlay } from "./components/overlays-part.js";
 import { providerRetryHub } from "./components/provider-retry.js";
@@ -454,11 +455,10 @@ import {
 	npmNotFound,
 	type OnboardingAgentsPorts,
 } from "./onboarding-agents.js";
-import { firstTaskPlaceholder } from "./onboarding-canvas.js";
+import { firstTaskPlaceholder, signedInLine } from "./onboarding-canvas.js";
 import { displayPath, readRepo } from "./onboarding-repo.js";
 import { motionFromEnv } from "./onboarding-stepper.js";
 import {
-	API_KEY_ROW,
 	FIRST_RUN_SPEND_CAP,
 	firstRunPutOffLine,
 	getConnectProviderOptions,
@@ -478,6 +478,8 @@ import { QueueSelection, type QueueSelectionItem } from "./queue-selection.js";
 import { RelaySignInDriver } from "./relay-sign-in-flow.js";
 import { relaySpendStatusLabel } from "./relay-spend-status.js";
 import { setRelayWelcome } from "./relay-welcome.js";
+import { backInWords, cannotOpenWords, savedChatInfo, setBrokenChatAside } from "./resume-words.js";
+import { markShown, shownBefore, takeOnce } from "./shown-once.js";
 import { SpendGateController } from "./spend-gate.js";
 import { resolveDisplayOptions } from "./theme/display.js";
 import {
@@ -514,6 +516,8 @@ const HEARTBEAT_LEGACY_PROMPT_MIN_TOLERANCE_MS = 15_000;
 const HEARTBEAT_LEGACY_PROMPT_MAX_TOLERANCE_MS = 120_000;
 const MODEL_CATALOG_REFRESH_TTL_MS = 60_000;
 const FEATURE_HINT_DELAY_MS = 5_000;
+/** The busy line shows how long a reply has taken only once it has taken this long (spec §1.6). */
+const WORKING_ELAPSED_AFTER_MS = 5_000;
 /** D-107: how often the plan meter looks at Codex's newest session file. */
 const PLAN_USAGE_REFRESH_MS = 60_000;
 /** C01: whether this process's chats open with the welcome banner, decided by the first one. */
@@ -1266,6 +1270,8 @@ export class InteractiveMode {
 	private contextUsageRefresh = { generation: 0, lastSuccessGeneration: 0 };
 	private readonly defaultHiddenThinkingLabel = "Thinking...";
 	private hiddenThinkingLabel = this.defaultHiddenThinkingLabel;
+	/** "Ctrl+T shows it" beside "Thinking" on the busy line: once per machine, for the run that first thinks. */
+	private thinkingHint: "unread" | "now" | "done" = "unread";
 
 	private ctrlCExitHintExpiresAt = 0;
 	private ctrlCExitHintTimer: ReturnType<typeof setTimeout> | undefined = undefined;
@@ -1356,7 +1362,7 @@ export class InteractiveMode {
 	private agentMessagesExpanded = false;
 	private editDiffsExpanded = false;
 
-	private thinkingDisplay: ThinkingDisplay = "collapsed";
+	private thinkingDisplay: ThinkingDisplay = "hidden";
 	private readonly mermaidMarkdownTransform = createMermaidMarkdownTransform({
 		getMode: () => this.settingsManager.getMermaidRenderingMode(),
 		theme,
@@ -1581,16 +1587,8 @@ export class InteractiveMode {
 				return theme.fg("muted", `${cost < 10 ? `$${cost.toFixed(2)}` : `$${Math.round(cost)}`}${estimate}`);
 			},
 		});
-		// The person signed in, at the right end of the status line; the first thing to go when the line is short.
-		this.chatSurface.addStatusSegment({
-			id: "account",
-			side: "right",
-			order: 90,
-			render: () => {
-				const login = this.signedInLogin();
-				return login ? theme.fg("text", `@${login}`) : undefined;
-			},
-		});
+		// Decision 28 (tui-craft-spec §1.7): the status line says where you are and what it costs; the account, the same all
+		// session, is not on it (/account shows it).
 		this.startPlanUsage();
 		// Repaint the branch in place rather than waiting for the next keystroke.
 		this.footerDataProvider.onBranchChange(() => this.ui.requestRender());
@@ -2009,12 +2007,19 @@ export class InteractiveMode {
 			// 20 Nov 2026: the first run is the banner too. C01's box drew only what Home had (agents, the folder, tasks), so
 			// with no claude or codex and no task yet it was an empty frame around a path; the banner always has the capsule,
 			// the greeting and the folder. A first run that just finished here keeps its steps as the top instead (O09).
-			const login = () => this.signedInLogin();
+			// The greeting says the first name only, with no "@" (the TUI craft spec §3.4, decision 28); read again every
+			// few seconds, as the banner draws on every frame.
+			let greeted: { at: number; name: string | undefined } | undefined;
+			const firstNameNow = () => {
+				const now = Date.now();
+				if (!greeted || now - greeted.at >= 5_000) greeted = { at: now, name: greetingName(undefined, now) };
+				return greeted.name;
+			};
 			const news = this.welcome === "updated" ? this.whatsNewShort() : [];
 			header.addChild(
 				new ChatBanner(headerData, {
 					rows: () => this.ui.terminal.rows,
-					account: () => (login() ? `@${login()}` : undefined),
+					account: firstNameNow,
 					...(news.length > 0 ? { news: { version: this.version, lines: news } } : {}),
 					...(motionFromEnv() === "full" ? { slide: { requestRender: () => this.ui.requestRender() } } : {}),
 				}),
@@ -2457,20 +2462,6 @@ export class InteractiveMode {
 		return "show";
 	}
 
-	private signedInName: { at: number; login: string | null } | undefined;
-
-	/**
-	 * The name of this machine's Relay account, read again every few seconds: the status line asks on every frame. The
-	 * GitHub login, else (plan.md item 14) the name the site gave a Google or Agent ID account.
-	 */
-	private signedInLogin(): string | null {
-		const now = Date.now();
-		if (this.signedInName && now - this.signedInName.at < 5_000) return this.signedInName.login;
-		const login = signedInName(undefined, now);
-		this.signedInName = { at: now, login };
-		return login;
-	}
-
 	private getOnboardingState(): OnboardingStartupState {
 		return {
 			settingsManager: this.settingsManager,
@@ -2885,8 +2876,9 @@ export class InteractiveMode {
 		let outcome: TelemetryOnboardingOutcome = "aborted";
 		let flow: OnboardingFlowOutcome | undefined;
 		try {
-			// D-119: the welcome says "Relay's own models, nothing to set up" only when they are known to be on. Asked
-			// beside the first screen, never before it (1.5 s at most, while the banner plays): any failure is off.
+			// D-119: whether Relay's models are known to be on, asked beside the first screen, never before it; any failure
+			// is off. Only the ways in (listed after Esc stops a wait) read it: the welcome is one text either way (25 Nov
+			// 2026), so nothing already drawn changes under the reader when the answer comes.
 			setRelayWelcome(false);
 			void relayModelsKnownOn({ agentDir: getAgentDir() })
 				.then((on) => {
@@ -3023,11 +3015,12 @@ export class InteractiveMode {
 								? { kind: "own", name: chatName ?? model.name }
 								: undefined;
 				}
+				// The sign-in gate asks straight after (requireSignIn, right after first run), so the line says so.
 				if (relayFirst && !isRelayAccountLinked() && end !== "left") {
 					this.showStatus(
 						relayProblem
-							? `Not signed in to Relay: ${relayProblem} You'll be asked again before your first task.`
-							: "Not signed in to Relay yet. You'll be asked again before your first task.",
+							? `Not signed in to Relay: ${relayProblem} Sign in to start.`
+							: "Not signed in to Relay yet. Sign in to start.",
 					);
 				}
 				resolve({ completed: end === "completed", notNow: end === "not_now", lastStep, providerConnected });
@@ -3137,7 +3130,7 @@ export class InteractiveMode {
 						authType: "api_key",
 						modelProvidersOnly: true,
 						title: "Connect AI with an API key",
-						subtitle: `A key ${API_KEY_ROW.detail}, not a subscription. Choose whose key it is.`,
+						subtitle: "A key bills your platform account, not a subscription. Choose whose key it is.",
 					})
 					.then((result) => {
 						if (result.status === "failed") countConnectFailed(undefined);
@@ -3149,10 +3142,37 @@ export class InteractiveMode {
 					});
 			};
 
-			/** Connect AI, as one list: nothing on this computer or the account could be used (auto-setup.ts). */
-			const askForAi = () => {
+			/**
+			 * The picker, "Which AI should do the work?": nothing on this computer or the account could be used by itself
+			 * (auto-setup.ts). Relay's models lead it whenever they are on for the account, said before it opens so the list
+			 * never changes under the reader (the TUI craft spec §3.3).
+			 */
+			const askForAi = (relay: RelayModelsReadiness = this.relayModelsReadinessHere()) => {
 				if (settled) return;
+				const agentDir = getAgentDir();
+				menu.setRelayModels(
+					relay === "ready"
+						? { state: "ready", balance: cachedCredits(agentDir)?.credits.balance }
+						: relay === "needs-credits"
+							? { state: "needs-credits" }
+							: undefined,
+				);
 				goTo("connect");
+			};
+			/** The Relay's models row: on them now, or (no credits yet) the chat opens and says how to add some. */
+			const useRelayModelsRow = (relay: PickerRelayModels) => {
+				if (settled) return;
+				if (relay.state === "needs-credits") {
+					finish("not_now");
+					return;
+				}
+				void (async () => {
+					await this.useRelayModelsAtFirstRun().catch(() => undefined);
+					if (settled) return;
+					handle?.focus();
+					if (isOnboardingModelReady(this.getOnboardingState())) afterModel();
+					else this.showError("Relay's models did not answer. Try again in a moment, or choose another AI.");
+				})();
 			};
 			/**
 			 * Uses an AI with no question: the sign-in first run already has for it, which finds it signed in. Resolves
@@ -3167,10 +3187,11 @@ export class InteractiveMode {
 				return true;
 			};
 			/** The AI, decided for the person (auto-setup.ts): asks only when there is nothing to use. */
-			const setUpAi = async (signedInAs?: string) => {
+			const setUpAi = async (signedIn?: { first: string | undefined }) => {
 				if (settled) return;
 				reach("connect");
-				menu.showWorking(`${signedInAs ? `✓ Signed in as ${signedInAs}. ` : ""}Getting Relay ready…`);
+				// The first name only, or "✓ Signed in." with none: never the machine's id (the TUI craft spec §3.2).
+				menu.showWorking(`${signedIn ? `✓ ${signedInLine(signedIn.first)} ` : ""}Getting Relay ready…`);
 				const decision = await decideAutoAi({
 					modelReady: () => isOnboardingModelReady(this.getOnboardingState()),
 					found: () => found,
@@ -3210,7 +3231,7 @@ export class InteractiveMode {
 						return;
 					}
 					case "ask":
-						askForAi();
+						askForAi(decision.needsCredits ? "needs-credits" : "off");
 						return;
 				}
 			};
@@ -3226,7 +3247,7 @@ export class InteractiveMode {
 					// The credits are asked for now, so the line at the end says them (auto-setup.ts).
 					this.firstRunCredits = refreshCredits({ agentDir: getAgentDir() }).catch(() => undefined);
 					menu.markStepComplete("relay");
-					void setUpAi(state.account ?? state.producerId);
+					void setUpAi({ first: firstName(state.name ?? state.account) });
 				} else if (state.phase === "failed") {
 					relayProblem = state.message;
 				}
@@ -3301,6 +3322,7 @@ export class InteractiveMode {
 				requestRender: () => this.ui.requestRender(),
 				onSelectProvider: connect,
 				onApiKey: connectWithKey,
+				onRelayModels: useRelayModelsRow,
 				...(claudePlanOption ? { onClaudePlan: () => connect(claudePlanOption) } : {}),
 				...(noBrowser ? { noBrowserSubtitle: noBrowserLead(noBrowser) } : {}),
 				onSelectModel: (model) => {
@@ -4995,29 +5017,29 @@ export class InteractiveMode {
 		this.ui.requestRender();
 	}
 
+	/**
+	 * The busy line (TUI craft spec §1.6, 25 Nov 2026): "Working · 1m 06s" beside the one spinner. Elapsed time only
+	 * after 5 s; no token counts (/context has them).
+	 */
 	private getWorkingLoaderMessage(): string {
+		const elapsedMs = this.workingStartedAt === undefined ? undefined : Date.now() - this.workingStartedAt;
 		const elapsed =
-			this.workingStartedAt === undefined
+			elapsedMs === undefined || elapsedMs < WORKING_ELAPSED_AFTER_MS
 				? undefined
-				: this.formatWorkingElapsed(Date.now() - this.workingStartedAt);
+				: this.formatWorkingElapsed(elapsedMs);
 		const status = this.activityTracker.getStatus();
 		// The subagent count/recaps live in the tree above the loader, so the loader
 		// message itself no longer repeats "N subagents running".
 		if (!this.isAgentStreaming()) {
 			return "";
 		}
-		if (this.workingMessage !== undefined) {
-			// Extensions and tool bootstrap own the message; keep the plain "<message> <elapsed>" form.
-			return elapsed === undefined ? this.workingMessage : `${this.workingMessage} ${elapsed}`;
+		let label = this.workingMessage ?? AGENT_ACTIVITY_LABELS[status.activity];
+		if (this.workingMessage === undefined && status.activity === "thinking" && this.thinkingDisplay === "hidden") {
+			if (this.thinkingHint === "unread") this.thinkingHint = takeOnce("thinking-toggle") ? "now" : "done";
+			const key = keyText("app.thinking.toggle");
+			if (this.thinkingHint === "now" && key) label = `${label} · ${key} shows it`;
 		}
-		const parts: string[] = [AGENT_ACTIVITY_LABELS[status.activity]];
-		if (elapsed !== undefined) {
-			parts.push(elapsed);
-		}
-		if (status.tokens > 0) {
-			parts.push(`${status.direction === "down" ? "↓" : "↑"} ${formatTokenCount(status.tokens)} tokens`);
-		}
-		return parts.join(" · ");
+		return elapsed === undefined ? label : `${label} · ${elapsed}`;
 	}
 
 	private createWorkingLoader(): Loader {
@@ -5078,6 +5100,7 @@ export class InteractiveMode {
 	}
 
 	private stopWorkingLoader(): void {
+		if (this.thinkingHint === "now") this.thinkingHint = "done";
 		this.clearFeatureHintPresentation();
 		if (this.workingTimer) {
 			clearInterval(this.workingTimer);
@@ -5127,6 +5150,8 @@ export class InteractiveMode {
 					return key ? this.capitalizeKey(key) : undefined;
 				},
 				isResidentSession: this.options.returnToAgentsView === true,
+				shownBefore: (id) => shownBefore(id),
+				markShown: (id) => markShown(id),
 			});
 			this.currentFeatureHint = hint?.text;
 		}
@@ -5454,16 +5479,12 @@ export class InteractiveMode {
 		if (!this.recapContainer) return;
 		this.recapContainer.clear();
 		const recap = this.sessionRecap?.trim();
-		const showChanges = !this.isAgentStreaming() && this.agentRunFileChanges.size > 0;
-		if (showChanges) {
-			this.recapContainer.addChild(
-				new TruncatedText(formatTotalChangeSummary([...this.agentRunFileChanges.values()]), 1, 0),
-			);
-		}
+		// The files a reply changed are said once, on the row under it (`answer-line.ts`, spec §3.5, 25 Nov 2026),
+		// not again here as "1 file changed | +4 -0".
 		if (recap) {
 			this.recapContainer.addChild(new TruncatedText(theme.fg("dim", `Recap: ${recap}`), 1, 0));
 		}
-		if ((recap || showChanges) && !this.featureHintComponent) {
+		if (recap && !this.featureHintComponent) {
 			this.recapContainer.addChild(new Spacer(1));
 		}
 		this.ui.requestRender();
@@ -9706,10 +9727,9 @@ export class InteractiveMode {
 		}
 	}
 
+	/** Ctrl+T: the full thinking, or none (spec tweak 3). The one-line recap stays a choice in /settings. */
 	private toggleThinkingBlockVisibility(): void {
-		const cycle: ThinkingDisplay[] = ["collapsed", "expanded", "hidden"];
-		const next = cycle[(cycle.indexOf(this.thinkingDisplay) + 1) % cycle.length] ?? "collapsed";
-		this.applyThinkingDisplay(next);
+		this.applyThinkingDisplay(this.thinkingDisplay === "expanded" ? "hidden" : "expanded");
 	}
 
 	private applyThinkingDisplay(mode: ThinkingDisplay): void {
@@ -9727,7 +9747,13 @@ export class InteractiveMode {
 				this.chatContainer.addChild(this.streamingComponent);
 			}
 
-			this.showStatus(`Thinking blocks: ${mode}`);
+			this.showStatus(
+				mode === "expanded"
+					? "Showing the thinking"
+					: mode === "hidden"
+						? "Thinking hidden"
+						: "Thinking as one line",
+			);
 		})().catch((error) => {
 			this.showError(error instanceof Error ? error.message : String(error));
 		});
@@ -11192,6 +11218,8 @@ export class InteractiveMode {
 	): Promise<{ cancelled: boolean }> {
 		this.stopWorkingLoader();
 		const cwdBefore = this.getCurrentCwd();
+		// Read before the switch: opening a chat can write to its file and move its time.
+		const info = await savedChatInfo(sessionPath);
 		try {
 			const result = options?.withSession
 				? await this.getLocalSessionHost().switchSession(sessionPath, {
@@ -11210,31 +11238,59 @@ export class InteractiveMode {
 					`This chat belongs to ${tildePath(cwdAfter)}, so it now works there, not in ${tildePath(cwdBefore)}. To work in ${tildePath(cwdBefore)}, quit and run relay there.`,
 				);
 			} else {
-				this.showStatus("Resumed session");
+				this.showStatus(backInWords(info, Date.now()));
 			}
 			return result;
 		} catch (error: unknown) {
-			if (error instanceof MissingSessionCwdError) {
-				const selectedCwd = await this.promptForMissingSessionCwd(error);
-				if (!selectedCwd) {
-					this.showStatus("Resume cancelled");
-					return { cancelled: true };
-				}
-				const result = options?.withSession
-					? await this.getLocalSessionHost().switchSession(sessionPath, {
-							cwdOverride: selectedCwd,
-							withSession: options.withSession,
-						})
-					: await this.agentConnection.switchSession(sessionPath, { cwdOverride: selectedCwd });
-				if (result.cancelled) {
+			try {
+				if (error instanceof MissingSessionCwdError) {
+					const selectedCwd = await this.promptForMissingSessionCwd(error);
+					if (!selectedCwd) {
+						this.showStatus("Resume cancelled");
+						return { cancelled: true };
+					}
+					const result = options?.withSession
+						? await this.getLocalSessionHost().switchSession(sessionPath, {
+								cwdOverride: selectedCwd,
+								withSession: options.withSession,
+							})
+						: await this.agentConnection.switchSession(sessionPath, { cwdOverride: selectedCwd });
+					if (result.cancelled) {
+						return result;
+					}
+					await this.renderCurrentSessionState();
+					this.showStatus(backInWords(info, Date.now()));
 					return result;
 				}
-				await this.renderCurrentSessionState();
-				this.showStatus("Resumed session in current cwd");
-				return result;
+				throw error;
+			} catch (failure: unknown) {
+				return this.openFreshChatAfterResumeFailure(sessionPath, failure);
 			}
+		}
+	}
+
+	/**
+	 * Product call 2 (25 Nov 2026): a saved chat that cannot be opened never quits Relay. A fresh chat opens in the same
+	 * folder, the broken one is kept out of the way, and the raw error goes to the log only. Only when even a fresh chat
+	 * cannot be made does Relay stop, as before.
+	 */
+	private async openFreshChatAfterResumeFailure(sessionPath: string, error: unknown): Promise<{ cancelled: boolean }> {
+		getLogger("resume").warn("A saved chat could not be opened", {
+			sessionPath,
+			error: error instanceof Error ? error.message : String(error),
+		});
+		const setAside = setBrokenChatAside(sessionPath);
+		let fresh: { cancelled: boolean };
+		try {
+			fresh = await this.agentConnection.newSession();
+			if (!fresh.cancelled) await this.renderCurrentSessionState();
+		} catch {
 			return this.handleFatalRuntimeError("Failed to resume session", error);
 		}
+		this.chatContainer.addChild(new Spacer(1));
+		this.chatContainer.addChild(new Text(theme.fg("text", cannotOpenWords(setAside, !fresh.cancelled)), 1, 0));
+		this.ui.requestRender();
+		return { cancelled: true };
 	}
 
 	/** `noBrowser` is the machine's own reason unless a caller says otherwise (`/login --device`). */

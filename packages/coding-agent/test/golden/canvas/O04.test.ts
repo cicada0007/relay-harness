@@ -2,7 +2,7 @@
 
 import chalk from "chalk";
 import { beforeAll, describe, expect, it } from "vitest";
-import { deviceCodeRows } from "../../../src/modes/interactive/onboarding-canvas.js";
+import { deviceCodeRows, waitingRows } from "../../../src/modes/interactive/onboarding-canvas.js";
 import { setRelayWelcome } from "../../../src/modes/interactive/relay-welcome.js";
 import { initTheme } from "../../../src/modes/interactive/theme/theme.js";
 import { goldenBlock } from "./canvas-golden.js";
@@ -19,48 +19,66 @@ describe("O04", () => {
 		expectScreen("O04", o04(), {
 			// Decision 9: signing in is required: no s key, and no "Use without an account" row.
 			exceptions: [
-				// 12 Nov 2026 ("make it tasteful"): the welcome's last lines, as first run now words them.
+				// 12 Nov 2026 ("make it tasteful") and 25 Nov 2026 (the TUI craft spec): the welcome's last line, in plain
+				// words, and no "You can walk away".
 				{ row: 0, instead: null, decision: 27 },
-				{ row: 1, instead: "  proves the result with your tests, and opens a PR.", decision: 27 },
-				{ row: 2, instead: "  You can walk away.", decision: 27 },
-				// 12 Nov 2026: the ways in are GitHub, Google and Agent ID, as the sign-in list names them.
-				{
-					row: 14,
-					instead: "  │ on the page   GitHub · Google · Agent ID · SSO for teams          │",
-					decision: 27,
-				},
-				{ row: 16, instead: "  c copy link · enter open again", decision: 9 },
+				{ row: 1, instead: "  checks the work with your tests, and opens a PR.", decision: 28 },
+				{ row: 2, instead: null, decision: 28 },
+				// 25 Nov 2026 (the TUI craft spec §3.2): one code line, no box, no "one click".
+				{ row: 11, instead: "  Your browser is open at relayevals.com/activate.", decision: 28 },
+				{ row: 12, instead: "  Approve the code   KQ7M-4D2P", decision: 28 },
+				{ row: 13, instead: null, decision: 28 },
+				{ row: 14, instead: null, decision: 28 },
+				{ row: 15, instead: null, decision: 28 },
+				{ row: 16, instead: null, decision: 28 },
+				{ row: 17, instead: null, decision: 28 },
 				{ row: 19, instead: null, decision: 9 },
 				{ row: 20, instead: null, decision: 9 },
-				{ row: 21, instead: null, decision: 9 },
+				// "● Waiting for you…" with its keys said once, and how long the code works on a quiet line under it.
+				{
+					row: 21,
+					instead: "  ● Waiting for you…   c copy link · enter open again · esc cancel",
+					decision: 28,
+				},
+				{ row: 22, instead: "  The code works for 14 more minutes, on this computer or any other.", decision: 28 },
 				{ row: 30, instead: noSkip(goldenBlock("O04")[30]), decision: 9 },
 			],
 		});
 	});
 });
 
-describe("O04 with Relay's models known to be on (D-119)", () => {
-	it("says Relay works on its own models with nothing to set up", () => {
+describe("O04 whether or not Relay's models have answered (25 Nov 2026)", () => {
+	it("is the same screen: the welcome never swaps under the reader", () => {
 		setRelayWelcome(true);
 		try {
 			expectScreen("O04", o04(), {
 				exceptions: [
+					// 12 Nov 2026 ("make it tasteful") and 25 Nov 2026 (the TUI craft spec): the welcome's last line, in plain
+					// words, and no "You can walk away".
 					{ row: 0, instead: null, decision: 27 },
-					{ row: 1, instead: "  proves the result with your tests, and opens a PR.", decision: 27 },
-					{
-						row: 2,
-						instead: "  Nothing to set up. It uses Claude Code or Codex too, if you have them.",
-						decision: "D-119",
-					},
-					{
-						row: 14,
-						instead: "  │ on the page   GitHub · Google · Agent ID · SSO for teams          │",
-						decision: 27,
-					},
-					{ row: 16, instead: "  c copy link · enter open again", decision: 9 },
+					{ row: 1, instead: "  checks the work with your tests, and opens a PR.", decision: 28 },
+					{ row: 2, instead: null, decision: 28 },
+					// 25 Nov 2026 (the TUI craft spec §3.2): one code line, no box, no "one click".
+					{ row: 11, instead: "  Your browser is open at relayevals.com/activate.", decision: 28 },
+					{ row: 12, instead: "  Approve the code   KQ7M-4D2P", decision: 28 },
+					{ row: 13, instead: null, decision: 28 },
+					{ row: 14, instead: null, decision: 28 },
+					{ row: 15, instead: null, decision: 28 },
+					{ row: 16, instead: null, decision: 28 },
+					{ row: 17, instead: null, decision: 28 },
 					{ row: 19, instead: null, decision: 9 },
 					{ row: 20, instead: null, decision: 9 },
-					{ row: 21, instead: null, decision: 9 },
+					// "● Waiting for you…" with its keys said once, and how long the code works on a quiet line under it.
+					{
+						row: 21,
+						instead: "  ● Waiting for you…   c copy link · enter open again · esc cancel",
+						decision: 28,
+					},
+					{
+						row: 22,
+						instead: "  The code works for 14 more minutes, on this computer or any other.",
+						decision: 28,
+					},
 					{ row: 30, instead: noSkip(goldenBlock("O04")[30]), decision: 9 },
 				],
 			});
@@ -104,11 +122,15 @@ describe("O04's keys do what the hint says", () => {
 		expect(actions.slice(-2)).toEqual(["sign-in:google", "sign-in:google"]);
 	});
 
-	it("with no browser here, says any browser on any device works and the terminal goes on by itself (24 Nov 2026)", () => {
-		const rows = deviceCodeRows({ page: "relayevals.com/device", code: "RLAY-YVPQ-EVC9", opened: false }).map((row) =>
-			row.replace(/\x1b\[[0-9;]*m/gu, ""),
-		);
-		expect(rows[0]).toBe("  Open relayevals.com/device in any browser, on this computer or your phone");
-		expect(rows.at(-1)).toBe("  sign in on that page, type the code and approve; this terminal goes on by itself");
+	it("with no browser here, names the page for any device on the code's own line (25 Nov 2026)", () => {
+		const plain = (rows: string[]) => rows.map((row) => row.replace(/\x1b\[[0-9;]*m/gu, ""));
+		expect(plain(deviceCodeRows({ page: "relayevals.com/device", code: "RLAY-YVPQ-EVC9", opened: false }))).toEqual([
+			"  Open relayevals.com/device on any device and approve the code   RLAY-YVPQ-EVC9",
+		]);
+		// No "enter open again" where no browser can open here, and the code's time left on a quiet line.
+		expect(plain(waitingRows(false, 14 * 60))).toEqual([
+			"  ● Waiting for you…   c copy link · esc cancel",
+			"  The code works for 14 more minutes.",
+		]);
 	});
 });

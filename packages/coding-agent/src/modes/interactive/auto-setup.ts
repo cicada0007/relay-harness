@@ -12,12 +12,11 @@
  * - **The repository** is the folder Relay started in, when it is one; any other folder opens the chat all the same.
  * - **Nothing slow** waits in front of the prompt: the proof commands are found when a task needs them.
  *
- * Then one line says what was set up ("You have $10 in credits, for 30 days. Auto picks the model for each task.") and
- * one dim line where to change it. Everything here is a pure function of its inputs or its ports, so it is tested
+ * Then one line says what was set up ("You have $10 in credits. Relay picks a model for each task.") and one dim line
+ * where to change it. Everything here is a pure function of its inputs or its ports, so it is tested
  * without a terminal, a site or a CLI.
  */
 
-import { APP_NAME } from "../../config.js";
 import type { FoundAi } from "../../core/found-ai.js";
 import type { RelayCredits } from "../../core/relay-credits/credits-wire.js";
 import type { RelayModelsReadiness } from "../../core/relay-models/roster.js";
@@ -64,31 +63,25 @@ export async function decideAutoAi(ports: AutoAiPorts): Promise<AutoAi> {
 /** What the chat ended up on, for the line that says setup is done. */
 export type AutoSetupChat = { kind: "relay" } | { kind: "own"; name: string };
 
-/** Whole days until `at`, rounded up; undefined for a date that cannot be read. */
-function daysUntil(at: string | null | undefined, now: number): number | undefined {
-	if (!at) return undefined;
-	const time = Date.parse(at);
-	return Number.isFinite(time) ? Math.max(0, Math.ceil((time - now) / 86_400_000)) : undefined;
-}
-
 /**
- * The one line when setup is done, then where to change it. Credits are named only as the site sent them: the balance,
- * and for how long when the welcome bonus (or a gift) says when it ends.
+ * The one line when setup is done, then where to change it. Credits are named only as the site sent them: the balance.
+ *
+ * **Amendment, 25 Nov 2026 (the TUI craft spec §2).** "✓ You have $9.55 in credits. Relay picks a model for each task."
+ * and one pointer, /model, in place of four commands ("Change any of this later: relay agents, /login, /model,
+ * /settings."). The line no longer says how many days the credits last.
  */
 export function autoSetupDoneLines(input: { chat: AutoSetupChat; credits?: RelayCredits | undefined; now: number }): {
 	done: string;
 	later: string;
 } {
-	const later = `Change any of this later: ${APP_NAME} agents, /login, /model, /settings.`;
+	const later = "/model changes the AI.";
 	if (input.chat.kind === "own") return { done: `Using ${input.chat.name}. Give it a task.`, later };
 	const credits = input.credits;
 	if (!credits || !(credits.balance > 0)) {
-		return { done: "Using Relay's models. Auto picks the model for each task.", later };
+		return { done: "Using Relay's models. Relay picks a model for each task.", later };
 	}
-	const days = daysUntil(credits.welcome?.expiresAt ?? credits.giftExpiresAt, input.now);
-	const lasting = days && days > 0 ? `, for ${days} ${days === 1 ? "day" : "days"}` : "";
 	return {
-		done: `You have ${formatDollars(Math.round(credits.balance * 100) / 100)} in credits${lasting}. Auto picks the model for each task.`,
+		done: `You have ${formatDollars(Math.round(credits.balance * 100) / 100)} in credits. Relay picks a model for each task.`,
 		later,
 	};
 }

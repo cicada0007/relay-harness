@@ -1,6 +1,10 @@
 import type { AssistantMessage, AssistantMessageEvent, UserMessage } from "@relay/ai";
 import { describe, expect, test } from "vitest";
-import { AgentActivityTracker, formatTokenCount } from "../src/modes/interactive/agent-activity.js";
+import {
+	AGENT_ACTIVITY_LABELS,
+	AgentActivityTracker,
+	formatTokenCount,
+} from "../src/modes/interactive/agent-activity.js";
 
 function createAssistantMessage(outputTokens = 0): AssistantMessage {
 	return {
@@ -50,8 +54,30 @@ describe("AgentActivityTracker", () => {
 		expect(tracker.getStatus().activity).toBe("writing");
 
 		tracker.handleEvent(update(message, { type: "toolcall_start", contentIndex: 2, partial: message }));
-		expect(tracker.getStatus().activity).toBe("writing-code");
+		expect(tracker.getStatus().activity).toBe("calling");
 		expect(tracker.getStatus().direction).toBe("down");
+	});
+
+	test("says 'Writing code' only while the model composes a call that changes files (25 Nov 2026)", () => {
+		const tracker = new AgentActivityTracker();
+		const call = (name: string): AssistantMessage => ({
+			...createAssistantMessage(),
+			content: [{ type: "toolCall", id: "c1", name, arguments: {} }],
+		});
+		tracker.handleEvent({ type: "agent_start" });
+		for (const name of ["read", "grep", "bash", "ipython"]) {
+			const message = call(name);
+			tracker.handleEvent(
+				update(message, { type: "toolcall_delta", contentIndex: 0, delta: "{", partial: message }),
+			);
+			expect(tracker.getStatus().activity).toBe("calling");
+			expect(AGENT_ACTIVITY_LABELS[tracker.getStatus().activity]).toBe("Working");
+		}
+		const edit = call("edit");
+		tracker.handleEvent(update(edit, { type: "toolcall_start", contentIndex: 0, partial: edit }));
+		expect(AGENT_ACTIVITY_LABELS[tracker.getStatus().activity]).toBe("Writing code");
+		tracker.handleEvent({ type: "agent_start" });
+		expect(AGENT_ACTIVITY_LABELS[tracker.getStatus().activity]).toBe("Working");
 	});
 
 	test("uses streamed usage tokens when the provider reports them", () => {

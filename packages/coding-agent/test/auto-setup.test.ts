@@ -79,25 +79,25 @@ describe("the chat's AI, decided without asking", () => {
 });
 
 describe("the one line when setup is done", () => {
-	it("says the credits the site sent, and for how long the welcome bonus lasts", () => {
+	it("says the credits the site sent in one line, and one pointer where to change it (25 Nov 2026)", () => {
 		const lines = autoSetupDoneLines({
 			chat: { kind: "relay" },
 			credits: credits(10, "2026-12-23T12:00:00Z"),
 			now: NOW,
 		});
-		expect(lines.done).toBe("You have $10 in credits, for 30 days. Auto picks the model for each task.");
-		expect(lines.later).toBe("Change any of this later: relay agents, /login, /model, /settings.");
+		expect(lines.done).toBe("You have $10 in credits. Relay picks a model for each task.");
+		expect(lines.later).toBe("/model changes the AI.");
 	});
 
 	it("says no credits it was not sent, and no length it does not know", () => {
 		expect(autoSetupDoneLines({ chat: { kind: "relay" }, credits: credits(7.5), now: NOW }).done).toBe(
-			"You have $7.50 in credits. Auto picks the model for each task.",
+			"You have $7.50 in credits. Relay picks a model for each task.",
 		);
 		expect(autoSetupDoneLines({ chat: { kind: "relay" }, now: NOW }).done).toBe(
-			"Using Relay's models. Auto picks the model for each task.",
+			"Using Relay's models. Relay picks a model for each task.",
 		);
 		expect(autoSetupDoneLines({ chat: { kind: "relay" }, credits: credits(0), now: NOW }).done).toBe(
-			"Using Relay's models. Auto picks the model for each task.",
+			"Using Relay's models. Relay picks a model for each task.",
 		);
 	});
 

@@ -12,7 +12,7 @@ import stripAnsi from "strip-ansi";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { friendlyProviderError, RELAY_OUT_OF_CREDITS_LINE } from "../src/core/friendly-errors.js";
 import { cachedCredits, creditsCachePath, noteOutOfCredits } from "../src/core/relay-credits/credits.js";
-import { type AnswerLine, answerLinePart } from "../src/modes/interactive/components/answer-line.js";
+import { answerLinePart, type ReplyRow } from "../src/modes/interactive/components/answer-line.js";
 import { ChatSurface, type ChatSurfaceHost } from "../src/modes/interactive/components/chat-surface.js";
 import { creditsPart } from "../src/modes/interactive/components/credits-part.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
@@ -63,24 +63,28 @@ describe("the chat's line for a reply refused for want of credits", () => {
 		).toBe(RELAY_OUT_OF_CREDITS_LINE);
 	});
 
-	it("the answer line under it says nothing was sent, never 'answered by relay' (20 Nov 2026)", () => {
+	it("the row under it says nothing was sent, never 'answered by relay' (20 Nov 2026; one row since 25 Nov)", () => {
 		const chat: unknown[] = [];
-		const host = { appendToChat: (component: unknown) => chat.push(component) } as unknown as ChatSurfaceHost;
+		const host = {
+			appendToChat: (component: unknown) => chat.push(component),
+			cwd: () => "/repo",
+			requestRender: () => {},
+		} as unknown as ChatSurfaceHost;
 		const surface = new ChatSurface();
 		surface.attach(host, [answerLinePart({ planPct: () => undefined })]);
-		const line = (index: number) => stripAnsi((chat[index] as AnswerLine).render(140)[1] ?? "");
+		const line = (index: number) => stripAnsi((chat[index] as ReplyRow).render(140)[1] ?? "");
 		surface.publishAgentEvent({ type: "agent_start" });
 		surface.publishAgentEvent({ type: "agent_end", messages: [failed("relay", REFUSAL)] });
-		expect(line(0)).toBe("  not sent · out of credits");
+		expect(line(0)).toBe("  ? Not sent · out of credits");
 		// Tools ran before the refusal: it stopped, and says what it did.
 		surface.publishAgentEvent({ type: "agent_start" });
 		surface.publishAgentEvent({ type: "tool_execution_end", toolName: "read" });
 		surface.publishAgentEvent({ type: "agent_end", messages: [failed("relay", REFUSAL)] });
-		expect(line(1)).toBe("  stopped · out of credits · 1 tool call · nothing was changed");
-		// Another provider's failure keeps its line as before.
+		expect(line(1)).toBe("  ? Stopped · out of credits");
+		// Another provider's failure changed nothing and is said above, as its error: no row.
 		surface.publishAgentEvent({ type: "agent_start" });
 		surface.publishAgentEvent({ type: "agent_end", messages: [failed("anthropic", REFUSAL)] });
-		expect(line(2)).toBe("  answered by claude · nothing was changed");
+		expect(chat).toHaveLength(2);
 	});
 
 	it("leaves another provider's quota line as it was", () => {

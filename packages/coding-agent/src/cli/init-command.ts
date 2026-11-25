@@ -321,8 +321,8 @@ export async function runSetUpOnce(
 	await connect(home, top);
 	out(
 		written.written
-			? `${theme.fg("success", "✓")} Saved to .relay/config — commit it to share with your team`
-			: `Kept your ${RELAY_CONFIG_FILE} as it is — ${APP_NAME} init never overwrites it`,
+			? `${theme.fg("success", "✓")} Saved ${RELAY_CONFIG_FILE}. Commit it to share with your team.`
+			: `Kept your ${RELAY_CONFIG_FILE} as it is; ${APP_NAME} init never overwrites it.`,
 	);
 	if (choice === "change") {
 		if (screen.edit && (process.env.VISUAL?.trim() || process.env.EDITOR?.trim())) await screen.edit(written.path);

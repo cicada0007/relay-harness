@@ -46,9 +46,10 @@ afterEach(() => {
 
 describe("the banner at the top of the chat", () => {
 	it("draws the capsule with its baton, and beside it Relay, a greeting by name, the agents and the folder", () => {
-		expect(plain(bannerLines(data(), 120, { now: EVENING, account: "@sathwik" }))).toEqual([
+		// The first name only, with no "@" (the TUI craft spec §3.4, decision 28).
+		expect(plain(bannerLines(data(), 120, { now: EVENING, account: "Sathwik" }))).toEqual([
 			"   ▄▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄       Relay 0.6.131",
-			" ▄▀                   ▀▄     Good evening, @sathwik",
+			" ▄▀                   ▀▄     Good evening, Sathwik.",
 			" █      · · →          █",
 			" ▀▄        ▄▄▄        ▄▀     claude ✓ Claude Max   codex ✓ ChatGPT",
 			"   ▀▀▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▀▀       /work/linkly · main",
@@ -61,7 +62,7 @@ describe("the banner at the top of the chat", () => {
 				now: new Date(2026, 10, 12, 8),
 			}),
 		);
-		expect(rows[1]).toContain("Good morning");
+		expect(rows[1]).toContain("Good morning.");
 		expect(rows[1]).not.toContain(",");
 		expect(rows[3]).toContain("claude ✗");
 		expect(rows[4]).toContain("/work/linkly · not a repo");
@@ -70,7 +71,7 @@ describe("the banner at the top of the chat", () => {
 	it("never draws past the width: the plan names go first, then the folder is cut in the middle", () => {
 		const long = data({ cwd: () => "/work/a-very-long-folder-name/with/many/parts/inside/it/linkly" });
 		for (const width of [64, 72, 80, 100]) {
-			for (const row of plain(bannerLines(long, width, { now: EVENING, account: "@sathwik" }))) {
+			for (const row of plain(bannerLines(long, width, { now: EVENING, account: "Sathwik" }))) {
 				expect([...row].length).toBeLessThanOrEqual(width);
 			}
 		}
@@ -130,13 +131,13 @@ describe("the banner at the top of the chat", () => {
 		const banner = new ChatBanner(data({ agents: () => [], branch: () => undefined, cwd: () => "/work/notes" }), {
 			rows: () => 40,
 			now: () => EVENING,
-			account: () => "@relayevals",
+			account: () => "Relay",
 			hidden: () => false,
 		});
 		expect(plain(banner.render(100)).map((row) => row.trimEnd())).toEqual([
 			"",
 			"   ▄▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄▄       Relay 0.6.131",
-			" ▄▀                   ▀▄     Good evening, @relayevals",
+			" ▄▀                   ▀▄     Good evening, Relay.",
 			" █      · · →          █",
 			" ▀▄        ▄▄▄        ▄▀",
 			"   ▀▀▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▀▀       /work/notes",

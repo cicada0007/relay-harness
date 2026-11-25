@@ -2,12 +2,13 @@
 // no Node and no npm on the installer's PATH, no network, no sudo and nothing written outside a temp folder.
 //   - a release that lists relay-<version>-<platform>.tar.gz for this machine installs it into ~/.relay/versions and
 //     links ~/.relay/bin/relay to it; with no terminal it says so in plain lines and prints the PATH line (and the
-//     $GITHUB_PATH one in CI); in a terminal (script(1)) it adds "# Relay native binary" to ~/.zshrc and the header
-//     says "one native binary · no sudo · nothing sent";
+//     $GITHUB_PATH one in CI); in a terminal (script(1)) it adds "# Relay native binary" to ~/.zshrc, the header says
+//     "no sudo · nothing sent", and the last screen says how to start relay in this terminal (exec $SHELL);
 //   - the next release moves the link and keeps the version it replaced; the one after removes the oldest;
 //   - an archive that doesn't match SHA256SUMS stops at step 3 (O10 1) and installs nothing; a binary that doesn't
 //     start stops at step 4 and leaves the relay that was there;
-//   - release signatures are checked without Node (ssh-keygen), with the reasons and refusals the npm path has;
+//   - release signatures are checked without Node (ssh-keygen), with the reasons and refusals the npm path has: with a
+//     key pinned, a missing or bad signature refuses and leaves nothing on disk (never "installing it anyway");
 //   - npm is the fallback for one release: a release with no native build for this machine, or
 //     RELAY_INSTALL_METHOD=npm, installs with npm (Node on PATH); RELAY_INSTALL_METHOD=binary refuses instead.
 // The binary is a shell script that answers --version, unless RELAY_CHECK_INSTALLER_BINARY_DIR names a folder
@@ -288,7 +289,7 @@ const cases = [];
 			"relay-install: sha256 ",
 			`relay-install: installed ${link(run.home)} (no sudo)`,
 			`relay-install:   export PATH="${join(run.home, ".relay", "bin")}:$PATH"`,
-			"relay-install: next: relay --version · relay ci --help",
+			"relay-install: next: relay --version\n",
 		]) {
 			check(run.output.includes(line), `${name}: expected "${line}"\n${run.output}`);
 		}
@@ -312,10 +313,16 @@ const cases = [];
 		const name = "native build in a terminal";
 		const run = await install(publish("9.9.9"), { tty: true });
 		check(run.status === 0, `${name}: expected exit 0\n${run.output}`);
-		check(run.output.includes("one native binary · no sudo · nothing sent"), `${name}: expected the header\n${run.output}`);
-		check(run.output.includes("✓ relay 9.9.9 installed in"), `${name}: expected the summary\n${run.output}`);
+		check(run.output.includes("no sudo · nothing sent"), `${name}: expected the header\n${run.output}`);
+		check(!run.output.includes("native binary ·"), `${name}: the header still says "one native binary"\n${run.output}`);
+		check(run.output.includes("✓ Relay 9.9.9 is installed."), `${name}: expected the summary\n${run.output}`);
 		check(run.output.includes("~/.relay/bin/relay · sha256 "), `${name}: expected the path and checksum\n${run.output}`);
 		check(run.output.includes("PATH added to ~/.zshrc (1 line)"), `${name}: expected the PATH line\n${run.output}`);
+		check(
+			run.output.includes("→ In this terminal, run exec $SHELL first, or open a new one. Then type relay."),
+			`${name}: expected how to start relay in this terminal\n${run.output}`,
+		);
+		check(!/uninstall|\(no sudo\)/u.test(run.output), `${name}: expected sudo said once, and no uninstall line\n${run.output}`);
 		const profile = existsSync(join(run.home, ".zshrc")) ? readFileSync(join(run.home, ".zshrc"), "utf-8") : "";
 		check(
 			profile === `\n# Relay native binary\nexport PATH="${join(run.home, ".relay", "bin")}:$PATH"\n`,
@@ -429,34 +436,47 @@ const cases = [];
 		const both = await install(publish("9.9.9", { signers: [arnav, cofounder] }), { script: pinned });
 		check(both.status === 0 && both.output.includes("· signature ok"), `signed by both, no Node: expected "signature ok"\n${both.output}`);
 		const bothTty = await install(publish("9.9.9", { signers: [arnav, cofounder] }), { script: pinned, tty: true });
-		check(bothTty.output.includes("signed by Relay ✓"), `signed by both, terminal: expected "signed by Relay ✓"\n${bothTty.output}`);
+		check(
+			bothTty.output.includes("✓ Relay 9.9.9 is installed and signed."),
+			`signed by both, terminal: expected "installed and signed."\n${bothTty.output}`,
+		);
 		for (const [label, signers, expected] of [
-			["no signature", [], "Relay v9.9.9 has no release signature"],
+			["no signature", [], "relay 9.9.9 has no release signature"],
 			["one founder", [arnav], "signed by 1 of the 2 people who must sign (arnav@relayevals.com)"],
 			["a stranger", [stranger, stranger], "not one of Relay's release keys"],
 		]) {
-			const warned = await install(publish("9.9.9", { signers }), { script: pinned });
-			check(
-				warned.status === 0 && warned.output.includes("Warning: ") && warned.output.includes(expected),
-				`${label}, no Node, warn-only: expected a warning naming "${expected}"\n${warned.output}`,
-			);
-			const refused = await install(publish("9.9.9", { signers }), { script: pinned, env: { RELAY_REQUIRE_SIGNATURE: "1" } });
-			check(
-				refused.status !== 0 && refused.output.includes("✗ stopped · ") && refused.output.includes(expected),
-				`${label}, no Node, required: expected a refusal naming "${expected}"\n${refused.output}`,
-			);
-			check(!existsSync(link(refused.home)), `${label}, no Node, required: installed anyway`);
+			for (const [how, options] of [
+				["a key pinned", { script: pinned }],
+				["RELAY_REQUIRE_SIGNATURE=0", { script: pinned, env: { RELAY_REQUIRE_SIGNATURE: "0" } }],
+				["a key pinned, terminal", { script: pinned, tty: true }],
+			]) {
+				const refused = await install(publish("9.9.9", { signers }), options);
+				check(
+					refused.status === 1 &&
+						refused.output.includes("✗ stopped · ") &&
+						refused.output.includes(expected) &&
+						refused.output.includes("nothing was installed · the download was deleted · ~/.zshrc untouched") &&
+						refused.output.includes("next: run the same command again in a few minutes"),
+					`${label}, no Node, ${how}: expected a refusal naming "${expected}"\n${refused.output}`,
+				);
+				check(!/anyway|Warning/u.test(refused.output), `${label}, no Node, ${how}: expected a calm refusal\n${refused.output}`);
+				check(
+					!existsSync(join(refused.home, ".relay")) && !existsSync(join(refused.home, ".zshrc")),
+					`${label}, no Node, ${how}: left something in HOME`,
+				);
+			}
 		}
 		{
 			// SHA256SUMS changed after it was signed: re-signed bytes no longer match.
 			const url = publish("9.9.9", { signers: [arnav, cofounder] });
 			const dir = join(web, `r${releases}`, "releases", "v9.9.9");
 			writeFileSync(join(dir, "SHA256SUMS"), `${readFileSync(join(dir, "SHA256SUMS"), "utf-8")}${"d".repeat(64)}  extra\n`);
-			const refused = await install(url, { script: pinned, env: { RELAY_REQUIRE_SIGNATURE: "1" } });
+			const refused = await install(url, { script: pinned });
 			check(
 				refused.status !== 0 && refused.output.includes("the signature does not match the file"),
 				`SHA256SUMS changed after signing, no Node: expected a refusal\n${refused.output}`,
 			);
+			check(!existsSync(join(refused.home, ".relay")), "SHA256SUMS changed after signing, no Node: left ~/.relay behind");
 		}
 	}
 	});

@@ -313,10 +313,8 @@ relay_npm_bin_dir() {
 	printf '%s/bin' "$npm_bin_prefix"
 }
 
-# The last thing a working install prints: a welcome, and what to do next. Only a
-# model connection is needed, and running the command walks through it; the Relay
-# account is optional, and `login` is the terminal's way to it. The two are named
-# apart, because both are called signing in.
+# The last thing a working install prints: a welcome, and what to do next. Relay
+# asks the person to sign in (free) when it first starts, and sets up the rest.
 print_relay_welcome() {
 	if relay_quiet; then
 		# The last line says it: "✓ Relay <version> installed · 41 s · run: relay".
@@ -337,9 +335,7 @@ print_relay_welcome() {
 	relay_welcome_width=$((${#relay_cmd} + 6))
 	printf '\nNext\n'
 	printf '  cd your-project\n'
-	printf '  %-*s  %s\n' "$relay_welcome_width" "$relay_cmd" "connect a model and start coding"
-	printf '\nOptional\n'
-	printf '  %-*s  %s\n' "$relay_welcome_width" "$relay_cmd login" "sign this machine in to your Relay account"
+	printf '  %-*s  %s\n' "$relay_welcome_width" "$relay_cmd" "start Relay; it asks you to sign in (free) the first time"
 	print_relay_claude_plan_reminder
 }
 
@@ -916,15 +912,12 @@ relay_header_phase() {
 	printf '%sInstalling%s%s · step %s of 5 · %ss%s' "$relay_c_white" "$relay_c_reset" "$relay_c_dim" "$relay_hp_step" "$relay_hp_secs" "$relay_c_reset"
 }
 
-# The header's third row: "one native binary · no sudo · nothing sent" when the native build is going in and the
-# terminal has room for it (O01), "sudo for Node.js only · nothing sent" when installing Node.js for npm uses sudo,
-# "no sudo · nothing sent" otherwise.
+# The header's third row, the one place a terminal install says sudo: "sudo for Node.js only · nothing sent" when
+# installing Node.js for npm uses sudo (known before the block is first drawn, see relay_main_inline), "no sudo · nothing
+# sent" otherwise. Both are literally true: nothing leaves the machine during install (the count is left for Relay).
 relay_header_promise() {
-	relay_capsule_span
 	if [ "$relay_node_sudo" = 1 ]; then
 		printf 'sudo for Node.js only · nothing sent'
-	elif [ "$relay_method" = binary ] && [ "$relay_screen_cols" -gt $(($(relay_capsule_label_col) + 42)) ]; then
-		printf 'one native binary · no sudo · nothing sent'
 	else
 		printf 'no sudo · nothing sent'
 	fi
@@ -1124,7 +1117,6 @@ relay_fail_unsupported() {
 
 relay_fail_tool() {
 	relay_stop "$1" "" "$(relay_x "stopped · this machine has no $2, which the installer needs")" \
-		"  $(relay_d "cause: a tool missing on this machine, not Relay")" \
 		"$(relay_nothing "nothing was installed" "$(relay_untouched)")" \
 		"  next: install $2, then run the same command again"
 }
@@ -1137,7 +1129,7 @@ relay_fail_fetch() {
 		network)
 			relay_stop "$1" "$relay_try_note" \
 				"$(relay_x "couldn't reach $relay_ff_host")$(relay_d " · $relay_fetch_detail")" \
-				"  $(relay_d "cause: your network or a proxy, not Relay")" \
+				"  $(relay_d "This looks like a network or proxy problem.")" \
 				"$(relay_nothing "nothing was installed" "$([ "$1" = 2 ] && printf 'nothing was downloaded' || printf 'the download was deleted') · $(relay_untouched)")" \
 				"" \
 				"  if you're behind a proxy, set HTTPS_PROXY and run it again:" \
@@ -1147,14 +1139,14 @@ relay_fail_fetch() {
 			;;
 		missing)
 			relay_stop "$1" "" "$(relay_x "stopped · $2 isn't at $3")$(relay_d " · $relay_fetch_detail")" \
-				"  $(relay_d "cause: Relay's release server, not your machine")" \
+				"  $(relay_d "This looks like a problem on Relay's release server.")" \
 				"$(relay_nothing "nothing was installed" "$(relay_untouched)")" \
 				"  next: run the same command again in a few minutes" \
 				"        $(relay_d "service status: status.relayevals.com · to install a version you name: RELAY_VERSION=<version>")"
 			;;
 		*)
 			relay_stop "$1" "$relay_try_note" "$(relay_x "stopped · $relay_ff_host answered with an error")$(relay_d " · $relay_fetch_detail")" \
-				"  $(relay_d "cause: Relay's release server, not your machine")" \
+				"  $(relay_d "This looks like a problem on Relay's release server.")" \
 				"$(relay_nothing "nothing was installed" "$(relay_untouched)")" \
 				"  next: run the same command again in a few minutes" \
 				"        $(relay_d "service status: status.relayevals.com")"
@@ -1305,7 +1297,7 @@ relay_os_name() { uname -s 2>/dev/null || printf 'unknown'; }
 relay_os_arch() { uname -m 2>/dev/null || printf 'unknown'; }
 relay_macos_version() { sw_vers -productVersion 2>/dev/null || printf '0'; }
 
-# Sets relay_os_line ("Found macOS 15 · Apple silicon · zsh"), or stops with what is supported.
+# Sets relay_os_line ("macOS 15 · Apple silicon · zsh"), or stops with what is supported.
 relay_check_machine() {
 	relay_cm_os=$(relay_os_name)
 	relay_cm_arch=$(relay_os_arch)
@@ -1319,9 +1311,9 @@ relay_check_machine() {
 				x86_64) relay_cm_chip=Intel ;;
 				*) relay_cm_chip="$relay_cm_arch" ;;
 			esac
-			relay_os_line="Found macOS $relay_cm_major · $relay_cm_chip · $relay_shell_name"
+			relay_os_line="macOS $relay_cm_major · $relay_cm_chip · $relay_shell_name"
 			if [ "$relay_cm_major" -lt 13 ]; then
-				relay_os_line="Found macOS $relay_cm_ver · $relay_cm_chip · $relay_shell_name"
+				relay_os_line="macOS $relay_cm_ver · $relay_cm_chip · $relay_shell_name"
 				relay_fail_unsupported "relay needs macOS 13 or later · this Mac has $relay_cm_ver" \
 					"update macOS · System Settings → General → Software Update"
 			fi
@@ -1331,7 +1323,7 @@ relay_check_machine() {
 			esac
 			;;
 		Linux)
-			relay_os_line="Found Linux $relay_cm_arch · $relay_shell_name"
+			relay_os_line="Linux $relay_cm_arch · $relay_shell_name"
 			case "$relay_cm_arch" in
 				x86_64|amd64|aarch64|arm64) ;;
 				*) relay_fail_unsupported "relay needs Linux on x86_64 or arm64 · this machine is $relay_cm_arch" \
@@ -1339,12 +1331,12 @@ relay_check_machine() {
 			esac
 			;;
 		MINGW*|MSYS*|CYGWIN*)
-			relay_os_line="Found Windows ($relay_cm_os) · $relay_shell_name"
+			relay_os_line="Windows ($relay_cm_os) · $relay_shell_name"
 			relay_fail_unsupported "relay runs on Windows only through WSL 2" \
 				"install WSL 2 (wsl --install), then run this command inside it"
 			;;
 		*)
-			relay_os_line="Found $relay_cm_os $relay_cm_arch · $relay_shell_name"
+			relay_os_line="$relay_cm_os $relay_cm_arch · $relay_shell_name"
 			relay_fail_unsupported "relay doesn't support $relay_cm_os" "run relay on macOS, Linux or WSL 2"
 			;;
 	esac
@@ -1381,7 +1373,8 @@ relay_install_node_inline() {
 	esac
 	relay_node_install_attempted=1
 	if node_install_needs_sudo "$relay_in_method"; then
-		# The header's "no sudo" is about relay itself; this install of Node.js does use sudo, so the header says so.
+		# This install of Node.js uses sudo, so the header says so (relay_main_inline usually knew before its first frame;
+		# a release with no native build for this machine finds out only here).
 		relay_node_sudo=1
 		if [ "$relay_live" != 1 ] || ! ( : <>/dev/tty ) 2>/dev/null; then
 			relay_count_step=INSTALL_NODE_MISSING
@@ -1412,10 +1405,10 @@ relay_install_node_inline() {
 		relay_count_step=INSTALL_NODE_MISSING
 		relay_in_tail=$(tail -n 6 "$relay_in_dir/output" 2>/dev/null | sed 's/^/    /')
 		rm -rf "$relay_in_dir"
-		relay_in_cause="$relay_in_label on this machine, not Relay"
-		[ "$relay_in_method" = musl ] && relay_in_cause="the Node.js download or apk on this machine, not Relay"
+		relay_in_cause="what $relay_in_label said:"
+		[ "$relay_in_method" = musl ] && relay_in_cause="what the Node.js download or apk said:"
 		relay_stop 1 "" "$(relay_x "stopped · installing Node.js with $relay_in_label failed (exit $relay_in_status)")" \
-			"  cause: $relay_in_cause" \
+			"  $relay_in_cause" \
 			"$relay_in_tail" \
 			"  nothing else was installed · $(relay_untouched)" \
 			"  next: install Node.js $relay_min_node or newer yourself$(relay_alpine_hint), then run the same command again"
@@ -1432,7 +1425,6 @@ relay_install_node_inline() {
 		relay_count_step=INSTALL_NODE_MISSING
 		relay_in_said=$(node --version 2>&1 </dev/null | tail -n 3 | sed 's/^/    node --version: /' || :)
 		relay_stop 1 "" "$(relay_x "stopped · Node.js was installed with $relay_in_label, but it can't run Node.js $relay_min_node or newer here")" \
-			"  cause: the Node.js on this machine, not Relay" \
 			"${relay_in_said:-    node --version: no node on PATH}" \
 			"  nothing else was installed · $(relay_untouched)" \
 			"  next: install Node.js $relay_min_node or newer yourself$(relay_alpine_hint), then run the same command again"
@@ -1527,9 +1519,12 @@ relay_path_step_wrote() {
 
 # ── The summary the block collapses to (O01), and what comes next (O03) ──
 # One block under the command, drawn in place: relay_block_draw takes away the rows it drew last and draws a form.
-#   done      O01: the arrow line, "✓ relay 0.6.122 installed in 4.2s", where it went, the PATH line, the script link
-#   now|later O03: the summary flush left, then one line: relay starting here, or how to start it; the blank row under
-#             the command goes too, so first run starts right below
+#   done      O01: the arrow line, "✓ Relay 0.6.122 is installed and signed.", where it went, the PATH line, the script
+#             link; up for a moment, before one of:
+#   now|later O03: the summary flush left, what is and is not sent, then one line: relay starting here, or how to start
+#             it (spec §3.1); the blank row under the command goes too, so first run starts right below
+# The checksum and the signature are said once: "signed" in the first line when the signature was verified, the sha256
+# under it.
 relay_block_rows=0
 
 # Prints one line of the block and counts the rows it takes.
@@ -1538,21 +1533,46 @@ relay_emit() {
 	relay_block_rows=$((relay_block_rows + $(relay_rows_of "$1")))
 }
 
-relay_sig_marks() {
-	printf ' %s✓%s' "$relay_c_ok" "$relay_c_reset"
+# "Relay 0.6.122 is installed and signed." when its release signature was verified; "… is installed." otherwise.
+relay_done_words() {
 	if [ "$relay_signature_ok" = 1 ]; then
-		printf ' %s· signed by Relay%s %s✓%s' "$relay_c_dim" "$relay_c_reset" "$relay_c_ok" "$relay_c_reset"
+		printf 'Relay %s is installed and signed.' "$version"
+	else
+		printf 'Relay %s is installed.' "$version"
 	fi
 }
 
-# Whether this terminal finds relay (O02). The PATH line reaches new shells only: a shell already open (the one that ran
-# curl | bash) keeps its old PATH, so where it would not find relay the line says how to make it (K25). The installer
-# starts relay by its full path, so it works either way.
-relay_this_terminal_line() {
-	if relay_on_current_path; then
-		printf 'new terminals will find %s; this one is ready too' "$relay_cmd"
+# What is and is not sent, said once and literally (spec §5.4): nothing leaves the machine during install; the
+# install's one count is written here for Relay, which sends its anonymous counts only after it has told the person
+# about them (decision 6), and DO_NOT_TRACK=1 turns them off. With counts off, the installer writes no count at all.
+relay_sent_words() {
+	if relay_counts_enabled; then
+		printf 'nothing was sent during install · Relay counts installs anonymously, and tells you before sending any · DO_NOT_TRACK=1 turns that off'
 	else
-		printf 'new terminals will find %s; in this one, run exec $SHELL first' "$relay_cmd"
+		printf 'nothing was sent during install, and nothing was counted'
+	fi
+}
+
+# The one next step under the summary (spec §3.1). Relay starting here: "Starting it now." and where to find it next
+# time. Not starting it (RELAY_INSTALL_SETUP=later): how to start it, literally: this terminal finds relay only once it
+# has read the new PATH line, unless it already did; another relay first on PATH, or no PATH line written, leaves the
+# full path (the notes above say why).
+#   $1 now|later
+relay_next_words() {
+	if [ "$1" = now ]; then
+		if [ -n "$relay_count_outcome" ]; then
+			printf 'Starting it now.'
+		elif relay_on_current_path; then
+			printf 'Starting it now. Next time, type %s in any terminal.' "$relay_cmd"
+		else
+			printf 'Starting it now. Next time, type %s in a new terminal.' "$relay_cmd"
+		fi
+	elif [ -n "$relay_count_outcome" ]; then
+		printf 'Run %s to start.' "$(relay_display_path "$relay_installed_bin")"
+	elif relay_on_current_path; then
+		printf 'Type %s to start.' "$relay_cmd"
+	else
+		printf 'In this terminal, run exec $SHELL first, or open a new one. Then type %s.' "$relay_cmd"
 	fi
 }
 
@@ -1569,31 +1589,26 @@ relay_block_draw() {
 	relay_bd_paren="${relay_path_paren:+ $relay_path_paren}"
 	case "$relay_bd_form" in
 	now|later)
-		relay_emit "${relay_c_ok}✓${relay_c_reset} relay $version installed in $relay_done_elapsed"
-		relay_emit "  $(relay_d "$relay_bd_where · $relay_bd_sha")$(relay_sig_marks)"
-		relay_emit "  $(relay_d "$relay_path_head$relay_bd_paren · uninstall: $relay_cmd uninstall")"
-		relay_emit "  $(relay_d "$(relay_this_terminal_line)")"
+		relay_emit "${relay_c_ok}✓${relay_c_reset} ${relay_c_white}$(relay_done_words)${relay_c_reset}"
+		relay_emit "  $(relay_d "$relay_bd_where · $relay_bd_sha · $relay_done_elapsed")"
+		relay_emit "  $(relay_d "$relay_path_head$relay_bd_paren")"
 		relay_block_notes
+		relay_emit "  $(relay_d "$(relay_sent_words)")"
 		relay_emit ""
-		if [ "$relay_bd_form" = now ]; then
-			relay_emit "${relay_c_ok}→${relay_c_reset} Starting $relay_cmd $(relay_d "· approve the sign-in in your browser; it sets up the rest")"
-		else
-			relay_emit "${relay_c_ok}→${relay_c_reset} Run $relay_cmd to start $(relay_d "· approve the sign-in in your browser; it sets up the rest")"
-		fi
+		relay_emit "${relay_c_ok}→${relay_c_reset} $(relay_next_words "$relay_bd_form")"
 		return 0
 		;;
 	esac
 	relay_emit "  ${relay_c_faint}· · · · · · · · · · · · ·${relay_c_reset} ${relay_c_accent}→${relay_c_reset}  ${relay_c_brand}Relay${relay_c_reset} $(relay_d "$version")"
-	relay_emit "  ${relay_c_ok}✓${relay_c_reset} ${relay_c_bold}${relay_c_white}relay $version installed${relay_c_reset} $(relay_d "in $relay_done_elapsed")"
-	relay_emit "    ${relay_c_white}$relay_bd_where${relay_c_reset} $(relay_d "· $relay_bd_sha")$(relay_sig_marks)"
-	relay_emit "    $relay_path_head${relay_path_paren:+ $(relay_d "$relay_path_paren")} $(relay_d "· uninstall:") $relay_cmd uninstall"
+	relay_emit "  ${relay_c_ok}✓${relay_c_reset} ${relay_c_bold}${relay_c_white}$(relay_done_words)${relay_c_reset}"
+	relay_emit "    ${relay_c_white}$relay_bd_where${relay_c_reset} $(relay_d "· $relay_bd_sha · $relay_done_elapsed")"
+	relay_emit "    $relay_path_head${relay_path_paren:+ $(relay_d "$relay_path_paren")}"
 	relay_block_notes
 	relay_emit ""
-	relay_emit "  $(relay_d "read what this script does: $relay_script_url · nothing is sent to Relay during install")"
+	relay_emit "  $(relay_d "read what this script does: $relay_script_url · nothing was sent during install")"
 }
 
-# Warnings and notes from the install (a signature that could not be checked, another relay first on PATH), dim, under
-# the summary.
+# Notes from the install (another relay first on PATH, an old command removed), dim, under the summary.
 relay_block_notes() {
 	if [ -n "$relay_signature_note" ]; then
 		relay_emit "    $(relay_d "$relay_signature_note")"
@@ -1634,9 +1649,9 @@ relay_summary() {
 			relay_say "$relay_su_line"
 		done
 	fi
-	relay_say "telemetry off (no one to ask here) · nothing was sent"
+	relay_say "$(relay_sent_words)"
 	relay_say "done in $relay_done_elapsed · exit 0"
-	relay_say "next: $relay_cmd --version · $relay_cmd ci --help"
+	relay_say "next: $relay_cmd --version"
 }
 
 # Whether the shell that ran this script would start this install by name.
@@ -1647,20 +1662,23 @@ relay_on_current_path() {
 
 # ── O02: no question (23 Nov 2026). In a terminal, relay starts right here and sets itself up after one sign-in in the
 # browser; RELAY_INSTALL_SETUP=later leaves it for later (and =now starts it without a check). CI and a terminal-less run
-# never start it.
+# never start it. In a terminal the summary then gives way to what comes next: relay starting, or how to start it.
 relay_ask_setup() {
 	relay_as_tty="${RELAY_INSTALLER_TTY:-/dev/tty}"
 	case "$(printf '%s' "${RELAY_INSTALL_SETUP:-}" | tr '[:upper:]' '[:lower:]')" in
-		now) relay_setup_answer=now; return 0 ;;
-		later|no|0) relay_setup_answer=later; return 0 ;;
+		now) relay_setup_answer=now ;;
+		later|no|0) relay_setup_answer=later ;;
+		*)
+			relay_setup_answer=later
+			if [ "$relay_live" = 1 ] && ( : <>"$relay_as_tty" ) 2>/dev/null; then
+				relay_setup_answer=now
+			fi
+			;;
 	esac
-	relay_setup_answer=later
 	[ "$relay_live" = 1 ] || return 0
-	( : <>"$relay_as_tty" ) 2>/dev/null || return 0
-	relay_setup_answer=now
-	# O01's summary stays up a moment, then gives way to relay.
+	# O01's summary stays up a moment, then gives way to what comes next.
 	sleep "$relay_hold"
-	relay_block_draw now
+	relay_block_draw "$relay_setup_answer"
 }
 
 # The device relay's first run reads its keys from: this terminal's own device (/dev/ttys003), never the /dev/tty
@@ -1917,7 +1935,7 @@ relay_node_can_verify() {
 relay_binary_step() {
 	relay_count_step=INSTALL_BROKEN
 	relay_bs_root=$(relay_binary_root)
-	relay_step_set 4 running "Installing to $(relay_display_path "$relay_bs_root/bin")" "  (no sudo)"
+	relay_step_set 4 running "Installing to $(relay_display_path "$relay_bs_root/bin")"
 	relay_bs_log="$relay_dl_dir/binary.log"
 	relay_install_binary "$tarball_path" "$version" >"$relay_bs_log" 2>&1 </dev/null &
 	if relay_live_wait $!; then
@@ -1925,7 +1943,7 @@ relay_binary_step() {
 	else
 		relay_bs_tail=$(tail -n 6 "$relay_bs_log" 2>/dev/null | sed 's/^/    /')
 		relay_stop 4 "" "$(relay_x "stopped · relay $version was downloaded and verified, but didn't install")" \
-			"  cause: Relay's build for $relay_binary_platform_name, not your machine (it passed its checksum)" \
+			"  it passed its checksum; what Relay's build for $relay_binary_platform_name printed:" \
 			"$relay_bs_tail" \
 			"  nothing else changed: a relay you had before still starts · $(relay_untouched)" \
 			"  next: report it with the lines above: relayevals.com/docs" \
@@ -1934,7 +1952,7 @@ relay_binary_step() {
 	relay_installed_bin="$relay_bs_root/bin/$relay_cmd"
 	relay_install_bin_dir="$relay_bs_root/bin"
 	relay_path_comment="Relay native binary"
-	relay_step_set 4 done "Installed $(relay_display_path "$relay_installed_bin")" "  (no sudo)"
+	relay_step_set 4 done "Installed $(relay_display_path "$relay_installed_bin")"
 	[ "$relay_plain" = 1 ] && relay_say "installed $relay_installed_bin (no sudo)"
 	return 0
 }
@@ -1956,16 +1974,20 @@ relay_main_inline() {
 	relay_sl_1="Check $relay_this_machine"
 	relay_sl_2="Download relay"
 	relay_sl_3="Verify checksum"
-	if [ -n "$relay_release_signers" ] || relay_signature_required; then
+	if relay_signature_applies; then
 		relay_sl_3="Verify checksum and signature"
 	fi
 	relay_sl_4="Install relay"
-	relay_sm_4="  (no sudo)"
 	relay_sl_5="Add relay to PATH in $relay_profile_display"
 	relay_pl_1="$relay_sl_1" relay_pl_2="$relay_sl_2" relay_pl_3="$relay_sl_3" relay_pl_4="$relay_sl_4"
 	relay_pl_5="$relay_sl_5"
 	relay_check_machine
 	relay_choose_method
+	# Sudo is said once, in the header, and only where it is true: when Node.js for npm will be installed with sudo,
+	# the header says so from its first frame, never "no sudo" before the password is asked for.
+	if [ "$relay_method" = npm ] && ! relay_node_ready && node_install_needs_sudo "$(detect_node_install_method)"; then
+		relay_node_sudo=1
+	fi
 	relay_live_start
 	relay_step_set 1 running "Checking $relay_this_machine"
 	# The native build needs no Node; npm does, so Node is checked (and installed) only for npm.
@@ -1973,7 +1995,7 @@ relay_main_inline() {
 		relay_node_step
 	fi
 	relay_step_set 1 done "$relay_os_line"
-	[ "$relay_plain" = 1 ] && relay_say "$(printf '%s' "$relay_os_line" | sed 's/^Found/found/; s/Linux/linux/')"
+	[ "$relay_plain" = 1 ] && relay_say "$relay_os_line"
 
 	# Step 2: which version, then the package, with the bar.
 	relay_count_step=INSTALL_DOWNLOAD
@@ -2013,7 +2035,7 @@ relay_main_inline() {
 	tarball_url="$relay_base_url/releases/v$version/$tarball_name"
 	tarball_path="$relay_dl_dir/$tarball_name"
 	signature_path="$relay_dl_dir/SHA256SUMS.sig"
-	if [ -n "$relay_release_signers" ] || relay_signature_required; then
+	if relay_signature_applies; then
 		curl -fsSL --connect-timeout 10 "$checksums_url.sig" -o "$signature_path" 2>/dev/null || rm -f "$signature_path"
 	fi
 	relay_fetch "$tarball_url" "$tarball_path" progress || relay_fail_fetch 2 "relay $version" "$tarball_url"
@@ -2022,13 +2044,12 @@ relay_main_inline() {
 	relay_step_set 2 done "Downloaded relay $version" " · $(relay_mb_text "$relay_download_bytes") in $(relay_ds_text "$relay_fetch_elapsed")"
 	[ "$relay_plain" = 1 ] && relay_say "downloaded in $(relay_ds_text "$relay_fetch_elapsed")"
 
-	# Step 3: the checksum (and the signature, once Relay's release keys are pinned).
+	# Step 3: the checksum, and the signature whenever one is checked (a release key pinned, or one required).
 	relay_count_step=INSTALL_CHECKSUM
 	relay_step_set 3 running "$(printf '%s' "$relay_pl_3" | sed 's/^Verify/Verifying/')"
 	relay_expected=$(awk -v file="$tarball_name" '$2 == file || $2 == "*" file { print $1; exit }' "$relay_dl_dir/SHA256SUMS")
 	if [ -z "$relay_expected" ]; then
 		relay_stop 3 "" "$(relay_x "stopped · relay $version's checksums don't list $tarball_name")" \
-			"  cause: Relay's release, not your machine" \
 			"  nothing was installed · the download was deleted · $(relay_untouched)" \
 			"  next: run the same command again in a few minutes · report it: relayevals.com/security"
 	fi
@@ -2039,7 +2060,7 @@ relay_main_inline() {
 	fi
 	verify_relay_release_signature "$version" "$relay_dl_dir/SHA256SUMS" "$signature_path"
 	if [ "$relay_signature_ok" = 1 ]; then
-		relay_step_set 3 done "Verified checksum and signature" " · sha256 $(relay_short_digest "$relay_digest") · signed by Relay"
+		relay_step_set 3 done "Verified checksum and signature" " · sha256 $(relay_short_digest "$relay_digest")"
 	else
 		relay_step_set 3 done "Verified checksum" " · sha256 $(relay_short_digest "$relay_digest")"
 	fi
@@ -2068,7 +2089,7 @@ relay_main_inline() {
 "
 	fi
 	if [ -n "$relay_retired_alias_removed" ]; then
-		relay_notes="${relay_notes}Removed $(relay_display_path "$relay_retired_alias_removed"). It started the retired relayevals CLI instead of this install; open a new terminal before you type $relay_cmd.
+		relay_notes="${relay_notes}Removed $(relay_display_path "$relay_retired_alias_removed"), an old $relay_cmd command that started a different program. Open a new terminal before you type $relay_cmd.
 "
 		relay_retired_alias_removed=
 	fi
@@ -2090,7 +2111,7 @@ relay_npm_step() {
 	else
 		relay_npm_where=$(npm prefix -g 2>/dev/null || printf 'npm')
 	fi
-	relay_step_set 4 running "Installing to $(relay_display_path "$relay_npm_where")" "  (no sudo)"
+	relay_step_set 4 running "Installing to $(relay_display_path "$relay_npm_where")"
 	clear_stale_relay_alias >/dev/null
 	clear_retired_gate_alias
 	relay_npm_log="$relay_dl_dir/npm.log"
@@ -2107,7 +2128,7 @@ relay_npm_step() {
 		relay_npm_status=$?
 		relay_npm_tail=$(tail -n 8 "$relay_npm_log" 2>/dev/null | sed 's/^/    /')
 		relay_stop 4 "" "$(relay_x "stopped · npm couldn't install relay (exit $relay_npm_status)")" \
-			"  cause: npm on this machine, not the download (it passed its checksum)" \
+			"  the download passed its checksum; what npm said:" \
 			"$relay_npm_tail" \
 			"  $(relay_untouched)" \
 			"  next: run the same command again · still failing? send the lines above to relayevals.com/docs"
@@ -2134,12 +2155,12 @@ relay_npm_step() {
 	if ! relay_smoke=$("$relay_installed_bin" --version 2>&1); then
 		relay_smoke=$(printf '%s\n' "$relay_smoke" | tail -n 6 | sed 's/^/    /')
 		relay_stop 4 "" "$(relay_x "stopped · relay was installed but doesn't start")" \
-			"  cause: Relay's package, not your machine" \
+			"  what it printed:" \
 			"$relay_smoke" \
 			"  $(relay_untouched)" \
 			"  next: report it with the lines above: relayevals.com/docs"
 	fi
-	relay_step_set 4 done "Installed $(relay_display_path "$relay_installed_bin")" "  (no sudo)"
+	relay_step_set 4 done "Installed $(relay_display_path "$relay_installed_bin")"
 	[ "$relay_plain" = 1 ] && relay_say "installed $relay_installed_bin (no sudo)"
 	return 0
 }
@@ -2153,8 +2174,7 @@ relay_choose_method() {
 		npm) relay_install_method=npm ;;
 		*)
 			relay_stop 1 "" "$(relay_x "stopped · RELAY_INSTALL_METHOD is $relay_install_method, which is not a way to install relay")" \
-				"  cause: RELAY_INSTALL_METHOD on this machine, not Relay" \
-				"  nothing was downloaded or installed · $(relay_untouched)" \
+					"  nothing was downloaded or installed · $(relay_untouched)" \
 				"  next: set it to binary or npm, or unset it"
 			;;
 	esac
@@ -2191,7 +2211,6 @@ relay_node_step() {
 relay_binary_fallback() {
 	if [ "$relay_install_method" = binary ]; then
 		relay_stop 2 "" "$(relay_x "stopped · relay $1 has no native build for $relay_binary_platform_name")" \
-			"  cause: Relay's release, not your machine" \
 			"  nothing was installed · $(relay_untouched)" \
 			"  next: install with npm instead: RELAY_INSTALL_METHOD=npm"
 	fi
@@ -2208,7 +2227,7 @@ relay_binary_fallback() {
 	relay_node_step
 	version="$relay_bf_version"
 	relay_step_set 1 done "$relay_os_line"
-	[ "$relay_plain" = 1 ] && relay_say "$(printf '%s' "$relay_os_line" | sed 's/^Found/found/') (no native build of $1 for $relay_binary_platform_name: npm installs it)"
+	[ "$relay_plain" = 1 ] && relay_say "$relay_os_line (no native build of $1 for $relay_binary_platform_name: npm installs it)"
 	relay_count_step=INSTALL_DOWNLOAD
 	relay_step_set 2 running "Downloading relay $1"
 }
@@ -3958,7 +3977,7 @@ download_relay_package() {
 
 	# Only fetched once release keys are pinned (or a signature is required): until then the download is what it was.
 	signature_path="$download_dir/SHA256SUMS.sig"
-	if [ -n "$relay_release_signers" ] || relay_signature_required; then
+	if relay_signature_applies; then
 		if ! curl -fsSL "$checksums_url.sig" -o "$signature_path" 2>/dev/null; then
 			rm -f "$signature_path"
 		fi
@@ -4024,31 +4043,34 @@ relay_run_checksum_check() {
 }
 
 # Release signatures (D-78). SHA256SUMS lists every file of a release, so its signatures cover the package just
-# checked against it. RELAY_REQUIRE_SIGNATURE=1 refuses a release whose signatures do not verify, =0 never does, and
-# unset takes the default pinned above (warn-only: say so, and install what passed its SHA-256 checksum).
+# checked against it. A signature is checked whenever Relay's release keys are pinned above, or RELAY_REQUIRE_SIGNATURE=1
+# asks for one; then a signature that is missing or does not verify refuses the install (product call, 25 Nov 2026:
+# never "installing it anyway"), and nothing is installed. With no key pinned and no signature asked for, the release
+# installs on its SHA-256 checksum alone and nothing is said about signatures. RELAY_REQUIRE_SIGNATURE=0 is still
+# accepted and changes nothing: it cannot turn a pinned key's check off.
 relay_signature_required() {
 	case "${RELAY_REQUIRE_SIGNATURE:-}" in
 		1|true|yes|required) return 0 ;;
-		0|false|no|warn) return 1 ;;
 	esac
 	[ "$relay_require_signature_default" = 1 ]
 }
 
+# Whether this install checks a signature: a release key is pinned, or one is required.
+relay_signature_applies() {
+	[ -n "$relay_release_signers" ] || relay_signature_required
+}
+
+#   $1 what happened, as one line ("relay 0.6.122 has no release signature")
 relay_signature_refuse() {
 	if relay_quiet; then
-		# Inline (O10): the step stops, with whose it is and what to do next.
-		relay_sr_first=$(printf '%s' "$1" | sed 's/^error: //')
-		shift
-		relay_stop 3 "" "$(relay_x "stopped · $relay_sr_first")" \
-			"  cause: Relay's release, not your machine · the download was deleted · $(relay_untouched)" \
-			"$@" \
+		# Inline (O10): the step stops, with what happened and one next step.
+		relay_stop 3 "" "$(relay_x "stopped · $1")" \
+			"$(relay_nothing "nothing was installed" "the download was deleted · $(relay_untouched)")" \
 			"  next: run the same command again in a few minutes · fails twice? report it: relayevals.com/security"
 	fi
 	relay_restore_terminal
-	printf '\n' >&2
-	for relay_refusal_line in "$@"; do
-		printf '%s\n' "$relay_refusal_line" >&2
-	done
+	printf '\nerror: %s. Nothing was installed.\n' "$1" >&2
+	printf 'Run the same command again in a few minutes. Fails twice? Report it: relayevals.com/security\n' >&2
 	exit 1
 }
 
@@ -4068,25 +4090,19 @@ verify_relay_release_signature() {
 	signature_version="$1"
 	signature_message="$2"
 	signature_file="$3"
+	relay_signature_applies || return 0
 	if [ -z "$relay_release_signers" ]; then
-		relay_signature_required || return 0
-		relay_signature_refuse \
-			"error: this installer has no release keys to check Relay v$signature_version's signature with, and a signature is required. Nothing was installed."
+		relay_signature_refuse "this installer has no release keys to check relay $signature_version's signature with"
 	fi
 	if [ ! -s "$signature_file" ]; then
-		if relay_signature_required; then
-			relay_signature_refuse \
-				"error: Relay v$signature_version has no release signature, and Relay requires one. Nothing was installed." \
-				"To install it with only its SHA-256 checksum, run again with RELAY_REQUIRE_SIGNATURE=0."
-		fi
-		relay_signature_tell "Warning: Relay v$signature_version has no release signature. Installing it anyway: it passed its SHA-256 checksum."
-		return 0
+		relay_signature_refuse "relay $signature_version has no release signature"
 	fi
 
 	signature_dir=$(dirname "$signature_message")
 	printf '%s\n' "$relay_release_signers" >"$signature_dir/allowed_signers"
 	# With Node (always, on the npm path) the checker this script carries; without it (the native build) ssh-keygen,
 	# under the same rules and with the same reasons.
+	signature_result=
 	if relay_node_can_verify; then
 		relay_write_signature_verifier "$signature_dir/relay-release-signature.mjs"
 		if signature_result=$(node "$signature_dir/relay-release-signature.mjs" "$signature_message" "$signature_file" \
@@ -4106,11 +4122,7 @@ verify_relay_release_signature() {
 		"failed "*) signature_reason="${signature_result#failed }" ;;
 		*) signature_reason="the signature could not be checked" ;;
 	esac
-	if relay_signature_required; then
-		relay_signature_refuse \
-			"error: Relay v$signature_version's release signature did not verify: $signature_reason. Nothing was installed. Please tell arnav@relayevals.com."
-	fi
-	relay_signature_tell "Warning: Relay v$signature_version's release signature did not verify: $signature_reason. Installing it anyway: it passed its SHA-256 checksum. RELAY_REQUIRE_SIGNATURE=1 refuses a download like this."
+	relay_signature_refuse "relay $signature_version's release signature did not verify: $signature_reason"
 }
 
 # BEGIN RELAY SIGNATURE VERIFIER: scripts/lib/release-signature.mjs, copied by scripts/sync-release-trust.mjs. Do not edit here.
@@ -4574,7 +4586,7 @@ clear_retired_gate_alias() {
 print_retired_alias_note() {
 	[ -n "$relay_retired_alias_removed" ] || return 0
 	relay_finish_hint="open a new terminal, then run: $relay_cmd"
-	printf '\nRemoved %s. It started the retired relayevals CLI instead of this install.\n' "$(relay_display_path "$relay_retired_alias_removed")"
+	printf '\nRemoved %s, an old %s command that started a different program.\n' "$(relay_display_path "$relay_retired_alias_removed")" "$relay_cmd"
 	printf 'Open a new terminal window before you type %s.\n' "$relay_cmd"
 	relay_retired_alias_removed=
 }

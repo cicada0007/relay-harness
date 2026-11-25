@@ -325,8 +325,10 @@ export function releaseTrust(): ReleaseTrust {
 }
 
 /**
- * THE SWITCH: whether a release must be signed before Relay installs it. `RELAY_REQUIRE_SIGNATURE=1` requires it, `=0`
- * does not; unset, the pinned trust's `requireSignatureByDefault` decides, which is false until the founders flip it.
+ * THE SWITCH: whether a signature is asked for even when no release key is pinned. `RELAY_REQUIRE_SIGNATURE=1` asks
+ * for one; unset, the pinned trust's `requireSignatureByDefault` decides. With a key pinned a signature is always
+ * checked and a missing or bad one always refuses (product call, 25 Nov 2026: never "installing it anyway"), so
+ * `RELAY_REQUIRE_SIGNATURE=0` is still accepted but cannot turn that check off.
  */
 export function signatureRequired(trust: ReleaseTrust = RELEASE_TRUST, env: NodeJS.ProcessEnv = process.env): boolean {
 	const value = env.RELAY_REQUIRE_SIGNATURE?.trim().toLowerCase();
@@ -363,16 +365,21 @@ export function checkReleaseSignature(
 		: { status: "failed", reason: result.reason };
 }
 
+/** The one next step after a refusal: the same as the installer's. */
+const REFUSED_NEXT =
+	"Nothing was installed. Try the update again in a few minutes; fails twice? Report it: relayevals.com/security";
+
 /**
- * What a check means for an install of `version`: go ahead or not, and the one line to show, if any. Warn-only (the
- * default) installs whatever passed its SHA-256 checksum and says so when a pinned build finds no good signature;
- * required refuses. A build with no release keys pinned says nothing at all unless a signature is required.
+ * What a check means for an install of `version`: go ahead or not, and the one line to show, if any. A verified
+ * signature installs and says so; a missing or bad one refuses, with nothing installed and one calm next step (never
+ * "installing it anyway"). A build with no release keys pinned installs on the SHA-256 checksum and says nothing,
+ * unless a signature is asked for (`required`), which it cannot check, so it refuses.
  */
 export function signatureDecision(
 	check: ReleaseSignatureCheck,
 	version: string,
 	required: boolean,
-): { proceed: boolean; line?: string; tone?: "verified" | "warning" | "error" } {
+): { proceed: boolean; line?: string; tone?: "verified" | "error" } {
 	switch (check.status) {
 		case "verified":
 			return { proceed: true, line: VERIFIED_LINE, tone: "verified" };
@@ -381,32 +388,20 @@ export function signatureDecision(
 				? {
 						proceed: false,
 						tone: "error",
-						line: `This Relay has no release keys to check Relay v${version}'s signature with, and a signature is required. Nothing was installed.`,
+						line: `This Relay has no release keys to check Relay v${version}'s signature with, so it was not installed. Nothing changed. Unset RELAY_REQUIRE_SIGNATURE to update on the SHA-256 checksum, as releases without pinned keys do.`,
 					}
 				: { proceed: true };
 		case "missing":
-			return required
-				? {
-						proceed: false,
-						tone: "error",
-						line: `Relay v${version} has no release signature, and Relay requires one. Nothing was installed. To install it with only its SHA-256 checksum, run again with RELAY_REQUIRE_SIGNATURE=0.`,
-					}
-				: {
-						proceed: true,
-						tone: "warning",
-						line: `Warning: Relay v${version} has no release signature. Installing it anyway: it passed its SHA-256 checksum.`,
-					};
+			return {
+				proceed: false,
+				tone: "error",
+				line: `Relay v${version} has no release signature. ${REFUSED_NEXT}`,
+			};
 		case "failed":
-			return required
-				? {
-						proceed: false,
-						tone: "error",
-						line: `Relay v${version}'s release signature did not verify: ${check.reason}. Nothing was installed. Please tell arnav@relayevals.com.`,
-					}
-				: {
-						proceed: true,
-						tone: "warning",
-						line: `Warning: Relay v${version}'s release signature did not verify: ${check.reason}. Installing it anyway: it passed its SHA-256 checksum. RELAY_REQUIRE_SIGNATURE=1 refuses a download like this.`,
-					};
+			return {
+				proceed: false,
+				tone: "error",
+				line: `Relay v${version}'s release signature did not verify: ${check.reason}. ${REFUSED_NEXT}`,
+			};
 	}
 }

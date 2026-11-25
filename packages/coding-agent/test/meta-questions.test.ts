@@ -110,7 +110,8 @@ describe("questions: what a question is and how one is found", () => {
 	it("tells an arm how to ask, with the person's rules, and reads those rules from .relay/config.toml", () => {
 		const root = mkdtempSync(join(tmpdir(), "rules-"));
 		try {
-			expect(readNeverRules(root)).toEqual([]);
+			// No file (the person said "not now" to saving it): the default rules still hold.
+			expect(readNeverRules(root)).toEqual(["push to main", "read ~ or .env", "add packages", "reach the internet"]);
 			mkdirSync(join(root, ".relay"));
 			writeFileSync(
 				join(root, ".relay", "config.toml"),

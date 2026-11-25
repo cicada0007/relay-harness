@@ -475,24 +475,20 @@ describe("12 · the plan names the proof first run found, instead of looking aga
 });
 
 describe("13 · the welcome says what the setting in force does", () => {
-	it("names claude and codex only with RELAY_META on, and Relay's models only when they are known to be on", () => {
+	it("names claude and codex only with RELAY_META on, in one text whether or not Relay's models have answered", () => {
 		// D-116: a task starts one attempt, so the welcome no longer says "in parallel".
-		expect(welcomeLines(true, false)[1]).toContain("claude or codex");
-		expect(welcomeLines(true, false)[1]).not.toContain("parallel");
-		expect(welcomeLines(false, false)[1]).not.toContain("parallel");
-		expect(welcomeLines(false, false)[1]).toBe(
-			"It works in its own copy of your repo, proves the result with your tests, and opens a PR.",
+		expect(welcomeLines(true)[1]).toContain("claude or codex");
+		expect(welcomeLines(true)[1]).not.toContain("parallel");
+		expect(welcomeLines(false)[1]).not.toContain("parallel");
+		expect(welcomeLines(false)[1]).toBe(
+			"It works in its own copy of your repo, checks the work with your tests, and opens a PR.",
 		);
-		expect(shortWelcomeLine(false, false)).not.toContain("codex");
-		// D-119: while Relay's models are known to be on, nothing to set up; claude and codex are extras.
+		expect(shortWelcomeLine(false)).not.toContain("codex");
+		// 25 Nov 2026 (the TUI craft spec): plain words, and no promise that the person can walk away.
 		for (const meta of [true, false]) {
-			expect(welcomeLines(meta, true)[1]).toBe(
-				"It does the work with Relay's own models, proves the result with your tests, and opens a PR.",
-			);
-			expect(welcomeLines(meta, true)[2]).toBe(
-				"Nothing to set up. It uses Claude Code or Codex too, if you have them.",
-			);
-			expect(shortWelcomeLine(meta, true)).not.toContain("codex");
+			const all = [...welcomeLines(meta), shortWelcomeLine(meta)].join("\n");
+			expect(all).not.toContain("proves the result");
+			expect(all).not.toContain("walk away");
 		}
 		expect(howATaskRuns(false).lead).not.toContain("race");
 	});

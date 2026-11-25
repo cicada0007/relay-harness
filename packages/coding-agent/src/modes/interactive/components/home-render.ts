@@ -15,7 +15,7 @@
  *   its glyph after it ("stopped ✗ 2 failing", "proven ✓ L1 · codex"), a running task is one line ("Working on
  *   stream-exports · 2 agents · 6m 10s · claude 4% · codex 3%"), and the finished week folds into "… 4 more proven this
  *   week · /status shows all". Nothing wraps.
- * - **T03, nothing going on.** "Nothing needs you. Nothing is running.", then "From this repo": up to three things Relay
+ * - **T03, nothing going on.** "What should we work on?" (25 Nov 2026), then "From this repo": up to three things Relay
  *   found here (a TODO, an issue, …), numbered, and "1–3 start one   or describe a task below".
  * - **C01, the welcome banner.** A rounded box titled "Relay v0.7.0": on the left, centred, "Updated to 0.7", each agent
  *   with its plan, the per-task share and the folder; on the right, Needs you, Running and What's new, set apart by
@@ -628,9 +628,15 @@ export interface HomeSuggestion {
 	prompt: string;
 }
 
-/** "Nothing needs you. Nothing is running.", then up to three suggestions and how to start one (T03). */
+/**
+ * The empty chat's question, when nothing needs the person and nothing is running (the TUI craft spec §3.4): the top
+ * above it greets by first name and says where ("Good morning, Sathwik." … "scriptonia · main").
+ */
+export const EMPTY_CHAT_QUESTION = "What should we work on?";
+
+/** "What should we work on?", then up to three suggestions and how to start one (T03). */
 export function emptyLines(suggestions: readonly HomeSuggestion[], width: number): string[] {
-	const lines = [paint.text("Nothing needs you. Nothing is running.")];
+	const lines = [paint.text(EMPTY_CHAT_QUESTION)];
 	const shown = suggestions.slice(0, 3);
 	if (shown.length === 0) return lines;
 	lines.push("", paint.bright("From this repo"));
