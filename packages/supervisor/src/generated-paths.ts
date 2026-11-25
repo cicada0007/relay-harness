@@ -36,5 +36,6 @@ export const GENERATED_PATHSPECS: readonly string[] = [
 	":(exclude,glob)**/*.pyc",
 	":(exclude,glob)**/*.pyo",
 	":(exclude,glob)**/.coverage",
+	":(exclude,glob)**/.coverage.*",
 	":(exclude,glob)**/.DS_Store",
 ];
