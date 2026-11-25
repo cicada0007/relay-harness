@@ -147,6 +147,9 @@ function formatInlineLoginRecoveryMessage(message: string): string | undefined {
  * structure is unchanged, only the text of changed blocks is updated in place,
  * preserving each Markdown child's render cache instead of rebuilding the tree.
  */
+/** Under a reply that ended with nothing to read (tui-craft-spec §2.1: what happened, one next step). */
+export const NO_ANSWER_LINE = "? It stopped without answering. Type “go on” to continue.";
+
 export class AssistantMessageComponent extends Container {
 	private contentContainer: Container;
 	private thinkingDisplay: ThinkingDisplay;
@@ -391,6 +394,12 @@ export class AssistantMessageComponent extends Container {
 
 		const hasToolCalls = message.content.some((c) => c?.type === "toolCall");
 		this.hasToolCalls = hasToolCalls;
+		// A reply that ended with nothing to read: its words, if any, were only thinking, hidden by default (decision 28).
+		// Seen 25 Nov 2026 with GLM-4.7 writing its next tool call inside its thinking. Never a silent turn.
+		if (!this.isStreaming && message.stopReason === "stop" && !hasToolCalls && !hasVisibleContent) {
+			this.contentContainer.addChild(new Spacer(1));
+			this.contentContainer.addChild(new Text(theme.fg("muted", NO_ANSWER_LINE), 1, 0));
+		}
 		if (message.stopReason === "aborted" && message.errorMessage === INTERRUPTED_WORDS) {
 			// M04: the person interrupted; not an error, so not in red.
 			this.contentContainer.addChild(new Spacer(1));

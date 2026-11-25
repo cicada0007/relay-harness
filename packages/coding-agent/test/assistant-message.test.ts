@@ -5,6 +5,7 @@ import { describe, expect, test } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.js";
 import {
 	AssistantMessageComponent,
+	NO_ANSWER_LINE,
 	thinkingCollapsedSummary,
 } from "../src/modes/interactive/components/assistant-message.js";
 import { initTheme, theme } from "../src/modes/interactive/theme/theme.js";
@@ -34,6 +35,23 @@ function createAssistantMessage(content: AssistantMessage["content"]): Assistant
 }
 
 describe("AssistantMessageComponent", () => {
+	test("a reply that ended with only (hidden) thinking says so, never a silent turn", () => {
+		initTheme("dark");
+		const thinkingOnly = new AssistantMessageComponent(
+			createAssistantMessage([
+				{ type: "text", text: "" },
+				{ type: "thinking", thinking: "<tool_call>ipython<arg_key>code</arg_key>…</tool_call>" },
+			]),
+		);
+		expect(stripAnsi(thinkingOnly.render(80).join("\n"))).toContain(NO_ANSWER_LINE);
+		// A reply with words, or one that goes on to a tool call, says nothing extra.
+		const answered = new AssistantMessageComponent(createAssistantMessage([{ type: "text", text: "Done." }]));
+		expect(stripAnsi(answered.render(80).join("\n"))).not.toContain(NO_ANSWER_LINE);
+		const toolTurn = createAssistantMessage([{ type: "toolCall", id: "t1", name: "ipython", arguments: {} }]);
+		toolTurn.stopReason = "toolUse";
+		expect(stripAnsi(new AssistantMessageComponent(toolTurn).render(80).join("\n"))).not.toContain(NO_ANSWER_LINE);
+	});
+
 	test("adds OSC 133 zone markers to assistant messages without tool calls", () => {
 		initTheme("dark");
 
