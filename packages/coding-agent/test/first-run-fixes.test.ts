@@ -395,7 +395,7 @@ describe("8 · the receipt: the repo's own command, setup's files left out, and 
 				{ startedAt: 0, gates: [{ command: wrapped, exitCode: 0 }], diff: { files: 1, added: 2, deleted: 2 } },
 			],
 		} as unknown as Task;
-		expect(formatFirstTaskReceipt(task)).toContain("  Proof     ✓ npm run test");
+		expect(formatFirstTaskReceipt(task)).toContain("  Checks    ✓ npm run test");
 	});
 
 	it("leaves a file the task's setup wrote out of the task's commit", async () => {

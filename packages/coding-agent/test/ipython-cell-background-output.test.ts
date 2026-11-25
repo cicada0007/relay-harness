@@ -30,7 +30,7 @@ describe("IPythonCellComponent background output rendering", () => {
 		});
 
 		expect(countOccurrences(out, "orphan-line")).toBe(1);
-		expect(out).toContain("background output (unattributed)");
+		expect(out).toContain("Output from earlier");
 		expect(out).not.toContain("no output");
 	});
 
@@ -48,7 +48,7 @@ describe("IPythonCellComponent background output rendering", () => {
 		expect(countOccurrences(out, "bg-line")).toBe(1);
 		const lines = out.split("\n");
 		const stdoutIndex = lines.findIndex((line) => line.includes("main-line"));
-		const labelIndex = lines.findIndex((line) => line.includes("background output (unattributed)"));
+		const labelIndex = lines.findIndex((line) => line.includes("Output from earlier"));
 		expect(stdoutIndex).toBeGreaterThanOrEqual(0);
 		expect(labelIndex).toBeGreaterThan(stdoutIndex);
 	});
@@ -106,16 +106,16 @@ describe("IPythonCellComponent background output rendering", () => {
 		});
 
 		expect(countOccurrences(out, "bg-line")).toBe(1);
-		expect(countOccurrences(out, "background output (unattributed)")).toBe(1);
+		expect(countOccurrences(out, "Output from earlier")).toBe(1);
 		expect(countOccurrences(out, "NameError: boom")).toBe(1);
 		const lines = out.split("\n");
 		const tracebackIndex = lines.findIndex((line) => line.includes("NameError: boom"));
-		const labelIndex = lines.findIndex((line) => line.includes("background output (unattributed)"));
+		const labelIndex = lines.findIndex((line) => line.includes("Output from earlier"));
 		expect(tracebackIndex).toBeGreaterThanOrEqual(0);
 		expect(labelIndex).toBeGreaterThan(tracebackIndex);
 	});
 
-	it("counts background lines in the collapsed output line count", () => {
+	it("keeps line counts off the collapsed line, background output included (TUI craft spec §6)", () => {
 		const out = renderCell({
 			code: "run_thread()",
 			content: [{ type: "text", text: "main-line\n[background output (unattributed)]\nbg-line" }],
@@ -125,6 +125,9 @@ describe("IPythonCellComponent background output rendering", () => {
 			expanded: false,
 		});
 
-		expect(out).toContain("\u2193 2 lines");
+		expect(out.split("\n")).toHaveLength(1);
+		expect(out).toContain("✓ Ran Python");
+		expect(out).not.toMatch(/[\u2191\u2193]/u);
+		expect(out).not.toContain("bg-line");
 	});
 });

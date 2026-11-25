@@ -7721,7 +7721,7 @@ export class InteractiveMode {
 				mergeTurnFileChanges(this.agentRunFileChanges, event.message, event.toolResults, this.getCurrentCwd());
 				const turnChanges = new Map<string, FileChangeSummary>();
 				mergeTurnFileChanges(turnChanges, event.message, event.toolResults, this.getCurrentCwd());
-				this.foldFinishedTurn(event.message, turnChanges.size, Date.now() - event.message.timestamp);
+				this.foldFinishedTurn(event.message, [...turnChanges.values()], Date.now() - event.message.timestamp);
 				break;
 			}
 
@@ -8788,10 +8788,10 @@ export class InteractiveMode {
 			const pending = openFold;
 			openFold = undefined;
 			if (!pending || pending.message.role !== "assistant") return;
-			const toolNames = pending.message.content
-				.filter((content): content is Extract<typeof content, { type: "toolCall" }> => content.type === "toolCall")
-				.map((content) => content.name);
-			if (toolNames.length === 0) return;
+			const toolCalls = pending.message.content.filter(
+				(content): content is Extract<typeof content, { type: "toolCall" }> => content.type === "toolCall",
+			);
+			if (toolCalls.length === 0) return;
 			const text = pending.message.content
 				.filter((content): content is Extract<typeof content, { type: "text" }> => content.type === "text")
 				.map((content) => content.text)
@@ -8799,8 +8799,8 @@ export class InteractiveMode {
 			const changes = new Map<string, FileChangeSummary>();
 			mergeTurnFileChanges(changes, pending.message, [], this.getCurrentCwd());
 			this.wrapChatTailInFold(pending.startIndex, {
-				label: summarizeTurnLabel(text, toolNames),
-				toolCount: toolNames.length,
+				label: summarizeTurnLabel(text, toolCalls, [...changes.values()], { cwd: this.getCurrentCwd() }),
+				toolCount: toolCalls.length,
 				fileCount: changes.size,
 				durationMs: endTimestamp === undefined ? undefined : endTimestamp - pending.message.timestamp,
 			});
@@ -9651,22 +9651,22 @@ export class InteractiveMode {
 	 * stops asking for them, so a turn without tool calls is the answer, and
 	 * folding it would replace the reply with a summary of itself.
 	 */
-	private foldFinishedTurn(message: AgentMessage, fileCount: number, durationMs: number): void {
+	private foldFinishedTurn(message: AgentMessage, changes: readonly FileChangeSummary[], durationMs: number): void {
 		const startIndex = this.turnFoldStartIndex;
 		this.turnFoldStartIndex = undefined;
 		if (startIndex === undefined || message.role !== "assistant") return;
-		const toolNames = message.content
-			.filter((content): content is Extract<typeof content, { type: "toolCall" }> => content.type === "toolCall")
-			.map((content) => content.name);
-		if (toolNames.length === 0) return;
+		const toolCalls = message.content.filter(
+			(content): content is Extract<typeof content, { type: "toolCall" }> => content.type === "toolCall",
+		);
+		if (toolCalls.length === 0) return;
 		const text = message.content
 			.filter((content): content is Extract<typeof content, { type: "text" }> => content.type === "text")
 			.map((content) => content.text)
 			.join("\n");
 		this.wrapChatTailInFold(startIndex, {
-			label: summarizeTurnLabel(text, toolNames),
-			toolCount: toolNames.length,
-			fileCount,
+			label: summarizeTurnLabel(text, toolCalls, changes, { cwd: this.getCurrentCwd() }),
+			toolCount: toolCalls.length,
+			fileCount: changes.length,
 			durationMs,
 		});
 	}
@@ -9683,7 +9683,9 @@ export class InteractiveMode {
 		if (startIndex < 0 || startIndex >= children.length) return;
 		const tail = children.slice(startIndex);
 		for (const child of tail) this.chatContainer.removeChild(child);
-		const fold = new TurnFoldComponent(stats, this.turnsFolded);
+		// The expand key is said once, on the transcript's first folded row (TUI craft spec §6).
+		const firstFold = !this.chatContainer.children.some((child) => child instanceof TurnFoldComponent);
+		const fold = new TurnFoldComponent({ ...stats, showHint: firstFold }, this.turnsFolded);
 		for (const child of tail) fold.addChild(child);
 		this.chatContainer.addChild(fold);
 	}

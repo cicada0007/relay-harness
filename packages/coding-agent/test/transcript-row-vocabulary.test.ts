@@ -84,10 +84,11 @@ describe("the transcript speaks one language about tool state", () => {
 	/* `bashMode` resolves to `success`, so a command was painted in the exact
 	   colour that means "this passed" — including a command that had not run. */
 	test("a command is content, not an outcome, so it is not painted in the success colour", () => {
-		// Canvas round 2 (C02): a cell of one command is drawn as the canvas's tool call, "● Bash <command>".
+		// Canvas round 2 (C02), worded to the craft spec §6: a cell of one command is a tool row, "✓ Ran `<command>`".
 		const row = cell("!node scripts/mutate.js --file limiter.ts", { durationMs: 2300, stdout: "ok" });
 
-		expect(stripAnsi(row)).toContain("● Bash node scripts/mutate.js --file limiter.ts");
+		expect(stripAnsi(row)).toContain("✓ Ran `node scripts/mutate.js --file limiter.ts`");
+		expect(row).toContain(theme.fg("success", "✓"));
 		expect(row).not.toContain(theme.fg("success", "!node scripts/mutate.js --file limiter.ts"));
 	});
 
@@ -105,8 +106,10 @@ describe("the transcript speaks one language about tool state", () => {
 		expect(long).not.toContain("432.0s");
 	});
 
-	test("counts one line as a line", () => {
-		expect(stripAnsi(cell("check_types()", { durationMs: 1200, stdout: "" }))).toContain("↑ 1 line");
-		expect(stripAnsi(cell("check_types()", { durationMs: 1200, stdout: "a\nb" }))).toContain("↑ 1 ↓ 2 lines");
+	/* The ↑/↓ line counts are gone from the collapsed cell (TUI craft spec §6): elsewhere ↑/↓ mean tokens, and the
+	   row says what the cell did instead. One glyph per state: done is ✓ here as in the tool rows. */
+	test("says what the cell did, with no line counts and ✓ for done", () => {
+		expect(stripAnsi(cell("check_types()", { durationMs: 1200, stdout: "" }))).toBe(" ✓ Ran Python");
+		expect(stripAnsi(cell("check_types()", { durationMs: 1200, stdout: "a\nb" }))).not.toMatch(/[↑↓]|lines?\b/u);
 	});
 });

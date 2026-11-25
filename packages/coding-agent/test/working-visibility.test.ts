@@ -67,9 +67,10 @@ describe("a running command shows what it is printing", () => {
 		// Canvas round 2 (C02): settled, a one-command cell is the canvas's tool row: the command, its first line of
 		// output under └, and how many more lines there are; the live tail is gone.
 		const rows = settled.map((row) => stripAnsi(row));
-		expect(rows[0]).toBe("● Bash node scripts/mutate.js --file limiter.ts");
+		expect(rows[0]).toBe("✓ Ran `node scripts/mutate.js --file limiter.ts`");
 		expect(rows[1]).toMatch(/^ {2}└ {2}/u);
-		expect(rows[2]).toMatch(/^ {5}… \+\d+ lines · ctrl\+o full transcript$/u);
+		// Not the row the chat chose to say the expand key on (showExpandHint false), so the count stands alone.
+		expect(rows[2]).toMatch(/^ {5}… \+\d+ lines$/u);
 		expect(rows).toHaveLength(3);
 	});
 

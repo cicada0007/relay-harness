@@ -277,18 +277,16 @@ describe("the plan and the receipt", () => {
 			],
 		} as Task;
 		expect(formatFirstTaskReceipt(verified)).toEqual([
-			"✓ Done: Fix the failing login test  in 6m 10s · $0.84",
+			"✓ Done: Fix the failing login test · 6m 10s · $0.84",
 			"  Changed   1 file +6 -2",
-			"  Proof     ✓ npm test  ✓ npm run lint",
+			"  Checks    ✓ npm test  ✓ npm run lint",
 			"  Pull request  #41 https://github.com/acme/api/pull/41",
 			"  Not done  nothing",
 			"",
-			"That's your first proven change. Next time, hand me something bigger.",
+			"That's your first checked change. Next time, hand me something bigger.",
 		]);
 		// H1: on a plan the receipt says no dollars.
-		expect(formatFirstTaskReceipt(verified, { onPlan: true })[0]).toBe(
-			"✓ Done: Fix the failing login test  in 6m 10s",
-		);
+		expect(formatFirstTaskReceipt(verified, { onPlan: true })[0]).toBe("✓ Done: Fix the failing login test · 6m 10s");
 		const parked = {
 			...base,
 			status: "parked",
@@ -296,10 +294,10 @@ describe("the plan and the receipt", () => {
 			history: [],
 		} as unknown as Task;
 		expect(formatFirstTaskReceipt(parked)).toEqual([
-			"■ Not done yet: Fix the failing login test  in 6m 10s",
+			"✗ Not done: Fix the failing login test · 6m 10s",
 			"  Why       no attempt passed npm test",
 			"  Kept on   branch relay/fix-the-failing-login-test",
-			"  relay queue retry t0001 tries again.",
+			"  → relay queue retry t0001 tries again with what failed",
 		]);
 	});
 });
@@ -405,10 +403,10 @@ describe("the first task in the chat, worked by the queue's supervisor", () => {
 		});
 		await run;
 		const receipt = chat.screen();
-		expect(receipt).toContain("Proof     ✓ grep -qx ok done.txt");
+		expect(receipt).toContain("Checks    ✓ grep -qx ok done.txt");
 		expect(receipt).toContain("Branch    relay/");
 		expect(receipt).toContain("Not done  nothing");
-		expect(receipt).toContain("That's your first proven change.");
+		expect(receipt).toContain("That's your first checked change.");
 		const [task] = (await store.read()).tasks;
 		expect(task?.status).toBe("verified");
 		expect(git(repo, "show", `${task?.branch}:done.txt`)).toBe("ok");

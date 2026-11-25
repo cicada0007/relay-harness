@@ -21,84 +21,68 @@ export interface FeatureHint {
 	text: string;
 }
 
+/**
+ * Each hint tells a person a key or a command they can use, in one grammar: "Press <key> to …" or "Type /<command> to
+ * …" (TUI craft spec §6, 25 Nov 2026). No internals (kernel variables, MiB) and no claims about Relay itself.
+ */
 export const FEATURE_HINTS: readonly FeatureHintDefinition[] = [
 	{
 		id: "side-question",
-		getText: () => "Use /btw <question> to ask questions without interrupting your agent.",
+		getText: () => "Type /btw <question> to ask something without interrupting the work.",
 	},
 	{
 		id: "prompt-stash",
 		getText: ({ getKeybinding }) => {
 			const key = getKeybinding("app.prompt.stash");
-			return key ? `Press ${key} to stash your prompt and restore it later.` : undefined;
+			return key ? `Press ${key} to put your prompt aside and bring it back later.` : undefined;
 		},
 	},
 	{
 		id: "follow-up",
 		getText: ({ getKeybinding }) => {
 			const key = getKeybinding("app.message.followUp");
-			return key ? `Press ${key} to send a message after your agent finishes.` : undefined;
+			return key ? `Press ${key} to send a message for when the current work finishes.` : undefined;
 		},
 	},
 	{
 		id: "heartbeat",
-		getText: () => "Use /heartbeat every 10m <instruction> to repeat a task on a schedule.",
-	},
-	{
-		id: "subagents",
-		getText: () => "Relay can delegate tasks to subagents and run them in parallel.",
+		getText: () => "Type /heartbeat every 10m <instruction> to repeat a task on a schedule.",
 	},
 	{
 		id: "agents-view",
 		getText: ({ getKeybinding, isResidentSession }) => {
 			if (!isResidentSession) return undefined;
 			const key = getKeybinding("app.agents.back");
-			return key ? `Hit ${key} for Session View: search running, idle, and inactive sessions.` : undefined;
+			return key ? `Press ${key} to see your other sessions, running or idle.` : undefined;
 		},
 	},
 	{
 		id: "session-rewind",
-		getText: () => "Run /tree to open the session tree and return to a previous message.",
+		getText: () => "Type /tree to go back to an earlier message.",
 	},
 	{
 		id: "steering",
-		getText: () => "Send a message while your agent works to steer its current task.",
-	},
-	{
-		id: "agent-messaging",
-		getText: () => "Agents can message each other to share context and coordinate their work.",
+		getText: () => "Type a message while the work runs to change what it is doing.",
 	},
 	{
 		id: "goal",
-		getText: () => "Use /goal <objective> to keep your agent working until the goal is complete.",
+		getText: () => "Type /goal <objective> to keep working until the goal is met.",
 	},
 	{
 		id: "refine",
-		getText: () => "Use /refine to turn useful lessons into reusable skills, memory, and prompts.",
-	},
-	{
-		id: "persistent-ipython",
-		getText: () => "Compaction removes kernel variables over 16 MiB; smaller state persists.",
+		getText: () => "Type /refine to keep what worked as skills, memory and prompts.",
 	},
 	{
 		id: "context-usage",
-		getText: () => "Use /context to check token usage, cost, and remaining context.",
+		getText: () => "Type /context to see how much context is used and what it cost.",
 	},
 	{
 		id: "session-fork",
-		getText: () => "Use /fork to start a new session from an earlier prompt.",
+		getText: () => "Type /fork to start a new chat from an earlier prompt.",
 	},
 	{
 		id: "compaction",
-		getText: () => "Use /compact <instructions> to summarize old messages and free up context.",
-	},
-	{
-		id: "auto-compaction",
-		getText: () => "Relay automatically compacts long sessions before context fills up.",
-	},
-	{
-		id: "auto-refine",
-		getText: () => "Relay self-improves by refining skills, memories, prompts, and subagents.",
+		getText: () => "Type /compact <instructions> to summarize older messages and free up context.",
 	},
 	{
 		id: "background-running",

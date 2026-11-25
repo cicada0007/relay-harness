@@ -296,11 +296,11 @@ export function formatFirstTaskPlan(input: {
 	];
 }
 
-/** The line while it works. */
+/** The line while it works: "● Working: <title> · <time>", and "· try 2" only once there has been more than one try. */
 export function formatFirstTaskWorking(task: Pick<Task, "title" | "status" | "attempts">, elapsedMs: number): string {
 	const what = task.status === "queued" ? "Getting ready" : "Working";
-	const attempt = task.attempts > 0 ? ` · attempt ${task.attempts + 1}` : "";
-	return `● ${what}: ${task.title} · ${formatElapsed(elapsedMs)}${attempt}`;
+	const again = task.attempts > 0 ? ` · try ${task.attempts + 1}` : "";
+	return `● ${what}: ${task.title} · ${formatElapsed(elapsedMs)}${again}`;
 }
 
 /**
@@ -324,30 +324,30 @@ export function formatFirstTaskReceipt(task: Task, options: { onPlan?: boolean }
 				? passed.map((gate) => `✓ ${ownCommand(gate.command)}`).join("  ")
 				: setUp
 					? `✓ Relay's setup found the project's own test passing`
-					: "✓ checked by the queue";
+					: "✓ Checked";
 		const where = task.pullRequest
 			? `Pull request  #${task.pullRequest.number} ${task.pullRequest.url}`
 			: `Branch    ${task.branch}`;
 		return [
-			`✓ Done: ${task.title}  in ${elapsed}${cost}`,
+			`✓ Done: ${task.title} · ${elapsed}${cost}`,
 			...(diff
 				? [`  Changed   ${diff.files} file${diff.files === 1 ? "" : "s"} +${diff.added} -${diff.deleted}`]
 				: []),
-			`  Proof     ${proof}`,
+			`  Checks    ${proof}`,
 			`  ${where}`,
 			`  Not done  ${task.publishError ? `the pull request: ${task.publishError}` : "nothing"}`,
 			"",
-			"That's your first proven change. Next time, hand me something bigger.",
+			"That's your first checked change. Next time, hand me something bigger.",
 		];
 	}
 	if (task.status === "removed") {
-		return [`■ ${task.title} was taken off the queue${task.removedReason ? `: ${task.removedReason}` : "."}`];
+		return [`✗ ${task.title} was taken off the queue${task.removedReason ? `: ${task.removedReason}` : "."}`];
 	}
 	return [
-		`■ Not done yet: ${task.title}  in ${elapsed}${cost}`,
-		`  Why       ${task.parkedReason ?? task.lastFailure ?? "no attempt passed the checks"}`,
+		`✗ Not done: ${task.title} · ${elapsed}${cost}`,
+		`  Why       ${task.parkedReason ?? task.lastFailure ?? "the checks did not pass after the changes"}`,
 		`  Kept on   branch ${task.branch}`,
-		`  ${APP_NAME} queue retry ${task.id} tries again.`,
+		`  → ${APP_NAME} queue retry ${task.id} tries again with what failed`,
 	];
 }
 

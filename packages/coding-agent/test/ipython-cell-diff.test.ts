@@ -311,10 +311,10 @@ describe("IPythonCellComponent diff rendering", () => {
 			expanded: true,
 			editDiffsExpanded: true,
 		}).split("\n");
-		expect(out[0]).toContain("to collapse");
+		expect(out[0]).toContain("hides details");
 		expect(out[1].trim()).toBe("");
 		expect(out[2]).toContain("await edit(...)");
-		expect(out.findIndex((line) => line.includes("a.ts"))).toBeGreaterThan(2);
+		expect(out.findIndex((line) => line.includes("╰─ a.ts"))).toBeGreaterThan(2);
 	});
 
 	it("keeps the summary line but hides diff rows when edit diffs are collapsed", () => {
@@ -360,7 +360,7 @@ describe("IPythonCellComponent diff rendering", () => {
 			expanded: false,
 		});
 		expect(collapsed.split("\n")).toHaveLength(1);
-		expect(collapsed).toContain("to expand");
+		expect(collapsed).toContain("shows details");
 		expect(collapsed).not.toContain("world");
 	});
 
@@ -380,7 +380,9 @@ describe("IPythonCellComponent diff rendering", () => {
 			executionStarted: true,
 			argsComplete: true,
 		});
-		expect(out.split("\n").filter((l) => l.includes("app.py")).length).toBe(1);
+		// One summary row for the file; the cell's own line names it once more, as what it did ("Edited app.py").
+		expect(out.split("\n").filter((l) => l.includes("╰─") && l.includes("app.py")).length).toBe(1);
+		expect(out.split("\n")[0]).toContain("✓ Edited app.py");
 		expect(out).toMatch(/app\.py\s+\+3\s+-3/);
 		expect((out.match(/⋮/g) ?? []).length).toBe(2);
 	});
@@ -397,10 +399,11 @@ describe("IPythonCellComponent diff rendering", () => {
 		const expanded = new IPythonCellComponent({ ...state, expanded: true }).render(80);
 
 		// 780_000ms is thirteen minutes. This asserted "780.0s" until the row
-		// learned to say so; that is the unit a long-running task is read in.
-		expect(stripAnsi(collapsed[0])).toMatch(/^ ✓ python · .* · ↑ 1 ↓ 1 lines · 13m 00s · \(.*to expand\)$/);
-		expect(stripAnsi(expanded[0])).toMatch(/^ ✓ python · .* · ↑ 1 ↓ 1 lines · 13m 00s · \(.*to collapse\)$/);
-		const upToHint = (line: string) => stripAnsi(line).replace(/· \([^·]*to (expand|collapse)\)$/, "");
+		// learned to say so; that is the unit a long-running task is read in. No language name and no ↑/↓ line
+		// counts on the collapsed line (TUI craft spec §6); the code and output are what expanding shows.
+		expect(stripAnsi(collapsed[0])).toMatch(/^ ✓ Ran Python · 13m 00s · \S+ shows details$/);
+		expect(stripAnsi(expanded[0])).toMatch(/^ ✓ Ran Python · 13m 00s · \S+ hides details$/);
+		const upToHint = (line: string) => stripAnsi(line).replace(/· \S+ (shows|hides) details$/, "");
 		expect(upToHint(expanded[0])).toBe(upToHint(collapsed[0]));
 
 		const stripped = expanded.map(stripAnsi);

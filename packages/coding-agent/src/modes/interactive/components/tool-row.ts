@@ -1,30 +1,34 @@
 /**
- * THE CHAT'S TOOL ROWS (C02, canvas round 2, 31 Oct 2026). The chat's own agent works in kernel cells; a cell that runs
- * one shell command is drawn as the canvas draws a tool call, by what the command does:
+ * THE CHAT'S TOOL ROWS (C02, canvas round 2, 31 Oct 2026; worded to the TUI craft spec §6, 25 Nov 2026). The chat's
+ * own agent works in kernel cells; a cell that runs one shell command is drawn as a tool call, by what the command did,
+ * in the person's terms and never by the tool's name:
  *
- *     ● Read src/api/upload.ts, src/lib/share.ts  142 + 58 lines
- *     ● Search "shareToken" in src/  6 matches · src/api/upload.ts, src/lib/share.ts +1
- *     ● Bash git log -L 28,34:src/api/upload.ts --oneline
+ *     ✓ Read src/api/upload.ts, src/lib/share.ts  142 + 58 lines
+ *     ✓ Searched for "shareToken" in src/  6 matches · src/api/upload.ts, src/lib/share.ts +1
+ *     ✓ Ran `git log -L 28,34:src/api/upload.ts --oneline`
  *       └  9f1c2ab feat(share): allow uploads through a share link (#142)
- *          … +2 lines · ctrl+o full transcript
+ *          … +2 lines · Ctrl+O shows details
  *
  * - **Read** is `cat`, `head`, `tail`, `nl`, `bat` or `sed -n` of files: the files, then each one's line count ("142 +
  *   58 lines"), counted from the output for one file and from the files themselves for several.
- * - **Search** is `rg`, `grep` or `git grep`: the pattern in quotes, "in" the folder (when one is named), then the
- *   matches (the output's lines) and the files they are in, the first two named and "+N" for the rest.
- * - **Bash** is any other command: the command, its first line of output under "└", and "… +N lines · ctrl+o full
- *   transcript" when there is more.
+ * - **Searched for** is `rg`, `grep` or `git grep`: the pattern in quotes, "in" the folder (when one is named), then
+ *   the matches (the output's lines) and the files they are in, the first two named and "+N" for the rest.
+ * - **Ran** is any other command: "the tests" when it runs them, else the command (shortened), its first line of
+ *   output under "└", and "… +N lines" when there is more, with the expand key where the chat says it.
  *
- * The ● is green once the call is done (the canvas's `ac`), red when it failed; while it runs, the working glyph. The
- * verb is bold and bright, the summary quiet. Cells that do more than one command, or Python, keep their own row.
+ * One glyph per state (spec §1.2): ✓ done, ✗ failed, the working glyph while it runs, ○ waiting. Only the glyph is
+ * coloured; the verb is bold and bright, the summary quiet. Cells that do more than one command, or Python, keep their
+ * own row.
  */
 
 import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { truncateToWidth, visibleWidth } from "@relay/tui";
 import { theme } from "../theme/theme.js";
+import { detailsHintText, detailsKey } from "./keybinding-hints.js";
+import { isTestRun, shortCommand } from "./tool-action.js";
 
-export type ToolVerb = "Read" | "Search" | "Bash";
+export type ToolVerb = "Read" | "Search" | "Run";
 
 export interface ToolRow {
 	verb: ToolVerb;
@@ -34,7 +38,7 @@ export interface ToolRow {
 	summary?: string;
 	/** Search only: the files the matches are in, after the summary ("src/api/upload.ts, src/lib/share.ts +1"). */
 	files?: string;
-	/** Bash only: the output's first line, and how many more there are. */
+	/** Run only: the output's first line, and how many more there are. */
 	first?: string;
 	more?: number;
 }
@@ -144,7 +148,7 @@ export function namedTargets(targets: readonly string[]): string {
 function searchRow(words: readonly string[], output: string): ToolRow | undefined {
 	const rest = words[0] === "git" ? words.slice(2) : words.slice(1);
 	const found = operands(rest, new Set(["-e", "-g", "--glob", "-t", "--type", "-A", "-B", "-C", "-m", "--max-count"]));
-	const flagged = rest.findIndex((word) => word === "-e");
+	const flagged = rest.indexOf("-e");
 	const pattern = flagged >= 0 ? rest[flagged + 1] : found.shift();
 	if (pattern === undefined) return undefined;
 	const where = found.length > 0 ? ` in ${found.join(", ")}` : "";
@@ -183,7 +187,7 @@ export function toolRowOf(command: string, output: string, cwd?: string): ToolRo
 	const lines = output.replace(/\n+$/u, "").split("\n");
 	const first = lines.find((line) => line.trim().length > 0);
 	return {
-		verb: "Bash",
+		verb: "Run",
 		target: text,
 		...(first ? { first: first.trimEnd(), more: Math.max(0, lines.length - 1) } : {}),
 	};
@@ -191,25 +195,57 @@ export function toolRowOf(command: string, output: string, cwd?: string): ToolRo
 
 export type ToolRowState = "done" | "error" | "running" | "queued";
 
-/** The row's lines at a width: the call, then Bash's first line of output and the count of the rest. */
-export function renderToolRow(row: ToolRow, state: ToolRowState, width: number, glyph = "●"): string[] {
+/** How wide a command may be in a tool row before it is cut with "…". */
+const ROW_COMMAND_WIDTH = 60;
+
+export interface ToolRowOptions {
+	/** The working glyph's frame while the row runs. */
+	glyph?: string;
+	/** Whether "… +N lines" says the expand key after it; the chat says it on the latest tool row only. */
+	showHint?: boolean;
+}
+
+/** The verb and what it acted on, as the row says them: "Read" a.ts, "Searched for" "x", "Ran" the tests. */
+function rowWords(row: ToolRow): { verb: string; target: string } {
+	switch (row.verb) {
+		case "Read":
+			return { verb: "Read", target: row.target };
+		case "Search":
+			return { verb: "Searched for", target: row.target };
+		case "Run":
+			return isTestRun(row.target)
+				? { verb: "Ran", target: "the tests" }
+				: { verb: "Ran", target: `\`${shortCommand(row.target, ROW_COMMAND_WIDTH)}\`` };
+	}
+}
+
+/** The row's lines at a width: the call, then a command's first line of output and the count of the rest. */
+export function renderToolRow(
+	row: ToolRow,
+	state: ToolRowState,
+	width: number,
+	options: ToolRowOptions = {},
+): string[] {
 	const marker =
 		state === "error"
-			? theme.fg("error", "●")
+			? theme.fg("error", "✗")
 			: state === "running"
-				? theme.fg("working", glyph)
+				? theme.fg("working", options.glyph ?? "●")
 				: state === "queued"
 					? theme.fg("dim", "○")
-					: theme.fg("success", "●");
+					: theme.fg("success", "✓");
 	const quiet = (text: string) => theme.fg("muted", text);
-	let call = `${marker} ${theme.bold(theme.fg("text", row.verb))} ${theme.fg("text", row.target)}`;
+	const words = rowWords(row);
+	let call = `${marker} ${theme.bold(theme.fg("text", words.verb))} ${theme.fg("text", words.target)}`;
 	if (row.summary) call += `  ${quiet(row.files ? `${row.summary} ·` : row.summary)}`;
 	if (row.files) call += ` ${theme.fg("text", row.files)}`;
 	const lines = [call];
 	if (row.first !== undefined) {
 		lines.push(quiet(`  └  ${row.first}`));
-		if ((row.more ?? 0) > 0)
-			lines.push(quiet(`     … +${plural(row.more ?? 0, "line", "lines")} · ctrl+o full transcript`));
+		if ((row.more ?? 0) > 0) {
+			const hint = options.showHint === false ? "" : ` · ${detailsHintText(detailsKey("app.tools.expand"), false)}`;
+			lines.push(quiet(`     … +${plural(row.more ?? 0, "line", "lines")}${hint}`));
+		}
 	}
 	return lines.map((line) => (visibleWidth(line) <= width ? line : truncateToWidth(line, width, "…")));
 }
