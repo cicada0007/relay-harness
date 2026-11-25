@@ -50,7 +50,8 @@ export function askInTerminal(
 			settle(undefined);
 			process.kill(process.pid, "SIGINT");
 		});
-		rl.question(`${question} [y/N] `, (answer) => {
+		// A question that already shows its keys in the TUI's style ("y yes · n no") gets no "[y/N]" as well.
+		rl.question(/\by yes · n no$/u.test(question) ? `${question}  ` : `${question} [y/N] `, (answer) => {
 			settle(yesNoAnswer(answer, false));
 		});
 	});

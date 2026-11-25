@@ -105,30 +105,32 @@ export function choiceTask(choice: NonNullable<FirstTaskChoice>): SuggestedTask 
 }
 
 /**
- * THE CONTRACT IN THE TERMINAL (LOGIN_PLAN §2 F5, REPO-12), before a queue's first task runs:
+ * THE CONTRACT IN THE TERMINAL (LOGIN_PLAN §2 F5, REPO-12; in the craft spec's voice since 25 Nov 2026), before a
+ * queue's first task runs:
  *
- *   Task:       Fix the 3 failing tests in 2 files
- *   Done when:  `npm run lint` passes; `npm test` passes (this is what the task fixes); no changes to .git/**, …
- *   Budget:     80 turns, which bind first; 12 h per attempt; $25.00 per task and $100.00 per day on your provider account
- *   Branch:     relay/fix-the-3-failing-tests-in-2-files
- *   Result:     a pull request on acme/api-gateway
+ *   Task       Make slug() in textutil.py drop punctuation, so test_slug in test_textutil.py passes
+ *   Done when  the tests pass, and it never touches .git, .env files or keys
+ *   Limit      $0.50 of credits this task
+ *   Branch     relay/make-slug-in-textutil-py-drop
+ *   You get    a branch, not a PR: this repo has no GitHub remote
  *
- *   On Free, this run works while this terminal is open. Closing the terminal stops it and puts the task back in the
- *   queue.
+ *   It runs in this terminal; `relay queue run --unattended` keeps one going after you close it.
  *
- * Then one question: Enter runs it, e changes its brief or budgets, q leaves it queued.
+ *   enter run · e edit · q not now
+ *
+ * Enter runs it, e changes its brief or budgets, q leaves it queued. Where the run lives is said the first time the
+ * card shows, not again after an edit (`lifetime: false`).
  */
-export function formatContract(contract: TaskContract): string[] {
+export function formatContract(contract: TaskContract, options: { lifetime?: boolean } = {}): string[] {
 	const rows = contractRows(contract);
-	const width = Math.max(...rows.map((row) => row.label.length)) + 1;
+	const width = Math.max(...rows.map((row) => row.label.length)) + 2;
 	return [
-		...rows.map((row) => `${`${row.label}:`.padEnd(width)}  ${row.value}`),
-		"",
-		runLifetime(contract, "terminal"),
+		...rows.map((row) => `${row.label.padEnd(width)}${row.value}`),
+		...(options.lifetime === false ? [] : ["", runLifetime(contract, "terminal")]),
 	];
 }
 
-export const CONTRACT_QUESTION = "\n[Enter] run   [e] edit   [q] not now: ";
+export const CONTRACT_QUESTION = "\nenter run · e edit · q not now  ";
 
 export type ContractAnswer = "run" | "edit" | "not now";
 

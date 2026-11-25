@@ -177,6 +177,7 @@ import {
 	DEFAULT_QUEUE_LIMITS,
 	QueueTaskRunner,
 	type QueueTaskRunnerOptions,
+	resolveDefaultModel,
 	resolveModel,
 } from "../core/queue/task-runner.js";
 import { QueueUsageReporter } from "../core/queue/usage.js";
@@ -184,6 +185,7 @@ import { type PlanFreshness, type PlanState, refusalLine } from "../core/relay-a
 import { spendGateHolds, spendGateNeedsYou, spendGateState } from "../core/relay-account/spend.js";
 import { cachedTeamPolicy } from "../core/relay-account/team-policy.js";
 import { reportSessionUsageInBackground } from "../core/relay-account/usage.js";
+import type { TaskLimitSetting } from "../core/relay-credits/limits.js";
 import { RelayCombination } from "../core/relay-models/combination.js";
 import { relayFinalCheck } from "../core/relay-models/picks.js";
 import { refreshRelayRoster, relayModelsState } from "../core/relay-models/roster.js";
@@ -663,6 +665,10 @@ interface ContractConfirmation {
 	spendCapUsd?: number;
 	/** The task runs on the Claude plan route, so its spend is an estimate counted against the plan's limits. */
 	claudePlan: boolean;
+	/** The provider the task runs on, when known: on Relay's models its limit is said in credits. */
+	provider?: string;
+	/** The person's `credits.taskLimitUsd`. */
+	creditsTaskLimit?: TaskLimitSetting;
 	print: (line: string) => void;
 	ask: Ask;
 	/** Tests stand in for GitHub. */
@@ -679,7 +685,7 @@ async function confirmContract(input: ContractConfirmation): Promise<TaskContrac
 	const draft = input.policy.autonomy.value === "propose";
 	const result = await contractResult({ ...(input.github ? { github: input.github } : {}), draft }, input.push);
 	let task = input.task;
-	for (;;) {
+	for (let shown = 0; ; shown++) {
 		const contract = taskContract({
 			task,
 			blueprint: input.blueprint,
@@ -688,9 +694,12 @@ async function confirmContract(input: ContractConfirmation): Promise<TaskContrac
 			attached: !input.plan.plan.limits.unattended,
 			...(input.spendCapUsd === undefined ? {} : { runCapUsd: input.spendCapUsd }),
 			claudePlan: input.claudePlan,
+			...(input.provider ? { provider: input.provider } : {}),
+			...(input.creditsTaskLimit === undefined ? {} : { creditsTaskLimit: input.creditsTaskLimit }),
 		});
 		input.print("");
-		for (const line of formatContract(contract)) {
+		// Where the run lives is said once, the first time (spec: the --unattended hint at most once).
+		for (const line of formatContract(contract, { lifetime: shown === 0 })) {
 			input.print(line);
 		}
 		let answer: ContractAnswer | undefined;
@@ -1791,6 +1800,17 @@ async function runForeground(
 			console.error(quiet && parkedSetUp?.status !== "parked" ? nothingRanLine(prepared) : failure);
 			return 1;
 		}
+		// 25 Nov 2026: which models the task runs on, so its limit is said in their money (credits on Relay's models).
+		const firstRunsOn = first
+			? await sessionServices()
+					.then((made) =>
+						resolveDefaultModel(made.settingsManager, made.modelRegistry, first.route?.model ?? chatModel),
+					)
+					.then((model) => model.provider)
+					.catch(() => undefined)
+			: undefined;
+		const contractSettings = SettingsManager.create(identity.path, getAgentDir());
+		const creditsTaskLimit = contractSettings.getCreditsTaskLimitUsd();
 		const contract = first
 			? await confirmContract({
 					store,
@@ -1800,10 +1820,9 @@ async function runForeground(
 					policy,
 					plan,
 					...(spendCapUsd === undefined ? {} : { spendCapUsd }),
-					claudePlan: taskRunsOnClaudePlan(
-						first.route?.model,
-						SettingsManager.create(identity.path, getAgentDir()),
-					),
+					claudePlan: taskRunsOnClaudePlan(first.route?.model, contractSettings),
+					...(firstRunsOn ? { provider: firstRunsOn } : {}),
+					...(creditsTaskLimit === undefined ? {} : { creditsTaskLimit }),
 					print: (line) => console.log(line),
 					ask: askAtTerminal(stop.signal),
 				})

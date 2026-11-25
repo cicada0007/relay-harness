@@ -19,6 +19,7 @@
  */
 
 import {
+	BLUEPRINT_PATH,
 	type Blueprint,
 	type BlueprintScope,
 	type CommandToFix,
@@ -33,8 +34,13 @@ import {
 	type Task,
 } from "@relay/supervisor";
 import { APP_NAME } from "../../config.js";
+import { providerDisplayName } from "../auth-guidance.js";
 import { CLAUDE_PLAN_COST_LABEL } from "../claude-plan/unattended.js";
+import { limitUsdWords } from "../plan-usage/words.js";
 import { type PlanState, refusalLine } from "../relay-account/plan.js";
+import { isRelayModelProvider } from "../relay-credits/gateway.js";
+import { isNoTaskLimit, type TaskLimitSetting } from "../relay-credits/limits.js";
+import { relayTaskLimit } from "../relay-credits/task-limit.js";
 import { clampBudgets, type EffectivePolicy } from "./policy.js";
 import { DEFAULT_QUEUE_LIMITS } from "./task-runner.js";
 
@@ -50,6 +56,11 @@ export interface TaskContract {
 	goal?: string;
 	/** The gates verified on this machine, in the order they run. */
 	gates: string[];
+	/**
+	 * Added 25 Nov 2026: what kind of check each gate is, so the card says "the tests pass" rather than the commands.
+	 * Absent where the kinds are not known; the commands are named then.
+	 */
+	gateKinds?: Array<"test" | "lint" | "build">;
 	/** The failing setup command the task was chosen to fix: a gate for this task alone (REPO-12). */
 	fixes?: CommandToFix;
 	/** What the task itself says must hold, from a plan (D-47). */
@@ -72,6 +83,8 @@ export interface TaskContract {
 	 * counts against the person's Claude plan limits rather than a provider account.
 	 */
 	claudePlan?: boolean;
+	/** Added 25 Nov 2026: the provider the task runs on, when known, so the card says whose money its limit is. */
+	provider?: string;
 }
 
 export interface ContractBudgets {
@@ -85,6 +98,8 @@ export interface ContractBudgets {
 	usdPerDay?: number;
 	/** This run's `--spend-cap`. */
 	runCapUsd?: number;
+	/** Added 25 Nov 2026: on Relay's models, the task's limit on the person's credits (D-118). */
+	relayLimitUsd?: number;
 }
 
 export type ContractResult =
@@ -127,6 +142,10 @@ export function taskContract(input: {
 	runCapUsd?: number;
 	/** The task runs on the Claude plan route. */
 	claudePlan?: boolean;
+	/** The provider the task runs on, when known: on Relay's models its limit is the one its credits pay to. */
+	provider?: string;
+	/** The person's `credits.taskLimitUsd`, for the limit on Relay's models. */
+	creditsTaskLimit?: TaskLimitSetting;
 }): TaskContract {
 	const { task, blueprint, policy } = input;
 	const fixes = commandToFix(task.fixes);
@@ -135,11 +154,25 @@ export function taskContract(input: {
 		.map((line) => line.trim())
 		.find(Boolean);
 	const budgets = clampBudgets(policy, task.budgets);
+	const relayLimitUsd = isRelayModelProvider(input.provider)
+		? relayTaskLimit({
+				provider: input.provider,
+				taskBudget: budgets.usd,
+				...(input.creditsTaskLimit === undefined ? {} : { setting: input.creditsTaskLimit }),
+				...(task.relayLimitUsd === undefined ? {} : { taskLimit: task.relayLimitUsd }),
+			})
+		: undefined;
+	const gates = blueprint
+		? (["test", "lint", "build"] as const).flatMap((kind) =>
+				blueprint[kind].filter((gate) => gate !== fixes?.command).map((command) => ({ kind, command })),
+			)
+		: [];
 	return {
 		taskId: task.id,
 		title: task.title,
 		...(goal && goal !== task.title ? { goal } : {}),
-		gates: blueprint ? gateCommands(blueprint).filter((gate) => gate !== fixes?.command) : [],
+		gates: gates.map((gate) => gate.command),
+		gateKinds: gates.map((gate) => gate.kind),
 		...(fixes ? { fixes } : {}),
 		criteria: [...(task.doneCriteria ?? [])],
 		scope: blueprint ? blueprint.scope : { allow: ["**"], deny: [] },
@@ -153,11 +186,13 @@ export function taskContract(input: {
 			...(budgets.usd === undefined ? {} : { usdPerTask: budgets.usd }),
 			...(policy.maxUsdPerDay ? { usdPerDay: policy.maxUsdPerDay.value } : {}),
 			...(input.runCapUsd === undefined ? {} : { runCapUsd: input.runCapUsd }),
+			...(relayLimitUsd === undefined ? {} : { relayLimitUsd }),
 		},
 		branch: task.branch,
 		result: input.result,
 		attached: input.attached,
 		...(input.claudePlan ? { claudePlan: true } : {}),
+		...(input.provider ? { provider: input.provider } : {}),
 	};
 }
 
@@ -184,13 +219,13 @@ export async function contractResult(
 ): Promise<ContractResult> {
 	const { github, draft } = input;
 	if (!github) {
-		return { kind: "branch", why: "origin is not a GitHub repository" };
+		return { kind: "branch", why: "this repo has no GitHub remote" };
 	}
 	const token = await ports.token().catch(() => undefined);
 	if (!token) {
 		return {
 			kind: "branch",
-			why: "there is no GitHub token to open a pull request with (GH_TOKEN, GITHUB_TOKEN, or `gh auth login`)",
+			why: "there's no GitHub token here (`gh auth login` adds one)",
 		};
 	}
 	let push: boolean | undefined;
@@ -201,13 +236,13 @@ export async function contractResult(
 			return { kind: "branch", why: "GitHub refused your token" };
 		}
 		if (error instanceof GitHubError && (error.status === 403 || error.status === 404)) {
-			return { kind: "branch", why: `your GitHub token cannot see ${github}` };
+			return { kind: "branch", why: `your GitHub token can't see ${github}` };
 		}
 		const why = (error instanceof Error ? error.message : String(error)).split("\n", 1)[0]?.slice(0, MAX_ERROR_CHARS);
 		return { kind: "pull_request", repo: github, draft, unconfirmed: `GitHub could not be asked (${why})` };
 	}
 	if (push === false) {
-		return { kind: "branch", why: `your GitHub token cannot push to ${github}` };
+		return { kind: "branch", why: `your GitHub token can't push to ${github}` };
 	}
 	return {
 		kind: "pull_request",
@@ -217,14 +252,23 @@ export async function contractResult(
 	};
 }
 
-/** The contract's lines: what the task is, what makes it done, its budgets, its branch and what comes back. */
+/**
+ * The contract's lines (25 Nov 2026, in the craft spec's voice): the task, done when the tests pass and what it never
+ * touches, its limit in §6's money words, its branch, and what comes back.
+ *
+ *   Task       Make slug() in textutil.py drop punctuation
+ *   Done when  the tests pass, and it never touches .git, .env files or keys
+ *   Limit      $0.50 of credits this task
+ *   Branch     relay/make-slug-in-textutil-py-drop
+ *   You get    a branch, not a PR: this repo has no GitHub remote
+ */
 export function contractRows(contract: TaskContract): ContractRow[] {
 	return [
 		{ label: "Task", value: contract.goal ? `${contract.title}: ${contract.goal}` : contract.title },
 		{ label: "Done when", value: describeDoneWhen(contract) },
-		{ label: "Budget", value: describeBudgets(contract.budgets, contract.claudePlan === true) },
+		{ label: "Limit", value: describeLimit(contract) },
 		{ label: "Branch", value: contract.branch },
-		{ label: "Result", value: describeResult(contract.result) },
+		{ label: "You get", value: describeResult(contract.result) },
 	];
 }
 
@@ -239,65 +283,116 @@ export function runLifetime(contract: Pick<TaskContract, "attached">, where: "te
 			: "It runs in the background; closing the panel does not stop it.";
 	}
 	return contract.attached
-		? "On Free, this run works while this terminal is open. Closing the terminal stops it and puts the task back in the queue."
-		: `It runs in this terminal. To keep a run going after the terminal closes, start it with \`${APP_NAME} queue run --unattended\`.`;
+		? "On Free, it runs while this terminal is open; closing it puts the task back in the queue."
+		: `It runs in this terminal; \`${APP_NAME} queue run --unattended\` keeps one going after you close it.`;
 }
 
 function describeDoneWhen(contract: TaskContract): string {
 	if (!contract.checkable) {
-		return "nothing on this machine can check it yet: no test, lint or build command passed here";
+		return "nothing here can check it yet: no test, lint or build command passes on this machine";
 	}
 	const parts: string[] = [];
 	if (contract.setupFirst) {
-		parts.push("the test, lint and build commands setup finds passing, which it works out before the task runs");
+		parts.push("the tests pass, once Relay has found how to run them here");
 	} else if (contract.gates.length > 0) {
-		parts.push(
-			`${joinAnd(contract.gates.map((gate) => `\`${gate}\``))} ${contract.gates.length === 1 ? "passes" : "pass"}`,
-		);
+		parts.push(checksWords(contract));
 	}
 	if (contract.fixes) {
-		parts.push(`\`${contract.fixes.command}\` passes (this is what the task fixes)`);
+		parts.push(`\`${contract.fixes.command}\` passes (what this task fixes)`);
 	}
 	parts.push(...contract.criteria);
-	parts.push(describeScope(contract.scope));
-	return parts.join("; ");
+	const scope = describeScope(contract.scope);
+	return scope ? `${parts.join("; ")}, and ${scope}` : parts.join("; ");
 }
 
+/** "the tests pass", "the tests and lint pass", "the build passes"; the commands themselves when the kinds are unknown. */
+function checksWords(contract: Pick<TaskContract, "gates" | "gateKinds">): string {
+	const kinds = contract.gateKinds;
+	if (!kinds || kinds.length !== contract.gates.length) {
+		return `${joinAnd(contract.gates.map((gate) => `\`${gate}\``))} ${contract.gates.length === 1 ? "passes" : "pass"}`;
+	}
+	const names = [
+		...(kinds.includes("test") ? ["the tests"] : []),
+		...(kinds.includes("lint") ? ["lint"] : []),
+		...(kinds.includes("build") ? ["the build"] : []),
+	];
+	const many = names.length > 1 || kinds.includes("test");
+	const said = joinAnd(names).replace(/(?<=, |and )the /gu, "");
+	return `${said} ${many ? "pass" : "passes"}`;
+}
+
+/** The files a task's scope keeps it from, in a person's words: Relay's own file is its business, not theirs. */
+const DENY_WORDS: Record<string, string | undefined> = {
+	".git/**": ".git",
+	[BLUEPRINT_PATH]: undefined,
+	"**/.env": ".env files",
+	"**/.env.*": ".env files",
+	"**/*.pem": "keys",
+	"**/*.key": "keys",
+};
+
+/** "it never touches .git, .env files or keys", "it changes only src/**"; empty when it may change anything. */
 function describeScope(scope: BlueprintScope): string {
 	const everywhere = scope.allow.length === 0 || scope.allow.includes("**");
-	const inside = everywhere ? "" : `changes only in ${joinOr(scope.allow)}`;
-	const outside = scope.deny.length > 0 ? `no changes to ${joinOr(scope.deny)}` : "";
-	if (inside && outside) return `${inside}, and ${outside}`;
-	return inside || outside || "changes anywhere in the repository";
+	const denied = [
+		...new Set(scope.deny.flatMap((pattern) => (pattern in DENY_WORDS ? [DENY_WORDS[pattern]] : [pattern]))),
+	].filter((words): words is string => words !== undefined);
+	const inside = everywhere ? "" : `it changes only ${joinOr(scope.allow)}`;
+	const outside = denied.length > 0 ? `never touches ${joinOr(denied)}` : "";
+	if (inside && outside) return `${inside} and ${outside}`;
+	return inside || (outside ? `it ${outside}` : "");
 }
 
-/** Where model spend is counted: a provider account, or, on the Claude plan route, the plan's usage limits. */
+/**
+ * The limit in §6's money words: on Relay's models "$0.50 of credits this task"; on a provider's key "$25 this task on
+ * your Anthropic account"; on the Claude plan, an estimate counted against the plan. A run's cap or the day's ceiling
+ * is said only when it is lower, since then it is what stops the task first; the turns only when no money limit does.
+ */
+function describeLimit(contract: TaskContract): string {
+	const { budgets } = contract;
+	const relay = budgets.relayLimitUsd;
+	const task = relay ?? budgets.usdPerTask;
+	const below = (usd: number | undefined, than: number | undefined) =>
+		usd !== undefined && (than === undefined || usd < than);
+	const run = below(budgets.runCapUsd, task) ? budgets.runCapUsd : undefined;
+	const day = below(budgets.usdPerDay, run ?? task) ? budgets.usdPerDay : undefined;
+	const others = [
+		...(run === undefined ? [] : [`${limitUsdWords(run)} this run`]),
+		...(day === undefined ? [] : [`${limitUsdWords(day)} a day`]),
+	];
+	if (relay !== undefined) {
+		const own = isNoTaskLimit(relay)
+			? "no limit this task, paid from your credits"
+			: `${limitUsdWords(relay)} of credits this task`;
+		return [own, ...others].join(" · ");
+	}
+	const money = [...(task === undefined ? [] : [`${limitUsdWords(task)} this task`]), ...others];
+	if (contract.claudePlan) {
+		return money.length > 0
+			? `${money.join(" · ")} (an ${CLAUDE_PLAN_COST_LABEL}), counted against your Claude plan's limits`
+			: `${turnsWords(budgets.turns)}; it counts against your Claude plan's limits`;
+	}
+	if (money.length === 0) return `${turnsWords(budgets.turns)}, no spend limit`;
+	const account = contract.provider
+		? `your ${providerDisplayName(contract.provider)} account`
+		: "your provider account";
+	return `${money.join(" · ")} on ${account}`;
+}
+
+function turnsWords(turns: number): string {
+	return `${turns} ${turns === 1 ? "turn" : "turns"}`;
+}
+
+/** Where model spend is counted, for the first result: a provider account, or the Claude plan's usage limits. */
 function spendWhere(claudePlan: boolean): string {
 	return claudePlan
 		? `(an ${CLAUDE_PLAN_COST_LABEL}), counted against your Claude plan's usage limits`
 		: "on your provider account";
 }
 
-function describeBudgets(budgets: ContractBudgets, claudePlan: boolean): string {
-	const spend = [
-		budgets.usdPerTask === undefined ? "" : `${formatUsd(budgets.usdPerTask)} per task`,
-		budgets.usdPerDay === undefined ? "" : `${formatUsd(budgets.usdPerDay)} per day`,
-		budgets.runCapUsd === undefined ? "" : `${formatUsd(budgets.runCapUsd)} for this run`,
-	].filter(Boolean);
-	return [
-		`${budgets.turns} ${budgets.turns === 1 ? "turn" : "turns"}, which bind first`,
-		`${budgets.hours} h per attempt`,
-		spend.length > 0
-			? `${joinAnd(spend)} ${spendWhere(claudePlan)}`
-			: claudePlan
-				? "no spend cap; what it uses counts against your Claude plan's usage limits"
-				: "no spend cap",
-	].join("; ");
-}
-
 function describeResult(result: ContractResult): string {
 	if (result.kind === "branch") {
-		return `a branch only: ${result.why}`;
+		return `a branch, not a PR: ${result.why}`;
 	}
 	const pull = `${result.draft ? "a draft pull request" : "a pull request"} on ${result.repo}`;
 	return result.unconfirmed ? `${pull}, if your GitHub token can push to it: ${result.unconfirmed}` : pull;
