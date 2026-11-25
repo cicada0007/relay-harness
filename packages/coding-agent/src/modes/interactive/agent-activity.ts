@@ -1,7 +1,12 @@
 import { isAgentSessionMessage } from "../../core/agent-messages.js";
 import type { AgentConnectionSessionEvent } from "../agent-connection/index.js";
 
-export type AgentActivity = "waiting" | "thinking" | "writing" | "writing-code" | "executing";
+/**
+ * What the agent is doing now, for the busy line under the chat ("Working · 1m 06s"). "writing-code" only while the
+ * model composes a call to a tool that changes files; composing any other call ("calling") reads as plain work (25 Nov
+ * 2026: "Writing code" showed while the model only composed a read).
+ */
+export type AgentActivity = "waiting" | "thinking" | "writing" | "writing-code" | "calling" | "executing";
 
 export interface AgentActivityStatus {
 	activity: AgentActivity;
@@ -10,12 +15,22 @@ export interface AgentActivityStatus {
 }
 
 export const AGENT_ACTIVITY_LABELS: Record<AgentActivity, string> = {
-	waiting: "Waiting",
+	waiting: "Working",
 	thinking: "Thinking",
 	writing: "Writing",
 	"writing-code": "Writing code",
-	executing: "Executing",
+	calling: "Working",
+	executing: "Working",
 };
+
+/** The tools whose call is code being written into the repository. */
+const FILE_WRITING_TOOLS = new Set(["edit", "write", "multi_edit", "apply_patch", "notebook_edit"]);
+
+/** The name of the tool call being composed at `contentIndex`, when the stream has said it. */
+function composingToolName(message: { content?: readonly unknown[] }, contentIndex: number): string | undefined {
+	const block = message.content?.[contentIndex] as { type?: unknown; name?: unknown } | undefined;
+	return block?.type === "toolCall" && typeof block.name === "string" ? block.name : undefined;
+}
 
 const CHARS_PER_TOKEN_ESTIMATE = 4;
 
@@ -60,9 +75,11 @@ export class AgentActivityTracker {
 						this.activity = "writing";
 						break;
 					case "toolcall_start":
-					case "toolcall_delta":
-						this.activity = "writing-code";
+					case "toolcall_delta": {
+						const name = composingToolName(streamEvent.partial ?? event.message, streamEvent.contentIndex);
+						this.activity = name && FILE_WRITING_TOOLS.has(name) ? "writing-code" : "calling";
 						break;
+					}
 					default:
 						break;
 				}

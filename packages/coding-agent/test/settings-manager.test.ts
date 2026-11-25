@@ -114,8 +114,10 @@ describe("SettingsManager", () => {
 			expect(SettingsManager.create(projectDir, agentDir).getThinkingDisplay()).toBe("expanded");
 		});
 
-		it("collapses only when the file never expressed a choice", () => {
+		it("hides the thinking only when the file never expressed a choice (25 Nov 2026)", () => {
 			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({}));
+			expect(SettingsManager.create(projectDir, agentDir).getThinkingDisplay()).toBe("hidden");
+			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ thinkingDisplay: "collapsed" }));
 			expect(SettingsManager.create(projectDir, agentDir).getThinkingDisplay()).toBe("collapsed");
 		});
 

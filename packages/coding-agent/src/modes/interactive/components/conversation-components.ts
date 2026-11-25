@@ -89,7 +89,7 @@ export function buildConversationComponents(
 			components.push(
 				new AssistantMessageComponent(
 					message,
-					options.thinkingDisplay ?? "collapsed",
+					options.thinkingDisplay ?? "hidden",
 					options.markdownTheme,
 					options.hiddenThinkingLabel ?? "Thinking...",
 					{

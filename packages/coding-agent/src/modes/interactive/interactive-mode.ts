@@ -6,6 +6,7 @@ import type { AgentMessage, ThinkingLevel } from "@relay/agent-core";
 import {
 	type Api,
 	type AssistantMessage,
+	getLogger,
 	type ImageContent,
 	type Message,
 	type Model,
@@ -301,7 +302,7 @@ import {
 	formatWithdrawnNotice,
 	shouldShowUpdateHint,
 } from "../shared/startup-notices.js";
-import { AGENT_ACTIVITY_LABELS, AgentActivityTracker, formatTokenCount } from "./agent-activity.js";
+import { AGENT_ACTIVITY_LABELS, AgentActivityTracker } from "./agent-activity.js";
 import {
 	type AuthenticationResult,
 	getAnthropicSubscriptionTokenWarning,
@@ -360,7 +361,7 @@ import { noteRelaySignIn } from "./components/credits-part.js";
 import { CustomEditor, promptPlaceholder } from "./components/custom-editor.js";
 import { CustomMessageComponent } from "./components/custom-message.js";
 import { DynamicBorder } from "./components/dynamic-border.js";
-import { type FileChangeSummary, formatTotalChangeSummary, mergeTurnFileChanges } from "./components/edit-summary.js";
+import { type FileChangeSummary, mergeTurnFileChanges } from "./components/edit-summary.js";
 import { ExtensionEditorComponent } from "./components/extension-editor.js";
 import { ExtensionInputComponent } from "./components/extension-input.js";
 import { ExtensionSelectorComponent } from "./components/extension-selector.js";
@@ -478,6 +479,8 @@ import { QueueSelection, type QueueSelectionItem } from "./queue-selection.js";
 import { RelaySignInDriver } from "./relay-sign-in-flow.js";
 import { relaySpendStatusLabel } from "./relay-spend-status.js";
 import { setRelayWelcome } from "./relay-welcome.js";
+import { backInWords, cannotOpenWords, savedChatInfo, setBrokenChatAside } from "./resume-words.js";
+import { markShown, shownBefore, takeOnce } from "./shown-once.js";
 import { SpendGateController } from "./spend-gate.js";
 import { resolveDisplayOptions } from "./theme/display.js";
 import {
@@ -514,6 +517,8 @@ const HEARTBEAT_LEGACY_PROMPT_MIN_TOLERANCE_MS = 15_000;
 const HEARTBEAT_LEGACY_PROMPT_MAX_TOLERANCE_MS = 120_000;
 const MODEL_CATALOG_REFRESH_TTL_MS = 60_000;
 const FEATURE_HINT_DELAY_MS = 5_000;
+/** The busy line shows how long a reply has taken only once it has taken this long (spec §1.6). */
+const WORKING_ELAPSED_AFTER_MS = 5_000;
 /** D-107: how often the plan meter looks at Codex's newest session file. */
 const PLAN_USAGE_REFRESH_MS = 60_000;
 /** C01: whether this process's chats open with the welcome banner, decided by the first one. */
@@ -1266,6 +1271,8 @@ export class InteractiveMode {
 	private contextUsageRefresh = { generation: 0, lastSuccessGeneration: 0 };
 	private readonly defaultHiddenThinkingLabel = "Thinking...";
 	private hiddenThinkingLabel = this.defaultHiddenThinkingLabel;
+	/** "Ctrl+T shows it" beside "Thinking" on the busy line: once per machine, for the run that first thinks. */
+	private thinkingHint: "unread" | "now" | "done" = "unread";
 
 	private ctrlCExitHintExpiresAt = 0;
 	private ctrlCExitHintTimer: ReturnType<typeof setTimeout> | undefined = undefined;
@@ -1356,7 +1363,7 @@ export class InteractiveMode {
 	private agentMessagesExpanded = false;
 	private editDiffsExpanded = false;
 
-	private thinkingDisplay: ThinkingDisplay = "collapsed";
+	private thinkingDisplay: ThinkingDisplay = "hidden";
 	private readonly mermaidMarkdownTransform = createMermaidMarkdownTransform({
 		getMode: () => this.settingsManager.getMermaidRenderingMode(),
 		theme,
@@ -4995,29 +5002,29 @@ export class InteractiveMode {
 		this.ui.requestRender();
 	}
 
+	/**
+	 * The busy line (TUI craft spec §1.6, 25 Nov 2026): "Working · 1m 06s" beside the one spinner. Elapsed time only
+	 * after 5 s; no token counts (/context has them).
+	 */
 	private getWorkingLoaderMessage(): string {
+		const elapsedMs = this.workingStartedAt === undefined ? undefined : Date.now() - this.workingStartedAt;
 		const elapsed =
-			this.workingStartedAt === undefined
+			elapsedMs === undefined || elapsedMs < WORKING_ELAPSED_AFTER_MS
 				? undefined
-				: this.formatWorkingElapsed(Date.now() - this.workingStartedAt);
+				: this.formatWorkingElapsed(elapsedMs);
 		const status = this.activityTracker.getStatus();
 		// The subagent count/recaps live in the tree above the loader, so the loader
 		// message itself no longer repeats "N subagents running".
 		if (!this.isAgentStreaming()) {
 			return "";
 		}
-		if (this.workingMessage !== undefined) {
-			// Extensions and tool bootstrap own the message; keep the plain "<message> <elapsed>" form.
-			return elapsed === undefined ? this.workingMessage : `${this.workingMessage} ${elapsed}`;
+		let label = this.workingMessage ?? AGENT_ACTIVITY_LABELS[status.activity];
+		if (this.workingMessage === undefined && status.activity === "thinking" && this.thinkingDisplay === "hidden") {
+			if (this.thinkingHint === "unread") this.thinkingHint = takeOnce("thinking-toggle") ? "now" : "done";
+			const key = keyText("app.thinking.toggle");
+			if (this.thinkingHint === "now" && key) label = `${label} · ${key} shows it`;
 		}
-		const parts: string[] = [AGENT_ACTIVITY_LABELS[status.activity]];
-		if (elapsed !== undefined) {
-			parts.push(elapsed);
-		}
-		if (status.tokens > 0) {
-			parts.push(`${status.direction === "down" ? "↓" : "↑"} ${formatTokenCount(status.tokens)} tokens`);
-		}
-		return parts.join(" · ");
+		return elapsed === undefined ? label : `${label} · ${elapsed}`;
 	}
 
 	private createWorkingLoader(): Loader {
@@ -5078,6 +5085,7 @@ export class InteractiveMode {
 	}
 
 	private stopWorkingLoader(): void {
+		if (this.thinkingHint === "now") this.thinkingHint = "done";
 		this.clearFeatureHintPresentation();
 		if (this.workingTimer) {
 			clearInterval(this.workingTimer);
@@ -5127,6 +5135,8 @@ export class InteractiveMode {
 					return key ? this.capitalizeKey(key) : undefined;
 				},
 				isResidentSession: this.options.returnToAgentsView === true,
+				shownBefore: (id) => shownBefore(id),
+				markShown: (id) => markShown(id),
 			});
 			this.currentFeatureHint = hint?.text;
 		}
@@ -5454,16 +5464,12 @@ export class InteractiveMode {
 		if (!this.recapContainer) return;
 		this.recapContainer.clear();
 		const recap = this.sessionRecap?.trim();
-		const showChanges = !this.isAgentStreaming() && this.agentRunFileChanges.size > 0;
-		if (showChanges) {
-			this.recapContainer.addChild(
-				new TruncatedText(formatTotalChangeSummary([...this.agentRunFileChanges.values()]), 1, 0),
-			);
-		}
+		// The files a reply changed are said once, on the row under it (`answer-line.ts`, spec §3.5, 25 Nov 2026),
+		// not again here as "1 file changed | +4 -0".
 		if (recap) {
 			this.recapContainer.addChild(new TruncatedText(theme.fg("dim", `Recap: ${recap}`), 1, 0));
 		}
-		if ((recap || showChanges) && !this.featureHintComponent) {
+		if (recap && !this.featureHintComponent) {
 			this.recapContainer.addChild(new Spacer(1));
 		}
 		this.ui.requestRender();
@@ -9706,10 +9712,9 @@ export class InteractiveMode {
 		}
 	}
 
+	/** Ctrl+T: the full thinking, or none (spec tweak 3). The one-line recap stays a choice in /settings. */
 	private toggleThinkingBlockVisibility(): void {
-		const cycle: ThinkingDisplay[] = ["collapsed", "expanded", "hidden"];
-		const next = cycle[(cycle.indexOf(this.thinkingDisplay) + 1) % cycle.length] ?? "collapsed";
-		this.applyThinkingDisplay(next);
+		this.applyThinkingDisplay(this.thinkingDisplay === "expanded" ? "hidden" : "expanded");
 	}
 
 	private applyThinkingDisplay(mode: ThinkingDisplay): void {
@@ -9727,7 +9732,13 @@ export class InteractiveMode {
 				this.chatContainer.addChild(this.streamingComponent);
 			}
 
-			this.showStatus(`Thinking blocks: ${mode}`);
+			this.showStatus(
+				mode === "expanded"
+					? "Showing the thinking"
+					: mode === "hidden"
+						? "Thinking hidden"
+						: "Thinking as one line",
+			);
 		})().catch((error) => {
 			this.showError(error instanceof Error ? error.message : String(error));
 		});
@@ -11192,6 +11203,8 @@ export class InteractiveMode {
 	): Promise<{ cancelled: boolean }> {
 		this.stopWorkingLoader();
 		const cwdBefore = this.getCurrentCwd();
+		// Read before the switch: opening a chat can write to its file and move its time.
+		const info = await savedChatInfo(sessionPath);
 		try {
 			const result = options?.withSession
 				? await this.getLocalSessionHost().switchSession(sessionPath, {
@@ -11210,31 +11223,59 @@ export class InteractiveMode {
 					`This chat belongs to ${tildePath(cwdAfter)}, so it now works there, not in ${tildePath(cwdBefore)}. To work in ${tildePath(cwdBefore)}, quit and run relay there.`,
 				);
 			} else {
-				this.showStatus("Resumed session");
+				this.showStatus(backInWords(info, Date.now()));
 			}
 			return result;
 		} catch (error: unknown) {
-			if (error instanceof MissingSessionCwdError) {
-				const selectedCwd = await this.promptForMissingSessionCwd(error);
-				if (!selectedCwd) {
-					this.showStatus("Resume cancelled");
-					return { cancelled: true };
-				}
-				const result = options?.withSession
-					? await this.getLocalSessionHost().switchSession(sessionPath, {
-							cwdOverride: selectedCwd,
-							withSession: options.withSession,
-						})
-					: await this.agentConnection.switchSession(sessionPath, { cwdOverride: selectedCwd });
-				if (result.cancelled) {
+			try {
+				if (error instanceof MissingSessionCwdError) {
+					const selectedCwd = await this.promptForMissingSessionCwd(error);
+					if (!selectedCwd) {
+						this.showStatus("Resume cancelled");
+						return { cancelled: true };
+					}
+					const result = options?.withSession
+						? await this.getLocalSessionHost().switchSession(sessionPath, {
+								cwdOverride: selectedCwd,
+								withSession: options.withSession,
+							})
+						: await this.agentConnection.switchSession(sessionPath, { cwdOverride: selectedCwd });
+					if (result.cancelled) {
+						return result;
+					}
+					await this.renderCurrentSessionState();
+					this.showStatus(backInWords(info, Date.now()));
 					return result;
 				}
-				await this.renderCurrentSessionState();
-				this.showStatus("Resumed session in current cwd");
-				return result;
+				throw error;
+			} catch (failure: unknown) {
+				return this.openFreshChatAfterResumeFailure(sessionPath, failure);
 			}
+		}
+	}
+
+	/**
+	 * Product call 2 (25 Nov 2026): a saved chat that cannot be opened never quits Relay. A fresh chat opens in the same
+	 * folder, the broken one is kept out of the way, and the raw error goes to the log only. Only when even a fresh chat
+	 * cannot be made does Relay stop, as before.
+	 */
+	private async openFreshChatAfterResumeFailure(sessionPath: string, error: unknown): Promise<{ cancelled: boolean }> {
+		getLogger("resume").warn("A saved chat could not be opened", {
+			sessionPath,
+			error: error instanceof Error ? error.message : String(error),
+		});
+		const setAside = setBrokenChatAside(sessionPath);
+		let fresh: { cancelled: boolean };
+		try {
+			fresh = await this.agentConnection.newSession();
+			if (!fresh.cancelled) await this.renderCurrentSessionState();
+		} catch {
 			return this.handleFatalRuntimeError("Failed to resume session", error);
 		}
+		this.chatContainer.addChild(new Spacer(1));
+		this.chatContainer.addChild(new Text(theme.fg("text", cannotOpenWords(setAside, !fresh.cancelled)), 1, 0));
+		this.ui.requestRender();
+		return { cancelled: true };
 	}
 
 	/** `noBrowser` is the machine's own reason unless a caller says otherwise (`/login --device`). */

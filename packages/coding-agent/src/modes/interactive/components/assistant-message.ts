@@ -165,7 +165,7 @@ export class AssistantMessageComponent extends Container {
 
 	constructor(
 		message?: AssistantMessage,
-		thinkingDisplay: ThinkingDisplay = "collapsed",
+		thinkingDisplay: ThinkingDisplay = "hidden",
 		markdownTheme: MarkdownTheme = getMarkdownTheme(),
 		hiddenThinkingLabel = "Thinking...",
 		options: AssistantMessageComponentOptions = {},

@@ -283,11 +283,28 @@ describe("AssistantMessageComponent streaming identity", () => {
 		expect(thinkingCollapsedSummary(thinking, "Thinking", true)).toBe("Now reading settings.json");
 	});
 
-	test("collapsed streaming row tracks the latest thinking line", () => {
+	test("by default the model's thinking is not shown, only its reply (spec tweak 3, 25 Nov 2026)", () => {
 		initTheme("dark");
 		setKeybindings(new KeybindingsManager());
 
 		const component = new AssistantMessageComponent();
+		const thinking = { type: "thinking" as const, thinking: "The user wants me to say hello in exactly five words." };
+		component.updateContent(createAssistantMessage([thinking]), true);
+		expect(stripAnsi(component.render(120).join("\n")).trim()).toBe("");
+		component.updateContent(
+			createAssistantMessage([thinking, { type: "text", text: "Hello there, nice to meet you" }]),
+		);
+		const settled = stripAnsi(component.render(120).join("\n"));
+		expect(settled).not.toContain("Thinking");
+		expect(settled).not.toContain("five words");
+		expect(settled).toContain("● Hello there, nice to meet you");
+	});
+
+	test("collapsed streaming row tracks the latest thinking line", () => {
+		initTheme("dark");
+		setKeybindings(new KeybindingsManager());
+
+		const component = new AssistantMessageComponent(undefined, "collapsed");
 		component.updateContent(
 			createAssistantMessage([{ type: "thinking", thinking: "First I read the file.\nNow I check the tests." }]),
 			true,
