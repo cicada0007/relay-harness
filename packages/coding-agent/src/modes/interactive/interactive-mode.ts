@@ -189,7 +189,7 @@ import { startUnattendedRun } from "../../core/queue/control.js";
 import { readOrgPolicy, writeOrgPolicy, writeSpendCeilings } from "../../core/queue/policy.js";
 import type { DeviceLoginPorts, DeviceLoginReason, SignInProvider } from "../../core/relay-account/device-login.js";
 import { describeRelayLogout, logOutOfRelay } from "../../core/relay-account/logout.js";
-import { firstName, greetingName, signedInName } from "../../core/relay-account/name.js";
+import { firstName, greetingName } from "../../core/relay-account/name.js";
 import { cachedPlan } from "../../core/relay-account/plan.js";
 import { signInFirstEnabled } from "../../core/relay-account/sign-in-first.js";
 import { resolveRelayAccountStatus } from "../../core/relay-account/status.js";
@@ -1587,16 +1587,8 @@ export class InteractiveMode {
 				return theme.fg("muted", `${cost < 10 ? `$${cost.toFixed(2)}` : `$${Math.round(cost)}`}${estimate}`);
 			},
 		});
-		// The person signed in, at the right end of the status line; the first thing to go when the line is short.
-		this.chatSurface.addStatusSegment({
-			id: "account",
-			side: "right",
-			order: 90,
-			render: () => {
-				const login = this.signedInLogin();
-				return login ? theme.fg("text", `@${login}`) : undefined;
-			},
-		});
+		// Decision 28 (tui-craft-spec §1.7): the status line says where you are and what it costs; the account, the same all
+		// session, is not on it (/account shows it).
 		this.startPlanUsage();
 		// Repaint the branch in place rather than waiting for the next keystroke.
 		this.footerDataProvider.onBranchChange(() => this.ui.requestRender());
@@ -2468,20 +2460,6 @@ export class InteractiveMode {
 			return "suppress";
 		}
 		return "show";
-	}
-
-	private signedInName: { at: number; login: string | null } | undefined;
-
-	/**
-	 * The name of this machine's Relay account, read again every few seconds: the status line asks on every frame. The
-	 * GitHub login, else (plan.md item 14) the name the site gave a Google or Agent ID account.
-	 */
-	private signedInLogin(): string | null {
-		const now = Date.now();
-		if (this.signedInName && now - this.signedInName.at < 5_000) return this.signedInName.login;
-		const login = signedInName(undefined, now);
-		this.signedInName = { at: now, login };
-		return login;
 	}
 
 	private getOnboardingState(): OnboardingStartupState {
