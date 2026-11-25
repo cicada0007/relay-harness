@@ -404,15 +404,24 @@ interface Uv {
 	env: NodeJS.ProcessEnv;
 }
 
-/** The environment every uv call runs with: Python, its links and the cache all go to Relay's uv folder. */
+/**
+ * The environment every uv call runs with: Python, its links and the cache go to Relay's uv folder. A Python install
+ * folder or cache the environment already names (`UV_PYTHON_INSTALL_DIR`, `UV_CACHE_DIR`: a person's or a CI's own
+ * choice) is kept: Relay never writes outside its folder unless told to (25 Nov 2026: the release check shares the
+ * machine's uv caches this way, and every kernel test downloaded Python again without it).
+ */
 function relayUvEnv(uvDir: string): NodeJS.ProcessEnv {
+	const named = (name: string) => {
+		const value = process.env[name]?.trim();
+		return value ? value : undefined;
+	};
 	return {
 		...process.env,
-		UV_PYTHON_INSTALL_DIR: path.join(uvDir, "python"),
+		UV_PYTHON_INSTALL_DIR: named("UV_PYTHON_INSTALL_DIR") ?? path.join(uvDir, "python"),
 		UV_PYTHON_BIN_DIR: path.join(uvDir, "python-bin"),
 		UV_PYTHON_INSTALL_BIN: "0",
 		UV_PYTHON_PREFERENCE: "only-managed",
-		UV_CACHE_DIR: path.join(uvDir, "cache"),
+		UV_CACHE_DIR: named("UV_CACHE_DIR") ?? path.join(uvDir, "cache"),
 	};
 }
 

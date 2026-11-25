@@ -368,9 +368,11 @@ describe("first run sets itself up: one sign-in in the browser, no questions aft
 		const counts = countInto(agentDir);
 		const first = await start({ relay: { responses: [CHALLENGE, STARTED], hold: true } });
 		const menu = first.menu();
-		await vi.waitFor(() => expect(screen(first)).toContain("Approve the code RLAY-A1B2-C3D4"), LOADED);
+		// Where a browser can open: "Approve the code RLAY-…"; where none can (CI=true, ssh, no display): "Open
+		// relayevals.com/device on any device and approve the code RLAY-…". The release check runs with CI=true.
+		await vi.waitFor(() => expect(screen(first)).toMatch(/approve the code RLAY-A1B2-C3D4/iu), LOADED);
 		expect(screen(first)).toContain("Sign in with GitHub, Google or Agent ID.");
-		expect(screen(first)).toContain("● Waiting for you… c copy link · enter open again · esc cancel");
+		expect(screen(first)).toMatch(/● Waiting for you… c copy link · (?:enter open again · )?esc cancel/u);
 		expect(screen(first)).not.toContain("one click");
 		menu.handleInput("\x1b"); // stops the wait
 		await vi.waitFor(() => expect(screen(first)).toContain("Sign in to start. It's free."), LOADED);
