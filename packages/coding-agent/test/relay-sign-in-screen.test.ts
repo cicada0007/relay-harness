@@ -44,7 +44,7 @@ describe("the /account login screen", () => {
 		expect(output).toContain("Your browser is open at relayevals.com/device.");
 		expect(output).toContain("Approve the code   RLAY-A1B2-C3D4");
 		expect(output).toContain("● Waiting for you…");
-		expect(output).toContain("The code works for 3 more minutes.");
+		expect(output).toContain("The code works for 2 more minutes.");
 	});
 
 	it("with no browser here, names the page for any device on the code's own line", () => {

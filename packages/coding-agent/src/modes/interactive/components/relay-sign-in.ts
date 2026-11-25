@@ -492,8 +492,8 @@ export class RelaySignInComponent extends Container implements Focusable {
 	}
 }
 
-/** "14 more minutes", "1 more minute": how long a code works, in whole minutes rounded up. */
+/** "14 more minutes", "1 more minute": how long a code works, in whole minutes rounded down (never more than true). */
 export function minutesLeftWords(seconds: number): string {
-	const minutes = Math.max(1, Math.ceil(Math.max(0, seconds) / 60));
+	const minutes = Math.max(1, Math.floor(Math.max(0, seconds) / 60));
 	return `${minutes} more ${minutes === 1 ? "minute" : "minutes"}`;
 }
