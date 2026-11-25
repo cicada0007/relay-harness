@@ -120,7 +120,10 @@ export function renderTurnFoldRow(stats: TurnFoldStats, width: number): string {
 	if (stats.toolCount > 1) facts.push(`${stats.toolCount} calls`);
 	if (stats.durationMs !== undefined && stats.durationMs >= SHOW_DURATION_FROM_MS)
 		facts.push(formatClockDuration(stats.durationMs));
-	if (stats.fileCount > 0) facts.push(`${stats.fileCount} ${stats.fileCount === 1 ? "file" : "files"}`);
+	// "Edited textutil.py +5 −1" already names its one file: a "1 file" after it says the same fact twice.
+	const labelNamesTheFile = stats.fileCount === 1 && /^Edited /u.test(stats.label);
+	if (stats.fileCount > 0 && !labelNamesTheFile)
+		facts.push(`${stats.fileCount} ${stats.fileCount === 1 ? "file" : "files"}`);
 	if (stats.showHint === true) facts.push(detailsHint("app.turns.expand", false));
 
 	const kept = [...facts];

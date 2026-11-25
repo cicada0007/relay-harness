@@ -173,7 +173,7 @@ describe("a typical working transcript, folded", () => {
 			" ▸ Read textutil.py · 7s",
 			" ▸ Ran Python · 7s",
 			" ▸ Let me try a simpler approach",
-			" ▸ Edited textutil.py +5 −1 · 10s · 1 file",
+			" ▸ Edited textutil.py +5 −1 · 10s",
 		]);
 		expect(rows.join("\n")).not.toMatch(/1 call|ipython|bash|to expand|<\/?think/u);
 	});
