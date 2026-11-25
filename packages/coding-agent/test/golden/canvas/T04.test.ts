@@ -8,6 +8,7 @@ import { ChatHeaderLine } from "../../../src/modes/interactive/components/chat-h
 import { HomeBlock } from "../../../src/modes/interactive/components/home-block.js";
 import type { HomeHistory } from "../../../src/modes/interactive/components/home-render.js";
 import { initTheme } from "../../../src/modes/interactive/theme/theme.js";
+import { expectRewritten, outsideRewrites, type Rewrites } from "./decision-28.js";
 import { board, header, hostFor, readings, statusLine, T04_VIEWS } from "./design-data.js";
 import {
 	forceColour,
@@ -56,6 +57,23 @@ const STATUS_LEFT = "scriptonia · main ·  2  need you · 1 ready for review";
 const STATUS_RIGHT = "Claude 34% of 5h · ChatGPT 18% of 5h";
 const STATUS = `${STATUS_LEFT}${" ".repeat(137 - STATUS_LEFT.length - STATUS_RIGHT.length)}${STATUS_RIGHT}`;
 
+/**
+ * Decision 28 (TUI craft spec §6, 25 Nov 2026): one glyph and word per state (? needs you, ✗ stopped, ✓ done, ● working,
+ * ○ waiting); "needs your answer · claude · "…"" reads "needs you · claude asks "…""; the row under a question says
+ * when it was asked and the plan share in §6's short form, never "parked … nothing else waited on it · bell sent"; a
+ * done row says what was checked ("done · tests pass · ready for your review"); a running row says "working" first, in
+ * the same order at every width, with "ChatGPT" for the codex plan; an agent's row says "Checking the work…" from "said
+ * done" until Relay's checks end; the week counts "done", not "proven".
+ */
+const DECISION_28: Rewrites = {
+	5: '  ? #230      Export timezones         needs you · claude asks "UTC or the viewer\'s timezone?"   ↵ answer',
+	6: "              asked 12m ago · Claude 4% of 5h",
+	8: "  ✓ PR #231   upload-limits            done · tests pass · ready for your review · +74 −2   o open   d diff",
+	11: "  ⠿ stream-exports                     working · 6m 03s · 2 agents · Claude 8% · ChatGPT 5% of 5h   w watch   s stop",
+	12: "      codex    ⠿ Checking the work…  running pnpm test on a clean copy",
+	22: "This week    7 tasks · 5 done · 2 stopped · Relay used 31% of your Claude week, 12% of ChatGPT",
+};
+
 function render(): string[] {
 	const width = 137;
 	const host = hostFor(width, 40, T04_VIEWS);
@@ -82,7 +100,7 @@ describe("T04 · Home, a normal day", () => {
 			const exception = EXCEPTIONS[index];
 			return keysTogether(exception ? row.replace(exception.design, exception.ours) : row);
 		});
-		expect(ours.map(keysTogether)).toEqual(expected);
+		expectRewritten("T04", expected, ours.map(keysTogether), 0, DECISION_28);
 	});
 
 	test("every run is in the canvas's colour role", () => {
@@ -91,11 +109,17 @@ describe("T04 · Home, a normal day", () => {
 		const moved = (difference: string) =>
 			keyRows.some((row) => difference.startsWith(`row ${row} `)) && /"(↵ |o open|w watch)/u.test(difference);
 		expect(
-			roleDifferences(
-				render(),
-				golden.roles.filter((row) => row.row !== STATUS_ROW),
-				{ exceptRows: Object.keys(EXCEPTIONS).map(Number) },
-			).filter((difference) => !moved(difference)),
+			outsideRewrites(
+				roleDifferences(
+					render(),
+					golden.roles.filter((row) => row.row !== STATUS_ROW),
+					{ exceptRows: Object.keys(EXCEPTIONS).map(Number) },
+				),
+				DECISION_28,
+			)
+				.filter((difference) => !moved(difference))
+				// Decision 28 (§1.1): a state's colour is on its glyph only, so "stopped" is plain text after the red ✗.
+				.filter((difference) => difference !== 'row 7 col 39 "stopped": red → plain'),
 		).toEqual([]);
 	});
 

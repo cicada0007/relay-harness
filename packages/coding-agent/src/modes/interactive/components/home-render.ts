@@ -6,34 +6,45 @@
  *   yesterday, then one quiet "This week" line. A row is its glyph, the task's label (10 columns), its title (25), then
  *   the state word first and what to know, and from `width − 33` the keys that act on it:
  *
- *       ? #230      Export timezones         needs your answer · claude · "UTC or the viewer's timezone?"     ↵ answer
- *                   parked 12m ago at 4% of Claude · nothing else waited on it · bell sent
- *       ⠼ stream-exports                     Working 6m 03s · 2 agents · Claude 8% · Codex 5% of 5h           w watch   s stop
- *           codex    ⠹ Verifying  said done · not verified yet · Relay running pnpm test on a clean copy
+ *       ? #230      Export timezones         needs you · claude asks "UTC or the viewer's timezone?"          ↵ answer
+ *                   asked 12m ago · Claude 4% of 5h
+ *       ⠼ stream-exports                     working · 6m 03s · 2 agents · Claude 8% · ChatGPT 5% of 5h       w watch   s stop
+ *           codex    ⠹ Checking the work…  running pnpm test on a clean copy
  *
- * - **T23, under 100 columns.** A row that needs you to look starts with an inverse "!", the state word comes first with
- *   its glyph after it ("stopped ✗ 2 failing", "proven ✓ L1 · codex"), a running task is one line ("Working on
- *   stream-exports · 2 agents · 6m 10s · claude 4% · codex 3%"), and the finished week folds into "… 4 more proven this
- *   week · /status shows all". Nothing wraps.
+ *   The words are the TUI craft spec's §6 (25 Nov 2026): one glyph and word per state at every width (● working,
+ *   ✓ done, ? needs you, ✗ stopped, ○ waiting), a result says what was checked ("done · tests pass · ready for your
+ *   review"), never a level.
+ * - **T23, under 100 columns.** The same glyphs and words, the label and title in narrower columns ("✗ #214  Login
+ *   loops on Safari  stopped · 2 checks fail", "✓ PR #231 …  done · tests pass · ready for your review"), a running task
+ *   in the same order as the wide row, and the finished week folds into "… 4 more done this week · /status shows all".
+ *   Nothing wraps.
  * - **T03, nothing going on.** "What should we work on?" (25 Nov 2026), then "From this repo": up to three things Relay
  *   found here (a TODO, an issue, …), numbered, and "1–3 start one   or describe a task below".
  * - **C01, the welcome banner.** A rounded box titled "Relay v0.7.0": on the left, centred, "Updated to 0.7", each agent
- *   with its plan, the per-task share and the folder; on the right, Needs you, Running and What's new, set apart by
- *   quiet rules. Under the box, two quiet lines say it shows on first run and after an update only.
+ *   with its plan, the rule a task pauses by and the folder; on the right, Needs you, Running and What's new, set apart
+ *   by quiet rules. Under the box, a quiet line says it shows once after an install or an update.
  *
  * Colour follows T00: the canvas's quiet grey is the theme's `muted`, its faint lines `dim`, bright is bold text,
- * inverse means "needs you" and nothing else, green only ever comes from Relay's own proof.
+ * inverse means "needs you" and nothing else, green only ever comes from Relay's own checks. Colour is on the glyph only.
  *
  * Words come from the canvas; data words (names, numbers, sentences the engine wrote) from the `TaskView`s.
  */
 
 import { runningGlyph, STALLED_GLYPH, truncateToWidth, visibleWidth } from "@relay/tui";
 import { durationWords } from "../../../cli/task-words.js";
-import { PLAN_TASK_SHARE_PCT } from "../../../core/plan-usage/budget.js";
 import type { FinishedTask } from "../../../core/tasks/finished.js";
 import type { ArmView, PlanProvider, TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
 import { type HeaderAgent, homeRelative, shortVersion } from "./chat-header.js";
+import {
+	CHECKING_WORK,
+	checkedWords,
+	endingWords,
+	PAUSE_RULE_SHORT,
+	planName,
+	STATE_WORDS,
+	sharesShort,
+} from "./loop-words.js";
 
 /** At this width and above, rows carry their keys and running agents' own rows (T04); below, T23's narrow rows. */
 export const HOME_WIDE = 100;
@@ -120,14 +131,34 @@ function pickedArm(view: TaskView): ArmView | undefined {
 	);
 }
 
-/** "Claude 8% · Codex 5%", or "claude 4% · codex 3%" in T23's narrow row; "" when no share is known. */
-function shares(arms: readonly ArmView[], capital: boolean): string {
+/** "Claude 8% · ChatGPT 5% of 5h" (§6's short form, at every width); "" when no share is known. */
+function shares(arms: readonly ArmView[]): string {
 	// By provider, so the same task always says them in the same order: claude, then codex.
-	return [...arms]
-		.sort((left, right) => (left.plan?.provider ?? left.name).localeCompare(right.plan?.provider ?? right.name))
-		.filter((arm) => arm.usage5hPct !== undefined)
-		.map((arm) => `${capital ? providerWord(arm.plan?.provider ?? arm.name) : arm.name} ${arm.usage5hPct}%`)
-		.join(" · ");
+	return sharesShort(
+		[...arms]
+			.sort((left, right) => (left.plan?.provider ?? left.name).localeCompare(right.plan?.provider ?? right.name))
+			.filter((arm) => arm.usage5hPct !== undefined)
+			.map((arm) => [arm.plan?.provider ?? arm.name, arm.usage5hPct ?? 0] as const),
+	);
+}
+
+/**
+ * One wording for a running task at every width (§6): "working · 6m 10s · 2 agents · Claude 8% · ChatGPT 5% of 5h". The
+ * row already names the task, so the words never repeat it.
+ */
+function workingWords(view: TaskView, now: number): string {
+	const share = shares(view.arms);
+	return [
+		STATE_WORDS.working.word,
+		runFor(view, now),
+		...(view.arms.length > 1 ? [agentsWords(view.arms.length)] : []),
+		...(share ? [share] : []),
+	].join(" · ");
+}
+
+/** "done · tests pass · ready for your review" (§6), with "your CI passed" once it has. */
+function doneDetail(view: TaskView): string {
+	return [STATE_WORDS.done.word, ...checkedWords(view), "ready for your review"].join(" · ");
 }
 
 function agentsWords(count: number): string {
@@ -186,41 +217,25 @@ function wideDetail(view: TaskView, now: number, queuedAfter: string | undefined
 	switch (view.state) {
 		case "needs-answer": {
 			const asking = view.question?.arm;
-			const said = view.question ? ` · "${view.question.text}"` : "";
-			return `${paint.bright("needs your answer")}${paint.text(`${asking ? ` · ${asking}` : ""}${said}`)}`;
+			const said = view.question ? ` · ${asking ? `${asking} asks ` : ""}"${view.question.text}"` : "";
+			return `${paint.bright(STATE_WORDS.needsYou.word)}${paint.text(said)}`;
 		}
 		case "stopped":
-			return `${paint.stopped("stopped")}${paint.text(view.stop?.cause ? ` · ${view.stop.cause}` : "")}`;
+			return paint.text(`${STATE_WORDS.stopped.word}${view.stop?.cause ? ` · ${view.stop.cause}` : ""}`);
 		case "proven": {
-			const proof = view.proof;
-			const arm = pickedArm(view);
-			const change = proof?.scope ?? arm?.change;
-			const parts = [
-				...(proof?.by ? [proof.by] : []),
-				...(proof?.tests ? [`${proof.tests.passed} passed`, `${proof.tests.failed} failed`] : []),
-				...(change ? [`+${change.added} −${change.removed}`] : []),
-				...(arm?.usage5hPct !== undefined
-					? [`${providerWord(arm.plan?.provider ?? arm.name)} ${arm.usage5hPct}%`]
-					: []),
-			];
-			return `${paint.proven("proven")}${paint.text(parts.map((part) => ` · ${part}`).join(""))}`;
+			const change = view.proof?.scope ?? pickedArm(view)?.change;
+			const size = change ? ` · +${change.added} −${change.removed}` : "";
+			return `${paint.text(doneDetail(view))}${paint.quiet(size)}`;
 		}
-		case "running": {
-			const share = shares(view.arms, true);
-			const parts = [
-				`Working ${runFor(view, now)}`,
-				...(view.arms.length > 0 ? [agentsWords(view.arms.length)] : []),
-				...(share ? [`${share} of 5h`] : []),
-			];
-			return paint.text(parts.join(" · "));
-		}
+		case "running":
+			return paint.text(workingWords(view, now));
 		case "waiting": {
 			const provider = view.waitingFor ?? view.arms.find((arm) => arm.plan)?.plan?.provider;
 			const resets =
 				view.resumesAt === undefined
 					? ""
-					: ` · ${provider ? providerWord(provider) : "the plan"} resets ${clockOf(view.resumesAt)}`;
-			return paint.text(`waiting${resets} · work saved`);
+					: ` · ${provider ? planName(provider) : "the plan"} resets ${clockOf(view.resumesAt)}`;
+			return paint.text(`${STATE_WORDS.waiting.word}${resets} · work saved`);
 		}
 		case "queued": {
 			const from = view.name.startsWith("#") ? " · from GitHub" : "";
@@ -235,41 +250,38 @@ function wideDetail(view: TaskView, now: number, queuedAfter: string | undefined
 function wideGlyph(view: TaskView, motion: Motion, offset: number): string {
 	switch (view.state) {
 		case "needs-answer":
-			return paint.you("?");
+			return paint.you(STATE_WORDS.needsYou.glyph);
 		case "stopped":
-			return paint.stopped("✗");
+			return paint.stopped(STATE_WORDS.stopped.glyph);
 		case "proven":
-			return paint.proven("✓");
+			return paint.proven(STATE_WORDS.done.glyph);
 		case "waiting":
-			return paint.quiet("◷");
 		case "queued":
-			return paint.quiet("○");
+			return paint.quiet(STATE_WORDS.waiting.glyph);
 		case "running":
 			return spinnerIn(motion, offset, paint.text);
 	}
 	return "·";
 }
 
-/** "codex    ⠹ Verifying  said done · not verified yet · Relay running pnpm test on a clean copy" (T04). */
+/** "codex    ⠹ Checking the work…  running pnpm test on a clean copy" (T04, in §6's words). */
 function armLine(view: TaskView, arm: ArmView, now: number, motion: Motion, offset: number): string {
 	const name = paint.text(padTo(cutTo(arm.name, ARM_NAME_COLUMN - 1), ARM_NAME_COLUMN));
 	const step = arm.step ? `${arm.step.index}/${arm.step.of} · ${arm.step.text}` : "";
 	let head: string;
 	let detail = step;
 	if (arm.ended) {
-		head = arm.ended.proven ? paint.proven("✓ proven") : paint.quiet(`· ${arm.ended.ending}`);
+		head = arm.ended.proven
+			? paint.proven("✓ tests pass")
+			: paint.quiet(`${STATE_WORDS.stopped.glyph} ${endingWords(arm.ended.ending, view.proof?.by)}`);
 		detail = arm.ended.why ?? "";
 	} else if (arm.phase === "stalled") {
 		head = paint.attention(`${STALLED_GLYPH} no output for ${silenceWords(now - view.times.updatedAt)}`);
-	} else if (arm.phase === "said-done") {
-		head = paint.quiet("◇ said done · not verified yet");
-	} else if (arm.phase === "verifying") {
-		head = `${spinnerIn(motion, offset, paint.text)}${paint.text(" Verifying")}`;
+	} else if (arm.phase === "said-done" || arm.phase === "verifying") {
+		// One wording for the whole phase (§6): from "said done" until Relay's checks end.
+		head = `${spinnerIn(motion, offset, paint.text)}${paint.text(` ${CHECKING_WORK}`)}`;
 		const running = arm.checks?.find((check) => check.passed === null);
-		detail = [
-			"said done · not verified yet",
-			...(running ? [`Relay running ${running.name} on a clean copy`] : []),
-		].join(" · ");
+		detail = running ? `running ${running.name} on a clean copy` : "";
 	} else {
 		head = `${spinnerIn(motion, offset, paint.text)}${paint.text(" Working")}`;
 	}
@@ -352,10 +364,11 @@ export function wideRow(view: TaskView, options: RowOptions): string[] {
 		const share =
 			asking?.usage5hPct === undefined
 				? ""
-				: ` at ${asking.usage5hPct}% of ${providerWord(asking.plan?.provider ?? asking.name)}`;
-		// Decision 11: the bell only, until phone push exists ("bell + phone sent" on the canvas).
-		const parked = `parked${ago}${share} · nothing else waited on it · bell sent`;
-		lines.push(cutTo(`${" ".repeat(4 + LABEL_COLUMN)}${paint.quiet(parked)}`, width));
+				: ` · ${planName(asking.plan?.provider ?? asking.name)} ${asking.usage5hPct}% of 5h`;
+		if (ago || share) {
+			const asked = `asked${ago}${share}`;
+			lines.push(cutTo(`${" ".repeat(4 + LABEL_COLUMN)}${paint.quiet(asked)}`, width));
+		}
 	}
 	if (view.state === "running") {
 		for (const [armIndex, arm] of view.arms.slice(0, 3).entries()) {
@@ -380,49 +393,54 @@ function select(line: string, width: number, selected: boolean | undefined): str
 
 // ── T23: the narrow row ──
 
-/** One task's line under 100 columns (T23). */
+/** The label and title columns of a narrow row, or the task's name across both when it says it once. */
+function narrowNames(view: TaskView): string {
+	const onceColumn = LABEL_COLUMN + NARROW_TITLE_COLUMN + 1;
+	return saysOnce(view)
+		? padTo(cutTo(view.name, onceColumn - 2), onceColumn)
+		: `${padTo(cutTo(rowLabel(view), LABEL_COLUMN - 1), LABEL_COLUMN)}${padTo(cutTo(view.title, NARROW_TITLE_COLUMN), NARROW_TITLE_COLUMN + 1)}`;
+}
+
+/**
+ * One task's line under 100 columns (T23): the same glyph and state word as the wide board (§6: ✓ done, ✗ stopped,
+ * ? needs you, ● working, ○ waiting), then what to know. The row is cut at the edge; nothing wraps.
+ */
 export function narrowRow(view: TaskView, options: RowOptions): string[] {
 	const { now, width, motion, index } = options;
-	const label = padTo(cutTo(rowLabel(view), LABEL_COLUMN - 1), LABEL_COLUMN);
-	const title = padTo(cutTo(view.title, NARROW_TITLE_COLUMN), NARROW_TITLE_COLUMN + 1);
+	const names = paint.text(narrowNames(view));
 	let line: string;
 	switch (view.state) {
 		case "needs-answer": {
-			// T00: a needs-your-answer row carries the question in quotes, narrow too ("? #230   needs your answer "UTC or
-			// the viewer's timezone?""); the row is cut at the edge, nothing wraps.
-			const asked = view.question?.text ? ` "${view.question.text}"` : "";
-			line = `  ${paint.you("?")} ${paint.text(`${label}${title}`)}${paint.bright("needs your answer")}${paint.text(asked)}`;
+			// T00: a needs-you row carries the question in quotes, narrow too; the row is cut at the edge.
+			const asked = view.question?.text ? ` · "${view.question.text}"` : "";
+			line = `  ${paint.you(STATE_WORDS.needsYou.glyph)} ${names}${paint.bright(STATE_WORDS.needsYou.word)}${paint.text(asked)}`;
 			break;
 		}
 		case "stopped": {
 			const failing = view.proof?.checks.filter((check) => check.passed === false).length ?? 0;
-			const why = failing > 0 ? `${failing} failing` : (view.stop?.cause ?? "");
-			line = `  ${paint.you("!")} ${paint.text(`${label}${title}`)}${paint.stopped("stopped ✗")}${paint.text(why ? ` ${why}` : "")}`;
+			const why =
+				failing > 0 ? `${failing} ${failing === 1 ? "check fails" : "checks fail"}` : (view.stop?.cause ?? "");
+			line = `  ${paint.stopped(STATE_WORDS.stopped.glyph)} ${names}${paint.text(`${STATE_WORDS.stopped.word}${why ? ` · ${why}` : ""}`)}`;
 			break;
 		}
-		case "proven": {
-			const words = [view.proof?.level, view.proof?.by].filter((word): word is string => !!word).join(" · ");
-			line = `  ${paint.you("!")} ${paint.text(`${label}${title}`)}${paint.proven("proven ✓")}${paint.text(words ? ` ${words}` : "")}`;
+		case "proven":
+			line = `  ${paint.proven(STATE_WORDS.done.glyph)} ${names}${paint.text(doneDetail(view))}`;
 			break;
-		}
 		case "running": {
-			const share = shares(view.arms, false);
-			const words = [
-				`Working on ${view.name}`,
-				...(view.arms.length > 0 ? [agentsWords(view.arms.length)] : []),
-				runFor(view, now),
-				...(share ? [share] : []),
-			];
-			line = `  ${paint.quiet(spinner(motion, index))} ${paint.text(words.join(" · "))}`;
+			// The words are long, so a name said once is not padded to the title column: the row still fits 80.
+			const runningNames = saysOnce(view)
+				? paint.text(`${cutTo(view.name, LABEL_COLUMN + NARROW_TITLE_COLUMN)}  `)
+				: names;
+			line = `  ${spinnerIn(motion, index, paint.text)} ${runningNames}${paint.text(workingWords(view, now))}`;
 			break;
 		}
 		case "waiting": {
 			const resets = view.resumesAt === undefined ? "" : ` · resets ${clockOf(view.resumesAt)}`;
-			line = `  ${paint.quiet("◷")} ${paint.text(`${label}${title}waiting${resets}`)}`;
+			line = `  ${paint.quiet(STATE_WORDS.waiting.glyph)} ${names}${paint.text(`${STATE_WORDS.waiting.word}${resets}`)}`;
 			break;
 		}
 		default:
-			line = `  ${paint.quiet("○")} ${paint.text(`${label}${view.title}`)}`;
+			line = `  ${paint.quiet(STATE_WORDS.waiting.glyph)} ${names}${paint.text("queued")}`;
 	}
 	if (options.hints) {
 		const hints = hintWords(view);
@@ -445,7 +463,7 @@ export interface HomeFinished {
 	detail?: string;
 }
 
-/** "This week    7 tasks · 5 proven · 2 stopped · Relay used 31% of your Claude week, 12% of ChatGPT". */
+/** "This week    7 tasks · 5 done · 2 stopped · Relay used 31% of your Claude week, 12% of ChatGPT". */
 export interface HomeWeek {
 	tasks: number;
 	proven: number;
@@ -463,7 +481,7 @@ export interface HomeHistory {
 function weekLine(week: HomeWeek): string {
 	const counts = [
 		`${week.tasks} ${week.tasks === 1 ? "task" : "tasks"}`,
-		`${week.proven} proven`,
+		`${week.proven} done`,
 		`${week.stopped} stopped`,
 	];
 	const used = week.used ?? [];
@@ -599,7 +617,7 @@ export function boardLines(views: readonly TaskView[], options: BoardOptions): s
 	} else {
 		const more = Math.max(0, (history?.week?.proven ?? 0) - provenShown);
 		if (more > 0) {
-			lines.push(cutTo(paint.quiet(`… ${more} more proven this week · /status shows all`), width), "");
+			lines.push(cutTo(paint.quiet(`… ${more} more done this week · /status shows all`), width), "");
 		} else if (hidden > 0) {
 			lines.push(paint.quiet(`… ${hidden} more · /status shows all`), "");
 		}
@@ -698,7 +716,7 @@ function newsLine(line: string): string {
 	return `${head}${paint.text(body)}${tail}`;
 }
 
-/** A Needs you row inside the banner: "#214     Login loops on Safari — stopped ✗ · needs WebKit, …". */
+/** A Needs you row inside the banner: "#214     Login loops on Safari — ✗ stopped · needs WebKit, …". */
 function bannerNeedsRow(view: TaskView, room: number): string {
 	// A long name is cut so a space always parts it from what follows; a name said once keeps two spaces after it.
 	const label = saysOnce(view)
@@ -710,38 +728,31 @@ function bannerNeedsRow(view: TaskView, room: number): string {
 	let rest = "";
 	switch (view.state) {
 		case "needs-answer":
-			state = paint.bright("needs your answer");
+			state = `${paint.you(STATE_WORDS.needsYou.glyph)} ${paint.bright(STATE_WORDS.needsYou.word)}`;
 			rest = view.question ? ` · "${view.question.text}"` : "";
 			break;
 		case "stopped":
-			state = paint.stopped("stopped ✗");
+			state = `${paint.stopped(STATE_WORDS.stopped.glyph)} ${paint.text(STATE_WORDS.stopped.word)}`;
 			rest = view.stop?.cause ? ` · ${view.stop.cause}` : "";
 			break;
-		default: {
-			const level = view.proof?.level ? ` ${view.proof.level}` : "";
-			state = paint.proven(`proven ✓${level}`);
-			const how =
-				view.proof?.level === "L2" || view.proof?.level === "L3" ? "Relay's tests + your CI" : "Relay's tests";
-			rest = [
-				view.proof?.by ? ` by ${view.proof.by}` : "",
-				` · ${how}`,
-				view.pullRequest && !view.pullRequest.draft ? " · ready to merge" : "",
-			].join("");
-		}
+		default:
+			state = `${paint.proven(STATE_WORDS.done.glyph)} ${paint.text(STATE_WORDS.done.word)}`;
+			rest = ` · ${[...checkedWords(view), "ready for your review"].join(" · ")}`;
 	}
 	return cutTo(`${label}${title}${dash}${state}${paint.quiet(rest)}`, room);
 }
 
-/** The Running row inside the banner: "⠼ stream-exports  2 agents · Verifying codex's final commit · 6m 10s · …". */
+/** The Running row inside the banner: "⠼ stream-exports  working · 6m 10s · Checking the work… · Claude 6% of 5h". */
 function bannerRunningRow(view: TaskView, now: number, motion: Motion, index: number, room: number): string {
-	const verifying = view.arms.find((arm) => arm.phase === "verifying");
-	const share = shares(view.arms, true);
+	const checking = view.arms.some((arm) => arm.phase === "verifying" || arm.phase === "said-done");
+	const share = shares(view.arms);
+	// The banner's pane is narrow: the phase takes the agents' count's place while Relay checks the work.
 	const words = [
-		agentsWords(view.arms.length),
-		...(verifying ? [`Verifying ${verifying.name}'s final commit`] : []),
+		STATE_WORDS.working.word,
 		runFor(view, now),
-		...(share ? [share] : []),
-	];
+		checking ? CHECKING_WORK : view.arms.length > 1 ? agentsWords(view.arms.length) : "",
+		share,
+	].filter((word) => word);
 	return cutTo(
 		`${spinnerIn(motion, index, paint.proven)} ${paint.bright(view.name)}  ${paint.quiet(words.join(" · "))}`,
 		room,
@@ -770,7 +781,7 @@ export function welcomeLines(
 		left.push(centred(paint.quiet(plain), plain));
 	}
 	if (data.agents.some((agent) => agent.ready && agent.plan)) {
-		const share = `up to ${PLAN_TASK_SHARE_PCT}% of a 5-hour window per task`;
+		const share = `a task ${PAUSE_RULE_SHORT}`;
 		left.push(centred(paint.quiet(share), share));
 	}
 	const where = homeRelative(data.cwd);
@@ -820,11 +831,11 @@ export function welcomeLines(
 	}
 	rows.push(`${border("│")}${" ".repeat(inner)}${border("│")}`);
 	rows.push(border(`╰${"─".repeat(inner)}╯`));
-	const note = "This banner shows on first run and after an update only. Next time the top is one line:";
+	const note = "This shows once after an install or an update. Next time, the top is one line:";
 	const said =
 		visibleWidth(note) + 2 <= width
 			? [note]
-			: ["This banner shows on first run and after an update only.", "Next time the top is one line:"];
+			: ["This shows once after an install or an update.", "Next time, the top is one line:"];
 	rows.push(...said.map((text) => `  ${paint.quiet(cutTo(text, width - 2))}`));
 	rows.push(`  ${cutTo(data.nextTop, width - 2)}`);
 	return rows.map((line) => cutTo(line, width));

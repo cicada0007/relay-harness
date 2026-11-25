@@ -33,7 +33,8 @@ describe("T00 · the kit", () => {
 	test("the six task states and the stalled and static glyphs, each in its colour", () => {
 		const rows: Array<[string, string, number]> = [
 			["○", wideRow(task({ id: "q", name: "#1", title: "q", state: "queued" }), live)[0] ?? "", 2],
-			["◷", wideRow(task({ id: "w", name: "#2", title: "w", state: "waiting" }), live)[0] ?? "", 2],
+			// Decision 28 (TUI craft spec §6): waiting is ○, the same glyph and quiet colour as queued.
+			["○", wideRow(task({ id: "w", name: "#2", title: "w", state: "waiting" }), live)[0] ?? "", 2],
 			["?", wideRow(task({ id: "a", name: "#3", title: "a", state: "needs-answer" }), live)[0] ?? "", 2],
 			["✗", wideRow(task({ id: "s", name: "#4", title: "s", state: "stopped" }), live)[0] ?? "", 2],
 			["✓", wideRow(task({ id: "p", name: "#5", title: "p", state: "proven" }), live)[0] ?? "", 2],

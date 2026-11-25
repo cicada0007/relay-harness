@@ -499,41 +499,34 @@ describe("T22 the main-is-red card", () => {
 });
 
 describe("C10, T15, P5 the honest stop card", () => {
-	test("boxed from 140 columns: cause and whose, level none, what each agent tried with its branch, and the command", () => {
+	test("boxed from 140 columns: what failed, what each agent tried with its branch, the command and what is kept", () => {
 		const { card } = shown((host) => new StopCard(host, stopped214, boardOf([stopped214])));
 		const text = plain(card, 140).join("\n");
-		expect(text).toContain(
-			"╭─✗ Stopped #214 · 14m · used claude 8% · codex 7% of a 5h window (task budget 25%)".replace(
-				"claude 8%",
-				"Claude 8%",
-			),
-		);
-		expect(text).toContain(
-			"│ Cause         Relay's sandbox has no WebKit, so R1 couldn't be reproduced · Relay's setup, not the agents' code or a provider",
-		);
-		expect(text).toContain("│ Level         none · nothing reached L1, so neither attempt became a pull request");
+		expect(text).toContain("╭─✗ Not done · #214 · 14m · Claude 8% · ChatGPT 7% of 5h");
+		expect(text).toContain("│ What failed   Relay's sandbox has no WebKit, so R1 couldn't be reproduced");
 		expect(text).toContain("│ Tests         0 existing tests changed, skipped or deleted");
-		expect(text).toContain("│ Not verified  the Safari login loop itself");
-		expect(text).toContain("│ Log           every command, by both agents and by Relay: relay log 214");
-		expect(text).toMatch(/codex {5}proof failed ✗ · 1 failed: reproduce R1 · relay\/214-codex/u);
+		expect(text).toMatch(/codex {5}✗ checks failed · 1 failed: reproduce R1 · relay\/214-codex/u);
 		expect(text).toContain("relay snapshot --add webkit && relay retry 214");
-		expect(text).toContain("The same explanation is on the issue on GitHub. Nothing was merged or pushed to main.");
-		expect(text).toContain("│ Retry #214 with webkit?");
-		expect(text).toMatch(/❯ 1\. Yes, add webkit and retry\s+up to 25% of a 5-hour window again/u);
-		expect(text).toContain("2. Check out the closest branch (relay/214-codex) and take it from here");
+		expect(text).toContain(
+			"The changes are saved on relay/214-codex and relay/214-claude; main is untouched. The same explanation is on the issue on GitHub.",
+		);
+		expect(text).toContain("│ Try #214 again with webkit?");
+		expect(text).toMatch(/❯ 1\. Yes, install webkit and try again\s+pauses at 25% of 5h/u);
+		expect(text).toContain("2. Check out relay/214-codex and take it from here");
 	});
 
-	test("Level none never says an attempt became a pull request, with one, two or no attempts", () => {
-		const level = (arms: TaskView["arms"]) => {
+	test("rewrite 8: no Whose, no blame, no level, no Log row and no raw provider text, with one, two or no agents", () => {
+		const text = (arms: TaskView["arms"]) => {
 			const view: TaskView = { ...stopped214, arms };
 			const { card } = shown((host) => new StopCard(host, view, undefined));
-			return plain(card, 140).find((line) => line.includes("Level")) ?? "";
+			return [...plain(card, 140), ...plain(card, 100)].join("\n");
 		};
 		const [codex, claude] = stopped214.arms;
-		expect(level([codex!])).toContain("nothing reached L1, so no pull request was opened");
-		expect(level([codex!, claude!])).toContain("nothing reached L1, so neither attempt became a pull request");
-		expect(level([])).toContain("nothing reached L1, so no attempt became a pull request");
-		expect(level([codex!, claude!, { ...codex!, name: "relay" }])).toContain("so no attempt became a pull request");
+		for (const arms of [[codex!], [codex!, claude!], [], [codex!, claude!, { ...codex!, name: "relay" }]]) {
+			const said = text(arms);
+			expect(said).not.toMatch(/Whose|Level|L1|not the agents|not yours|provider's|Not verified|not verified/u);
+			expect(said).not.toMatch(/attempt|│ Log|bell|sandboxes removed|task budget/u);
+		}
 	});
 
 	test("What now: retry runs the stop's own command; the closest branch goes to the prompt; close stops it", async () => {
@@ -556,11 +549,12 @@ describe("C10, T15, P5 the honest stop card", () => {
 		expect(close.calls.verbs).toEqual(["stop 214"]);
 	});
 
-	test("flat below 140: Y retries, b puts the closest branch in the prompt", async () => {
+	test("flat below 140: one next step, r tries again; b still puts the closest branch in the prompt", async () => {
 		const { card, calls } = shown((host) => new StopCard(host, stopped214, undefined));
 		const text = plain(card, 137).join("\n");
-		expect(text).toContain("✗ stopped · nothing was proven · 14m");
-		expect(text).toContain("? Add webkit and retry now?   Y yes   n no   b check out the closest branch");
+		expect(text).toContain("✗ Not done: Relay's sandbox has no WebKit, so R1 couldn't be reproduced.");
+		expect(text).toContain("The changes are saved on relay/214-codex and relay/214-claude; main is untouched.");
+		expect(text).toMatch(/^r install webkit and try again$/mu);
 		card.handleKey("b", EMPTY);
 		await flush();
 		expect(calls.editor).toBe("!git switch relay/214-codex");
@@ -568,10 +562,12 @@ describe("C10, T15, P5 the honest stop card", () => {
 
 	test("a next that is not Relay's verbs retries as it is", () => {
 		const plainStop = shown((host) => new StopCard(host, issue214, undefined));
-		expect(plain(plainStop.card, 140).join("\n")).toContain("1. Yes, retry");
+		expect(plain(plainStop.card, 140).join("\n")).toContain("1. Yes, try again with what failed");
 		const yours: TaskView = { ...issue214, stop: { cause: "you took it off the queue", whose: "you" } };
 		const taken = shown((host) => new StopCard(host, yours, undefined));
-		expect(plain(taken.card, 140).join("\n")).toContain("you took it off the queue · not an agent or Relay error");
+		const said = plain(taken.card, 140).join("\n");
+		expect(said).toContain("│ What failed   you took it off the queue");
+		expect(said).not.toContain("not an agent or Relay error");
 	});
 });
 
@@ -596,12 +592,13 @@ describe("D-118 a stop on Relay's credits", () => {
 		const { card, calls } = shown((host) => new StopCard(host, atLimit, undefined));
 		const text = plain(card, 140).join("\n");
 		expect(text).toContain("$0.50 spend limit on Relay's models after $0.49");
-		expect(text).toContain("stopped at the spend limit · not verified");
+		expect(text).toContain("stopped at the spend limit");
+		expect(text).not.toContain("not verified");
 		expect(text).not.toContain("proof failed");
 		expect(text).not.toContain("5-hour window");
 		expect(text).not.toContain("queue budget");
 		expect(text).toContain("To go on");
-		expect(text).not.toContain("To get this proven");
+		expect(text).not.toContain("To finish it");
 		// 23 Nov 2026: one row of keys at every width: go on, raise this task's limit, take it off, or not now.
 		expect(text).toMatch(/\? Go on with t0003\?\s+G go on at \$0\.50\s+r raise to \$1\.50\s+o no limit\s+n not now/u);
 		expect(plain(shown((host) => new StopCard(host, atLimit, undefined)).card, 80).join("\n")).toContain(
@@ -653,7 +650,8 @@ describe("D-118 a stop on Relay's credits", () => {
 		};
 		const boxedText = plain(shown((host) => new StopCard(host, out, undefined)).card, 140).join("\n");
 		expect(boxedText).toContain("Yes, top up and go on");
-		expect(boxedText).toContain("paused, out of credits · not verified");
+		expect(boxedText).toContain("paused, out of credits");
+		expect(boxedText).not.toContain("not verified");
 		const flatText = plain(shown((host) => new StopCard(host, out, undefined)).card, 139).join("\n");
 		expect(flatText).toContain("Top up and go on");
 		expect(flatText).not.toContain("5-hour window");
@@ -700,11 +698,11 @@ describe("C07, T12 the verifying card", () => {
 });
 
 describe("C08, T13 the proven card", () => {
-	test("boxed from 140: level, how, tests, each requirement with its test, not verified, the race and the PR", () => {
+	test("boxed from 140: what was checked, how, tests, each requirement with its test, not checked, both tries and the PR", () => {
 		const { card } = shown((host) => new ProvenCard(host, uploadLimitsProven, undefined));
 		const text = plain(card, 160).join("\n");
 		expect(text).toContain(
-			"╭─✓ Proven L1 of 3 by codex · L2 when your CI passes · 9m 04s · used codex 11% · claude 9% of a 5h window─",
+			"╭─✓ Done · tests pass · ready for your review · by codex · 9m 04s · ChatGPT 11% · Claude 9% of 5h─",
 		);
 		expect(text).toContain(
 			"│ How           Relay ran pnpm test · lint · types on commit a4c9e12 in a clean copy · exit 0",
@@ -716,12 +714,13 @@ describe("C08, T13 the proven card", () => {
 			"│ ✓ R1  11th POST /api/upload in 60s f…  upload.limit.test.ts › rejects the 11th request",
 		);
 		expect(text).toContain(
-			"│ Not verified  behaviour against your production Redis · traffic above 50 requests/second ",
+			"│ Not checked   behaviour against your production Redis · traffic above 50 requests/second ",
 		);
 		expect(text).toContain("│ Scope         4 files, all in the plan · no new packages · +74 −2");
-		expect(text).toMatch(/codex {5}proven ✓ {3}4 files \+74 −2 {3}codex 11% {3}9m 04s {3}picked/u);
-		expect(text).toContain("claude    ✗ stopped  when codex was proven · not verified · Claude 9% · branch kept");
-		expect(text).toContain("relay/upload-limits → main · draft · proof is in the PR body");
+		expect(text).toMatch(/codex {5}✓ tests pass {3}4 files \+74 −2 {3}9m 04s {3}picked/u);
+		expect(text).toContain("claude    ✗ stopped      when codex passed · branch kept");
+		expect(text).toContain("relay/upload-limits → main · draft · the test results are in the PR body");
+		expect(text).not.toMatch(/\bL[123]\b|Proven|Not verified|not verified|The race|sandbox|│ Log/u);
 		expect(text).toContain("│ What now?");
 		expect(text).toMatch(/❯ 1\. Review the diff here\s+4 files, about 2 minutes/u);
 		expect(text).toContain("3. Merge when CI passes");
@@ -743,19 +742,23 @@ describe("C08, T13 the proven card", () => {
 		expect(merge.editor).toBe("/merge upload-limits");
 		expect((await pick("4")).verbs).toEqual([]);
 		const flat = shown((host) => new ProvenCard(host, uploadLimitsProven, undefined));
-		expect(plain(flat.card, 137).join("\n")).toContain(
-			"o open the PR   d review the diff here   m merge when CI passes   /why how this was decided   or type to start something else",
-		);
+		// One next step (§2.1): the person's own review. d, m and l still work.
+		expect(plain(flat.card, 137).join("\n")).toMatch(/^o open the PR$/mu);
 		flat.card.handleKey("d", EMPTY);
 		await flush();
 		expect(flat.calls.verbs).toEqual(["diff upload-limits"]);
+		const log = shown((host) => new ProvenCard(host, uploadLimitsProven, undefined));
+		log.card.render(137);
+		log.card.handleKey("l", EMPTY);
+		await flush();
+		expect(log.calls.verbs).toEqual(["log upload-limits"]);
 	});
 
 	test("once anything comes after it, it keeps what it showed and its menu goes", () => {
 		const { card, chat } = shown((host) => new ProvenCard(host, uploadLimitsProven, undefined));
 		chat.push({ render: () => ["a chat message"], invalidate: () => {} });
 		const text = plain(card).join("\n");
-		expect(text).toContain("✓ Proven L1 by codex");
+		expect(text).toContain("✓ Done · tests pass · ready for your review");
 		expect(text).not.toContain("o open the PR");
 		expect(card.handleKey("\r", EMPTY)).toBe(false);
 	});

@@ -1,29 +1,30 @@
 /**
- * THE PROVEN CARD (C08, T13; wave 2 of the redesign, C-e, 30 Oct 2026; drawn as the canvas draws it, 30 Oct 2026).
- * Relay's own checks proved an attempt (E5), and the card says what was proven, how, and what was not.
+ * THE DONE CARD (C08, T13; wave 2 of the redesign, C-e, 30 Oct 2026; in the TUI craft spec's §6 words, 25 Nov 2026).
+ * Relay's own checks passed on the work (E5), and the card says what was checked, never a level: "✓ Done · tests pass ·
+ * ready for your review", with "your CI passed" once it has. The person's own review is never listed as a gap; it is the
+ * next step.
  *
  * From 140 columns (Chat UI · full, C08) it is a green box, with "What now?" in its own box under it:
  *
- *     ╭─✓ Proven L1 of 3 by codex · L2 when your CI passes · 9m 04s · used codex 11% · claude 9% of a 5h window──╮
+ *     ╭─✓ Done · tests pass · ready for your review · by codex · 9m 04s · ChatGPT 11% · Claude 9% of 5h──────────╮
  *     │ How           Relay ran pnpm test · lint · typecheck on commit a4c9e12 in a clean copy · exit 0          │
  *     │ Tests         419 passed · 0 failed · 4 new · 0 existing tests changed, skipped or deleted               │
  *     │ Reproduced    R1–R4 failed on main a41e1c and pass on a4c9e12                                            │
  *     │ ✓ R1  429 on the 11th request          upload.limit.test.ts › rejects the 11th request                   │
- *     │ Not verified  … · Scope · Review · Log                                                                   │
+ *     │ Not checked   behaviour against your production Redis · Scope · Review                                   │
  *     │ ──────────────────────────────────────────────────────────────────────────────────────────────────────── │
- *     │ The race                                                                                                 │
- *     │  codex     proven ✓   4 files +74 −2   codex 11%   9m 04s   picked   gpt-6.1-sol, as configured          │
- *     │  claude    ✗ stopped  when codex was proven · 1 of 7 checks done · not verified · Claude 9% · branch kept│
+ *     │ Both tries                                                                                               │
+ *     │  codex     ✓ tests pass   4 files +74 −2   9m 04s   picked   gpt-6.1-sol, as configured                  │
+ *     │  claude    ✗ stopped      stopped when codex passed · 1 of 7 checks done · branch kept                   │
  *     │ ──────────────────────────────────────────────────────────────────────────────────────────────────────── │
  *     │ PR #231  feat(api): per-user rate limit on POST /api/upload                                              │
- *     │          relay/upload-limits → main · draft · proof is in the PR body · CI ⠧ running 1m 12s              │
+ *     │          relay/upload-limits → main · draft · the test results are in the PR body · CI ⠧ running 1m 12s  │
  *     ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  *
- * Below 140 (Terminal wireframes, T13) the same facts are flat rows, and the keys are one row:
- * "o open the PR   d review the diff here   m merge when CI passes   /why how this was decided   or type to start
- * something else". The proof level is the board's (E5's record of the pull request's CI and approval), so a proven task
- * reads L2 once its CI passed and L3 once it is approved; "Not verified" always lists what the checks did not cover and
- * the levels still to come.
+ * Below 140 (Terminal wireframes, T13) the same facts are flat rows, and one next step: "o open the PR" (or "d review
+ * the diff here" with no pull request). d, m (merge), l (the command log) and /why still work. "Not checked" lists only
+ * what the checks did not cover (a reviewer's note such as "behaviour against your production Redis"), and is left out
+ * when that is nothing. The command log is behind "l", never a row.
  *
  * The choices are verbs the chat already has: `/diff` runs now, the pull request opens in the browser, and a merge is
  * put in the prompt as `/merge 231` for the person to send, where the proof is shown once more first (P4).
@@ -32,7 +33,7 @@
 import { runningGlyph } from "@relay/tui";
 import { taskRef } from "../../../cli/task-words.js";
 import { APP_NAME } from "../../../config.js";
-import type { ArmView, ProofCheck, ProofLevel, TaskView } from "../../../core/tasks/view.js";
+import type { ArmView, ProofCheck, TaskView } from "../../../core/tasks/view.js";
 import { shortModelName } from "../onboarding-agents.js";
 import { theme } from "../theme/theme.js";
 import {
@@ -43,21 +44,13 @@ import {
 	files,
 	labelled,
 	pad,
-	planWord,
 	plusMinus,
 	requirementRange,
 	taskTook,
 	took,
-	usageName,
 } from "./card-frame.js";
 import { type CardChoice, type CardContext, type CardMenu, ChatCard, clockWords, cutCells } from "./chat-card.js";
-
-/** "L2 when your CI passes": what the next level is, after this one. */
-const NEXT_LEVEL: Readonly<Record<ProofLevel, string>> = {
-	L1: "L2 when your CI passes",
-	L2: "L3 is your approval",
-	L3: "your approval is in",
-};
+import { doneWords, endingWords, shareLong, shareShort, sharesShort } from "./loop-words.js";
 
 /** The check that proves a requirement: by its `requirement`, else by its name. */
 export function requirementCheck(checks: readonly ProofCheck[], id: string): ProofCheck | undefined {
@@ -79,20 +72,13 @@ export function logWords(view: TaskView): string {
 }
 
 /**
- * Everything "Not verified" lists: what the checks did not cover, then (`withLevels`, T13) the levels still to come. The
- * boxed card's title already says the next level ("L2 when your CI passes"), so C08 lists only what was not covered.
+ * What "Not checked" lists: only what Relay's checks did not cover. Never a level still to come, and never the person's
+ * own review, which is the next step rather than a gap (§6).
  */
-export function notVerifiedOf(view: TaskView, withLevels = true): string[] {
-	const proof = view.proof;
-	const level = proof?.level;
-	const items = [...(proof?.notVerified ?? [])].filter((item) => withLevels || !/\(L[23]\)$/u.test(item));
-	if (!withLevels) return items;
-	const gap = (mark: string, words: string) => {
-		if (!items.some((item) => item.includes(mark))) items.push(words);
-	};
-	if (level === "L1" || level === undefined) gap("(L2)", "your CI hasn't run yet (L2)");
-	if (level !== "L3") gap("(L3)", "your approval (L3)");
-	return items;
+export function notCheckedOf(view: TaskView): string[] {
+	return (view.proof?.notVerified ?? []).filter(
+		(item) => !/\(L[123]\)$/u.test(item) && !/\byour (?:approval|review)\b/iu.test(item),
+	);
 }
 
 /** The picked agent: the proof's, else the one whose end says picked. */
@@ -100,12 +86,21 @@ function pickedArm(view: TaskView): ArmView | undefined {
 	return view.arms.find((arm) => arm.name === view.proof?.by) ?? view.arms.find((arm) => arm.ended?.picked);
 }
 
-/** "used codex 11% · claude 9%", picked agent first. */
+/** "ChatGPT 11% · Claude 9% of 5h" (§6's short form), picked agent first. */
 function usedWords(view: TaskView): string | undefined {
 	const picked = pickedArm(view);
 	const arms = [...view.arms].sort((left, right) => Number(right === picked) - Number(left === picked));
-	const used = arms.filter((arm) => arm.usage5hPct !== undefined).map((arm) => `${arm.name} ${arm.usage5hPct}%`);
-	return used.length > 0 ? `used ${used.join(" · ")} of a 5h window` : undefined;
+	const used = sharesShort(
+		arms
+			.filter((arm) => arm.usage5hPct !== undefined)
+			.map((arm) => [arm.plan?.provider ?? arm.name, arm.usage5hPct ?? 0] as const),
+	);
+	return used || undefined;
+}
+
+/** A heading for the agents' rows when more than one tried: "Both tries", "3 tries". */
+function triesHeading(count: number): string {
+	return count === 2 ? "Both tries" : `${count} tries`;
 }
 
 /** How long a review of the change takes, roughly: "about 2 minutes" for 76 changed lines. */
@@ -145,7 +140,7 @@ export class ProvenCard extends ChatCard {
 				label: waits ? "Merge when CI passes" : `Merge PR #${pr.number}`,
 				key: "m",
 				action: { kind: "prefill", text: `/merge ${ref}` },
-				done: `Press enter to see the proof once more and merge PR #${pr.number}.`,
+				done: `Press enter to see the test results once more and merge PR #${pr.number}.`,
 			});
 		}
 		choices.push({
@@ -155,20 +150,20 @@ export class ProvenCard extends ChatCard {
 		});
 		const flat = !boxed(this.width());
 		if (flat) {
-			// T13's row: o open the PR, d review the diff here, m merge when CI passes, then /why as a command.
+			// T13's row, one next step (§2.1): the person's own review, "o open the PR" (or "d review the diff here" with no
+			// pull request). d, m and l still work, and /why is a command as always.
 			const byKey = (key: string) => choices.find((choice) => choice.key === key);
-			const keyed: CardChoice[] = [];
 			const open = byKey("o");
-			if (open) keyed.push({ ...open, label: "open the PR" });
-			keyed.push({ ...(byKey("d") as CardChoice), label: "review the diff here" });
-			const merge = byKey("m");
-			if (merge) keyed.push({ ...merge, label: merge.label.charAt(0).toLowerCase() + merge.label.slice(1) });
-			keyed.push({
-				label: "how this was decided",
-				key: "/why",
-				action: { kind: "verbs", steps: [{ verb: "why", args: ref }] },
-			});
-			return { style: "keys", choices: keyed, trailer: "or type to start something else" };
+			const diff = byKey("d") as CardChoice;
+			const first: CardChoice = open
+				? { ...open, label: "open the PR" }
+				: { ...diff, label: "review the diff here" };
+			const extra = [
+				...(open ? [{ key: "d", action: diff.action }] : []),
+				...(byKey("m") ? [{ key: "m", action: (byKey("m") as CardChoice).action }] : []),
+				{ key: "l", action: { kind: "verbs", steps: [{ verb: "log", args: ref }] } as CardChoice["action"] },
+			];
+			return { style: "keys", choices: [first], extra };
 		}
 		return {
 			style: "box",
@@ -183,19 +178,17 @@ export class ProvenCard extends ChatCard {
 		return boxed(context.width) ? this.boxedRows(context) : this.flatRows(context);
 	}
 
-	/** C08: the green box. */
+	/** C08: the green box, titled "✓ Done · tests pass · ready for your review". */
 	private boxedRows(context: CardContext): string[] {
 		const view = this.view;
 		const proof = view.proof;
 		const width = context.width;
-		const level = proof?.level;
 		const checks = proof?.checks ?? [];
 		const title = [
-			theme.bold(theme.fg("success", `✓ Proven${level ? ` ${level} of 3` : ""}`)),
-			proof?.by ? theme.fg("text", ` by ${proof.by}`) : "",
+			theme.bold(`${theme.fg("success", "✓")} ${theme.fg("text", doneWords(view))}`),
 			theme.fg(
 				"muted",
-				[level ? NEXT_LEVEL[level] : undefined, taskTook(view, context.now), usedWords(view)]
+				[proof?.by ? `by ${proof.by}` : undefined, taskTook(view, context.now), usedWords(view)]
 					.filter((word): word is string => !!word)
 					.map((word) => ` · ${word}`)
 					.join(""),
@@ -245,21 +238,15 @@ export class ProvenCard extends ChatCard {
 				`${glyph} ${theme.fg("text", `${requirement.id}  ${pad(cutCells(requirement.text, 31), 33)}`)}${test}`,
 			);
 		}
-		field("Not verified", theme.fg("text", notVerifiedOf(view, false).join(" · ")), "warning");
+		const notChecked = notCheckedOf(view);
+		if (notChecked.length > 0) field("Not checked", theme.fg("text", notChecked.join(" · ")));
 		const scope = proof?.scope;
 		if (scope) field("Scope", theme.fg("text", scopeWords(scope, true)));
 		if (proof?.review)
 			field("Review", theme.fg("text", `${shortModelName(proof.review.by)}: "${proof.review.quote}"`));
-		field("Log", theme.fg("text", logWords(view)));
 		if (view.arms.length > 1) {
-			rows.push(BOX_RULE, theme.bold(theme.fg("text", "The race")));
+			rows.push(BOX_RULE, theme.bold(theme.fg("text", triesHeading(view.arms.length))));
 			for (const arm of view.arms) rows.push(this.raceRow(arm));
-			const removed = view.arms.length === 2 ? "both sandboxes removed" : `${view.arms.length} sandboxes removed`;
-			const understood =
-				view.understandPct === undefined
-					? undefined
-					: `understanding the task ${view.understandPct < 1 ? "<1" : Math.round(view.understandPct)}% of Claude`;
-			rows.push(theme.fg("muted", [understood, removed].filter((word) => word).join(" · ")));
 		}
 		const pr = view.pullRequest;
 		if (pr) {
@@ -267,7 +254,9 @@ export class ProvenCard extends ChatCard {
 			rows.push(
 				`${theme.bold(theme.fg("text", pad(`PR #${pr.number}`, 9)))}${pr.title ? theme.fg("text", pr.title) : ""}`,
 			);
-			const words = [pr.draft ? "draft" : undefined, "proof is in the PR body"].filter((word) => word).join(" · ");
+			const words = [pr.draft ? "draft" : undefined, "the test results are in the PR body"]
+				.filter((word) => word)
+				.join(" · ");
 			rows.push(
 				`${" ".repeat(9)}${theme.fg("text", `${view.branch} → main`)}${theme.fg("muted", ` · ${words}`)}${this.ciWords(context)}`,
 			);
@@ -277,7 +266,7 @@ export class ProvenCard extends ChatCard {
 
 	/**
 	 * C08's lines above the box: each agent's claim and what Relay's check made of it (H5), then that Relay ran the
-	 * proof itself. "●  codex  said done at 07:02 · 4 files · +74 −2 · after Relay's check: proven ✓".
+	 * tests itself. "●  codex  said done at 07:02 · 4 files · +74 −2 · Relay's check: ✓ tests pass".
 	 */
 	private claimLines(width: number): string[] {
 		const view = this.view;
@@ -291,13 +280,10 @@ export class ProvenCard extends ChatCard {
 				: [];
 			const head = [`said done at ${clockWords(arm.saidDoneAt ?? 0)}`, ...change].join(" · ");
 			const verdict = proven
-				? `${theme.fg("muted", " · after Relay's check: ")}${theme.fg("success", "proven ✓")}`
+				? `${theme.fg("muted", " · Relay's check: ")}${theme.fg("success", "✓")}${theme.fg("text", " tests pass")}`
 				: ended?.proven === false
-					? `${theme.fg("muted", " · after Relay's check: ")}${theme.fg("error", "proof failed ✗")}`
-					: theme.fg(
-							"muted",
-							` · not verified${ended?.ending === "superseded" && view.proof?.by ? ` · its check stopped when ${view.proof.by} was proven` : ""}`,
-						);
+					? `${theme.fg("muted", " · Relay's check: ")}${theme.fg("error", "✗")}${theme.fg("text", " checks failed")}`
+					: theme.fg("muted", ended ? ` · ${endingWords(ended.ending, view.proof?.by)} before its check` : "");
 			return cutCells(
 				`${theme.fg("muted", "● ")} ${agentChip(arm.name)}  ${theme.fg("muted", head)}${verdict}`,
 				width,
@@ -305,7 +291,7 @@ export class ProvenCard extends ChatCard {
 		});
 		lines.push(
 			cutCells(
-				`${theme.fg("success", "●")} ${theme.fg("text", "Relay ran the proof itself, on a clean copy")} ${theme.fg("muted", "(ctrl+o full transcript)")}`,
+				`${theme.fg("success", "●")} ${theme.fg("text", "Relay ran the tests itself, on a clean copy")} ${theme.fg("muted", "(ctrl+o full transcript)")}`,
 				width,
 			),
 		);
@@ -332,7 +318,7 @@ export class ProvenCard extends ChatCard {
 		}
 	}
 
-	/** One agent in C08's race. */
+	/** One agent's row when more than one tried (C08): what it ended with; its plan share is in the title. */
 	private raceRow(arm: ArmView): string {
 		const view = this.view;
 		const ended = arm.ended;
@@ -344,50 +330,45 @@ export class ProvenCard extends ChatCard {
 				: "";
 			const parts = [
 				change,
-				arm.usage5hPct === undefined ? "" : theme.fg("text", `${arm.name} ${arm.usage5hPct}%`),
 				ended?.durationMs === undefined ? "" : theme.fg("text", took(ended.durationMs)),
 				ended?.picked
 					? `${theme.fg("text", "picked")}   ${theme.fg("muted", `${shortModelName(arm.model)}, as configured`)}`
 					: "",
 			].filter((part) => part);
-			return `${name}${theme.fg("success", pad("proven ✓", 11))}${parts.join("   ")}`;
+			return `${name}${theme.fg("success", "✓")}${theme.fg("text", pad(" tests pass", 14))}${parts.join("   ")}`;
 		}
-		const verdict = ended?.proven === false ? "✗ failed" : ended ? "✗ stopped" : "working";
+		const verdict = ended?.proven === false ? "✗ checks failed" : ended ? "✗ stopped" : "● working";
 		const checks = arm.checks ?? [];
 		const rest = [
-			ended?.ending === "superseded" && view.proof?.by ? `when ${view.proof.by} was proven` : ended?.why,
+			ended?.ending === "superseded" && view.proof?.by ? `when ${view.proof.by} passed` : ended?.why,
 			checks.length > 0
 				? `${checks.filter((check) => check.passed !== null).length} of ${checks.length} checks done`
 				: undefined,
-			ended?.proven === undefined ? "not verified" : undefined,
-			arm.usage5hPct === undefined ? undefined : `${usageName(arm.name)} ${arm.usage5hPct}%`,
 			arm.branch ? "branch kept" : undefined,
 		]
 			.filter((word): word is string => !!word)
 			.join(" · ");
-		return `${name}${theme.fg("muted", `${pad(verdict, 11)}${rest}`)}`;
+		return `${name}${theme.fg("muted", `${pad(verdict, 15)}${rest}`)}`;
 	}
 
-	/** T13: flat rows under "✓ Proven L1 by codex in 9m 04s". */
+	/** T13: flat rows under "✓ Done · tests pass · ready for your review". */
 	private flatRows(context: CardContext): string[] {
 		const view = this.view;
 		const proof = view.proof;
 		const width = context.width;
 		const checks = proof?.checks ?? [];
 		const picked = pickedArm(view);
-		const head = `Proven${proof?.level ? ` ${proof.level}` : ""}${proof?.by ? ` by ${proof.by}` : ""}${
-			view.times.startedAt === undefined ? "" : ` in ${taskTook(view, context.now)}`
-		}`;
 		const after = [
-			picked ? `${shortModelName(picked.model)}, as configured` : undefined,
+			proof?.by ? `by ${proof.by}${picked ? ` on ${shortModelName(picked.model)}` : ""}` : undefined,
+			view.times.startedAt === undefined ? undefined : taskTook(view, context.now),
 			picked?.usage5hPct !== undefined && picked.plan
-				? `used ${picked.usage5hPct}% of your ${planWord(picked.plan.provider)} 5-hour window`
+				? shareLong(picked.plan.provider, picked.usage5hPct)
 				: undefined,
 		].filter((word): word is string => !!word);
 		const lines = [
 			"",
 			cutCells(
-				`${theme.fg("success", "✓")} ${theme.fg("text", head)}${after.length > 0 ? theme.fg("muted", `  · ${after.join(" · ")}`) : ""}`,
+				`${theme.fg("success", "✓")} ${theme.fg("text", doneWords(view))}${after.length > 0 ? theme.fg("muted", ` · ${after.join(" · ")}`) : ""}`,
 				width,
 			),
 		];
@@ -430,9 +411,11 @@ export class ProvenCard extends ChatCard {
 		].filter((word): word is string => !!word);
 		if (tests.length > 0) field("tests", tests.join(" · "));
 		if (proof?.scope) field("scope", scopeWords(proof.scope, false));
-		field("not verified", notVerifiedOf(view).join(" · "));
+		const notChecked = notCheckedOf(view);
+		if (notChecked.length > 0) field("not checked", notChecked.join(" · "));
 		if (proof?.review) field("review", `${shortModelName(proof.review.by)}: "${proof.review.quote}"`);
-		if (view.arms.length > 0) {
+		// "Say try only when more than one try matters" (§6): one agent's row would only repeat the head.
+		if (view.arms.length > 1) {
 			lines.push("");
 			for (const arm of view.arms) lines.push(cutCells(this.flatArmRow(arm), width));
 		}
@@ -442,7 +425,6 @@ export class ProvenCard extends ChatCard {
 			const parts = [
 				`${theme.fg("text", `${view.branch} → main`)}`,
 				change ? `${theme.fg("text", files(change.files))}  ${plusMinus(change.added, change.removed)}` : undefined,
-				theme.fg("muted", `sandboxes removed · every command in ${APP_NAME} log ${taskRef(view)} · bell sent`),
 			].filter((part): part is string => !!part);
 			lines.push(
 				"",
@@ -452,17 +434,17 @@ export class ProvenCard extends ChatCard {
 		return lines;
 	}
 
-	/** T13 "codex          said done 07:02 → proven ✓        Relay's check: 419 passed · 0 failed · this is the PR below". */
+	/** T13 "codex          said done 07:02 → ✓ tests pass    Relay's check: 419 passed · 0 failed · this is the PR below". */
 	private flatArmRow(arm: ArmView): string {
 		const view = this.view;
 		const ended = arm.ended;
 		const proven = ended?.proven === true || (ended?.picked === true && ended.proven !== false);
 		const said = arm.saidDoneAt === undefined ? "said done" : `said done ${clockWords(arm.saidDoneAt)}`;
 		const verdict = proven
-			? theme.fg("success", pad("proven ✓", 16))
+			? `${theme.fg("success", "✓")}${theme.fg("text", pad(" tests pass", 17))}`
 			: ended?.proven === false
-				? theme.fg("error", pad("proof failed ✗", 16))
-				: theme.fg("muted", pad(ended ? "stopped" : "not verified yet", 16));
+				? `${theme.fg("error", "✗")}${theme.fg("text", pad(" checks failed", 17))}`
+				: theme.fg("muted", pad(ended ? "✗ stopped" : "● working", 18));
 		const tests = view.proof?.tests;
 		const rest = proven
 			? [
@@ -470,10 +452,9 @@ export class ProvenCard extends ChatCard {
 					view.pullRequest ? "this is the PR below" : undefined,
 				]
 			: [
-					// A race loss is not a failure (H5): "stopped · when codex was proven · not verified".
-					ended?.ending === "superseded" && view.proof?.by ? `when ${view.proof.by} was proven` : ended?.why,
-					ended && ended.proven === undefined ? "not verified" : undefined,
-					arm.usage5hPct === undefined ? undefined : `${arm.usage5hPct}% of ${usageName(arm.name)}`,
+					// Another try passing first is not a failure (H5): "stopped when codex passed".
+					ended?.ending === "superseded" ? endingWords(ended.ending, view.proof?.by) : ended?.why,
+					arm.usage5hPct === undefined ? undefined : shareShort(arm.plan?.provider ?? arm.name, arm.usage5hPct),
 					arm.branch ? `kept on ${arm.branch}` : undefined,
 				];
 		return `  ${theme.fg("text", pad(arm.name, 15))}${theme.fg("muted", `${said} → `)}${verdict}${theme.fg(

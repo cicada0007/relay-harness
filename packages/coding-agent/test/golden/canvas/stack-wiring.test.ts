@@ -17,6 +17,7 @@ import { CardMenuPrompt, CardPromptSlot } from "../../../src/modes/interactive/c
 import { ChatSurface, type ChatSurfaceHost } from "../../../src/modes/interactive/components/chat-surface.js";
 import { ProvenCard } from "../../../src/modes/interactive/components/proven-card.js";
 import { taskCardsPart } from "../../../src/modes/interactive/components/task-cards.js";
+import { T08_28, T10_28 } from "./decision-28.js";
 import { at, fakeChat, golden, rolesOf, screenDiffs, truecolorTheme } from "./results-kit.js";
 import { c08View, t13View } from "./results-views.js";
 import { liveHost, at as runAt, t08Board, t10Board } from "./running-fixtures.js";
@@ -57,8 +58,9 @@ describe("a card's menu in the prompt's place", () => {
 		expect(slot.held()).toBe(card);
 		const g = golden("T13");
 		const prompt = place.now!.render(137);
-		expect(screenDiffs(g, 36, 38, prompt)).toEqual({});
-		expect(rolesOf(g, 36, 38, prompt)).toEqual([]);
+		// Decision 28 (TUI craft spec §2.1): one next step, "o open the PR"; d, m and l still work.
+		expect(screenDiffs(g, 36, 38, prompt)).toEqual({ 37: "o open the PR" });
+		expect(rolesOf(g, 36, 38, prompt, [37])).toEqual([]);
 		// The card itself ends at its last row (24): no keys under it.
 		expect(card.render(137)).toHaveLength(19);
 	});
@@ -140,7 +142,7 @@ describe("running rows and Home", () => {
 		expect(blocks.render(137)).toEqual([]);
 		expect(blocks.handleKey("s", { editorFocused: true, editorEmpty: true, streaming: false })).toBe(false);
 		homeLive = false;
-		expectGoldenRows("T08", blocks.render(137), { at: 29 });
+		expectGoldenRows("T08", blocks.render(137), { at: 29, exceptions: T08_28 });
 	});
 
 	test("tasks already worked when the chat opened get no race block after Home; one started later does", () => {
@@ -168,11 +170,11 @@ describe("T10's question in the prompt's place", () => {
 		blocks.setBoard(t10Board());
 		expect(blocks.handleKey("s", { editorFocused: true, editorEmpty: true, streaming: false })).toBe(true);
 		expect(place.now).toBeInstanceOf(StopQuestionPrompt);
-		expectGoldenRows("T10", place.now!.render(137), { at: 36 });
+		expectGoldenRows("T10", place.now!.render(137), { at: 36, exceptions: T10_28 });
 		// The block's own rows end with what stopping keeps (rows 25–35); the question is not drawn twice.
 		const rows = blocks.render(137);
 		expect(rows).toHaveLength(11);
-		expectGoldenRows("T10", rows, { at: 25 });
+		expectGoldenRows("T10", rows, { at: 25, exceptions: T10_28 });
 		blocks.handleKey("N", { editorFocused: false, editorEmpty: false, streaming: false });
 		expect(place.now).toBeUndefined();
 	});

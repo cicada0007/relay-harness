@@ -10,6 +10,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { ArmBlocks, workedTasks } from "../../../src/modes/interactive/components/arm-blocks.js";
 import type { ChatSurfaceHost } from "../../../src/modes/interactive/components/chat-surface.js";
 import { RaceBlock, raceBlocksAt } from "../../../src/modes/interactive/components/race-block.js";
+import { d28 } from "./decision-28.js";
 import { C04_NOW, c04Board, SNAPSHOT } from "./running-fixtures.js";
 import { expectGoldenRows, useRelayTheme } from "./running-golden.js";
 
@@ -67,7 +68,17 @@ describe("C04 · agents racing, chat still open", () => {
 		blocks.setBoard(c04Board());
 		const rows = blocks.render(140);
 		expect(rows[0]).toBe("");
-		expectGoldenRows("C04", rows.slice(1), { at: 38 });
+		// Decision 28 (TUI craft spec §6): the codex plan's share is "ChatGPT", in the short form.
+		expectGoldenRows("C04", rows.slice(1), {
+			at: 38,
+			exceptions: [
+				d28(
+					38,
+					"§6",
+					"⠿ Working on upload-limits · 2 agents 4m 12s · Claude 5% · ChatGPT 4% of 5h · esc to interrupt",
+				),
+			],
+		});
 	});
 
 	test("the blocks are drawn at 140×44 and not at T08's 137×40", () => {

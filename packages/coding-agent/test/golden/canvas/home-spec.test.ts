@@ -57,8 +57,9 @@ describe("Home against the written spec", () => {
 		home.setBoard(board(views));
 		const rows = textRows(home.render(80));
 		home.dispose();
-		const row = rows.find((each) => each.includes("needs your answer"));
-		expect(row?.trimEnd()).toBe(`  ? #230      Export timezones     needs your answer "UTC or the viewer's timez…`);
+		// Decision 28 (TUI craft spec §6): the state's word is "needs you" at every width.
+		const row = rows.find((each) => each.includes("needs you"));
+		expect(row?.trimEnd()).toBe(`  ? #230      Export timezones     needs you · "UTC or the viewer's timezone?"`);
 		expect(rows.every((each) => each.length <= 80)).toBe(true);
 	});
 });

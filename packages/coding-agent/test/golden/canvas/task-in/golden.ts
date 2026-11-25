@@ -8,7 +8,7 @@
  * proven colour wherever the theme puts it.
  */
 
-import { readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import stripAnsi from "strip-ansi";
@@ -230,9 +230,18 @@ export function roleMismatches(g: Golden, from: number, to: number, lines: reado
 /** The rows that differ, as "row N\n  want: …\n  got:  …", empty when every row matches. `from` is the first design row. */
 export function rowDiffs(actual: readonly string[], expected: readonly string[], from: number): string[] {
 	const out: string[] = [];
+	const got: Array<{ row: number; got: string }> = [];
 	for (let i = 0; i < Math.max(actual.length, expected.length); i++) {
-		if (actual[i] !== expected[i])
+		if (actual[i] !== expected[i]) {
 			out.push(`row ${from + i}\n  want: ${expected[i] ?? "(none)"}\n  got:  ${actual[i] ?? "(none)"}`);
+			got.push({ row: from + i, got: actual[i] ?? "" });
+		}
+	}
+	// For the person updating decision 28's rows: RELAY_D28_DUMP=<dir> appends each call's differences.
+	const dir = process.env.RELAY_D28_DUMP;
+	if (dir && got.length > 0) {
+		mkdirSync(dir, { recursive: true });
+		appendFileSync(join(dir, "row-diffs.jsonl"), `${JSON.stringify(got)}\n`);
 	}
 	return out;
 }
@@ -245,8 +254,12 @@ export function rowDiffs(actual: readonly string[], expected: readonly string[],
 export interface RowException {
 	row: number;
 	instead: string;
-	/** "n cancels": 20 Nov 2026, the card's n starts and sends nothing; c sends the words to the chat. */
-	decision: "D-116" | "n cancels";
+	/**
+	 * "n cancels": 20 Nov 2026, the card's n starts and sends nothing; c sends the words to the chat. "decision 28": the
+	 * TUI craft spec (25 Nov 2026): the plan share and pause rule in §6's words, no internal words (sandbox, proof,
+	 * snapshot, parks, proven).
+	 */
+	decision: "D-116" | "n cancels" | "decision 28";
 }
 
 /** The canvas's rows `from`.., with each exception's row in its place. */

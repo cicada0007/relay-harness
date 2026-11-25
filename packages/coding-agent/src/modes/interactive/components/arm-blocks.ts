@@ -5,16 +5,17 @@
  * - **C04, tall terminals** (`raceBlocksAt`: 100 columns and 42 rows or more): each agent is a block in the chat
  *   (`race-block.ts`), and above the prompt one line per task:
  *
- *       ⠹ Working on upload-limits · 2 agents 4m 12s · Claude 5% · codex 4% of 5h · esc to interrupt
+ *       ⠹ Working on upload-limits · 2 agents 4m 12s · Claude 5% · ChatGPT 4% of 5h · esc to interrupt
  *
- * - **T08, shorter ones**: the task's line, one row per agent (its status word, the tool it is on, its plan step, its
- *   tokens), and the keys:
+ * - **T08, shorter ones**: the task's line, one row per agent (its status word, the tool it is on, its plan step), and
+ *   the keys. Token counts are not shown (TUI craft spec §1.6: only on request; ctrl+o's transcript has them):
  *
- *       upload-limits  ⠹ Working 4m 12s · 79.4k tok · Claude 9% · Codex 6% of 5h · esc to interrupt · pauses at 25% of a window
- *         codex          ⠙ Editing         Edit src/middleware/rateLimit.ts  +57 −2    3/6 · adding the limiter middleware      38.4k tok
- *       s stop an agent   w watch   ctrl+o full transcript   ^D detach · agents keep running if you close this
+ *       upload-limits  ⠹ Working 4m 12s · Claude 9% · ChatGPT 6% of 5h · esc to interrupt · pauses at 25% of 5h
+ *         codex          ⠙ Editing         Edit src/middleware/rateLimit.ts  +57 −2    3/6 · adding the limiter middleware
+ *       s stop an agent   w watch   ctrl+o full transcript   ^D detach
  *
  *   Once an agent says it is done (T10, T11), the rows compare the agents' work instead: detail, change, files, usage.
+ *   From "said done" until Relay's checks end, an agent's row says one thing: "Checking the work…" (§6).
  *
  * - **Where the lines come from.** The task's `TaskView` (D-104) and its own log (E1, `TaskBoard.logs`), latest attempt
  *   only, folded by `race-rows.ts`. An agent's own test count is its claim, never Relay's proof, and says so.
@@ -42,7 +43,6 @@ import { join } from "node:path";
 import { queueDirFor, resolveRepoIdentity, type TaskLogEntry } from "@relay/supervisor";
 import {
 	type Component,
-	formatCount,
 	formatElapsed,
 	formatSilence,
 	matchesKey,
@@ -56,6 +56,7 @@ import type { TaskBoard } from "../../../cli/task-verbs.js";
 import { taskRef } from "../../../cli/task-words.js";
 import { APP_NAME, getAgentDir } from "../../../config.js";
 import { RUNNABLE_FILE } from "../../../core/meta/understand/snapshot.js";
+import { PLAN_TASK_SHARE_PCT } from "../../../core/plan-usage/budget.js";
 import { taskEventsOfLog } from "../../../core/tasks/log.js";
 import { reduceTaskEvents } from "../../../core/tasks/reduce.js";
 import type { ArmView, PlanProvider, TaskView } from "../../../core/tasks/view.js";
@@ -63,13 +64,15 @@ import { theme } from "../theme/theme.js";
 import { ArmTranscript } from "./arm-transcript.js";
 import { rule } from "./card-frame.js";
 import { type ChatSurface, type ChatSurfaceHost, type ChatSurfacePart, LIVE_REGION_MAX_ROWS } from "./chat-surface.js";
+import { CHECKING_WORK, endingWords, PAUSE_RULE_SHORT, planName, sharesShort } from "./loop-words.js";
 import { withOverlayVerbs } from "./overlays-part.js";
 import { baseBranchOf, machineKind, RaceBlock, raceBlocksAt } from "./race-block.js";
-import { type AgentItem, agentRows, editSize, isTestFile, liveWord, pathList, providerWord } from "./race-rows.js";
+import { type AgentItem, agentRows, editSize, isTestFile, liveWord, pathList } from "./race-rows.js";
 import { WalkAwayCard } from "./walk-away.js";
 import { walkAwayProjection } from "./walk-away-projection.js";
 
-export const TASK_WINDOW_PCT = 25;
+/** The share of a 5-hour window a task pauses at: the plan's constant (`PLAN_TASK_SHARE_PCT`), never a number here. */
+export const TASK_WINDOW_PCT = PLAN_TASK_SHARE_PCT;
 
 /** One of an agent's own edits or commands, folded to a line. */
 export interface ArmToolLine {
@@ -148,7 +151,7 @@ function toolLineOf(entry: TaskLogEntry): ArmToolLine | undefined {
 		const said = entry.timedOut
 			? "timed out"
 			: entry.summary
-				? `${entry.summary} · its own run, Relay re-runs the proof`
+				? `${entry.summary} · its own run, Relay runs the tests again`
 				: entry.exitCode !== null && entry.exitCode !== 0
 					? `exit ${entry.exitCode}`
 					: undefined;
@@ -265,9 +268,9 @@ export function armState(
 ): { word: string; glyph: "spinner" | "stalled" | "said" | "proven" | "ended"; moving: boolean } {
 	const { arm } = activity;
 	if (arm.ended) {
-		if (arm.ended.proven) return { word: "proven", glyph: "proven", moving: false };
-		if (arm.ended.proven === false) return { word: "proof failed", glyph: "ended", moving: false };
-		return { word: arm.ended.ending, glyph: "ended", moving: false };
+		if (arm.ended.proven) return { word: "tests pass", glyph: "proven", moving: false };
+		if (arm.ended.proven === false) return { word: "checks failed", glyph: "ended", moving: false };
+		return { word: endingWords(arm.ended.ending), glyph: "ended", moving: false };
 	}
 	if (arm.phase === "stalled") {
 		const silence = activity.lastAt === undefined ? "" : ` for ${formatSilence(now - activity.lastAt)}`;
@@ -277,12 +280,12 @@ export function armState(
 	if (arm.phase === "verifying" || checks.length > 0) {
 		const done = checks.filter((check) => check.passed !== null).length;
 		return {
-			word: checks.length > 0 ? `Verifying ${done}/${checks.length}` : "Verifying",
+			word: checks.length > 0 ? `${CHECKING_WORK} ${done}/${checks.length}` : CHECKING_WORK,
 			glyph: "spinner",
 			moving: true,
 		};
 	}
-	if (arm.phase === "said-done") return { word: "said done · not verified yet", glyph: "said", moving: false };
+	if (arm.phase === "said-done") return { word: CHECKING_WORK, glyph: "said", moving: false };
 	return { word: "Working", glyph: "spinner", moving: true };
 }
 
@@ -346,14 +349,14 @@ export function rowState(activity: ArmActivity, now: number): { word: string; mo
 	const state = armState(activity, now);
 	if (state.glyph === "stalled") return { word: state.word, moving: false, stalled: true };
 	if (arm.ended) return { word: state.word, moving: false, stalled: false };
-	// Relay checking its commit (said done, checks running): "Verifying", whole, in the 11-cell column (T04 "⠹
-	// Verifying", T10 "⠧ Verifying  said done · not verified yet · Relay checking a clean copy", T12).
+	// Relay checking its commit (said done, checks running): one wording for the whole phase (§6), "Checking the work…",
+	// whole (T04, T10 "⠧ Checking the work…  on a clean copy", T12).
 	if (
-		state.word.startsWith("Verifying") ||
+		(state.glyph === "spinner" && state.word.startsWith(CHECKING_WORK)) ||
 		arm.phase === "verifying" ||
 		(arm.phase === "said-done" && state.glyph === "spinner")
 	) {
-		return { word: "Verifying", moving: true, stalled: false };
+		return { word: CHECKING_WORK, moving: true, stalled: false };
 	}
 	if (arm.phase === "said-done") return { word: state.word, moving: false, stalled: false };
 	const { live } = agentRows(activity.entries, arm.name);
@@ -554,7 +557,7 @@ export class ArmBlocks implements Component {
 				});
 			});
 		}
-		const picker = this.pickerRows(width, now);
+		const picker = this.pickerRows(width);
 		if (picker.length > 0) lines.push("", ...picker);
 		else if (!raceBlocksAt(this.host.columns(), this.host.rows())) lines.push("", this.keysLine(width));
 		return lines.slice(0, LIVE_REGION_MAX_ROWS).map((line) => truncateToWidth(line, width, ""));
@@ -821,16 +824,13 @@ export class ArmBlocks implements Component {
 		const glyph = runningGlyph(this.tick, { offset });
 		const elapsed = view.times.startedAt === undefined ? "" : formatElapsed(now - view.times.startedAt);
 		const shares = providerShares(task);
-		const usage =
-			shares.length === 0
-				? ""
-				: `${shares.map(([provider, pct]) => `${provider === "claude" ? "Claude" : "codex"} ${Math.round(pct)}%`).join(" · ")} of 5h`;
+		const usage = sharesShort(shares);
 		const head = theme.fg("working", `${glyph} Working on ${view.name} · ${count} agent${count === 1 ? "" : "s"}`);
 		const tail = [elapsed, usage, "esc to interrupt"].filter(Boolean).join(" · ");
 		return cutTo(`${head} ${theme.fg("muted", tail)}`, width);
 	}
 
-	/** T08's and T10's task line: "upload-limits  ⠹ Working 4m 12s · 79.4k tok · Claude 9% · Codex 6% of 5h · …". */
+	/** T08's and T10's task line: "upload-limits  ⠹ Working 4m 12s · Claude 9% · ChatGPT 6% of 5h · …". */
 	private taskLine(task: WorkedTask, width: number, now: number, offset: number): string {
 		const { view } = task;
 		const stalled =
@@ -840,17 +840,16 @@ export class ArmBlocks implements Component {
 			: theme.fg("text", runningGlyph(this.tick, { offset }));
 		const elapsed = view.times.startedAt === undefined ? "" : ` ${formatElapsed(now - view.times.startedAt)}`;
 		const word = view.state === "needs-answer" ? "Working · a question waits" : "Working";
-		const shares = providerShares(task).map(([provider, pct]) => `${providerWord(provider)} ${Math.round(pct)}%`);
+		const shares = sharesShort(providerShares(task));
 		const parts: string[] = [];
 		if (racing(task)) {
 			parts.push(`${task.arms.length} agent${task.arms.length === 1 ? "" : "s"}`);
-			if (shares.length > 0) parts.push(shares.join(" · "));
+			if (shares) parts.push(shares);
 		} else {
-			const tokens = task.arms.reduce((sum, { arm }) => sum + (arm.tokens ?? 0), 0);
-			if (tokens > 0) parts.push(`${formatCount(tokens)} tok`);
-			if (shares.length > 0) parts.push(`${shares.join(" · ")} of 5h`);
+			// Token counts only on request (§1.6): ctrl+o's transcript has them.
+			if (shares) parts.push(shares);
 			parts.push("esc to interrupt");
-			if (task.arms.some(({ arm }) => arm.plan)) parts.push(`pauses at ${TASK_WINDOW_PCT}% of a window`);
+			if (task.arms.some(({ arm }) => arm.plan)) parts.push(PAUSE_RULE_SHORT);
 		}
 		const head = `${theme.bold(theme.fg("text", view.name))}  ${glyph} ${theme.fg("text", `${word}${elapsed}`)}`;
 		let tail = parts;
@@ -882,9 +881,7 @@ export class ArmBlocks implements Component {
 			const doneish = arm.phase === "said-done" || arm.phase === "verifying";
 			const tool = toolColumn(activity);
 			const step = arm.step ? `${arm.step.index}/${arm.step.of} · ${arm.step.text}` : "";
-			const detailText = doneish
-				? "said done · not verified yet · Relay checking a clean copy"
-				: [step, tool?.tool].filter(Boolean).join(" · ");
+			const detailText = doneish ? "on a clean copy" : [step, tool?.tool].filter(Boolean).join(" · ");
 			const detail = doneish
 				? theme.fg("muted", detailText)
 				: `${theme.fg("text", step)}${tool ? theme.fg("muted", `${step ? " · " : ""}${tool.tool}`) : ""}`;
@@ -892,8 +889,19 @@ export class ArmBlocks implements Component {
 				? [`+${arm.change.added}`, arm.change.removed ? `−${arm.change.removed}` : ""].filter(Boolean).join(" ")
 				: "";
 			const files = arm.change ? `${arm.change.files} file${arm.change.files === 1 ? "" : "s"}` : "";
-			const usage = arm.usage5hPct === undefined ? "" : `${providerWord(arm.name)} ${Math.round(arm.usage5hPct)}%`;
-			const pad = " ".repeat(Math.max(0, detailWidth(visibleWidth(detailText)) - visibleWidth(detailText)));
+			const usage =
+				arm.usage5hPct === undefined
+					? ""
+					: `${planName(arm.plan?.provider ?? arm.name)} ${Math.round(arm.usage5hPct)}%`;
+			// A state word longer than its column ("Checking the work…") takes its overflow from the detail's padding, so
+			// the change, files and usage columns stay where the other agents' rows have them.
+			const overflow = Math.max(0, visibleWidth(wordCell(state.word, RACE_WORD_COLUMN)) - RACE_WORD_COLUMN);
+			const pad = " ".repeat(
+				Math.max(
+					Math.min(2, detailWidth(visibleWidth(detailText)) - visibleWidth(detailText)),
+					detailWidth(visibleWidth(detailText)) - visibleWidth(detailText) - overflow,
+				),
+			);
 			const tail = [padTo(change, CHANGE_COLUMN), padTo(files, FILES_COLUMN), usage].join("");
 			return cutTo(
 				// A longer word ("no output for 14m20s", M02) keeps its whole self rather than being cut to the column.
@@ -904,13 +912,11 @@ export class ArmBlocks implements Component {
 		const tool = toolColumn(activity);
 		const toolText = tool ? `${tool.tool}${tool.size ? `  ${tool.size}` : ""}` : "";
 		const step = arm.step ? `${arm.step.index}/${arm.step.of} · ${arm.step.text}` : "";
-		const tokens = arm.tokens === undefined ? "" : `${formatCount(arm.tokens)} tok`;
 		const head = `${name}${glyph} ${wordCell(state.word, WORD_COLUMN)}`;
-		// Columns drop from the right as the row narrows: tokens, then the plan step (T23).
+		// Columns drop from the right as the row narrows: the plan step (T23). Token counts only on request (§1.6).
 		const columns = [
 			{ text: toolText, width: TOOL_COLUMN, colour: "text" as const },
 			{ text: step, width: PLAN_COLUMN, colour: "muted" as const },
-			{ text: tokens, width: 0, colour: "muted" as const },
 		].filter((column) => column.text);
 		const draw = (shown: typeof columns) =>
 			`${theme.fg("text", head)}${shown
@@ -927,7 +933,7 @@ export class ArmBlocks implements Component {
 	}
 
 	/** T10's rows while `s` asks which agent to stop. */
-	private pickerRows(width: number, now: number): string[] {
+	private pickerRows(width: number): string[] {
 		const picking = this.picking;
 		if (picking) {
 			const task = this.tasks.find((each) => each.view.id === picking.taskId);
@@ -947,15 +953,13 @@ export class ArmBlocks implements Component {
 			if (chosen) {
 				const name = chosen.arm.name;
 				const others = task.arms.filter((activity) => activity.arm.name !== name && !activity.arm.ended);
-				const elapsed = task.view.times.startedAt === undefined ? 0 : now - task.view.times.startedAt;
-				const snapshot = `snap_${chosen.arm.sandbox}_${snapClock(elapsed)}`;
 				lines.push(
 					"",
 					theme.fg(
 						"muted",
-						`Stopping is clean: Relay interrupts ${name} like esc, lets the current tool call finish, then commits to relay/${task.view.name}-${name}.`,
+						`${name} finishes its current step, then its work so far is saved on relay/${task.view.name}-${name}.`,
 					),
-					`${theme.fg("muted", `Kept: sandbox ${chosen.arm.sandbox}'s snapshot (${snapshot}), the transcript and the log. `)}${theme.fg("text", `/resume ${name}`)}${theme.fg("muted", ` picks up from exactly there.${others.length > 0 ? ` ${others.map((each) => each.arm.name).join(" and ")} ${others.length === 1 ? "keeps" : "keep"} running.` : ""}`)}`,
+					`${theme.fg("text", `/resume ${name}`)}${theme.fg("muted", ` picks up from there.${others.length > 0 ? ` ${others.map((each) => each.arm.name).join(" and ")} ${others.length === 1 ? "keeps" : "keep"} working.` : ""}`)}`,
 				);
 				// In the prompt's place when the chat has one (T10); else the block's last row.
 				if (!this.question) lines.push(stopQuestion(name));
@@ -982,13 +986,7 @@ export class ArmBlocks implements Component {
 
 	/** T08's keys row. */
 	private keysLine(width: number): string {
-		return cutTo(
-			theme.fg(
-				"muted",
-				"s stop an agent   w watch   ctrl+o full transcript   ^D detach · agents keep running if you close this",
-			),
-			width,
-		);
+		return cutTo(theme.fg("muted", "s stop an agent   w watch   ctrl+o full transcript   ^D detach"), width);
 	}
 
 	/** One shared clock (M01), held only while something is worked. Reduced motion redraws once a second. */
@@ -1010,20 +1008,14 @@ function saidDone(activity: ArmActivity): boolean {
 	return activity.arm.phase === "said-done" || activity.arm.phase === "verifying";
 }
 
-/** "0720": minutes and seconds into the task, for the snapshot's name. */
-function snapClock(ms: number): string {
-	const total = Math.max(0, Math.floor(ms / 1000));
-	return `${String(Math.floor(total / 60)).padStart(2, "0")}${String(total % 60).padStart(2, "0")}`;
-}
-
-/** T10's option words: "Claude 12% used · writing tests · 2 files changed · 13% left of its 25% budget". */
+/** T10's option words: "Claude 12% of 5h · writing tests · 2 files changed · 13% left before it pauses". */
 export function stopWords(activity: ArmActivity): string {
 	const { arm } = activity;
 	const used = arm.usage5hPct === undefined ? undefined : Math.round(arm.usage5hPct);
 	const parts: string[] = [];
-	if (used !== undefined) parts.push(`${providerWord(arm.name)} ${used}% used`);
+	if (used !== undefined) parts.push(`${planName(arm.plan?.provider ?? arm.name)} ${used}% of 5h`);
 	if (saidDone(activity)) {
-		parts.push("said done · not verified yet · Relay's check is running");
+		parts.push(CHECKING_WORK);
 		return parts.join(" · ");
 	}
 	const { items, live } = agentRows(activity.entries, arm.name);
@@ -1032,8 +1024,7 @@ export function stopWords(activity: ArmActivity): string {
 	const doing = target && isTestFile(target) ? "writing tests" : liveWord(live).toLowerCase();
 	parts.push(doing);
 	if (arm.change) parts.push(`${arm.change.files} file${arm.change.files === 1 ? "" : "s"} changed`);
-	if (used !== undefined && arm.plan)
-		parts.push(`${Math.max(0, TASK_WINDOW_PCT - used)}% left of its ${TASK_WINDOW_PCT}% budget`);
+	if (used !== undefined && arm.plan) parts.push(`${Math.max(0, TASK_WINDOW_PCT - used)}% left before it pauses`);
 	return parts.join(" · ");
 }
 
@@ -1066,7 +1057,7 @@ export function detachNote(tasks: readonly WorkedTask[]): string {
 		// Decision 11: bell (and the desktop notice) until phone push exists.
 		theme.fg(
 			"muted",
-			"You'll hear only when a task needs your answer, is proven, stops, or hits a limit: bell and desktop, naming the task and agent.",
+			"You'll hear only when a task needs you, is done, stops, or hits a limit: bell and desktop, naming the task and agent.",
 		),
 	];
 	return `${lines.join("\n")}\n`;

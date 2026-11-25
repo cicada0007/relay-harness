@@ -348,14 +348,15 @@ describe("the Home block (C01, T03, T04, T23)", () => {
 			"#224",
 			"#219",
 		]);
-		expect(rows[0]).toMatch(/needs your answer · claude · "Should exported dates.* {2,}↵ answer$/u);
+		// Decision 28 (TUI craft spec §6): one glyph and word per state; a done row says what was checked.
+		expect(rows[0]).toMatch(/needs you · claude asks "Should exported dates.* {2,}↵ answer$/u);
 		expect(rows[1]).toMatch(/stopped · Relay's sandbox has no WebKit.* {2,}↵ see why$/u);
-		expect(rows[2]).toMatch(/proven · codex .* {2,}o open {3}d diff$/u);
+		expect(rows[2]).toMatch(/done · tests pass · your CI passed · ready for your review .* {2,}o open {3}d diff$/u);
 		// Named by its own title, a task says it once (T04): "stream-exports", no title column. Its detail starts where
 		// the other rows' details do (the title column fits the board's titles, decision 19).
-		expect(rows[3]).toMatch(/^ {2}. stream-exports {2,}Working/u);
-		expect(rows[3].indexOf("Working")).toBe(rows[2].indexOf("proven"));
-		expect(rows[3]).toMatch(/Working .* · 2 agents · Claude 5% · Codex 4% of 5h .*w watch {3}s stop$/u);
+		expect(rows[3]).toMatch(/^ {2}. stream-exports {2,}working/u);
+		expect(rows[3].indexOf("working")).toBe(rows[2].indexOf("done"));
+		expect(rows[3]).toMatch(/working .* · 2 agents · Claude 5% · ChatGPT 4% of 5h .*w watch {3}s stop$/u);
 		expect(text.some((each) => /^ {6}codex {4}. Working {2}4\/6 · running the API tests/u.test(each))).toBe(true);
 		for (const each of text) expect(visibleWidth(each)).toBeLessThanOrEqual(137);
 	});

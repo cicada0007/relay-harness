@@ -23,11 +23,11 @@
  */
 
 import { truncateToWidth, visibleWidth } from "@relay/tui";
-import { PLAN_TASK_SHARE_PCT, PLAN_WEEK_RESERVE_PCT } from "../../../core/plan-usage/budget.js";
 import { resetClock } from "../../../core/plan-usage/status.js";
 import type { DraftRoute, TaskDraft } from "../../../core/tasks/draft.js";
 import type { PlanProvider, PlanUsage, TaskRequirement } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
+import { PAUSE_RULE, WEEK_RESERVE } from "./loop-words.js";
 
 /** The card's box is drawn on terminals at least this wide (C03 is 140 columns); narrower ones get T06's fields. */
 export const CARD_BOX_MIN_WIDTH = 140;
@@ -191,7 +191,7 @@ function firstClause(words: string): string {
  * checks; at once, the first proven stopping the other, only with `meta.race`. `short` is T06's fields form.
  */
 export function raceWords(draft: TaskDraft, short = false): string {
-	if (draft.race) return short ? "first proven stops the other" : "the first proven agent stops the other";
+	if (draft.race) return short ? "the first to pass stops the other" : "the first agent to pass stops the other";
 	return short ? "the second only if the first fails" : "one agent first, the other only if it fails Relay's checks";
 }
 
@@ -204,11 +204,11 @@ export function cardMenu(draft: TaskDraft): CardMenuItem[] {
 		const shares = [...agents]
 			.sort((left, right) => (providerOf(left) === "claude" ? -1 : providerOf(right) === "claude" ? 1 : 0))
 			.filter((row) => row.estimatePct !== undefined)
-			.map((row) => `~${row.estimatePct}% of ${planWord(providerOf(row))}`);
+			.map((row) => `${planWord(providerOf(row))} ~${row.estimatePct}%`);
 		items.push({
 			choice: "start",
 			words: agents.length === 2 ? "Yes, start both" : `Yes, start all ${numberWord(agents.length)}`,
-			hint: `~${minutes} min${shares.length > 0 ? ` · ${shares.join(", ")} 5h` : ""}`,
+			hint: `~${minutes} min${shares.length > 0 ? ` · ${shares.join(" · ")} of 5h` : ""}`,
 		});
 		items.push({ choice: "edit", words: "Edit the requirements first" });
 		const first = agents[0];
@@ -271,14 +271,14 @@ export function cardView(draft: TaskDraft, width: number, selected: number): str
 	}
 	const proof = draft.proof && draft.proof.length > 0 ? draft.proof.join(" · ") : "your tests";
 	rows.push(
-		`${label("proof")}${text(`Relay runs ${proof} on the final commit`)} ${quiet("· not the agent · in a clean copy")}`,
+		`${label("checks")}${text(`Relay runs ${proof} on the final commit`)} ${quiet("· not the agent · in a clean copy")}`,
 	);
 	const base = draft.baseBranch ?? "main";
 	rows.push(
-		`${label("sandbox")}${text(`one copy of ${base} per agent`)} ${quiet(`· own port and env · no internet, no ~ or .env${draft.snapshot?.green ? ` · tests pass on ${base}` : ""}`)}`,
+		`${label("where")}${text(`one copy of ${base} per agent`)} ${quiet(`· own port and env · no internet, no ~ or .env${draft.snapshot?.green ? ` · tests pass on ${base}` : ""}`)}`,
 	);
 	rows.push(
-		`${label("scope")}${text("edit code and tests")} ${quiet("· never:")} ${text(`add packages, push to ${base}`)} ${quiet("· anything else → it parks a question")}`,
+		`${label("scope")}${text("edit code and tests")} ${quiet("· never:")} ${text(`add packages, push to ${base}`)} ${quiet("· anything else → it asks you")}`,
 	);
 	for (const [index, row] of shownRoute(draft).entries()) {
 		rows.push(`${label(index === 0 ? "route" : "")}${routeRow(row, index, draft)}`);
@@ -287,7 +287,7 @@ export function cardView(draft: TaskDraft, width: number, selected: number): str
 	if (planned.length > 0) {
 		const many = draft.route.length > 1;
 		rows.push(
-			`${label("budget")}${text(`${many ? "each " : ""}up to ${PLAN_TASK_SHARE_PCT}% of a 5-hour window, then it pauses`)} ${quiet(`· keeps ${PLAN_WEEK_RESERVE_PCT}% of each weekly limit for you`)}`,
+			`${label("budget")}${text(`${PAUSE_RULE.charAt(0).toUpperCase()}${PAUSE_RULE.slice(1)}`)} ${quiet(`· ${WEEK_RESERVE}`)}`,
 		);
 		rows.push(
 			`${label("")}${quiet(`${many ? `${raceWords(draft)} · ` : ""}no extra usage, no weaker model without asking`)}`,
@@ -315,7 +315,7 @@ function routeRow(row: DraftRoute, index: number, draft: TaskDraft): string {
 	if (row.record) {
 		said.push(
 			index === 0
-				? `${row.record.proven} of ${row.record.of} proven on ${KIND_MANY[draft.profile.kind] ?? "tasks"} here`
+				? `${row.record.proven} of ${row.record.of} passed on ${KIND_MANY[draft.profile.kind] ?? "tasks"} here`
 				: `${row.record.proven} of ${row.record.of}`,
 		);
 	}
@@ -326,7 +326,7 @@ function routeRow(row: DraftRoute, index: number, draft: TaskDraft): string {
 
 // ── T06 ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** "Understood in 6s · Read src/api/upload.ts, src/lib/redis.ts +3 · under 1% of Claude". */
+/** "Understood in 6s · Read src/api/upload.ts, src/lib/redis.ts +3 · Claude under 1% of 5h". */
 function understoodWords(draft: TaskDraft, withRead: boolean, full: boolean): string {
 	const seconds = Math.max(1, Math.round(draft.tookMs / 1000));
 	const parts = [`Understood in ${seconds}s`];
@@ -337,7 +337,7 @@ function understoodWords(draft: TaskDraft, withRead: boolean, full: boolean): st
 	}
 	if (draft.readShare) {
 		const pct = draft.readShare.pct < 1 ? "under 1%" : `${Math.round(draft.readShare.pct)}%`;
-		parts.push(`${pct} of ${draft.readShare.provider === "codex" ? "ChatGPT" : "Claude"}`);
+		parts.push(`${draft.readShare.provider === "codex" ? "ChatGPT" : "Claude"} ${pct} of 5h`);
 	}
 	return parts.join(" · ");
 }
@@ -433,22 +433,20 @@ export function fieldsView(
 	lines.push("");
 	const base = draft.baseBranch ?? "main";
 	if (draft.snapshot) {
-		const said = `${draft.snapshot.id}${draft.snapshot.green ? ` · tests pass on ${base}` : ""}`;
-		lines.push(`${label("Snapshot")}${text(said)}${draft.snapshot.cached ? ` ${quiet("· cached")}` : ""}`);
+		const said = `ready${draft.snapshot.green ? ` · tests pass on ${base}` : ""}`;
+		lines.push(`${label("Setup")}${text(said)}${draft.snapshot.cached ? ` ${quiet("· cached")}` : ""}`);
 	}
 	for (const [index, row] of shownRoute(draft).entries()) {
 		lines.push(`${label(index === 0 ? "Route" : "")}${fieldsRouteRow(row, index, draft)}`);
 	}
 	if (draft.route.some((row) => row.estimatePct !== undefined)) {
 		const many = draft.route.length > 1;
-		lines.push(
-			`${label("")}${quiet(`up to ${PLAN_TASK_SHARE_PCT}% of a 5-hour window${many ? " each" : ""}, then it pauses${many ? ` · ${raceWords(draft, true)}` : ""}`)}`,
-		);
+		lines.push(`${label("")}${quiet(`${PAUSE_RULE}${many ? ` · ${raceWords(draft, true)}` : ""}`)}`);
 	}
 	lines.push(
 		`${label("Scope")}${text("edit code and tests")} ${quiet(`· never ${base}, ~, .env, new packages or the internet`)}`,
 	);
-	lines.push(`${label("")}${quiet("anything else gets parked as a question; it won't stop to ask mid-run")}`);
+	lines.push(`${label("")}${quiet("anything else becomes a question for you; it won't stop and wait mid-run")}`);
 	if (options.question !== false) lines.push("", fieldsQuestion(draft, width));
 	return lines.map((line) => cutLine(line, width));
 }
@@ -461,7 +459,7 @@ function fieldsRouteRow(row: DraftRoute, index: number, draft: TaskDraft): strin
 	if (row.record) {
 		said.push(
 			index === 0
-				? `${row.record.proven} of ${row.record.of} proven on ${KIND_MANY[draft.profile.kind] ?? "tasks"} here`
+				? `${row.record.proven} of ${row.record.of} passed on ${KIND_MANY[draft.profile.kind] ?? "tasks"} here`
 				: `${row.record.proven} of ${row.record.of}`,
 		);
 	}
@@ -511,12 +509,12 @@ export function handoffView(draft: TaskDraft, width: number, selected: number, n
 	const who =
 		agents.length > 1
 			? draft.race
-				? `${agents.length} agents try it separately · about ${minutes} minutes · the better proven result wins`
+				? `${agents.length} agents try it separately · about ${minutes} minutes · the better result that passes wins`
 				: // D-116: one attempt first; the second only if it fails Relay's checks.
 					`${agents.length} agents, one at a time · about ${minutes} minutes · the second only if the first fails Relay's checks`
 			: agents.length === 1
-				? `${agents[0]?.agent} tries it · about ${minutes} minutes · only a proven result counts`
-				: `Relay's own agent tries it · about ${minutes} minutes · only a proven result counts`;
+				? `${agents[0]?.agent} tries it · about ${minutes} minutes · only work that passes Relay's checks counts`
+				: `Relay's own agent tries it · about ${minutes} minutes · only work that passes Relay's checks counts`;
 	lines.push(`  ${quiet(who)}`);
 	if (agents.length > 0) {
 		lines.push("");
@@ -528,17 +526,15 @@ export function handoffView(draft: TaskDraft, width: number, selected: number, n
 			lines.push(`  ${strong(pad(row.agent, 9))}${usageRow(usage, row, now)}`);
 		}
 		lines.push(
-			`  ${quiet(`Stops at ${PLAN_TASK_SHARE_PCT}% of a window. If a limit runs out, work is saved and it resumes after the reset.`)}`,
+			`  ${quiet(`${PAUSE_RULE.charAt(0).toUpperCase()}${PAUSE_RULE.slice(1)}. If a limit runs out, work is saved and it resumes after the reset.`)}`,
 		);
 	}
 	lines.push("");
 	const base = draft.baseBranch ?? "main";
 	lines.push(
-		`  ${quiet(`Same rules as always: own sandboxed copy · branch and draft PR · never ${base}, secrets, packages, internet.`)}`,
+		`  ${quiet(`Same rules as always: its own copy · branch and draft PR · never ${base}, secrets, packages, internet.`)}`,
 	);
-	lines.push(
-		`  ${quiet("If it has a question, it parks it and tells you. It won't guess, and it won't wait on you.")}`,
-	);
+	lines.push(`  ${quiet("If it has a question, it asks you. It won't guess, and it won't wait on you.")}`);
 	lines.push("");
 	const menu = HANDOFF_MENU.map((item, index) =>
 		index === selected ? green(`❯ ${index + 1}. ${item.words}`) : `  ${text(`${index + 1}. ${item.words}`)}`,

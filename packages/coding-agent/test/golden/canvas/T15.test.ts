@@ -5,14 +5,44 @@
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { StopCard, setStopBell } from "../../../src/modes/interactive/components/stop-card.js";
-import { at, fakeChat, golden, rolesOf, screenDiffs, truecolorTheme } from "./results-kit.js";
+import { aligned, expectRewritten, type Rewrites, rewrittenRows } from "./decision-28.js";
+import { at, fakeChat, golden, normalize, plain, rolesOf, truecolorTheme } from "./results-kit.js";
 import { t15View } from "./results-views.js";
 
 const g = golden("T15");
-/** Decision 11: "Sent once, bell + phone" is "Sent once, bell" until phone push exists. */
-const EXCEPTIONS: Record<number, string> = {
-	23: `  Sent once, bell: relay · #214 stopped (codex, claude): "couldn't reproduce, no WebKit". Same sentence on the issue.`,
+/**
+ * Decision 28 (TUI craft spec rewrite 8 and §6, 25 Nov 2026): "✗ Not done: <what failed>." and where the changes are
+ * saved; no Whose row and no "not Relay, not yours" clause; each agent's row without "not verified"; the plan shares in
+ * §6's short form; no Kept or Next rows (the sentence says what is kept, the key is the next step); and no "Sent once,
+ * bell" row (decision 11's bell row was housekeeping). The keys row is one next step: "r try again with what failed".
+ */
+const DECISION_28: Rewrites = {
+	9: [
+		"✗ Not done: the snapshot has no WebKit, so the Safari login loop could not be reproduced. Without a",
+		"  failing test on main, neither fix can be shown to work, so Relay didn't open a PR.",
+		"  The changes are saved on relay/214-codex and relay/214-claude; main is untouched.",
+	],
+	11: "  codex          changed cookie SameSite  ✗ checks failed · could not reproduce R1 · relay/214-codex",
+	12: "  claude         changed redirect order   ✗ checks failed · could not reproduce R1 · relay/214-claude",
+	13: null,
+	15: "  Used      Claude 8% · ChatGPT 6% of 5h",
+	16: "  Took      11m 32s",
+	17: null,
+	18: null,
+	19: null,
+	20: null,
+	21: null,
+	22: null,
+	23: null,
 };
+const KEYS_28: Rewrites = {
+	37: "r install WebKit and try again",
+};
+
+const want = (from: number, to: number) => g.rows.slice(from, to + 1).map(normalize);
+const rows = (lines: readonly string[]) => lines.map((line) => normalize(plain(line)));
+/** The card's own rows: everything above the menu's blank row and its rules. */
+const cardRows = (lines: readonly string[]) => lines.slice(0, -4);
 
 const told: unknown[] = [];
 
@@ -35,24 +65,31 @@ describe("T15 · the honest stop card, flat", () => {
 	});
 	afterAll(() => setStopBell(() => undefined));
 
-	test("rows 8–23 and the keys row are the canvas's, except decision 11's bell", () => {
+	test("rows 8–23 and the keys row are the canvas's, but for decision 28's words", () => {
 		const { lines } = render();
-		expect(screenDiffs(g, 8, 23, lines.slice(0, 16))).toEqual(EXCEPTIONS);
-		expect(screenDiffs(g, 36, 38, lines.slice(-3))).toEqual({});
+		expectRewritten("T15", want(8, 23), rows(cardRows(lines)), 8, DECISION_28);
+		expectRewritten("T15-keys", want(36, 38), rows(lines.slice(-3)), 36, KEYS_28);
 	});
 
-	test("a snapshot that lacks a package (needs-package with 'missing') is this card, not P5's", () => {
+	test("a stopped card has no Whose, no blame and no raw provider text (rewrite 8)", () => {
+		const text = rows(render().lines).join("\n");
+		expect(text).toContain("✗ Not done:");
+		expect(text).toContain("main is untouched");
+		expect(text).not.toMatch(/Whose|not yours|not Relay|not the agents|provider's|not verified|sandbox|bell/u);
+	});
+
+	test("a setup that lacks a package (needs-package with 'missing') is this card, not P5's", () => {
 		const { host, chat } = fakeChat(at(10, 50));
 		const lacking = { ...t15View, stop: { ...t15View.stop!, kind: "needs-package" as const, missing: "WebKit" } };
 		const card = new StopCard(host, lacking, undefined);
 		chat.push(card);
-		expect(screenDiffs(g, 8, 23, card.render(137).slice(0, 16))).toEqual(EXCEPTIONS);
+		expect(rows(cardRows(card.render(137)))).toEqual(rows(cardRows(render().lines)));
 	});
 
 	test("each coloured run takes its role from the theme", () => {
 		const { lines } = render();
-		expect(rolesOf(g, 8, 23, lines.slice(0, 16), [23])).toEqual([]);
-		expect(rolesOf(g, 36, 38, lines.slice(-3))).toEqual([]);
+		expect(rolesOf(g, 8, 23, aligned(cardRows(lines), 8, 16, DECISION_28), rewrittenRows(DECISION_28))).toEqual([]);
+		expect(rolesOf(g, 36, 38, aligned(lines.slice(-3), 36, 3, KEYS_28), rewrittenRows(KEYS_28))).toEqual([]);
 	});
 
 	test("the bell is rung once, with the sentence the card shows", () => {
@@ -63,10 +100,10 @@ describe("T15 · the honest stop card, flat", () => {
 		]);
 	});
 
-	test("Y runs the stop's own command; b puts the closest branch in the prompt", async () => {
+	test("r runs the stop's own command; b still puts the closest branch in the prompt", async () => {
 		const empty = { editorFocused: true, editorEmpty: true, streaming: false };
 		const yes = render();
-		yes.card.handleKey("\r", empty);
+		yes.card.handleKey("r", empty);
 		await Promise.resolve();
 		await Promise.resolve();
 		expect(yes.calls.verbs).toEqual(["snapshot --add webkit", "retry 214"]);

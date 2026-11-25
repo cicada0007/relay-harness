@@ -8,6 +8,11 @@
  * - M02's board snippets (1, 2) lay rows out with an agent column ("#230  export-tz  claude  queued · …") and a
  *   header "relay 0.7 · scriptonia · main   1 needs you · 1 stopped · 1 proven · 1 working"; Home follows T04's rows
  *   and T03's one-line top, which draw the same states another way.
+ *
+ * Decision 28 (TUI craft spec §6, 25 Nov 2026): one glyph and word per state: waiting is ○ (the canvas's ◷), a task
+ * Relay's checks passed is "done" (not "proven"), a running task "working", and an agent from "said done" until its
+ * checks end reads "Checking the work…" with the moving cell (the canvas's "◇ said done · not verified yet" and
+ * "Verifying"). Those rows take their colour from the canvas's entry for the same role (`tableGlyph`).
  */
 
 import { beforeAll, describe, expect, test } from "vitest";
@@ -18,8 +23,12 @@ import { cellClass, cellsOf, forceColour, loadSnippets, roleClass } from "./scre
 
 const options: RowOptions = { now: NOW, width: 137, motion: { tick: 0, live: true }, index: 0, hints: true };
 
-/** Each state as a row, and the cell its glyph is drawn in (column 2 of a task row, 15 of an agent's row). */
-const STATES: Array<{ glyph: string; word: string; lines: string[]; row: number; col: number }> = [];
+/**
+ * Each state as a row, and the cell its glyph is drawn in (column 2 of a task row, 15 of an agent's row). `tableGlyph` is
+ * the canvas table's glyph whose colour it takes, when decision 28 draws another glyph.
+ */
+const STATES: Array<{ glyph: string; tableGlyph?: string; word: string; lines: string[]; row: number; col: number }> =
+	[];
 
 beforeAll(() => {
 	forceColour();
@@ -47,7 +56,8 @@ beforeAll(() => {
 			col: 15,
 		},
 		{
-			glyph: "◷",
+			glyph: "○",
+			tableGlyph: "◷",
 			word: "waiting",
 			lines: make({
 				id: "228",
@@ -68,7 +78,7 @@ beforeAll(() => {
 		},
 		{
 			glyph: "✓",
-			word: "proven",
+			word: "done",
 			lines: make({
 				id: "231",
 				name: "upload-limits",
@@ -80,8 +90,9 @@ beforeAll(() => {
 			col: 2,
 		},
 		{
-			glyph: "◇",
-			word: "said done · not verified yet",
+			glyph: "⠼",
+			tableGlyph: "⠼",
+			word: "Checking the work…",
 			lines: make({
 				id: "a",
 				name: "a",
@@ -94,7 +105,7 @@ beforeAll(() => {
 		},
 		{
 			glyph: "⠼",
-			word: "Verifying",
+			word: "Checking the work…",
 			lines: make({
 				id: "b",
 				name: "b",
@@ -128,7 +139,7 @@ describe("M02 · States", () => {
 		expect(table).toBeDefined();
 		const spinner = /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/u;
 		for (const state of STATES) {
-			const entry = table!.roles.find((row) => row.runs[0]?.text === state.glyph);
+			const entry = table!.roles.find((row) => row.runs[0]?.text === (state.tableGlyph ?? state.glyph));
 			expect(entry, state.glyph).toBeDefined();
 			const cells = cellsOf(state.lines[state.row] ?? "");
 			const cell = cells[state.col];

@@ -15,6 +15,7 @@ import {
 	workedTasks,
 } from "../../../src/modes/interactive/components/arm-blocks.js";
 import { RaceBlock } from "../../../src/modes/interactive/components/race-block.js";
+import { T08_28, T10_28, T11_28 } from "./decision-28.js";
 import { at, liveHost, SNAPSHOT, t08Board, t10Board } from "./running-fixtures.js";
 import { expectGoldenRows, golden, useRelayTheme } from "./running-golden.js";
 import { expectSpecRows } from "./spec-golden.js";
@@ -48,15 +49,15 @@ describe("T08 · running, live region", () => {
 	test("the task's line, a row per agent and the keys are the design's rows 29–35", () => {
 		const blocks = new ArmBlocks(liveHost(t08Board, at(4, 12)));
 		blocks.setBoard(t08Board());
-		expectGoldenRows("T08", blocks.render(137), { at: 29 });
+		expectGoldenRows("T08", blocks.render(137), { at: 29, exceptions: T08_28 });
 	});
 
 	test("once codex said done, the rows compare the agents' work (T11 rows 0–2)", () => {
 		const blocks = new ArmBlocks(liveHost(() => t10Board("writing the test for R3", 4), at(7, 41)));
 		blocks.setBoard(t10Board("writing the test for R3", 4));
 		const rows = blocks.render(137);
-		expectGoldenRows("T11", rows.slice(1, 2), { at: 0 });
-		expectGoldenRows("T11", rows.slice(3, 5), { at: 1 });
+		expectGoldenRows("T11", rows.slice(1, 2), { at: 0, exceptions: T11_28 });
+		expectGoldenRows("T11", rows.slice(3, 5), { at: 1, exceptions: T11_28 });
 	});
 });
 
@@ -93,8 +94,8 @@ describe("T10 · stopping an agent (s)", () => {
 		blocks.setBoard(t10Board());
 		expect(blocks.handleKey("s", { editorFocused: true, editorEmpty: true, streaming: false })).toBe(true);
 		const rows = blocks.render(137);
-		expectGoldenRows("T10", rows.slice(0, 11), { at: 25 });
-		expectGoldenRows("T10", rows.slice(11, 12), { at: 37 });
+		expectGoldenRows("T10", rows.slice(0, 11), { at: 25, exceptions: T10_28 });
+		expectGoldenRows("T10", rows.slice(11, 12), { at: 37, exceptions: T10_28 });
 		// y stops the selected agent through the task verb, as `relay stop upload-limits claude` does.
 		expect(blocks.handleKey("y", { editorFocused: true, editorEmpty: true, streaming: false })).toBe(true);
 		expect(verbs).toEqual(["stop upload-limits claude"]);
@@ -120,15 +121,17 @@ describe("the live rows against the written spec (1 Nov 2026)", () => {
 	test("a state word is never cut: a long one is whole, then two spaces", () => {
 		expect(wordCell("Working", 16)).toBe(`Working${" ".repeat(9)}`);
 		expect(wordCell("no output for 1m30s", 16)).toBe("no output for 1m30s  ");
-		expect(wordCell("Verifying", 11)).toBe("Verifying  ");
+		expect(wordCell("Checking the work…", 11)).toBe("Checking the work…  ");
 	});
 
-	test("said done while Relay's checks run on a clean copy is Verifying, and its cell moves (T04, T10)", () => {
+	test("said done while Relay's checks run on a clean copy is one wording, Checking the work…, and its cell moves (§6)", () => {
 		const activity = {
 			arm: { name: "codex", phase: "said-done", checks: [{ name: "pnpm test", passed: null }] },
 			entries: [],
 		} as unknown as ArmActivity;
-		expect(rowState(activity, 0)).toEqual({ word: "Verifying", moving: true, stalled: false });
+		expect(rowState(activity, 0)).toEqual({ word: "Checking the work…", moving: true, stalled: false });
+		const verifying = { arm: { name: "codex", phase: "verifying" }, entries: [] } as unknown as ArmActivity;
+		expect(rowState(verifying, 0).word).toBe("Checking the work…");
 		const waiting = { arm: { name: "codex", phase: "said-done" }, entries: [] } as unknown as ArmActivity;
 		expect(rowState(waiting, 0).moving).toBe(false);
 	});
