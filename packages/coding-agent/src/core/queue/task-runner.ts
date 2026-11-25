@@ -64,7 +64,7 @@ import { relayToolEvents, StallWatch } from "../meta/arms/activity.js";
 import type { ModelRegistry } from "../model-registry.js";
 import { cachedPlan } from "../relay-account/plan.js";
 import { gatewayRefusalOf, isRelayModelProvider } from "../relay-credits/gateway.js";
-import { outOfCreditsStop, relayTaskLimit, spendLimitStop } from "../relay-credits/task-limit.js";
+import { limitStopFor, outOfCreditsStop, relayTaskLimit } from "../relay-credits/task-limit.js";
 import { relayModelsLimit } from "../relay-models/errors.js";
 import { usdText } from "../sandbox/e2b-pricing.js";
 import type { QueueTaskSandbox } from "../sandbox/task-sandbox.js";
@@ -722,12 +722,15 @@ export class QueueTaskRunner implements TaskRunner {
 				const plan = cachedPlan(this.agentDir).plan.plan;
 				return {
 					budget: "spend",
-					stop: spendLimitStop({
+					// The limit it reached: this run's cap when that is lower and the task's own was not reached (25 Nov 2026).
+					stop: limitStopFor({
 						taskId: task.id,
 						branch: task.branch,
-						spent: refusal?.code === "task_limit" ? Math.max(refusal.details.spent ?? 0, spent()) : spent(),
-						limit: Math.max(relayLimit, relayTaskWide ?? relayLimit),
 						plan,
+						spent: refusal?.code === "task_limit" ? Math.max(refusal.details.spent ?? 0, spent()) : spent(),
+						tryLimit: relayLimit,
+						taskLimit: relayTaskWide ?? relayLimit,
+						gatewaySaid: refusal?.code === "task_limit",
 					}),
 					stopNow: true,
 				};

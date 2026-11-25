@@ -26,7 +26,13 @@ import {
 	taskLimitUsd,
 	taskLimitWords,
 } from "../src/core/relay-credits/limits.js";
-import { higherLimit, planTaskLimitUsd, relayTaskLimit, spendLimitStop } from "../src/core/relay-credits/task-limit.js";
+import {
+	higherLimit,
+	limitStopFor,
+	planTaskLimitUsd,
+	relayTaskLimit,
+	spendLimitStop,
+} from "../src/core/relay-credits/task-limit.js";
 import { relayTaskHeaders, relayTaskKey } from "../src/core/relay-models/registry.js";
 import { taskViewFromRecords } from "../src/core/tasks/from-records.js";
 import { statusMoneyWords } from "../src/modes/interactive/relay-spend-status.js";
@@ -609,5 +615,24 @@ describe("a Free task on Relay's models", () => {
 		expect(task?.stop).toMatchObject({ kind: "out-of-credits", next: `relay topup && relay retry ${task?.id}` });
 		expect(task?.stop?.cause).toContain("Credits refill on Dec 17.");
 		expect(git(repo, "ls-tree", "-r", "--name-only", task?.branch ?? "")).toContain("first.txt");
+	});
+});
+
+describe("which limit stopped a try (25 Nov 2026)", () => {
+	const base = { taskId: "t0001", branch: "relay/t0001-relay", plan: "pro" as const };
+	it("names this run's cap when that is what stopped it, never the task's larger limit", () => {
+		const stop = limitStopFor({ ...base, spent: 0.47, tryLimit: 0.47, taskLimit: 5, gatewaySaid: false });
+		expect(stop.cause).toContain("It used the $0.47 this run of the queue could spend on it");
+		expect(stop.cause).not.toContain("$5.00");
+		expect(stop.kind).toBeUndefined();
+		expect(stop.next).toBe("relay retry t0001");
+	});
+	it("names the task's limit when it was reached, or when the gateway said so", () => {
+		expect(limitStopFor({ ...base, spent: 5, tryLimit: 5, taskLimit: 5, gatewaySaid: false }).kind).toBe(
+			"spend-limit",
+		);
+		const said = limitStopFor({ ...base, spent: 0.2, tryLimit: 0.47, taskLimit: 5, gatewaySaid: true });
+		expect(said.kind).toBe("spend-limit");
+		expect(said.cause).toContain("$5.00");
 	});
 });

@@ -122,6 +122,50 @@ export function spendLimitStop(input: {
 	};
 }
 
+/**
+ * The stop for a try that used what this run of the queue let it spend (`relay queue run --spend-cap`), when that is lower
+ * than the task's own limit (25 Nov 2026: it was told as "It reached its $5.00 spend limit … after $0.47", naming the
+ * task's limit while the run's cap was what stopped it). No spend-limit keys: raising the task's limit would not help.
+ */
+export function runCapStop(input: { taskId: string; branch: string; spent: number; limit: number }): TaskStop {
+	const spent = Math.max(input.spent, 0);
+	return {
+		cause: `It used the ${usd(input.limit)} this run of the queue could spend on it (${usd(spent)} spent; ${APP_NAME} queue run --spend-cap). Nothing past that was charged, and its work is kept on ${input.branch}. Run the queue again with a higher --spend-cap to go on.`,
+		whose: "you",
+		next: `${APP_NAME} retry ${input.taskId}`,
+		branch: input.branch,
+	};
+}
+
+/**
+ * Which limit stopped a try on Relay's models, and its stop: the gateway's task limit or the task's own limit when it was
+ * reached, else this run's cap when that is lower (`runCapStop`).
+ */
+export function limitStopFor(input: {
+	taskId: string;
+	branch: string;
+	plan: RelayPlanName;
+	spent: number;
+	/** The limit this try was held to: the task's, or less when the run's cap left less. */
+	tryLimit: number;
+	/** The task's own limit (the plan's, or the person's for this task). */
+	taskLimit: number;
+	/** The gateway said the task reached its limit. */
+	gatewaySaid: boolean;
+}): TaskStop {
+	const taskWide = Math.max(input.tryLimit, input.taskLimit);
+	const byThisRun = !input.gatewaySaid && input.tryLimit < taskWide && input.spent < taskWide;
+	return byThisRun
+		? runCapStop({ taskId: input.taskId, branch: input.branch, spent: input.spent, limit: input.tryLimit })
+		: spendLimitStop({
+				taskId: input.taskId,
+				branch: input.branch,
+				spent: input.spent,
+				limit: taskWide,
+				plan: input.plan,
+			});
+}
+
 /** The stop for a task whose credits ran out while it worked: nothing charged past zero, the work kept. */
 export function outOfCreditsStop(input: {
 	taskId: string;

@@ -30,7 +30,7 @@ function git(cwd: string, ...args: string[]): string {
 	return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 }
 
-/** What the gateway answered in the live run: a body the client could not read. */
+/** What the gateway answered in the live run: a 500 the client could not read (read as a service error since 25 Nov). */
 const UNREADABLE = {
 	kind: "error" as const,
 	status: 500,
@@ -154,9 +154,9 @@ describe("a queued task whose model calls keep failing", () => {
 		expect(gateway.requests.filter((request) => request.slug).length).toBeGreaterThan(3);
 		const failing = readRunEvents(stateDir).filter((event) => event.type === "models.failing");
 		expect(failing).toHaveLength(1);
-		expect(failing[0]).toMatchObject({ who: "Relay's models", reason: "unreadable answers" });
+		expect(failing[0]).toMatchObject({ who: "Relay's models", reason: "server errors" });
 		expect(logLinesOfRecords(readRunEvents(stateDir), task.id).map((line) => line.text)).toContain(
-			"Relay's models aren't answering (unreadable answers) · trying again",
+			"Relay's models aren't answering (server errors) · trying again",
 		);
 		expect(said.filter(Boolean)).toHaveLength(1);
 		// Stopped, final: not tried again, with rewrite 8's cause and one next step.
@@ -165,12 +165,12 @@ describe("a queued task whose model calls keep failing", () => {
 		expect(task.stop).toMatchObject({ kind: "provider", next: `relay retry ${task.slug}` });
 		expect(task.stop?.branch).toBeUndefined();
 		expect(task.stop?.cause).toBe(
-			"Relay's models kept failing (unreadable answers) for 1 minute. Nothing was charged for the failed calls.",
+			"Relay's models kept failing (server errors) for 1 minute. Nothing was charged for the failed calls.",
 		);
 		expect(lines).toEqual([
 			"● Working: Make slug() drop punctuation",
 			"○ Waiting: Relay's models aren't answering · trying again",
-			"✗ Make slug() drop punctuation · not done: Relay's models kept failing (unreadable answers) for 1 minute. Nothing was charged for the failed calls.",
+			"✗ Make slug() drop punctuation · not done: Relay's models kept failing (server errors) for 1 minute. Nothing was charged for the failed calls.",
 			`  Nothing was changed; main is untouched. → relay retry ${task.slug}`,
 		]);
 	});
@@ -183,7 +183,7 @@ describe("a queued task whose model calls keep failing", () => {
 
 		await run(said, 60_000, lines);
 
-		expect(said).toEqual([{ who: "Relay's models", reason: "unreadable answers" }, undefined]);
+		expect(said).toEqual([{ who: "Relay's models", reason: "server errors" }, undefined]);
 		const types = readRunEvents(stateDir)
 			.map((event) => event.type)
 			.filter((type) => type.startsWith("models."));
@@ -215,7 +215,7 @@ describe("relay status while the calls fail", () => {
 	it("shows the task waiting, then working again once a call answers", () => {
 		const failing = [
 			entry(1, { kind: "state", state: "running" }),
-			entry(2, { kind: "models-failing", who: "Relay's models", reason: "unreadable answers" }),
+			entry(2, { kind: "models-failing", who: "Relay's models", reason: "server errors" }),
 		];
 		const waiting = reduceTaskEvents(seed, taskEventsOfLog(failing));
 		expect(waiting).toMatchObject({ phase: "models-failing", modelsDown: { who: "Relay's models" } });

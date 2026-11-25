@@ -46,6 +46,8 @@ const UNREADABLE_ANSWER = /JSON Parse error|Unexpected (?:token|identifier|end o
  */
 export function providerTroubleReason(message: AssistantMessage): string {
 	const failure = message.diagnostics?.find((diagnostic) => diagnostic.type === "provider_stream_failure")?.details;
+	// Relay's service itself failed (a 5xx that is not one of its answers; 25 Nov 2026).
+	if (failure?.providerErrorType === "relay:service_error") return "server errors";
 	if (failure?.kind === "malformed_response" || UNREADABLE_ANSWER.test(message.errorMessage ?? "")) {
 		return "unreadable answers";
 	}
