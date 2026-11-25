@@ -175,7 +175,10 @@ describe("a queued task whose model calls keep failing", () => {
 		]);
 	});
 
-	it("says the task works again once a call answers, and the streak goes on no longer", async () => {
+	// Its run may take up to 60 s (below); under the full suite's load it needs more than the default 30 s test timeout.
+	it("says the task works again once a call answers, and the streak goes on no longer", {
+		timeout: 90_000,
+	}, async () => {
 		gateway.answer = (_slug, nth) => (nth < 3 ? UNREADABLE : { kind: "text", text: "Done." });
 		await store.addTask({ title: "Make slug() drop punctuation", brief: "Make slug() drop punctuation" });
 		const said: Array<ModelsTrouble | undefined> = [];
