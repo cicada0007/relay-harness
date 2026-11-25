@@ -10,6 +10,7 @@
  */
 
 import { APP_NAME } from "../config.js";
+import { planSharesShortWords, planUsageShortWords } from "../core/plan-usage/words.js";
 import {
 	type ArmView,
 	type PlanProvider,
@@ -89,24 +90,21 @@ export function durationWords(ms: number): string {
 	return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 
-/** "claude 9% · codex 11% of 5h", from what each agent used of its plan's 5-hour window. Empty when none is known. */
+/** "Claude 9% · ChatGPT 11% of 5h", from what each agent used of its plan's 5-hour window. Empty when none is known. */
 export function usageWords(arms: readonly ArmView[]): string {
-	const used = arms.filter((arm) => arm.usage5hPct !== undefined).map((arm) => `${arm.name} ${arm.usage5hPct}%`);
-	return used.length > 0 ? `${used.join(" · ")} of 5h` : "";
+	return planSharesShortWords(
+		arms
+			.filter((arm) => arm.usage5hPct !== undefined)
+			.map((arm) => [arm.plan?.provider ?? arm.name, arm.usage5hPct ?? 0] as const),
+	);
 }
 
-/** The status line's right side (M03): "claude 5h 44% · wk 54%  │  codex 5h 29% · wk 32%". */
+/** The status line's right side (§1.7, §6): "Claude 44% of 5h · ChatGPT 29% of 5h". */
 export function planUsageLine(usage: readonly PlanUsage[]): string {
 	return usage
-		.map((plan) => {
-			const parts = [
-				...(plan.fiveHourPct === undefined ? [] : [`5h ${Math.round(plan.fiveHourPct)}%`]),
-				...(plan.weekPct === undefined ? [] : [`wk ${Math.round(plan.weekPct)}%`]),
-			];
-			return parts.length > 0 ? `${plan.provider} ${parts.join(" · ")}` : "";
-		})
-		.filter((line) => line !== "")
-		.join("  │  ");
+		.map((plan) => planUsageShortWords(plan.provider, plan.fiveHourPct, plan.weekPct))
+		.filter((line): line is string => line !== undefined)
+		.join(" · ");
 }
 
 /** One task as a board row: its glyph, name, title, agents, what is happening, and the command that moves it on. */

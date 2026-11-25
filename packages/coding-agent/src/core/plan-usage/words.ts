@@ -64,25 +64,53 @@ export function listPriceWords(usd: number): string {
 
 /* ── plan share (Claude and ChatGPT plans) ────────────────────────────────── */
 
-/** "Claude" or "ChatGPT": the plan's own name for a plan provider ("claude", "codex"); else the name as given. */
+/**
+ * "Claude" or "ChatGPT": the plan's own name for a plan provider ("claude", "codex"); any other agent keeps its own name,
+ * capitalised ("gemini" → "Gemini").
+ */
 export function planName(provider: string): string {
 	if (provider === "claude" || provider === "claude-plan") return "Claude";
 	if (provider === "codex" || provider === "openai-codex") return "ChatGPT";
-	return provider;
+	return provider.charAt(0).toUpperCase() + provider.slice(1);
 }
 
-function pctWords(pct: number): string {
-	return `${Math.round(Math.max(0, pct))}%`;
+/**
+ * How a share is said: `about` for an estimate before the work ("~10%"), `underOne` to say a share under 1% as
+ * "under 1%" rather than "0%" (a read that used a little).
+ */
+export interface ShareOptions {
+	about?: boolean;
+	underOne?: boolean;
 }
 
-/** "12% of your Claude 5-hour window". */
-export function planShareWords(provider: string, pct: number): string {
-	return `${pctWords(pct)} of your ${planName(provider)} 5-hour window`;
+function pctWords(pct: number, options: ShareOptions = {}): string {
+	if (options.underOne && pct < 1) return "under 1%";
+	const words = `${Math.round(Math.max(0, pct))}%`;
+	return options.about ? `~${words}` : words;
 }
 
-/** "Claude 12% of 5h": the short form, for the status line and rows. */
-export function planShareShortWords(provider: string, pct: number): string {
-	return `${planName(provider)} ${pctWords(pct)} of 5h`;
+/** "12% of your Claude 5-hour window"; an estimate "~10% of your Claude 5-hour window". */
+export function planShareWords(provider: string, pct: number, options?: ShareOptions): string {
+	return `${pctWords(pct, options)} of your ${planName(provider)} 5-hour window`;
+}
+
+/** "Claude 12% of 5h": the short form, for the status line and rows; an estimate "Claude ~10% of 5h". */
+export function planShareShortWords(provider: string, pct: number, options?: ShareOptions): string {
+	return `${planName(provider)} ${pctWords(pct, options)} of 5h`;
+}
+
+/** "~15% of 5h": the short form where the row already names the plan, or before one is chosen. */
+export function windowShareShortWords(pct: number, options?: ShareOptions): string {
+	return `${pctWords(pct, options)} of 5h`;
+}
+
+/** "Claude 8% · ChatGPT 5% of 5h": the short form for several plans, "of 5h" said once. Empty when none is known. */
+export function planSharesShortWords(
+	shares: ReadonlyArray<readonly [provider: string, pct: number]>,
+	options?: ShareOptions,
+): string {
+	if (shares.length === 0) return "";
+	return `${shares.map(([provider, pct]) => `${planName(provider)} ${pctWords(pct, options)}`).join(" · ")} of 5h`;
 }
 
 /**
@@ -91,6 +119,25 @@ export function planShareShortWords(provider: string, pct: number): string {
  */
 export function planWeekShortWords(provider: string, pct: number): string {
 	return `${planName(provider)} ${pctWords(pct)} of the week`;
+}
+
+/** Whether the week is what is running out: 80% or more, and above the 5-hour window's share. */
+export function weekRunsOut(fiveHourPct: number | undefined, weekPct: number | undefined): boolean {
+	return weekPct !== undefined && weekPct >= 80 && (fiveHourPct === undefined || weekPct > fiveHourPct);
+}
+
+/**
+ * One plan's reading in the short form, as the status line says it: "Claude 12% of 5h", or "Claude 86% of the week"
+ * when the week is what is running out. Undefined with no reading.
+ */
+export function planUsageShortWords(
+	provider: string,
+	fiveHourPct: number | undefined,
+	weekPct: number | undefined,
+): string | undefined {
+	if (weekRunsOut(fiveHourPct, weekPct)) return planWeekShortWords(provider, weekPct ?? 0);
+	if (fiveHourPct !== undefined) return planShareShortWords(provider, fiveHourPct);
+	return weekPct === undefined ? undefined : planWeekShortWords(provider, weekPct);
 }
 
 /** "a task pauses at 25% of a 5-hour window". */

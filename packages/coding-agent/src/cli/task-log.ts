@@ -9,6 +9,7 @@
 
 import { tryWord } from "@relay/supervisor";
 import type { HarnessId } from "../core/meta/types.js";
+import { windowShareShortWords } from "../core/plan-usage/words.js";
 import { armName, type LoggedTaskEvent, modelId } from "../core/tasks/from-records.js";
 import type { ProofCheck, TaskEvent, TaskPhase, TaskState } from "../core/tasks/view.js";
 
@@ -61,8 +62,8 @@ export function logLinesOfEvents(events: readonly TaskEvent[]): TaskLogLine[] {
 				return [line(`plan ${event.step.index}/${event.step.of} · ${event.step.text}`, event.arm)];
 			case "arm.usage": {
 				const parts = [
-					...(event.tokens === undefined ? [] : [`${tokenWords(event.tokens)} tok`]),
-					...(event.usage5hPct === undefined ? [] : [`${event.usage5hPct}% of 5h`]),
+					...(event.tokens === undefined ? [] : [`${tokenWords(event.tokens)} tokens`]),
+					...(event.usage5hPct === undefined ? [] : [windowShareShortWords(event.usage5hPct)]),
 				];
 				return parts.length > 0 ? [line(parts.join(" · "), event.arm)] : [];
 			}

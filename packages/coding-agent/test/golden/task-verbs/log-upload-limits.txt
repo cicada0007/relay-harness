@@ -4,7 +4,7 @@ upload-limits  Per-user rate limit on POST /api/upload · proven · 25 lines
 09:14:00  codex   started · gpt-6.1-sol · sandbox a
 09:14:00  claude  started · opus-5.5 · sandbox b
 09:18:00  codex   plan 4/6 · running the API tests for R1–R3
-09:18:12  codex   31.2k tok · 4% of 5h
+09:18:12  codex   31.2k tokens · 4% of 5h
 09:21:00  claude  asks: Can I run pnpm add -D ioredis-mock?
 09:21:00  relay   needs your answer
 09:21:02  codex   said done · not verified yet · 4 files +74 −2

@@ -1,7 +1,7 @@
 scriptonia · 1 running
 
 Running
-  ⠹ upload-limits  Per-user rate limit on POST /…  codex · claude  Working 4m 12s · 2 agents · codex 4% · claude 5% of 5h
+  ⠹ upload-limits  Per-user rate limit on POST /…  codex · claude  Working 4m 12s · 2 agents · ChatGPT 4% · Claude 5% of 5h
 
 Queued
   ○ #219           Dark mode flicker                               queued · from GitHub

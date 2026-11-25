@@ -57,6 +57,12 @@ import { taskRef } from "../../../cli/task-words.js";
 import { APP_NAME, getAgentDir } from "../../../config.js";
 import { RUNNABLE_FILE } from "../../../core/meta/understand/snapshot.js";
 import { PLAN_TASK_SHARE_PCT } from "../../../core/plan-usage/budget.js";
+import {
+	planName,
+	planShareShortWords,
+	planSharesShortWords,
+	planTaskRuleShortWords,
+} from "../../../core/plan-usage/words.js";
 import { taskEventsOfLog } from "../../../core/tasks/log.js";
 import { reduceTaskEvents } from "../../../core/tasks/reduce.js";
 import type { ArmView, PlanProvider, TaskView } from "../../../core/tasks/view.js";
@@ -64,7 +70,7 @@ import { theme } from "../theme/theme.js";
 import { ArmTranscript } from "./arm-transcript.js";
 import { rule } from "./card-frame.js";
 import { type ChatSurface, type ChatSurfaceHost, type ChatSurfacePart, LIVE_REGION_MAX_ROWS } from "./chat-surface.js";
-import { CHECKING_WORK, endingWords, PAUSE_RULE_SHORT, planName, sharesShort } from "./loop-words.js";
+import { CHECKING_WORK, endingWords } from "./loop-words.js";
 import { withOverlayVerbs } from "./overlays-part.js";
 import { baseBranchOf, machineKind, RaceBlock, raceBlocksAt } from "./race-block.js";
 import { type AgentItem, agentRows, editSize, isTestFile, liveWord, pathList } from "./race-rows.js";
@@ -824,7 +830,7 @@ export class ArmBlocks implements Component {
 		const glyph = runningGlyph(this.tick, { offset });
 		const elapsed = view.times.startedAt === undefined ? "" : formatElapsed(now - view.times.startedAt);
 		const shares = providerShares(task);
-		const usage = sharesShort(shares);
+		const usage = planSharesShortWords(shares);
 		const head = theme.fg("working", `${glyph} Working on ${view.name} · ${count} agent${count === 1 ? "" : "s"}`);
 		const tail = [elapsed, usage, "esc to interrupt"].filter(Boolean).join(" · ");
 		return cutTo(`${head} ${theme.fg("muted", tail)}`, width);
@@ -840,7 +846,7 @@ export class ArmBlocks implements Component {
 			: theme.fg("text", runningGlyph(this.tick, { offset }));
 		const elapsed = view.times.startedAt === undefined ? "" : ` ${formatElapsed(now - view.times.startedAt)}`;
 		const word = view.state === "needs-answer" ? "Working · a question waits" : "Working";
-		const shares = sharesShort(providerShares(task));
+		const shares = planSharesShortWords(providerShares(task));
 		const parts: string[] = [];
 		if (racing(task)) {
 			parts.push(`${task.arms.length} agent${task.arms.length === 1 ? "" : "s"}`);
@@ -849,7 +855,7 @@ export class ArmBlocks implements Component {
 			// Token counts only on request (§1.6): ctrl+o's transcript has them.
 			if (shares) parts.push(shares);
 			parts.push("esc to interrupt");
-			if (task.arms.some(({ arm }) => arm.plan)) parts.push(PAUSE_RULE_SHORT);
+			if (task.arms.some(({ arm }) => arm.plan)) parts.push(planTaskRuleShortWords());
 		}
 		const head = `${theme.bold(theme.fg("text", view.name))}  ${glyph} ${theme.fg("text", `${word}${elapsed}`)}`;
 		let tail = parts;
@@ -1013,7 +1019,7 @@ export function stopWords(activity: ArmActivity): string {
 	const { arm } = activity;
 	const used = arm.usage5hPct === undefined ? undefined : Math.round(arm.usage5hPct);
 	const parts: string[] = [];
-	if (used !== undefined) parts.push(`${planName(arm.plan?.provider ?? arm.name)} ${used}% of 5h`);
+	if (used !== undefined) parts.push(planShareShortWords(arm.plan?.provider ?? arm.name, used));
 	if (saidDone(activity)) {
 		parts.push(CHECKING_WORK);
 		return parts.join(" · ");

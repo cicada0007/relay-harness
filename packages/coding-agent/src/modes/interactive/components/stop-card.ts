@@ -25,6 +25,13 @@ import { taskRef } from "../../../cli/task-words.js";
 import { APP_NAME } from "../../../config.js";
 import { providerBlocker } from "../../../core/counts/codes.js";
 import { getNotifyHub, type NotifyResult, type TaskTransition } from "../../../core/notify/index.js";
+import {
+	limitUsdWords,
+	planShareShortWords,
+	planSharesShortWords,
+	planShareWords,
+	planTaskRuleShortWords,
+} from "../../../core/plan-usage/words.js";
 import { PLAN_LABELS } from "../../../core/relay-account/plan.js";
 import { isNoTaskLimit } from "../../../core/relay-credits/limits.js";
 import type { ArmView, ProviderRetry, TaskView } from "../../../core/tasks/view.js";
@@ -38,7 +45,6 @@ import {
 	files,
 	labelled,
 	pad,
-	planWord,
 	taskTook,
 } from "./card-frame.js";
 import {
@@ -51,7 +57,7 @@ import {
 	stepsOfCommand,
 } from "./chat-card.js";
 import type { ChatSurfaceHost } from "./chat-surface.js";
-import { endingWords, PAUSE_RULE_SHORT, shareLong, sharesShort } from "./loop-words.js";
+import { endingWords } from "./loop-words.js";
 import { projectChecks } from "./proven-card.js";
 
 /** Values in the flat card fold at this measure, as T15 draws its Cause. */
@@ -67,7 +73,9 @@ export function setStopBell(bell: typeof bellOf): void {
 
 /** "Claude 8% · ChatGPT 7% of 5h" (§6's short form): what the task used of each plan. */
 export function usedWords(arms: readonly ArmView[]): string {
-	return sharesShort(byUsage(arms).map((arm) => [arm.plan?.provider ?? arm.name, arm.usage5hPct ?? 0] as const));
+	return planSharesShortWords(
+		byUsage(arms).map((arm) => [arm.plan?.provider ?? arm.name, arm.usage5hPct ?? 0] as const),
+	);
 }
 
 /** Where the work is kept, and that main is untouched (rewrite 8): one sentence. */
@@ -135,7 +143,7 @@ export function creditStop(view: TaskView): "spend-limit" | "out-of-credits" | u
 /** The limit a spend-limit stop goes on with, from its `next` (`relay retry t0003 --limit 1.50`), when it raises one. */
 function raisedLimit(view: TaskView): string | undefined {
 	const found = /--limit\s+\$?(\d+(?:\.\d+)?)/u.exec(view.stop?.next ?? "");
-	return found ? `$${Number(found[1]).toFixed(2)}` : undefined;
+	return found ? limitUsdWords(Number(found[1])) : undefined;
 }
 
 /** The try-again choice's words: a plan's window for a plan's task, the credits for a task on Relay's models. */
@@ -146,19 +154,17 @@ function againWords(view: TaskView, missing: string | undefined): { label: strin
 	if (credits === "spend-limit") {
 		const limit = raisedLimit(view);
 		return limit
-			? { label: `Go on with a ${limit} limit`, detail: `on your Relay credits · ${limit} a task from now on` }
+			? { label: `Go on with a ${limit} limit`, detail: `on your Relay credits · a ${limit} limit for this task` }
 			: { label: "Go on", detail: "on your Relay credits, from where it stopped" };
 	}
 	return {
 		label: missing ? `Install ${missing} and try again` : "Try again with what failed",
-		detail: PAUSE_RULE_SHORT,
+		detail: planTaskRuleShortWords(),
 	};
 }
 
-/** "$5", "$0.50": a limit as the stop's keys say it. */
-function shortDollars(usd: number): string {
-	return Number.isInteger(usd) ? `$${usd}` : `$${usd.toFixed(2)}`;
-}
+/** "$5", "$0.50": a limit as the stop's keys say it (§6's money words). */
+const shortDollars = limitUsdWords;
 
 /**
  * A stop at the task's spend limit on Relay's models (23 Nov 2026): one row of keys at every width, each one key.
@@ -269,7 +275,7 @@ function costWords(view: TaskView): string | undefined {
 			: `${estimate.setupMin === undefined ? "" : "then "}~${estimate.runMin} min`,
 		estimate.pct === undefined || !estimate.provider
 			? undefined
-			: `${planWord(estimate.provider)} ~${estimate.pct}% of 5h`,
+			: planShareShortWords(estimate.provider, estimate.pct, { about: true }),
 	]
 		.filter((word): word is string => !!word)
 		.join(" · ");
@@ -613,7 +619,7 @@ export class StopCard extends ChatCard {
 		const branch = this.closest() ?? view.branch;
 		field("Kept", theme.fg("text", `${stop?.kept ?? "the work"} on ${branch} · main is untouched`));
 		const arm = view.arms.find((each) => each.usage5hPct !== undefined && each.plan);
-		if (arm?.plan) field("Used", theme.fg("text", shareLong(arm.plan.provider, arm.usage5hPct ?? 0)));
+		if (arm?.plan) field("Used", theme.fg("text", planShareWords(arm.plan.provider, arm.usage5hPct ?? 0)));
 		if (stop?.package) {
 			field(
 				"Package",

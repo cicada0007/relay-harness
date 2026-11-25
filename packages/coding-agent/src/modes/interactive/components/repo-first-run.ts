@@ -23,7 +23,7 @@
  */
 
 import { APP_NAME } from "../../../config.js";
-import { PLAN_TASK_SHARE_PCT } from "../../../core/plan-usage/budget.js";
+import { planTaskRuleWords } from "../../../core/plan-usage/words.js";
 import { RELAY_CONFIG_FILE } from "../onboarding-prefs.js";
 import { type MissingTool, missingToolLine } from "../onboarding-repo.js";
 import { ink, rewrap, type ScreenAgent } from "./repo-screen-parts.js";
@@ -175,7 +175,7 @@ function aiRows(data: RepoFirstRunData): string[] {
 	const working = data.agents.filter((agent) => agent.installed && agent.signedIn);
 	return [
 		row("AI", ink.text(working.map(agentWords).join(" · "))),
-		under(ink.dim(`a task pauses at ${PLAN_TASK_SHARE_PCT}% of a 5-hour window · no API keys, no API bill`)),
+		under(ink.dim(`${planTaskRuleWords()} · no API keys, no API bill`)),
 	];
 }
 

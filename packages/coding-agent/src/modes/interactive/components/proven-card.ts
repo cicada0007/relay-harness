@@ -33,6 +33,7 @@
 import { runningGlyph } from "@relay/tui";
 import { taskRef } from "../../../cli/task-words.js";
 import { APP_NAME } from "../../../config.js";
+import { planShareShortWords, planSharesShortWords, planShareWords } from "../../../core/plan-usage/words.js";
 import type { ArmView, ProofCheck, TaskView } from "../../../core/tasks/view.js";
 import { shortModelName } from "../onboarding-agents.js";
 import { theme } from "../theme/theme.js";
@@ -50,7 +51,7 @@ import {
 	took,
 } from "./card-frame.js";
 import { type CardChoice, type CardContext, type CardMenu, ChatCard, clockWords, cutCells } from "./chat-card.js";
-import { doneWords, endingWords, shareLong, shareShort, sharesShort } from "./loop-words.js";
+import { doneWords, endingWords } from "./loop-words.js";
 
 /** The check that proves a requirement: by its `requirement`, else by its name. */
 export function requirementCheck(checks: readonly ProofCheck[], id: string): ProofCheck | undefined {
@@ -90,7 +91,7 @@ function pickedArm(view: TaskView): ArmView | undefined {
 function usedWords(view: TaskView): string | undefined {
 	const picked = pickedArm(view);
 	const arms = [...view.arms].sort((left, right) => Number(right === picked) - Number(left === picked));
-	const used = sharesShort(
+	const used = planSharesShortWords(
 		arms
 			.filter((arm) => arm.usage5hPct !== undefined)
 			.map((arm) => [arm.plan?.provider ?? arm.name, arm.usage5hPct ?? 0] as const),
@@ -362,7 +363,7 @@ export class ProvenCard extends ChatCard {
 			proof?.by ? `by ${proof.by}${picked ? ` on ${shortModelName(picked.model)}` : ""}` : undefined,
 			view.times.startedAt === undefined ? undefined : taskTook(view, context.now),
 			picked?.usage5hPct !== undefined && picked.plan
-				? shareLong(picked.plan.provider, picked.usage5hPct)
+				? planShareWords(picked.plan.provider, picked.usage5hPct)
 				: undefined,
 		].filter((word): word is string => !!word);
 		const lines = [
@@ -454,7 +455,9 @@ export class ProvenCard extends ChatCard {
 			: [
 					// Another try passing first is not a failure (H5): "stopped when codex passed".
 					ended?.ending === "superseded" ? endingWords(ended.ending, view.proof?.by) : ended?.why,
-					arm.usage5hPct === undefined ? undefined : shareShort(arm.plan?.provider ?? arm.name, arm.usage5hPct),
+					arm.usage5hPct === undefined
+						? undefined
+						: planShareShortWords(arm.plan?.provider ?? arm.name, arm.usage5hPct),
 					arm.branch ? `kept on ${arm.branch}` : undefined,
 				];
 		return `  ${theme.fg("text", pad(arm.name, 15))}${theme.fg("muted", `${said} → `)}${verdict}${theme.fg(

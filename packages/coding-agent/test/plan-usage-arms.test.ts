@@ -250,7 +250,7 @@ describe("arms on the person's plan (D-107)", () => {
 		expect(armRows([attempt!], null)[0]?.usage5hPct).toBe(30);
 		expect(attempt?.diff).toContain("+++ b/claude.txt");
 		expect(lines).toContain(
-			"t0001 arm a1 (Claude Code) is stopped: the task used 30% of your Claude plan's 5-hour window, its 25% share",
+			"t0001 arm a1 (Claude Code) is stopped: the task used 30% of your Claude 5-hour window, and a task pauses at 25% of a 5-hour window",
 		);
 		expect(store.latest("claude")?.fiveHourPct).toBe(40);
 	});
@@ -263,7 +263,7 @@ describe("arms on the person's plan (D-107)", () => {
 			plan([arm("a1", "claude-code")]),
 		);
 		expect(attempt?.ending).toBe("stopped-at-budget");
-		expect(attempt?.error).toBe("your Claude plan's week is at 85%, and Relay keeps the last 20% for you");
+		expect(attempt?.error).toBe("your Claude plan's week is at 85%, and Relay keeps 20% of each week for you");
 		expect(existsSync(join(home, "claude-plan-prompts.jsonl"))).toBe(false);
 	});
 

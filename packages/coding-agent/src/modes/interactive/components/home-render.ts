@@ -32,19 +32,18 @@
 
 import { runningGlyph, STALLED_GLYPH, truncateToWidth, visibleWidth } from "@relay/tui";
 import { durationWords } from "../../../cli/task-words.js";
+import {
+	planName,
+	planShareShortWords,
+	planSharesShortWords,
+	planTaskRuleShortWords,
+	windowShareShortWords,
+} from "../../../core/plan-usage/words.js";
 import type { FinishedTask } from "../../../core/tasks/finished.js";
 import type { ArmView, PlanProvider, TaskView } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
 import { type HeaderAgent, homeRelative, shortVersion } from "./chat-header.js";
-import {
-	CHECKING_WORK,
-	checkedWords,
-	endingWords,
-	PAUSE_RULE_SHORT,
-	planName,
-	STATE_WORDS,
-	sharesShort,
-} from "./loop-words.js";
+import { CHECKING_WORK, checkedWords, endingWords, STATE_WORDS } from "./loop-words.js";
 
 /** At this width and above, rows carry their keys and running agents' own rows (T04); below, T23's narrow rows. */
 export const HOME_WIDE = 100;
@@ -134,7 +133,7 @@ function pickedArm(view: TaskView): ArmView | undefined {
 /** "Claude 8% · ChatGPT 5% of 5h" (§6's short form, at every width); "" when no share is known. */
 function shares(arms: readonly ArmView[]): string {
 	// By provider, so the same task always says them in the same order: claude, then codex.
-	return sharesShort(
+	return planSharesShortWords(
 		[...arms]
 			.sort((left, right) => (left.plan?.provider ?? left.name).localeCompare(right.plan?.provider ?? right.name))
 			.filter((arm) => arm.usage5hPct !== undefined)
@@ -364,7 +363,7 @@ export function wideRow(view: TaskView, options: RowOptions): string[] {
 		const share =
 			asking?.usage5hPct === undefined
 				? ""
-				: ` · ${planName(asking.plan?.provider ?? asking.name)} ${asking.usage5hPct}% of 5h`;
+				: ` · ${planShareShortWords(asking.plan?.provider ?? asking.name, asking.usage5hPct)}`;
 		if (ago || share) {
 			const asked = `asked${ago}${share}`;
 			lines.push(cutTo(`${" ".repeat(4 + LABEL_COLUMN)}${paint.quiet(asked)}`, width));
@@ -640,7 +639,7 @@ export interface HomeSuggestion {
 	difficulty?: string;
 	/** How many agents it would start, when Relay knows. */
 	agents?: number;
-	/** Share of a 5-hour window it would take, when Relay knows ("~15% of a 5h window"). */
+	/** Share of a 5-hour window it would take, when Relay knows ("~15% of 5h"). */
 	windowPct?: number;
 	/** What goes in the prompt when the person picks it. */
 	prompt: string;
@@ -662,7 +661,7 @@ export function emptyLines(suggestions: readonly HomeSuggestion[], width: number
 		const known = [
 			suggestion.difficulty ? padTo(suggestion.difficulty, 9) : "",
 			suggestion.agents === undefined ? "" : padTo(agentsWords(suggestion.agents), 11),
-			suggestion.windowPct === undefined ? "" : `~${suggestion.windowPct}% of a 5h window`,
+			suggestion.windowPct === undefined ? "" : windowShareShortWords(suggestion.windowPct, { about: true }),
 		].join("");
 		const head = `  ${index + 1}  ${padTo(cutTo(suggestion.source, 9), 10)}${padTo(cutTo(suggestion.where, 21), 22)}`;
 		const titleRoom = known ? 47 : width - visibleWidth(head) - 1;
@@ -781,7 +780,7 @@ export function welcomeLines(
 		left.push(centred(paint.quiet(plain), plain));
 	}
 	if (data.agents.some((agent) => agent.ready && agent.plan)) {
-		const share = `a task ${PAUSE_RULE_SHORT}`;
+		const share = `a task ${planTaskRuleShortWords()}`;
 		left.push(centred(paint.quiet(share), share));
 	}
 	const where = homeRelative(data.cwd);

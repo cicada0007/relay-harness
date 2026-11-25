@@ -491,12 +491,7 @@ export function configLines(text: string | undefined, facts: ConfigFacts | undef
 		blank(),
 		heading(r(`BUDGETS${now}`, "dim")),
 		{
-			...labelled(
-				"per task",
-				r("up to "),
-				r(`${share}%`, "white"),
-				r(" of a 5-hour window per agent, then it pauses"),
-			),
+			...labelled("per task", r("a task pauses at "), r(`${share}%`, "white"), r(" of a 5-hour window")),
 			items: [{ kind: "number", section: "budget", key: "task_five_hour_pct", value: share }],
 		},
 		{

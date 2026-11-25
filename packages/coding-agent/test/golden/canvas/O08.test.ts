@@ -43,10 +43,15 @@ function designExceptions() {
 			if (row === 10 || row === 15) return { row, instead: null, decision: "board" as const };
 			// Decision 11: no phone until phone push is built: no pairing code, no QR, no phone choice or line.
 			if (row === 21 || row === 22) return { row, instead: null, decision: 11 as const };
+			// Decision 28 (TUI craft spec §6, 25 Nov 2026): the plan's rule and the weekly reserve in their one wording.
+			if (text.includes("a task may use up to"))
+				return { row, instead: "  Budget    a task pauses at 25% of a 5-hour window", decision: 28 as const };
+			if (text.includes("of each weekly limit for your own work"))
+				return { row, instead: "            Relay keeps 20% of each week for you", decision: 28 as const };
 			return {
 				row,
 				instead: text.slice(0, 98).replace(" ○ phone · Pro, included in your trial", "").replace(/\s+$/u, ""),
 				decision: 11 as const,
 			};
-		}) as Array<{ row: number; instead: string | null; decision: 11 | "board" | "D-119" }>;
+		}) as Array<{ row: number; instead: string | null; decision: 11 | 28 | "board" | "D-119" }>;
 }

@@ -88,7 +88,7 @@ describe("what first run offers", () => {
 		const found = await readFirstTasks(repo, { supervisorHome: join(root, "home"), suggest: suggest(THREE) });
 		expect(found.kind).toBe("suggestions");
 		expect(formatFirstTaskOffer(found)).toEqual([
-			"● Try a small task first   ~6 min · proven by your tests, like every task",
+			"● Try a small task first   ~6 min · checked by your tests, like every task",
 			"Relay read acme-api and found three good starters:",
 			"1. Fix the failing test in test/login.test.ts   ~6 min",
 			"   a TODO note",
@@ -111,9 +111,11 @@ describe("what first run offers", () => {
 		});
 		expect(lines[0]).toBe("✓ Sign in   ✓ Connect agents   ✓ Pick a repo   ● First task   Setup done in 2m 10s");
 		expect(lines[1]).toBe(
-			"● Try a small task first   ~6 min · ~3% of your Claude 5-hour window · proven by your tests, like every task",
+			"● Try a small task first   ~6 min · ~3% of your Claude 5-hour window · checked by your tests, like every task",
 		);
-		expect(lines).toContain("1. Fix the failing test in test/login.test.ts   ~6 min · claude ~3% · codex ~2% of 5h");
+		expect(lines).toContain(
+			"1. Fix the failing test in test/login.test.ts   ~6 min · Claude ~3% · ChatGPT ~2% of 5h",
+		);
 		expect(lines.at(-1)).toBe("new: your plan usage lives here from now on ↘");
 		const codexOnly = formatFirstTaskOffer(found, { agents: ["codex"] });
 		expect(codexOnly[0]).toContain("~2% of your ChatGPT 5-hour window");
@@ -138,7 +140,7 @@ describe("what first run offers", () => {
 		const fresh = await readFirstTasks(empty, { supervisorHome: join(root, "home") });
 		expect(fresh).toMatchObject({ kind: "set-up", git: "none" });
 		expect(formatFirstTaskOffer(fresh)).toEqual([
-			"● Try a small task first   ~10 min · proven by your tests, like every task",
+			"● Try a small task first   ~10 min · checked by your tests, like every task",
 			"This folder is empty. I can start a project in it:",
 			"1. Set up the project so I can test every change   ~10 min",
 			'Or type what you want to build. Picking it shows what "done" means and what it will use, before anything runs.',
@@ -225,8 +227,8 @@ describe("the plan and the receipt", () => {
 			["Here's the plan."],
 			[
 				"Task      Fix the failing test",
-				"Proof     your own checks must pass: npm test, npm run lint",
-				"At most   $25 a task · it works while this terminal is open",
+				"Checks    your own checks must pass: npm test, npm run lint",
+				"Limit     a $25 limit for each task · it works while this terminal is open",
 			],
 			["[Enter] start   [Esc] not now"],
 		]);
@@ -234,8 +236,8 @@ describe("the plan and the receipt", () => {
 			formatFirstTaskPlan({ title: "T", checks: [], setUp: false, name: "acme/api", perTaskUsd: undefined })[1],
 		).toEqual([
 			"Task      T",
-			"Proof     I find how api is tested first, then the change must pass those checks",
-			"At most   up to 25% of a 5-hour window, then it pauses · it works while this terminal is open",
+			"Checks    I find how api is tested first, then the change must pass those checks",
+			"Limit     a task pauses at 25% of a 5-hour window · it works while this terminal is open",
 		]);
 	});
 
@@ -388,7 +390,7 @@ describe("the first task in the chat, worked by the queue's supervisor", () => {
 		await controller.pick("1");
 		await vi.waitFor(() => expect(chat.screen()).toContain("Here's the plan."));
 		expect(chat.screen()).toContain("Task      Fix the failing test in test/login.test.ts");
-		expect(chat.screen()).toContain("At most   $25 a task");
+		expect(chat.screen()).toContain("Limit     a $25 limit for each task");
 		// Nothing has run yet: the task is in the queue, waiting.
 		const identity = await resolveRepoIdentity(repo);
 		const store = new QueueStore(queueDirFor(supervisorHome, identity));

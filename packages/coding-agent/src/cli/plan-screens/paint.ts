@@ -22,6 +22,7 @@
 import { spawnSync } from "node:child_process";
 import { basename } from "node:path";
 import type { PlanUsage } from "../../core/plan-usage/types.js";
+import { planUsageShortWords } from "../../core/plan-usage/words.js";
 import type { Theme, ThemeColor } from "../../modes/interactive/theme/theme.js";
 
 export type Role = "text" | "white" | "dim" | "faint" | "green" | "amber" | "red";
@@ -259,13 +260,12 @@ export function statusLine(
 	}
 }
 
-/** "claude 5h 34% · wk 52%": one provider's plan usage, as the plan meter last read it. */
+/**
+ * "Claude 34% of 5h": one provider's plan usage as the plan meter last read it, in the status line's short form (§6),
+ * or "Claude 86% of the week" when the week is what is running out.
+ */
 export function usageWords(usage: PlanUsage): string | undefined {
-	const parts = [
-		usage.fiveHourPct === undefined ? undefined : `5h ${Math.round(usage.fiveHourPct)}%`,
-		usage.weekPct === undefined ? undefined : `wk ${Math.round(usage.weekPct)}%`,
-	].filter((part) => part !== undefined);
-	return parts.length === 0 ? undefined : `${usage.provider} ${parts.join(" · ")}`;
+	return planUsageShortWords(usage.provider, usage.fiveHourPct, usage.weekPct);
 }
 
 /** The repository and branch the command was run in, for the status line's left side; nothing outside a repository. */

@@ -16,7 +16,7 @@
 
 import { visibleWidth } from "@relay/tui";
 import type { PlanReading } from "./types.js";
-import { cloudTimeLeftWords, cloudTimeShown, durationWords, planShareShortWords, planWeekShortWords } from "./words.js";
+import { cloudTimeLeftWords, cloudTimeShown, planShareShortWords, planWeekShortWords, weekRunsOut } from "./words.js";
 
 /** How a value is drawn: quiet, amber or red, or dim for the words around it. */
 export type MeterRole = "quiet" | "warn" | "alert" | "dim" | "bright";
@@ -55,8 +55,7 @@ export function resetClock(at: number): string {
 
 /** Whether the week is what is running out: 80% or more, and above the 5-hour window's share. */
 function byWeek(values: Values): boolean {
-	const week = values.week;
-	return week !== undefined && week >= 80 && (values.fiveHour === undefined || week > values.fiveHour);
+	return weekRunsOut(values.fiveHour, values.week);
 }
 
 /** The share a plan's row says: its 5-hour window's, or the week's when the week is what is running out. */
@@ -95,11 +94,6 @@ export function formatPlanMeter(
 export interface CloudTime {
 	availableMinutes: number;
 	usedMinutes: number;
-}
-
-/** "9h 12m", "9h", "42m" (R03). */
-export function cloudTimeWords(minutes: number): string {
-	return durationWords(minutes);
 }
 
 /**

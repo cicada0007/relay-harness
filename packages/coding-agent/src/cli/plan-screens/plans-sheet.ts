@@ -31,6 +31,7 @@
 
 import { APP_NAME } from "../../config.js";
 import type { PlanUsage } from "../../core/plan-usage/types.js";
+import { cloudTimeLeftWords, cloudTimeShown } from "../../core/plan-usage/words.js";
 import { PLAN_LABELS, type PlanLimits, type PlanState } from "../../core/relay-account/plan.js";
 import {
 	dollars,
@@ -302,10 +303,13 @@ export function sheetFooter(state: PlanState, upgradable: boolean): string[] {
 	return ["", `Billing: ${APP_NAME} downgrade · a team: ${APP_NAME} upgrade team`];
 }
 
-/** The status line's right side: each provider's plan usage, then the cloud time left this month. */
+/** The status line's right side: each provider's plan usage, then the cloud time left this month when it is worth a place. */
 export function usageParts(usage: readonly PlanUsage[], state: PlanState): string[] {
 	const parts = usage.map(usageWords).filter((part): part is string => part !== undefined);
-	if (state.plan.sandbox) parts.push(`cloud ${minutesWords(state.plan.sandbox.availableMinutes)}`);
+	const left = state.plan.sandbox?.availableMinutes;
+	// §6: cloud time shows only while a cloud run goes or when under an hour is left; a plan sheet runs none.
+	if (cloudTimeShown({ leftMinutes: left, cloudRunGoing: false }) && left !== undefined)
+		parts.push(cloudTimeLeftWords(left));
 	return parts;
 }
 

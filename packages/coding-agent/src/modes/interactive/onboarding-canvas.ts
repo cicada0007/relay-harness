@@ -19,6 +19,7 @@
 import { truncateToWidth, visibleWidth } from "@relay/tui";
 import chalk from "chalk";
 import { APP_NAME } from "../../config.js";
+import { planTaskRuleWords } from "../../core/plan-usage/words.js";
 import { wrapHanging, wrapRow } from "./components/onboarding-wrap.js";
 import { minutesLeftWords } from "./components/relay-sign-in.js";
 import { ink } from "./components/repo-screen-parts.js";
@@ -617,7 +618,7 @@ export function howTaskRunsRows(agents: readonly string[]): string[] {
 			`          ${ink.text(`└─ ${pad(b, 8)}`)}${ink.dim("works in its own copy")} ${ink.text("─┘")}`,
 			"",
 			`${G2}${ink.text('An agent saying "done" counts for nothing until your tests pass.')} ${ink.dim("The first proven result becomes the PR;")}`,
-			`${G2}${ink.dim("racing both at once is a setting (meta.race). Each agent spends its own plan's limits, never more than your task budget.")}`,
+			`${G2}${ink.dim(`Trying both at once is a setting (meta.race). Each agent spends its own plan's limits, and ${planTaskRuleWords()}.`)}`,
 			"",
 			`${G2}${ink.dim(`Only one agent connected? Relay still works: a second attempt of the same agent tries if the first fails. Add the other any time: ${APP_NAME} agents`)}`,
 		];
@@ -632,7 +633,7 @@ export function howTaskRunsRows(agents: readonly string[]): string[] {
 		`          ${ink.text(`└─ ${pad(only, 8)}`)}${ink.dim("works in its own copy")} ${ink.text("─┘")}`,
 		"",
 		`${G2}${ink.text('An agent saying "done" counts for nothing until your tests pass.')} ${ink.dim("The first proven result becomes the PR;")}`,
-		`${G2}${ink.dim("racing both at once is a setting (meta.race). Each agent spends its own plan's limits, never more than your task budget.")}`,
+		`${G2}${ink.dim(`Trying both at once is a setting (meta.race). Each agent spends its own plan's limits, and ${planTaskRuleWords()}.`)}`,
 		"",
 		`${G2}${ink.dim(`Only one agent connected? Relay still works: a second attempt of the same agent tries if the first fails. Add the other any time: ${APP_NAME} agents`)}`,
 	];
@@ -840,8 +841,8 @@ function budgetRows(view: RulesView): string[] {
 		];
 	}
 	return [
-		`${G2}${label("Budget")}${ink.text("a task may use up to ")}${ink.white(`${view.taskPct}%`)}${ink.text(" of a 5-hour window, then it pauses")}`,
-		`${G2}${" ".repeat(10)}${ink.text("keep ")}${ink.white(`${view.weekPct}%`)}${ink.text(" of each weekly limit for your own work")}`,
+		`${G2}${label("Budget")}${ink.text("a task pauses at ")}${ink.white(`${view.taskPct}%`)}${ink.text(" of a 5-hour window")}`,
+		`${G2}${" ".repeat(10)}${ink.text("Relay keeps ")}${ink.white(`${view.weekPct}%`)}${ink.text(" of each week for you")}`,
 		`${G2}${" ".repeat(10)}${ink.dim("never buy extra usage or fall back to a weaker model without asking")}`,
 	];
 }

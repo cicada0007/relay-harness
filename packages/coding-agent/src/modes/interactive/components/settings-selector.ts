@@ -10,6 +10,7 @@ import {
 	Spacer,
 	Text,
 } from "@relay/tui";
+import { limitUsdWords } from "../../../core/plan-usage/words.js";
 import type { IdleEvictionMinutes } from "../../../core/session-action-store.js";
 import type { MermaidRenderingMode, ThinkingDisplay, WarningSettings } from "../../../core/settings-manager.js";
 import { getSelectListTheme, getSettingsListTheme, theme } from "../theme/theme.js";
@@ -66,10 +67,10 @@ export interface SettingsConfig {
 /** The spending limits /settings offers, per task: the first-run default among them. */
 export const SPEND_CAP_CHOICES: readonly number[] = [10, 25, 50, 100];
 
-/** "$25 a task", or "no cap". */
+/** "$25", or "no limit": a task's spending limit as §6 says it, under the "Spending limit" label. */
 export function spendCapChoiceLabel(perTaskUsd: number | null): string {
-	if (perTaskUsd === null) return "no cap";
-	return `$${Number.isInteger(perTaskUsd) ? perTaskUsd : perTaskUsd.toFixed(2)} a task`;
+	if (perTaskUsd === null) return "no limit";
+	return limitUsdWords(perTaskUsd);
 }
 
 export interface SettingsCallbacks {
@@ -561,7 +562,7 @@ export class SettingsSelectorComponent extends Container {
 						callbacks.onFullscreenChange(newValue === "true");
 						break;
 					case "spend-cap": {
-						const match = /^\$(\d+(?:\.\d+)?) a task$/u.exec(newValue);
+						const match = /^\$(\d+(?:\.\d+)?)$/u.exec(newValue);
 						callbacks.onSpendCapChange?.(match ? Number(match[1]) : null);
 						break;
 					}

@@ -11,6 +11,7 @@
  */
 
 import type { PlanLimit, PlanProvider, PlanReading } from "./types.js";
+import { limitUsdWords, planName, planShareWords, planTaskRuleWords, weeklyReserveWords } from "./words.js";
 
 /** Decision 4: a task's share of each 5-hour window, in percent. */
 export const PLAN_TASK_SHARE_PCT = 25;
@@ -31,8 +32,6 @@ export interface PlanStop {
 
 /** What to do before an arm starts on a plan: go, wait for the window to reset, or not start (the week is kept). */
 export type PlanStart = { go: true } | { wait: PlanLimit } | { refuse: string };
-
-const NAMES: Readonly<Record<PlanProvider, string>> = { claude: "Claude", codex: "ChatGPT" };
 
 /** One task's share of one plan's 5-hour window. */
 export class PlanShare {
@@ -81,19 +80,19 @@ export class PlanShare {
 			}
 			this.last = Math.max(this.last, pct - this.baseline);
 		}
-		const name = NAMES[this.provider];
+		const name = planName(this.provider);
 		if (reading.weekPct !== undefined && reading.weekPct >= 100 - this.reservePct) {
 			return {
 				kind: "week",
 				usedPct: this.usedPct,
-				text: `your ${name} plan's week is at ${Math.round(reading.weekPct)}%, and Relay keeps the last ${this.reservePct}% for you`,
+				text: `your ${name} plan's week is at ${Math.round(reading.weekPct)}%, and Relay ${weeklyReserveWords(this.reservePct)}`,
 			};
 		}
 		if (this.usedPct >= this.sharePct) {
 			return {
 				kind: "share",
 				usedPct: this.usedPct,
-				text: `the task used ${Math.round(this.usedPct)}% of your ${name} plan's 5-hour window, its ${this.sharePct}% share`,
+				text: `the task used ${planShareWords(this.provider, this.usedPct)}, and ${planTaskRuleWords(this.sharePct)}`,
 			};
 		}
 		return undefined;
@@ -141,11 +140,11 @@ export function planStart(
 	reservePct: number = PLAN_WEEK_RESERVE_PCT,
 ): PlanStart {
 	if (!reading) return { go: true };
-	const name = NAMES[reading.provider];
+	const name = planName(reading.provider);
 	const weekHolds = reading.weekResetsAt === undefined || reading.weekResetsAt > now;
 	if (weekHolds && reading.weekPct !== undefined && reading.weekPct >= 100 - reservePct) {
 		return {
-			refuse: `your ${name} plan's week is at ${Math.round(reading.weekPct)}%, and Relay keeps the last ${reservePct}% for you`,
+			refuse: `your ${name} plan's week is at ${Math.round(reading.weekPct)}%, and Relay ${weeklyReserveWords(reservePct)}`,
 		};
 	}
 	if (
@@ -166,11 +165,14 @@ export function planStart(
 	return { go: true };
 }
 
-/** The words for a task's budget, by how it is paid: "up to 25% of each 5-hour window, then it pauses", or "$25 a task". */
+/**
+ * The words for a task's limit, by how it is paid (§6): "a task pauses at 25% of a 5-hour window", or "a $25 limit for
+ * each task".
+ */
 export function taskBudgetWords(billing: Billing, perTaskUsd?: number): string | undefined {
-	if (billing === "plan") return `up to ${PLAN_TASK_SHARE_PCT}% of each 5-hour window, then it pauses`;
+	if (billing === "plan") return planTaskRuleWords();
 	if (perTaskUsd === undefined) return undefined;
-	return `$${Number.isInteger(perTaskUsd) ? perTaskUsd : perTaskUsd.toFixed(2)} a task`;
+	return `a ${limitUsdWords(perTaskUsd)} limit for each task`;
 }
 
 /** The providers whose models run on a person's plan: Claude through Claude Code's login, ChatGPT through Codex's. */

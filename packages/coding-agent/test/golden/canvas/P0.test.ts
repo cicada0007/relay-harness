@@ -39,6 +39,12 @@ beforeAll(() => {
 
 /** Decision 11: the phone part of "Tell me" appears once phone push is built. */
 const DECISION_11 = (row: string) => row.replace("→ bell + desktop + phone", "→ bell + desktop");
+/** Decision 28 (TUI craft spec §6): the plan's rule and the weekly reserve in their one wording. */
+const DECISION_28 = (row: string) =>
+	row
+		.replace("a task may use up to 25% of a 5-hour window, then it pauses", "a task pauses at 25% of a 5-hour window")
+		.replace("keep 20% of each weekly limit for your own work", "Relay keeps 20% of each week for you")
+		.replace(/\s+$/u, "");
 /** Decision 13: the status line in the T pages' form, "scriptonia main · …" (the repository bright). */
 const DECISION_13 = (row: string) => row.replace("scriptonia · main · ", "scriptonia main · ");
 const collapse = (row: string) => row.replace(/ {2,}/g, "  ");
@@ -48,7 +54,7 @@ describe("P0 · set up once (canvas)", () => {
 
 	it("draws the design's rows exactly at 139×38", () => {
 		const actual = block(screen());
-		const design = goldenBlock("P0").map(DECISION_11);
+		const design = goldenBlock("P0").map(DECISION_11).map(DECISION_28);
 		expect(actual.slice(0, -1)).toEqual(design.slice(0, -1));
 		// The foot row: the canvas draws it 7 columns past its window; same words, same order, right part at the edge.
 		expect(collapse(actual.at(-1) ?? "")).toBe(collapse(DECISION_13(design.at(-1) ?? "")));

@@ -8,7 +8,7 @@
  *       codex    gpt-6.1-sol    ChatGPT Pro    5 of 6    ~11% of 5h          8m             picked  best proven rate
  *       claude   opus-5.5       Claude Max     5 of 8    ~9% of 5h           10m            picked  start rule: hard tasks get a second agent
  *
- *       budget   each may use up to 25% of its 5-hour window, then it pauses · 20% of each weekly limit kept for you
+ *       budget   a task pauses at 25% of a 5-hour window · Relay keeps 20% of each week for you
  *
  *     Why this pick  proven › complete › smallest › least usage
  *
@@ -29,7 +29,7 @@
 
 import { APP_NAME } from "../config.js";
 import { OUTCOMES_FILE } from "../core/meta/router/store.js";
-import { PLAN_TASK_SHARE_PCT, PLAN_WEEK_RESERVE_PCT } from "../core/plan-usage/budget.js";
+import { planTaskRuleWords, weeklyReserveWords, windowShareShortWords } from "../core/plan-usage/words.js";
 import type { ArmView, TaskView } from "../core/tasks/view.js";
 import { armResult, PLAN_WORDS, taskRef } from "./task-words.js";
 import type { WhyEvidence } from "./why-evidence.js";
@@ -110,7 +110,9 @@ function agentsTable(view: TaskView, evidence: WhyEvidence | undefined): WhyRow[
 			arm.model,
 			planName(arm),
 			record ? `${record.proven} of ${record.runs}` : "",
-			record?.usagePerProvenPct === undefined ? "" : `~${Math.round(record.usagePerProvenPct)}% of 5h`,
+			record?.usagePerProvenPct === undefined
+				? ""
+				: windowShareShortWords(record.usagePerProvenPct, { about: true }),
 			record?.medianMs === undefined ? "" : shortDuration(record.medianMs),
 		];
 	});
@@ -247,9 +249,7 @@ export function whyRows(view: TaskView, evidence?: WhyEvidence, options: WhyOpti
 			[],
 			[
 				run(`  ${"budget".padEnd(AGENT_WIDTH)}`, "dim"),
-				run(
-					`each may use up to ${PLAN_TASK_SHARE_PCT}% of its 5-hour window, then it pauses · ${PLAN_WEEK_RESERVE_PCT}% of each weekly limit kept for you`,
-				),
+				run(`${planTaskRuleWords()} · Relay ${weeklyReserveWords()}`),
 			],
 		);
 	}

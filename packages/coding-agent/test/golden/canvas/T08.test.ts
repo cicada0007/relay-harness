@@ -15,7 +15,7 @@ import {
 	workedTasks,
 } from "../../../src/modes/interactive/components/arm-blocks.js";
 import { RaceBlock } from "../../../src/modes/interactive/components/race-block.js";
-import { T08_28, T10_28, T11_28 } from "./decision-28.js";
+import { d28, T08_28, T10_28, T11_28 } from "./decision-28.js";
 import { at, liveHost, SNAPSHOT, t08Board, t10Board } from "./running-fixtures.js";
 import { expectGoldenRows, golden, useRelayTheme } from "./running-golden.js";
 import { expectSpecRows } from "./spec-golden.js";
@@ -43,7 +43,11 @@ function stepsAt(board: () => ReturnType<typeof t08Board>, now: number): string[
 
 describe("T08 · running, live region", () => {
 	test("under the request, the task's steps while every agent works: quiet dots (rows 1–5)", () => {
-		expectGoldenRows("T08", stepsAt(t08Board, at(4, 12)), { at: 1 });
+		// Decision 28 (TUI craft spec §6): the plan's rule in its one wording.
+		expectGoldenRows("T08", stepsAt(t08Board, at(4, 12)), {
+			at: 1,
+			exceptions: [d28(4, "§6", "● Route         codex + claude · a task pauses at 25% of a 5-hour window")],
+		});
 	});
 
 	test("the task's line, a row per agent and the keys are the design's rows 29–35", () => {
@@ -72,7 +76,11 @@ describe("T10 · stopping an agent (s)", () => {
 			{
 				at: 1,
 				amend: [2, 3, 4, 5].map((row) => {
-					const text = design[row]!.replace(/^✓/u, "●").trimEnd();
+					// Row 4 also takes decision 28's words: the plan's rule in its one wording (§6).
+					const text =
+						row === 4
+							? "● Route         codex + claude · a task pauses at 25% of a 5-hour window"
+							: design[row]!.replace(/^✓/u, "●").trimEnd();
 					const label = text.slice(2, 16).trimEnd();
 					return {
 						row,

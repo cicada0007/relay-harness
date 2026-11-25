@@ -24,6 +24,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DEFAULT_NEVER_RULES } from "../../core/meta/arms/questions.js";
 import { PLAN_TASK_SHARE_PCT, PLAN_WEEK_RESERVE_PCT } from "../../core/plan-usage/budget.js";
+import { planTaskRuleWords, weeklyReserveWords } from "../../core/plan-usage/words.js";
 import { readProofCommands } from "./onboarding-repo.js";
 import type { MotionMode } from "./onboarding-stepper.js";
 
@@ -158,8 +159,8 @@ export function formatRules(prefs: FirstRunPrefs): Array<{ label: string; lines:
 		{
 			label: "Budget",
 			lines: [
-				`a task may use up to ${TASK_FIVE_HOUR_PCT}% of a 5-hour window, then it pauses`,
-				`keep ${WEEKLY_RESERVE_PCT}% of each weekly limit for your own work`,
+				planTaskRuleWords(TASK_FIVE_HOUR_PCT),
+				`Relay ${weeklyReserveWords(WEEKLY_RESERVE_PCT)}`,
 				"never buy extra usage or fall back to a weaker model without asking",
 			],
 		},

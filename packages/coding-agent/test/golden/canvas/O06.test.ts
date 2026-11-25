@@ -15,6 +15,7 @@ describe("O06", () => {
 	it("draws the design's rows and colours", () => {
 		expectScreen("O06", o06(), {
 			// D-116 (17 Nov 2026): a task starts one attempt, and the other tries only if it fails; racing is meta.race.
+			// Row 23 also takes decision 28's words (TUI craft spec §6): never "task budget", the plan's rule instead.
 			exceptions: [
 				{
 					row: 16,
@@ -36,7 +37,7 @@ describe("O06", () => {
 				{
 					row: 23,
 					instead:
-						"  racing both at once is a setting (meta.race). Each agent spends its own plan's limits, never more than your task budget.",
+						"  Trying both at once is a setting (meta.race). Each agent spends its own plan's limits, and a task pauses at 25% of a 5-hour window.",
 					decision: "D-116",
 				},
 				{
@@ -78,7 +79,7 @@ describe("O06", () => {
 				),
 				d116(
 					23,
-					"  racing both at once is a setting (meta.race). Each agent spends its own plan's limits, never more than your task budget.",
+					"  Trying both at once is a setting (meta.race). Each agent spends its own plan's limits, and a task pauses at 25% of a 5-hour window.",
 				),
 				d116(
 					25,

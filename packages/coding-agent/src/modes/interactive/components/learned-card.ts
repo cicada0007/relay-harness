@@ -73,6 +73,7 @@ import {
 import { readRouterTable } from "../../../core/meta/router/learn.js";
 import { cellWords } from "../../../core/meta/router/table.js";
 import type { TaskDifficulty, TaskKind } from "../../../core/meta/types.js";
+import { windowShareShortWords } from "../../../core/plan-usage/words.js";
 import type { TaskView } from "../../../core/tasks/view.js";
 import { type ThemeColor, theme } from "../theme/theme.js";
 import type { ChatSurface, ChatSurfaceHost, ChatSurfacePart } from "./chat-surface.js";
@@ -413,7 +414,8 @@ export class LearnedCard implements Component, Focusable {
 			const filled = row.after.of > 0 ? Math.min(BAR, Math.ceil((row.after.proven / row.after.of) * BAR)) : 0;
 			const bars = `${theme.fg(colour, "█".repeat(filled))}${theme.fg("dim", "░".repeat(BAR - filled))}`;
 			const after = `${row.after.proven}/${row.after.of}`;
-			const usage = row.usagePerProven !== undefined ? `~${row.usagePerProven}% of 5h` : "";
+			const usage =
+				row.usagePerProven !== undefined ? windowShareShortWords(row.usagePerProven, { about: true }) : "";
 			lines.push(
 				[
 					" ",

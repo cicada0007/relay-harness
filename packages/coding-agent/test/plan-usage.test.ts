@@ -299,7 +299,7 @@ describe("a task's share of the plan (D-107, decision 4)", () => {
 		const week = new PlanShare("codex");
 		expect(week.observe({ ...reading(), provider: "codex", fiveHourPct: 10, weekPct: 81 })).toMatchObject({
 			kind: "week",
-			text: "your ChatGPT plan's week is at 81%, and Relay keeps the last 20% for you",
+			text: "your ChatGPT plan's week is at 81%, and Relay keeps 20% of each week for you",
 		});
 		shares.release("t0001");
 		expect(shares.of("t0001", "claude")).not.toBe(share);
@@ -326,8 +326,8 @@ describe("a task's share of the plan (D-107, decision 4)", () => {
 		});
 		// Past its reset, the window is open again.
 		expect(planStart(reading({ fiveHourPct: 100, resetsAt: NOW - 1 }), NOW)).toEqual({ go: true });
-		expect(taskBudgetWords("plan")).toBe("up to 25% of each 5-hour window, then it pauses");
-		expect(taskBudgetWords("api-key", 25)).toBe("$25 a task");
+		expect(taskBudgetWords("plan")).toBe("a task pauses at 25% of a 5-hour window");
+		expect(taskBudgetWords("api-key", 25)).toBe("a $25 limit for each task");
 		expect(isPlanModel({ provider: "claude-plan" })).toBe(true);
 		expect(isPlanModel({ provider: "openai-codex" })).toBe(true);
 		expect(isPlanModel({ provider: "anthropic" })).toBe(false);
@@ -484,9 +484,9 @@ describe("first run on a plan (D-107, decision 4)", () => {
 		const rows = (onPlan: boolean) =>
 			formatFirstTaskPlan({ title: "T", checks: [], setUp: false, name: "acme/api", perTaskUsd: 25, onPlan })[1];
 		expect(rows(true)?.[2]).toBe(
-			"At most   25% of your 5-hour window, keeping 20% of the week · it works while this terminal is open",
+			"Limit     a task pauses at 25% of a 5-hour window · Relay keeps 20% of each week for you · it works while this terminal is open",
 		);
-		expect(rows(false)?.[2]).toBe("At most   $25 a task · it works while this terminal is open");
+		expect(rows(false)?.[2]).toBe("Limit     a $25 limit for each task · it works while this terminal is open");
 	});
 });
 

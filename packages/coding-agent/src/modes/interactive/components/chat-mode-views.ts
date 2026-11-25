@@ -28,6 +28,7 @@
 
 import { truncateToWidth, visibleWidth } from "@relay/tui";
 import type { TaskDifficulty } from "../../../core/meta/types.js";
+import { planSharesShortWords, planShareWords } from "../../../core/plan-usage/words.js";
 import type { DraftRoute, TaskDraft } from "../../../core/tasks/draft.js";
 import { theme } from "../theme/theme.js";
 import { agentCount, numberWord } from "./task-card-views.js";
@@ -185,11 +186,16 @@ export function chatHeaderRows(repo: string, model: string, width: number): stri
 
 const SIZE_WORDS: Record<TaskDifficulty, string> = { easy: "small", medium: "medium", hard: "large" };
 
-/** "~4% of your codex 5-hour window", or for two: "~10% of your codex and ~15% of your claude 5-hour window". */
+/** "~4% of your ChatGPT 5-hour window" (§6's long form), or for two the short form: "ChatGPT ~10% · Claude ~15% of 5h". */
 function shareWords(route: readonly DraftRoute[]): string | undefined {
-	const shares = route.filter((row) => row.agent !== "relay" && row.estimatePct !== undefined);
-	if (shares.length === 0) return undefined;
-	return `${shares.map((row) => `~${row.estimatePct}% of your ${row.agent}`).join(" and ")} 5-hour window`;
+	const shares = route
+		.filter((row) => row.agent !== "relay" && row.estimatePct !== undefined)
+		.map((row) => [row.plan?.provider ?? row.agent, row.estimatePct ?? 0] as const);
+	const [only] = shares;
+	if (!only) return undefined;
+	return shares.length === 1
+		? planShareWords(only[0], only[1], { about: true })
+		: planSharesShortWords(shares, { about: true });
 }
 
 /** "proven ✓ when Relay runs both as tests on a clean copy and they pass · scope: src/api/upload.ts and its tests". */

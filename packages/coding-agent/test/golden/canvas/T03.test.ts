@@ -74,15 +74,28 @@ beforeAll(() => {
 	initTheme("relay");
 });
 
+/**
+ * Decision 28 (TUI craft spec §6, 25 Nov 2026): a suggestion's share of a plan is §6's short form, "~15% of 5h", never
+ * "~15% of a 5h window" (rows 7–9; the last words on their rows, so nothing after them moves).
+ */
+const DECISION_28_ROWS = [7, 8, 9];
+
 describe("T03 · Home, nothing going on", () => {
 	test("every row is the canvas's row", async () => {
 		const golden = goldenTextRows(loadGolden("T03"));
 		golden[39] = `scriptonia · main${" ".repeat(137 - 17 - 34)}Claude 8% of 5h · ChatGPT 0% of 5h`;
+		for (const row of DECISION_28_ROWS) golden[row] = (golden[row] ?? "").replace(/ of a 5h window\s*$/u, " of 5h");
 		expect(textRows(await render())).toEqual(golden);
 	});
 
 	test("every run is in the canvas's colour role", async () => {
-		const roles = loadGolden("T03").roles.filter((row) => row.row !== 39);
+		const roles = loadGolden("T03")
+			.roles.filter((row) => row.row !== 39)
+			.map((row) =>
+				DECISION_28_ROWS.includes(row.row)
+					? { ...row, runs: row.runs.filter((run) => !run.text.includes("of a 5h window")) }
+					: row,
+			);
 		expect(roleDifferences(await render(), roles)).toEqual([]);
 	});
 });

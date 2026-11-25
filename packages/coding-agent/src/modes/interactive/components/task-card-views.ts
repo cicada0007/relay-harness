@@ -24,10 +24,18 @@
 
 import { truncateToWidth, visibleWidth } from "@relay/tui";
 import { resetClock } from "../../../core/plan-usage/status.js";
+import {
+	planName,
+	planShareShortWords,
+	planSharesShortWords,
+	planShareWords,
+	planTaskRuleWords,
+	weeklyReserveWords,
+	windowShareShortWords,
+} from "../../../core/plan-usage/words.js";
 import type { DraftRoute, TaskDraft } from "../../../core/tasks/draft.js";
 import type { PlanProvider, PlanUsage, TaskRequirement } from "../../../core/tasks/view.js";
 import { theme } from "../theme/theme.js";
-import { PAUSE_RULE, WEEK_RESERVE } from "./loop-words.js";
 
 /** The card's box is drawn on terminals at least this wide (C03 is 140 columns); narrower ones get T06's fields. */
 export const CARD_BOX_MIN_WIDTH = 140;
@@ -103,9 +111,15 @@ const KIND_MANY: Record<string, string> = {
 	other: "tasks",
 };
 
-/** "Claude" or "ChatGPT": whose plan, as the canvas names it. */
+/** "Claude" or "ChatGPT": whose plan, as the canvas names it (a route row with no plan is Claude's). */
 function planWord(provider: PlanProvider | undefined): string {
-	return provider === "codex" ? "ChatGPT" : "Claude";
+	return planName(provider ?? "claude");
+}
+
+/** "A task pauses at 25% of a 5-hour window": the plan's rule as a sentence. */
+function pauseRuleSentence(): string {
+	const rule = planTaskRuleWords();
+	return `${rule.charAt(0).toUpperCase()}${rule.slice(1)}`;
 }
 
 function providerOf(row: DraftRoute): PlanProvider | undefined {
@@ -201,14 +215,17 @@ export function cardMenu(draft: TaskDraft): CardMenuItem[] {
 	const items: CardMenuItem[] = [];
 	if (agents.length >= 2) {
 		const minutes = Math.max(...agents.map((row) => row.minutes ?? draft.minutes));
-		const shares = [...agents]
-			.sort((left, right) => (providerOf(left) === "claude" ? -1 : providerOf(right) === "claude" ? 1 : 0))
-			.filter((row) => row.estimatePct !== undefined)
-			.map((row) => `${planWord(providerOf(row))} ~${row.estimatePct}%`);
+		const shares = planSharesShortWords(
+			[...agents]
+				.sort((left, right) => (providerOf(left) === "claude" ? -1 : providerOf(right) === "claude" ? 1 : 0))
+				.filter((row) => row.estimatePct !== undefined)
+				.map((row) => [providerOf(row) ?? "claude", row.estimatePct ?? 0] as const),
+			{ about: true },
+		);
 		items.push({
 			choice: "start",
 			words: agents.length === 2 ? "Yes, start both" : `Yes, start all ${numberWord(agents.length)}`,
-			hint: `~${minutes} min${shares.length > 0 ? ` · ${shares.join(" · ")} of 5h` : ""}`,
+			hint: `~${minutes} min${shares ? ` · ${shares}` : ""}`,
 		});
 		items.push({ choice: "edit", words: "Edit the requirements first" });
 		const first = agents[0];
@@ -226,7 +243,7 @@ function oneAgentHint(row: DraftRoute, draft: TaskDraft): string {
 	const minutes = `~${row.minutes ?? draft.minutes} min`;
 	return row.estimatePct === undefined
 		? minutes
-		: `${minutes} · ~${row.estimatePct}% of your ${planWord(providerOf(row))} 5-hour window`;
+		: `${minutes} · ${planShareWords(providerOf(row) ?? "claude", row.estimatePct, { about: true })}`;
 }
 
 /** "Start 2 agents on upload-limits?" */
@@ -286,9 +303,7 @@ export function cardView(draft: TaskDraft, width: number, selected: number): str
 	const planned = draft.route.filter((row) => row.estimatePct !== undefined);
 	if (planned.length > 0) {
 		const many = draft.route.length > 1;
-		rows.push(
-			`${label("budget")}${text(`${PAUSE_RULE.charAt(0).toUpperCase()}${PAUSE_RULE.slice(1)}`)} ${quiet(`· ${WEEK_RESERVE}`)}`,
-		);
+		rows.push(`${label("budget")}${text(pauseRuleSentence())} ${quiet(`· ${weeklyReserveWords()}`)}`);
 		rows.push(
 			`${label("")}${quiet(`${many ? `${raceWords(draft)} · ` : ""}no extra usage, no weaker model without asking`)}`,
 		);
@@ -310,7 +325,7 @@ function routeRow(row: DraftRoute, index: number, draft: TaskDraft): string {
 	if (row.agent === "relay") return ` ${agentName("relay")}  ${quiet(relayRouteWords(row, index))}`;
 	// The name is a chip one cell in from the label column; the model starts two after it, the share at one column.
 	const model = pad(row.model ?? "", Math.max(1, 20 - row.agent.length));
-	const share = pad(row.estimatePct === undefined ? "" : `~${row.estimatePct}% of 5h`, 13);
+	const share = pad(row.estimatePct === undefined ? "" : windowShareShortWords(row.estimatePct, { about: true }), 13);
 	const said: string[] = [];
 	if (row.record) {
 		said.push(
@@ -336,8 +351,7 @@ function understoodWords(draft: TaskDraft, withRead: boolean, full: boolean): st
 		parts.push(`Read ${shown.join(", ")}${more}`);
 	}
 	if (draft.readShare) {
-		const pct = draft.readShare.pct < 1 ? "under 1%" : `${Math.round(draft.readShare.pct)}%`;
-		parts.push(`${draft.readShare.provider === "codex" ? "ChatGPT" : "Claude"} ${pct} of 5h`);
+		parts.push(planShareShortWords(draft.readShare.provider, draft.readShare.pct, { underOne: true }));
 	}
 	return parts.join(" · ");
 }
@@ -441,7 +455,7 @@ export function fieldsView(
 	}
 	if (draft.route.some((row) => row.estimatePct !== undefined)) {
 		const many = draft.route.length > 1;
-		lines.push(`${label("")}${quiet(`${PAUSE_RULE}${many ? ` · ${raceWords(draft, true)}` : ""}`)}`);
+		lines.push(`${label("")}${quiet(`${planTaskRuleWords()}${many ? ` · ${raceWords(draft, true)}` : ""}`)}`);
 	}
 	lines.push(
 		`${label("Scope")}${text("edit code and tests")} ${quiet(`· never ${base}, ~, .env, new packages or the internet`)}`,
@@ -454,7 +468,7 @@ export function fieldsView(
 /** T06's route row: "codex          gpt-6.1-sol    ~10% of 5h   ChatGPT Pro · 5 of 6 proven on features here". */
 function fieldsRouteRow(row: DraftRoute, index: number, draft: TaskDraft): string {
 	if (row.agent === "relay") return `${text(pad("relay", 15))}${quiet(relayRouteWords(row, index))}`;
-	const share = row.estimatePct === undefined ? "" : `~${row.estimatePct}% of 5h`;
+	const share = row.estimatePct === undefined ? "" : windowShareShortWords(row.estimatePct, { about: true });
 	const said = [row.plan?.name ?? `your ${planWord(providerOf(row))} plan`];
 	if (row.record) {
 		said.push(
@@ -526,7 +540,7 @@ export function handoffView(draft: TaskDraft, width: number, selected: number, n
 			lines.push(`  ${strong(pad(row.agent, 9))}${usageRow(usage, row, now)}`);
 		}
 		lines.push(
-			`  ${quiet(`${PAUSE_RULE.charAt(0).toUpperCase()}${PAUSE_RULE.slice(1)}. If a limit runs out, work is saved and it resumes after the reset.`)}`,
+			`  ${quiet(`${pauseRuleSentence()}. If a limit runs out, work is saved and it resumes after the reset.`)}`,
 		);
 	}
 	lines.push("");

@@ -309,8 +309,8 @@ describe("5 · a plan's budget is a share of it; dollars only with an API key", 
 		});
 		expect(plan[1]).toEqual([
 			"Task      Resolve the TODO in round.js",
-			"Proof     your own checks must pass: npm run test (green on main just now)",
-			"At most   25% of your 5-hour window, keeping 20% of the week · it works while this terminal is open",
+			"Checks    your own checks must pass: npm run test (green on main just now)",
+			"Limit     a task pauses at 25% of a 5-hour window · Relay keeps 20% of each week for you · it works while this terminal is open",
 		]);
 		// Tui-craft-spec §6: the rule and the reserve in the shared words, never "wk kept"; the status line no longer says them.
 		expect(planTaskRuleShortWords()).toBe("pauses at 25% of 5h");
@@ -470,7 +470,7 @@ describe("12 · the plan names the proof first run found, instead of looking aga
 		const repo = repoWithTodo();
 		const chat = host(repo, { context: { proof: { commands: ["npm run test"], green: true } } });
 		const controller = await toPlan(chat);
-		expect(chat.screen()).toContain("Proof     your own checks must pass: npm run test (green on main just now)");
+		expect(chat.screen()).toContain("Checks    your own checks must pass: npm run test (green on main just now)");
 		expect(chat.screen()).not.toContain("I find how");
 		controller.dispose();
 	});

@@ -134,6 +134,8 @@ describe("T17 · /why", () => {
 		const golden = goldenRange("T17", 1, 22);
 		// Known exception (not decisions 9–12): the router's store is arm-outcomes.jsonl, not agent-outcomes.jsonl.
 		golden[21] = golden[21]!.replace("agent-outcomes.jsonl", "arm-outcomes.jsonl");
+		// Decision 28 (TUI craft spec §6): the plan's rule and the weekly reserve in their one wording.
+		golden[8] = "  budget   a task pauses at 25% of a 5-hour window · Relay keeps 20% of each week for you";
 		expect(rows).toEqual(golden);
 	});
 

@@ -63,14 +63,20 @@ import {
 } from "@relay/tui";
 import { APP_NAME } from "../../config.js";
 import { plainFailure } from "../../core/friendly-errors.js";
-import { PLAN_TASK_SHARE_PCT, PLAN_WEEK_RESERVE_PCT } from "../../core/plan-usage/budget.js";
+import {
+	limitUsdWords,
+	planSharesShortWords,
+	planShareWords,
+	planTaskRuleWords,
+	usdWords,
+	weeklyReserveWords,
+} from "../../core/plan-usage/words.js";
 import { readRunStopCause, runStopCause, type UnattendedStart } from "../../core/queue/control.js";
 import { FRESH_SETUP_ENV, isFreshProject, SET_UP_TASK } from "../../core/queue/fresh-setup.js";
 import type { AgentName } from "./onboarding-agents.js";
 import { firstTaskKeysRow, firstTaskRows, stepperRow } from "./onboarding-canvas.js";
 import { TASK_FIVE_HOUR_PCT } from "./onboarding-prefs.js";
 import { formatSetupTime, formatStepper } from "./onboarding-stepper.js";
-import { formatDollars } from "./onboarding-steps.js";
 import { theme } from "./theme/theme.js";
 
 const execFileAsync = promisify(execFile);
@@ -169,11 +175,14 @@ export const STARTER_ESTIMATES: Record<SuggestionKind | "set-up", { minutes: num
 		"set-up": { minutes: 10, claude: 5, codex: 4 },
 	};
 
-/** "~5 min · claude ~3% · codex ~2% of 5h", for the agents connected (none: minutes only). */
+/** "~5 min · Claude ~3% · ChatGPT ~2% of 5h", for the agents connected (none: minutes only). */
 export function formatStarterEstimate(kind: SuggestionKind | "set-up", agents: readonly AgentName[] = []): string {
 	const estimate = STARTER_ESTIMATES[kind];
-	const shares = agents.map((agent) => `${agent} ~${estimate[agent]}%`);
-	return `~${estimate.minutes} min${shares.length > 0 ? ` · ${shares.join(" · ")} of 5h` : ""}`;
+	const shares = planSharesShortWords(
+		agents.map((agent) => [agent, estimate[agent]] as const),
+		{ about: true },
+	);
+	return `~${estimate.minutes} min${shares ? ` · ${shares}` : ""}`;
 }
 
 /** What first run hands the offer: the agents connected, how long setup took, and whether the plan % is known. */
@@ -195,7 +204,7 @@ export interface FirstTaskOfferContext {
 function leadShare(kind: SuggestionKind | "set-up", agents: readonly AgentName[]): string {
 	const agent = agents[0];
 	if (!agent) return "";
-	return ` · ~${STARTER_ESTIMATES[kind][agent]}% of your ${agent === "claude" ? "Claude" : "ChatGPT"} 5-hour window`;
+	return ` · ${planShareWords(agent, STARTER_ESTIMATES[kind][agent], { about: true })}`;
 }
 
 /** The offer, as the chat shows it (O09): the stepper's last stage, the starters with their estimates, how to choose. */
@@ -216,7 +225,7 @@ export function formatFirstTaskOffer(found: FirstTaskFound, context: FirstTaskOf
 		case "set-up":
 			return [
 				...stepper,
-				`● Try a small task first   ${formatStarterEstimate("set-up")}${leadShare("set-up", agents)} · proven by your tests, like every task`,
+				`● Try a small task first   ${formatStarterEstimate("set-up")}${leadShare("set-up", agents)} · checked by your tests, like every task`,
 				found.git === "ready"
 					? `${found.name} has nothing to build or test yet. I can start it:`
 					: "This folder is empty. I can start a project in it:",
@@ -230,7 +239,7 @@ export function formatFirstTaskOffer(found: FirstTaskFound, context: FirstTaskOf
 			const first = found.suggestions[0]?.kind ?? "todo";
 			const lines = [
 				...stepper,
-				`● Try a small task first   ${formatStarterEstimate(first)}${leadShare(first, agents)} · proven by your tests, like every task`,
+				`● Try a small task first   ${formatStarterEstimate(first)}${leadShare(first, agents)} · checked by your tests, like every task`,
 				`Relay read ${shortName(found.name)} and found ${STARTER_WORDS[count]}:`,
 			];
 			for (const [index, suggestion] of found.suggestions.entries()) {
@@ -268,7 +277,7 @@ export interface FirstTaskRun {
 	env?: NodeJS.ProcessEnv;
 }
 
-/** The plan's rows: what the task is, how it is proven, what it may spend, and where it runs. */
+/** The plan's rows: what the task is, how it is checked, what it may spend, and where it runs. */
 export function formatFirstTaskPlan(input: {
 	title: string;
 	checks: readonly string[];
@@ -285,13 +294,14 @@ export function formatFirstTaskPlan(input: {
 		: input.checks.length > 0
 			? `your own checks must pass: ${input.checks.join(", ")}${input.checksGreen ? " (green on main just now)" : ""}`
 			: `I find how ${shortName(input.name)} is tested first, then the change must pass those checks`;
+	const limit = input.onPlan
+		? `${planTaskRuleWords()} · Relay ${weeklyReserveWords()}`
+		: input.perTaskUsd === undefined
+			? planTaskRuleWords(TASK_FIVE_HOUR_PCT)
+			: `a ${limitUsdWords(input.perTaskUsd)} limit for each task`;
 	return [
 		["Here's the plan."],
-		[
-			`Task      ${input.title}`,
-			`Proof     ${proof}`,
-			`At most   ${input.onPlan ? `${PLAN_TASK_SHARE_PCT}% of your 5-hour window, keeping ${PLAN_WEEK_RESERVE_PCT}% of the week` : input.perTaskUsd === undefined ? `up to ${TASK_FIVE_HOUR_PCT}% of a 5-hour window, then it pauses` : `${formatDollars(input.perTaskUsd)} a task`} · it works while this terminal is open`,
-		],
+		[`Task      ${input.title}`, `Checks    ${proof}`, `Limit     ${limit} · it works while this terminal is open`],
 		["[Enter] start   [Esc] not now"],
 	];
 }
@@ -313,7 +323,7 @@ export function formatFirstTaskReceipt(task: Task, options: { onPlan?: boolean }
 	const startedAt = task.startedAt ?? task.history[0]?.startedAt ?? task.createdAt;
 	const elapsed = formatElapsed((task.finishedAt ?? task.updatedAt) - startedAt);
 	const spent = task.history.reduce((sum, record) => sum + (record.costUsd ?? 0), 0);
-	const cost = spent > 0 && options.onPlan !== true ? ` · $${spent.toFixed(2)}` : "";
+	const cost = spent > 0 && options.onPlan !== true ? ` · ${usdWords(spent)}` : "";
 	const last = task.history.at(-1);
 	if (task.status === "verified") {
 		const diff = last?.diff;

@@ -7,20 +7,18 @@
 import stripAnsi from "strip-ansi";
 import { beforeAll, describe, expect, test } from "vitest";
 import { PLAN_TASK_SHARE_PCT } from "../src/core/plan-usage/budget.js";
+import {
+	planShareShortWords,
+	planSharesShortWords,
+	planShareWords,
+	planTaskRuleShortWords,
+	planTaskRuleWords,
+	weeklyReserveWords,
+} from "../src/core/plan-usage/words.js";
 import type { TaskView } from "../src/core/tasks/view.js";
 import { type ArmActivity, rowState, stopWords } from "../src/modes/interactive/components/arm-blocks.js";
 import { narrowRow, wideRow } from "../src/modes/interactive/components/home-render.js";
-import {
-	CHECKING_WORK,
-	doneWords,
-	endingWords,
-	PAUSE_RULE,
-	PAUSE_RULE_SHORT,
-	shareLong,
-	shareShort,
-	sharesShort,
-	WEEK_RESERVE,
-} from "../src/modes/interactive/components/loop-words.js";
+import { CHECKING_WORK, doneWords, endingWords } from "../src/modes/interactive/components/loop-words.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
 
 const NOW = Date.UTC(2026, 10, 25, 9, 0);
@@ -88,18 +86,20 @@ describe("the checking phase has one wording (§6)", () => {
 });
 
 describe("the plan share and the rule (§6)", () => {
-	test("long and short forms, and the rule from the plan's constant, never a hard-coded 25", () => {
-		expect(shareLong("claude", 12)).toBe("12% of your Claude 5-hour window");
-		expect(shareShort("claude", 12)).toBe("Claude 12% of 5h");
+	test("long and short forms, and the rule from the plan's constant, never a hard-coded 25 (one source: words.ts)", () => {
+		expect(planShareWords("claude", 12)).toBe("12% of your Claude 5-hour window");
+		expect(planShareShortWords("claude", 12)).toBe("Claude 12% of 5h");
 		expect(
-			sharesShort([
+			planSharesShortWords([
 				["claude", 8],
 				["codex", 5],
 			]),
 		).toBe("Claude 8% · ChatGPT 5% of 5h");
-		expect(PAUSE_RULE).toBe(`a task pauses at ${PLAN_TASK_SHARE_PCT}% of a 5-hour window`);
-		expect(PAUSE_RULE_SHORT).toBe(`pauses at ${PLAN_TASK_SHARE_PCT}% of 5h`);
-		expect(WEEK_RESERVE).toBe("keeps 20% of each week for you");
+		expect(planShareWords("codex", 10, { about: true })).toBe("~10% of your ChatGPT 5-hour window");
+		expect(planShareShortWords("claude", 0.4, { underOne: true })).toBe("Claude under 1% of 5h");
+		expect(planTaskRuleWords()).toBe(`a task pauses at ${PLAN_TASK_SHARE_PCT}% of a 5-hour window`);
+		expect(planTaskRuleShortWords()).toBe(`pauses at ${PLAN_TASK_SHARE_PCT}% of 5h`);
+		expect(weeklyReserveWords()).toBe("keeps 20% of each week for you");
 	});
 });
 
