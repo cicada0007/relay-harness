@@ -1,5 +1,0 @@
-- The first `relay` in a repository is now a few plain rows: how the tests stand on main, which AI does the work and who pays, and the rules that protect you. The six numbered sections are gone.
-- Relay asks before it writes `.relay/config.toml`. `y` saves it; `n` or Esc writes nothing, and Relay remembers that on this machine so the question does not come back every time. Without the file, Relay still finds the test command on its own.
-- A test tool that is not installed is no longer reported as failing tests or "main is red". Relay says, for example, "pytest isn't installed here, so the tests can't run yet · → pip install pytest".
-- Real test failures on main keep their counts: "2 of 4 pass on main right now".
-- `relay init` says "✓ Saved .relay/config.toml. Commit it to share with your team." in the same words.
