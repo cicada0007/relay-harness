@@ -481,7 +481,9 @@ describe("checks on your own runners (D-69)", () => {
 				expect.objectContaining({ command: gate, where: "on devbox (ssh)" }),
 			]);
 			const report = git(repo, "show", `${task.branch}:${saved?.reportPath}`);
-			expect(report).toContain("t0001 Create done.txt was verified in a clean copy on devbox (ssh) of");
+			expect(report).toContain(
+				"t0001 Create done.txt is done: its checks passed in a clean copy on devbox (ssh) of",
+			);
 			expect(report).toContain("| loads | pass | 0 ms | on devbox (ssh) |  |");
 			expect(report).toContain("Sandbox minutes: 0. Where checks ran: on devbox (ssh).");
 			expect(report).toContain("checks ran on devbox over ssh in");
@@ -544,7 +546,7 @@ describe("checks on your own runners (D-69)", () => {
 			expect(report).toContain(
 				"- [ ] The checks of t0001 Create done.txt ran local, not sandboxed: unreachable-box could not be reached: ssh: Could not resolve hostname",
 			);
-			expect(report).toContain("was verified in a clean checkout of");
+			expect(report).toContain("is done: its checks passed in a clean checkout of");
 		});
 
 		it("names the command in the report when a command runner verifies the task", async () => {
@@ -569,7 +571,7 @@ describe("checks on your own runners (D-69)", () => {
 			const [saved] = (await store.read()).tasks;
 			const report = git(repo, "show", `${task.branch}:${saved?.reportPath}`);
 			expect(report).toContain(
-				"was verified in a clean checkout run by your command (modal run ci/relay_checks.py) of",
+				"is done: its checks passed in a clean checkout run by your command (modal run ci/relay_checks.py) of",
 			);
 			expect(report).toContain("Where checks ran: by your command (modal run ci/relay_checks.py).");
 			expect(report).toContain("checks ran by your command (modal) in");

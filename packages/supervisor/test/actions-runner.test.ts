@@ -385,7 +385,9 @@ describe("checks on GitHub Actions (D-70)", () => {
 			});
 			const [saved] = (await store.read()).tasks;
 			const report = git(repo, "show", `${task.branch}:${saved?.reportPath}`);
-			expect(report).toContain("was verified in a run on GitHub Actions (relay-checks.yml, run #1) of");
+			expect(report).toContain(
+				"is done: its checks passed in a run on GitHub Actions (relay-checks.yml, run #1) of",
+			);
 			expect(report).toContain("Where checks ran: on GitHub Actions (relay-checks.yml, run #1).");
 			expect(report).toContain(
 				"checks ran on GitHub Actions (relay-checks.yml) in 0s: https://github.com/acme/widgets/actions/runs/1001",

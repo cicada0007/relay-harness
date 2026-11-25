@@ -277,7 +277,7 @@ describe("runSupervisor with a check runner (D-50, D-51)", () => {
 		expect(readFileSync(join(root, "run", `artifacts/${sha256(JUNIT_XML)}.xml`), "utf8")).toBe(JUNIT_XML);
 
 		const report = git(repo, "show", `${task.branch}:${saved?.reportPath}`);
-		expect(report).toContain("t0001 Create done.txt was verified in a fresh sandbox of");
+		expect(report).toContain("t0001 Create done.txt is done: its checks passed in a fresh sandbox of");
 		expect(report).toContain("| loads | pass | 0 ms | sandbox sbx-1 |  |");
 		expect(report).toContain("Browser results, kept by digest:");
 		expect(report).toContain(
@@ -319,7 +319,7 @@ describe("runSupervisor with a check runner (D-50, D-51)", () => {
 		expect(report).toContain(
 			"- [ ] Sandbox minutes ran out, so the checks of t0001 Create done.txt ran local, not sandboxed",
 		);
-		expect(report).toContain("was verified in a clean checkout of");
+		expect(report).toContain("is done: its checks passed in a clean checkout of");
 		expect(report).toContain("Sandbox minutes: 0. Where checks ran: local, not sandboxed.");
 	});
 

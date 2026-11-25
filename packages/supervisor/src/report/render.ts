@@ -116,18 +116,22 @@ export function summarize(data: ReportData): string {
 	if (only) {
 		const last = only.attempts.at(-1);
 		if (only.state === "verified") {
+			const onTry = (last?.attempt ?? 1) > 1 ? ` on its ${tryWord(last?.attempt ?? 1)}` : "";
 			sentences.push(
-				`${only.id} ${only.title} was verified in ${cleanPlace([only])}${last?.commit ? ` of ${last.commit.slice(0, 12)}` : ""} on attempt ${last?.attempt ?? 1}`,
+				`${only.id} ${only.title} is done: its checks passed in ${cleanPlace([only])}${last?.commit ? ` of ${last.commit.slice(0, 12)}` : ""}${onTry}`,
 			);
 		} else if (only.state === "parked") {
-			sentences.push(`${only.id} ${only.title} was parked: ${firstLine(only.parkedReason ?? "no reason recorded")}`);
+			sentences.push(
+				`${only.id} ${only.title} ${stoppedWord(only)}: ${firstLine(only.parkedReason ?? "no reason recorded")}`,
+			);
 		} else if (only.state === "removed") {
 			sentences.push(`${only.id} ${only.title} was taken off the queue: ${removedReason(only)}`);
 		} else {
 			sentences.push(`${only.id} ${only.title} has not finished`);
 		}
+		const tries = countedAttempts(only);
 		sentences.push(
-			`It used ${plural(turnsOf(only), "turn")} and ${formatUsd(spendOf(only))} over ${plural(countedAttempts(only), "attempt")}`,
+			`It used ${plural(turnsOf(only), "turn")} and ${formatUsd(spendOf(only))}${tries > 1 ? ` over ${tries} tries` : ""}`,
 		);
 		if (only.changes.length > 0) {
 			sentences.push(
@@ -139,27 +143,33 @@ export function summarize(data: ReportData): string {
 
 	const verified = data.tasks.filter((task) => task.state === "verified");
 	const parked = data.tasks.filter((task) => task.state === "parked");
+	const needsYouCount = parked.filter((task) => task.outcome === "blocked").length;
 	const unfinished = data.tasks.filter((task) => task.state === "unfinished");
 	const removed = data.tasks.filter((task) => task.state === "removed");
 	if (data.tasks.length === 0) {
 		sentences.push("The run worked no tasks");
 	} else {
 		const counts = [
-			verified.length > 0 ? `${verified.length} verified` : "",
-			parked.length > 0 ? `${parked.length} parked` : "",
+			verified.length > 0 ? `${verified.length} done` : "",
+			needsYouCount > 0 ? `${needsYouCount} ${needsYouCount === 1 ? "needs" : "need"} you` : "",
+			parked.length - needsYouCount > 0 ? `${parked.length - needsYouCount} stopped` : "",
 			unfinished.length > 0 ? `${unfinished.length} not finished` : "",
 			removed.length > 0 ? `${removed.length} taken off the queue` : "",
 		].filter(Boolean);
 		sentences.push(`The run worked ${plural(data.tasks.length, "task")}: ${counts.join(", ")}`);
 	}
 	if (verified.length > 0) {
-		sentences.push(`Verified in ${cleanPlace(verified)}: ${names(verified)}`);
+		sentences.push(`Done, its checks passing in ${cleanPlace(verified)}: ${names(verified)}`);
 	}
 	for (const task of parked.slice(0, 2)) {
-		sentences.push(`${task.id} ${task.title} was parked: ${firstLine(task.parkedReason ?? "no reason recorded")}`);
+		sentences.push(
+			`${task.id} ${task.title} ${stoppedWord(task)}: ${firstLine(task.parkedReason ?? "no reason recorded")}`,
+		);
 	}
 	if (parked.length > 2) {
-		sentences.push(`${plural(parked.length - 2, "more task")} ${parked.length === 3 ? "was" : "were"} parked`);
+		sentences.push(
+			`${plural(parked.length - 2, "more task")} stopped or ${parked.length === 3 ? "needs" : "need"} you`,
+		);
 	}
 	if (unfinished.length > 0) {
 		sentences.push(`${names(unfinished)} did not finish`);
@@ -221,7 +231,7 @@ export function needsYou(data: ReportData): NeedsItem[] {
 		} else if (task.state === "parked") {
 			items.push({
 				kind: "unverified",
-				text: `Decide what to do with ${label}, which was parked: ${firstLine(task.parkedReason ?? "no reason recorded")}`,
+				text: `Decide what to do with ${label}, which stopped: ${firstLine(task.parkedReason ?? "no reason recorded")}`,
 			});
 		} else if (task.state === "removed") {
 			items.push({
@@ -519,7 +529,14 @@ function tasksLines(data: ReportData, collapse: Collapse): string[] {
 	for (const task of data.tasks) {
 		const detail = task.state === "parked" ? task.attempts.at(-1)?.detail : undefined;
 		if (detail?.includes("\n")) {
-			lines.push("", `Why ${task.id} was parked:`, "", "~~~text", detail.replaceAll("~~~", "~ ~ ~"), "~~~");
+			lines.push(
+				"",
+				`Why ${task.id} ${task.outcome === "blocked" ? "needs you" : "stopped"}:`,
+				"",
+				"~~~text",
+				detail.replaceAll("~~~", "~ ~ ~"),
+				"~~~",
+			);
 		}
 	}
 	lines.push(...armsLines(data));
@@ -943,10 +960,10 @@ function outcomeOf(task: ReportTask): string {
 		const last = task.attempts.at(-1);
 		const freshStarts = task.steering.filter((line) => line.text.startsWith("a fresh session")).length;
 		const consulted = (task.consults ?? []).filter((consult) => consult.direction).length;
-		return `done${last && last.attempt > 1 ? ` on attempt ${last.attempt}` : ""}, checks green${consulted > 0 ? `, ${plural(consulted, "consult")}` : ""}${freshStarts > 0 ? `, ${plural(freshStarts, "fresh start")}` : ""}`;
+		return `done${last && last.attempt > 1 ? ` on its ${tryWord(last.attempt)}` : ""}, checks green${consulted > 0 ? `, ${plural(consulted, "consult")}` : ""}${freshStarts > 0 ? `, ${plural(freshStarts, "fresh start")}` : ""}`;
 	}
 	if (task.state === "parked") {
-		return `parked: ${task.outcome ? OUTCOME_LABELS[task.outcome] : "no reason recorded"}`;
+		return `${task.outcome === "blocked" ? "needs you" : "stopped"}: ${task.outcome ? OUTCOME_LABELS[task.outcome] : "no reason recorded"}`;
 	}
 	if (task.state === "removed") {
 		return `removed: ${removedReason(task)}`;
@@ -1010,6 +1027,14 @@ function percentOf(part: number, total: number): string {
 
 function spendOf(task: ReportTask): number {
 	return task.attempts.reduce((total, attempt) => total + (attempt.costUsd ?? 0), 0);
+}
+
+/**
+ * A task the run set aside, in the words the TUI uses (TUI craft spec §6, 25 Nov 2026): "needs you" when its agent asked
+ * for something only a person can give (BLOCKED.md), else "stopped". Never "parked".
+ */
+function stoppedWord(task: ReportTask): string {
+	return task.outcome === "blocked" ? "needs you" : "stopped";
 }
 
 function countedAttempts(task: ReportTask): number {

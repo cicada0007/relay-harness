@@ -119,7 +119,7 @@ describe("the run report (D-44)", () => {
 		expect(text).toContain("| openai-codex/gpt-5.6-sol | every turn | 7 | $0.14 |");
 		expect(text).toContain("- 22:00:00 run started with openai-codex/gpt-5.6-sol on origin/main");
 		expect(summarize(report())).toBe(
-			"The run worked 1 task: 1 verified. Verified in a clean checkout: t0001 Add a capitalize helper. The run ended because nothing left to run, after 3h 30m.",
+			"The run worked 1 task: 1 done. Done, its checks passing in a clean checkout: t0001 Add a capitalize helper. The run ended because nothing left to run, after 3h 30m.",
 		);
 	});
 
@@ -278,7 +278,7 @@ describe("the run report (D-44)", () => {
 			"- [ ] Review and merge [#9](https://github.com/acme/lib/pull/9) for t0001 Add a capitalize helper: its checks passed in a clean checkout.",
 		);
 		expect(text).toContain(
-			"- [ ] Decide what to do with t0002 Fix the flaky test, which was parked: Gate `npm run test` exited 1 (attempt 2 of 2).",
+			"- [ ] Decide what to do with t0002 Fix the flaky test, which stopped: Gate `npm run test` exited 1 (attempt 2 of 2).",
 		);
 		expect(text).toContain("- [ ] 1 test failed in t0002 Fix the flaky test: billing › rounds up cents (see Tests).");
 		expect(text).toContain("- [ ] t0002 Fix the flaky test used all 80 of its turns in attempt 2.");
@@ -288,7 +288,7 @@ describe("the run report (D-44)", () => {
 			"- [ ] The run reached its spend cap of $5.00, with 1 task still waiting: t0009 Later work.",
 		);
 		expect(text).toContain(
-			"Why t0002 was parked:\n\n~~~text\nGate `npm run test` exited 1.\n\nrounds up cents: expected 3\n~~~",
+			"Why t0002 stopped:\n\n~~~text\nGate `npm run test` exited 1.\n\nrounds up cents: expected 3\n~~~",
 		);
 		expect(text).toContain(
 			"| t0002 | billing | rounds up cents | fail | 4.1 s | local, not sandboxed | junit ffff0000aaaa |",
@@ -334,7 +334,7 @@ describe("the run report (D-44)", () => {
 			),
 		).toBe(true);
 		expect(summarize(data)).toBe(
-			"t0001 Add a capitalize helper was verified in a clean checkout of 334e18d3307b on attempt 1. It used 7 turns and $0.14 over 1 attempt. It changed 2 files, 1 of them major.",
+			"t0001 Add a capitalize helper is done: its checks passed in a clean checkout of 334e18d3307b. It used 7 turns and $0.14. It changed 2 files, 1 of them major.",
 		);
 		expect(text).toContain(
 			"- [ ] Review and merge `relay/add-a-capitalize-helper` for t0001 Add a capitalize helper: its checks passed in a clean checkout.",
@@ -665,7 +665,9 @@ describe("the run report with the Decider's consults and reviews (D-48, D-49)", 
 		expect(text).toContain(
 			"Sandbox minutes: 1.5. Where checks ran: Relay sandboxes for 1 task; local, not sandboxed for 1 task.",
 		);
-		expect(text).toContain("Verified in a clean checkout or a fresh sandbox: t0001 Add a capitalize helper");
+		expect(text).toContain(
+			"Done, its checks passing in a clean checkout or a fresh sandbox: t0001 Add a capitalize helper",
+		);
 		expect(needsYou(data)).toContainEqual({
 			kind: "run",
 			text: "The checks of t0002 Fix the rounding ran local, not sandboxed: the sandbox service is not set up yet",
@@ -691,7 +693,7 @@ describe("the run report with the Decider's consults and reviews (D-48, D-49)", 
 			"r",
 		).text;
 		expect(ssh).toContain("Sandbox minutes: 0. Where checks ran: on devbox (ssh) for 2 tasks.");
-		expect(ssh).toContain("Verified in a clean copy on devbox (ssh): t0001 One, t0002 Two");
+		expect(ssh).toContain("Done, its checks passing in a clean copy on devbox (ssh): t0001 One, t0002 Two");
 		expect(ssh).not.toContain("Relay sandboxes");
 		expect(ssh).not.toContain("fresh sandbox");
 
@@ -706,17 +708,21 @@ describe("the run report with the Decider's consults and reviews (D-48, D-49)", 
 			"r",
 		).text;
 		expect(actions).toContain("Where checks ran: on GitHub Actions (relay-checks.yml) for 2 tasks.");
-		expect(actions).toContain("Verified in a run on GitHub Actions (relay-checks.yml): t0001 One, t0002 Two");
+		expect(actions).toContain(
+			"Done, its checks passing in a run on GitHub Actions (relay-checks.yml): t0001 One, t0002 Two",
+		);
 		const oneRun = renderReport(
 			report({ tasks: [on("on GitHub Actions (relay-checks.yml, run #12)", "t0001", "One")] }),
 			"r",
 		).text;
-		expect(oneRun).toContain("Verified in a run on GitHub Actions (relay-checks.yml, run #12): t0001 One");
+		expect(oneRun).toContain(
+			"Done, its checks passing in a run on GitHub Actions (relay-checks.yml, run #12): t0001 One",
+		);
 
 		const command = "by your command (modal run ci/relay_checks.py)";
 		const one = renderReport(report({ tasks: [on(command, "t0001", "One")] }), "r").text;
 		expect(one).toContain(
-			"Verified in a clean checkout run by your command (modal run ci/relay_checks.py): t0001 One",
+			"Done, its checks passing in a clean checkout run by your command (modal run ci/relay_checks.py): t0001 One",
 		);
 		expect(one).toContain("Where checks ran: by your command (modal run ci/relay_checks.py).");
 
@@ -727,7 +733,7 @@ describe("the run report with the Decider's consults and reviews (D-48, D-49)", 
 			"r",
 		).text;
 		expect(mixed).toContain(
-			"Verified in a clean checkout, a fresh sandbox or a clean checkout run by your command (modal run ci/relay_checks.py):",
+			"Done, its checks passing in a clean checkout, a fresh sandbox or a clean checkout run by your command (modal run ci/relay_checks.py):",
 		);
 		expect(mixed).toContain(
 			"Where checks ran: Relay sandboxes for 1 task; by your command (modal run ci/relay_checks.py) for 1 task; local, not sandboxed for 1 task.",
@@ -777,11 +783,49 @@ describe("the run report with the Decider's consults and reviews (D-48, D-49)", 
 				.map((item) => item.text)
 				.join("\n"),
 		).not.toContain("Finish t0002");
-		expect(summarize(data)).toContain("The run worked 2 tasks: 1 verified, 1 taken off the queue.");
+		expect(summarize(data)).toContain("The run worked 2 tasks: 1 done, 1 taken off the queue.");
 		expect(summarize(data)).toContain("t0002 Rework the cache was taken off the queue by a person.");
 		expect(text).toContain("| removed: cancelled by a person: wrong approach |");
 		expect(summarize(report({ branch: cancelled.branch, tasks: [cancelled] }))).toContain(
 			"t0002 Rework the cache was taken off the queue: cancelled by a person: wrong approach.",
+		);
+	});
+
+	it("says done, needs you and stopped, as the terminal does, never verified or parked (TUI craft spec §6)", () => {
+		const blocked = reportTask({
+			id: "t0002",
+			title: "Rotate the keys",
+			state: "parked",
+			outcome: "blocked",
+			parkedReason: "The agent needs the staging key.",
+			pullRequest: undefined,
+		});
+		const failed = reportTask({
+			id: "t0003",
+			title: "Fix the flaky test",
+			state: "parked",
+			outcome: "gate_failed",
+			parkedReason: "Gate `npm run test` exited 1.",
+			pullRequest: undefined,
+		});
+		const data = report({ tasks: [reportTask(), blocked, failed] });
+		const said = summarize(data);
+		expect(said).toContain("The run worked 3 tasks: 1 done, 1 needs you, 1 stopped.");
+		expect(said).toContain("t0002 Rotate the keys needs you: The agent needs the staging key.");
+		expect(said).toContain("t0003 Fix the flaky test stopped: Gate `npm run test` exited 1.");
+		const { text } = renderReport(data, "r");
+		expect(text).toContain("| needs you: ");
+		expect(text).toContain("| stopped: ");
+		for (const words of [
+			said,
+			needsYou(data)
+				.map((item) => item.text)
+				.join("\n"),
+		]) {
+			expect(words).not.toMatch(/\bverified\b|\bparked\b/u);
+		}
+		expect(summarize(report({ branch: failed.branch, tasks: [failed] }))).toContain(
+			"t0003 Fix the flaky test stopped: Gate `npm run test` exited 1.",
 		);
 	});
 });
