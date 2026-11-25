@@ -8,7 +8,7 @@ import {
 } from "../../../core/tools/truncate.js";
 import { theme } from "../theme/theme.js";
 import { WORKING_ICON_FRAMES, WORKING_ICON_INTERVAL_MS } from "../theme/working-icon.js";
-import { expandCollapseHint, keyText } from "./keybinding-hints.js";
+import { detailsHint, keyText, saysDetailsHint } from "./keybinding-hints.js";
 import { truncateToVisualLines } from "./visual-truncate.js";
 
 const PREVIEW_LINES = 20;
@@ -167,11 +167,13 @@ export class BashExecutionComponent extends Container {
 			const statusParts: string[] = [];
 
 			if (hiddenLineCount > 0) {
+				// §6: the key is said once per session, as "<Key> shows details".
+				const says = saysDetailsHint("app.tools.expand", this);
 				if (this.expanded) {
-					statusParts.push(expandCollapseHint("app.tools.expand", true));
+					if (says) statusParts.push(detailsHint("app.tools.expand", true));
 				} else {
 					statusParts.push(
-						`${theme.fg("muted", `… ${hiddenLineCount} earlier lines`)} ${expandCollapseHint("app.tools.expand", false)}`,
+						`${theme.fg("muted", `… ${hiddenLineCount} earlier lines`)}${says ? `${theme.fg("dim", " · ")}${detailsHint("app.tools.expand", false)}` : ""}`,
 					);
 				}
 			}

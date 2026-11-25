@@ -66,7 +66,7 @@ describe("edit summaries", () => {
 			{ path: "a.ts", added: 2, removed: 1 },
 			{ path: "b.ts", added: 3, removed: 4 },
 		]);
-		expect(stripAnsi(line)).toBe("2 files changed | +5 -5");
+		expect(stripAnsi(line)).toBe("2 files changed · +5 −5");
 	});
 
 	test("coalesces direct and IPython edits by file", () => {
@@ -141,11 +141,11 @@ describe("edit summaries", () => {
 describe("formatFileChangeSummaryLine", () => {
 	beforeAll(() => initTheme("dark"));
 
-	test("keeps the truncated path stable when the ctrl+j hint flips", () => {
+	test("keeps the truncated path stable when the edits key's hint flips (shows / hides details)", () => {
 		const change = { added: 3, removed: 1 };
 		const path = "src/some/deeply/nested/directory/with-a-long-file-name.ts";
 		const width = 44;
-		const pathPart = (line: string) => stripAnsi(line).replace(/\s*\+\d+ -\d+.*$/, "");
+		const pathPart = (line: string) => stripAnsi(line).replace(/\s*\+\d+ −\d+.*$/u, "");
 		const expanded = formatFileChangeSummaryLine(path, undefined, change, true, width);
 		const collapsed = formatFileChangeSummaryLine(path, undefined, change, false, width);
 		expect(stripAnsi(expanded)).toContain("…");

@@ -21,6 +21,7 @@ import {
 	isCompactAgentMessageNeighbor,
 } from "../../../src/modes/interactive/components/conversation-components.js";
 import { IPythonCellComponent } from "../../../src/modes/interactive/components/ipython-cell.js";
+import { resetDetailsHints } from "../../../src/modes/interactive/components/keybinding-hints.js";
 import { formatQueuedMessagePreview, InteractiveMode } from "../../../src/modes/interactive/interactive-mode.js";
 import { initTheme } from "../../../src/modes/interactive/theme/theme.js";
 import { createHarness, getMessageText, getUserTexts, type Harness } from "../harness.js";
@@ -472,19 +473,21 @@ describe("ENG-4531 agent message UI", () => {
 	});
 
 	it("renders a compact row and an aligned multiline gutter when expanded", () => {
+		// §6: the key is said once per session; this row is a new session's first.
+		resetDetailsHints();
 		const body = "Reply to your parent with exactly: hi\nThen wait for more work.";
 		const component = new AgentMessageComponent(createAgentSessionMessage(createPayload(body)));
 		const collapsed = render(component);
 
 		expect(collapsed).toContain("◆ Agent message received · from Planner");
-		expect(collapsed).toContain("to expand");
+		expect(collapsed).toContain("shows details");
 		expect(collapsed).not.toContain("Then wait for more work.");
 
 		component.setExpanded(true);
 		const expanded = render(component);
-		expect(expanded).toContain("to collapse");
+		expect(expanded).toContain("hides details");
 		const expandedLines = expanded.split("\n");
-		expect(expandedLines[1]?.trimEnd()).toMatch(/^ ◆ Agent message received · from Planner \(.*to collapse\)$/);
+		expect(expandedLines[1]?.trimEnd()).toMatch(/^ ◆ Agent message received · from Planner · .*hides details$/u);
 		expect(expandedLines.slice(2)).toEqual([
 			" ╰─ Reply to your parent with exactly: hi",
 			"    Then wait for more work.",

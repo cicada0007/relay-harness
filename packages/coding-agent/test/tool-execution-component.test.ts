@@ -453,18 +453,18 @@ describe("ToolExecutionComponent parity", () => {
 
 		const collapsed = stripAnsi(component.render(120).join("\n"));
 		expect(collapsed).not.toContain("-1 before");
-		expect(collapsed).toContain("+1 -1");
+		expect(collapsed).toContain("+1 −1");
 		// The collapsed `╰─ path +N -M` summary line carries the ctrl+j hint —
 		// and it is the only carrier: the header must not duplicate it.
-		expect(collapsed.split("\n").find((line) => line.includes("╰─"))).toContain("to expand");
-		expect(collapsed.split("to expand").length - 1).toBe(1);
+		expect(collapsed.split("\n").find((line) => line.includes("╰─"))).toContain("shows details");
+		expect(collapsed.split("shows details").length - 1).toBe(1);
 
 		component.setEditDiffsExpanded(true);
 		const withDiffLines = stripAnsi(component.render(120).join("\n")).split("\n");
 		// The summary line stays put; the diff renders under it, indented to its text column.
-		const summaryIndex = withDiffLines.findIndex((line) => line.includes("╰─ README.md +1 -1"));
+		const summaryIndex = withDiffLines.findIndex((line) => line.includes("╰─ README.md +1 −1"));
 		expect(summaryIndex).toBeGreaterThanOrEqual(0);
-		expect(withDiffLines[summaryIndex]).toContain("to collapse");
+		expect(withDiffLines[summaryIndex]).toContain("hides details");
 		const textColumn = withDiffLines[summaryIndex].indexOf("README.md");
 		/* The rich renderer gives the sign its own gutter column, so the row reads
 		   "- 1 before" rather than "-1 before". Assert the parts, not the old
@@ -480,7 +480,7 @@ describe("ToolExecutionComponent parity", () => {
 		component.setEditDiffsExpanded(false);
 		const collapsedAgain = stripAnsi(component.render(120).join("\n"));
 		expect(collapsedAgain).not.toContain("-1 before");
-		expect(collapsedAgain).toContain("+1 -1");
+		expect(collapsedAgain).toContain("+1 −1");
 	});
 
 	test("suppresses the built-in edit summary and diff when execution fails", async () => {
@@ -501,11 +501,11 @@ describe("ToolExecutionComponent parity", () => {
 
 			component.setEditDiffsExpanded(true);
 			const deadline = Date.now() + 2000;
-			while (Date.now() < deadline && !stripAnsi(component.render(120).join("\n")).includes("+1 -1")) {
+			while (Date.now() < deadline && !stripAnsi(component.render(120).join("\n")).includes("+1 −1")) {
 				component.setArgsComplete();
 				await new Promise((resolve) => setTimeout(resolve, 5));
 			}
-			expect(stripAnsi(component.render(120).join("\n"))).toContain("+1 -1");
+			expect(stripAnsi(component.render(120).join("\n"))).toContain("+1 −1");
 
 			component.updateResult(
 				{ content: [{ type: "text", text: "Could not edit file: sample.txt." }], isError: true },
@@ -513,7 +513,7 @@ describe("ToolExecutionComponent parity", () => {
 			);
 			const rendered = stripAnsi(component.render(120).join("\n"));
 			expect(rendered).not.toContain("╰─");
-			expect(rendered).not.toContain("+1 -1");
+			expect(rendered).not.toContain("+1 −1");
 			expect(rendered).not.toContain("-1 before");
 			expect(rendered).not.toContain("+1 after");
 
@@ -546,14 +546,15 @@ describe("ToolExecutionComponent parity", () => {
 			{ content: [], details: { diff: "-1 before\n+1 after", firstChangedLine: 1 }, isError: false },
 			false,
 		);
-		const lines = stripAnsi(component.render(40).join("\n")).split("\n");
+		// 44, not 40: the hint is said in full words now ("Alt+E shows details", §6), never cut.
+		const lines = stripAnsi(component.render(44).join("\n")).split("\n");
 		const summaryLines = lines.filter((line) => line.includes("╰─"));
 		expect(summaryLines.length).toBe(1);
 		expect(summaryLines[0]).toContain("…");
-		expect(summaryLines[0]).toContain("+1 -1");
-		expect(summaryLines[0]).toContain("to expand");
+		expect(summaryLines[0]).toContain("+1 −1");
+		expect(summaryLines[0]).toContain("shows details");
 		for (const line of lines) {
-			expect(line.length).toBeLessThanOrEqual(40);
+			expect(line.length).toBeLessThanOrEqual(44);
 		}
 	});
 
@@ -610,12 +611,12 @@ describe("ToolExecutionComponent parity", () => {
 			component.render(120);
 			// The preview computes asynchronously; poll until it lands.
 			await vi.waitFor(() => {
-				expect(stripAnsi(component.render(120).join("\n"))).toContain("to expand");
+				expect(stripAnsi(component.render(120).join("\n"))).toContain("shows details");
 			});
 			// Pre-result: the preview's summary line already carries the hint.
 			const preResult = stripAnsi(component.render(120).join("\n"));
-			expect(preResult.split("\n").find((line) => line.includes("╰─"))).toContain("to expand");
-			expect(preResult.split("to expand").length - 1).toBe(1);
+			expect(preResult.split("\n").find((line) => line.includes("╰─"))).toContain("shows details");
+			expect(preResult.split("shows details").length - 1).toBe(1);
 
 			// A successful result keeps a single hint on the summary line.
 			component.updateResult(
@@ -623,8 +624,8 @@ describe("ToolExecutionComponent parity", () => {
 				false,
 			);
 			const settled = stripAnsi(component.render(120).join("\n"));
-			expect(settled.split("\n").find((line) => line.includes("╰─"))).toContain("to expand");
-			expect(settled.split("to expand").length - 1).toBe(1);
+			expect(settled.split("\n").find((line) => line.includes("╰─"))).toContain("shows details");
+			expect(settled.split("shows details").length - 1).toBe(1);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
@@ -878,7 +879,7 @@ describe("ToolExecutionComponent parity", () => {
 
 		const rendered = stripAnsi(component.render(120).join("\n"));
 		expect(rendered).toContain("custom ipython");
-		expect(rendered).not.toContain("README.md +1 -1");
+		expect(rendered).not.toContain("README.md +1 −1");
 	});
 
 	test("globally expands built-in IPython source associated with diffs", () => {
@@ -909,7 +910,7 @@ describe("ToolExecutionComponent parity", () => {
 
 		const collapsed = stripAnsi(component.render(120).join("\n"));
 		expect(collapsed).not.toContain("hidden_side_effect");
-		expect(collapsed).toContain("╰─ README.md +1 -1");
+		expect(collapsed).toContain("✓ Edited README.md +1 −1");
 		expect(collapsed).not.toMatch(/1 - before/);
 		expect(collapsed).not.toMatch(/1 \+ after/);
 
@@ -917,17 +918,17 @@ describe("ToolExecutionComponent parity", () => {
 		component.setExpanded(true);
 		const expanded = stripAnsi(component.render(120).join("\n"));
 		expect(expanded).toContain('hidden_side_effect = "only in full source"');
-		expect(expanded).toContain("╰─ README.md +1 -1");
+		expect(expanded).toContain("✓ Edited README.md +1 −1");
 		expect(expanded).not.toMatch(/1 - before/);
 
 		component.setEditDiffsExpanded(true);
 		const withDiffs = stripAnsi(component.render(120).join("\n"));
 		const withDiffLines = withDiffs.split("\n");
 		expect(withDiffLines.findIndex((line) => line.includes("hidden_side_effect ="))).toBeLessThan(
-			withDiffLines.findIndex((line) => line.includes("╰─ README.md +1 -1")),
+			withDiffLines.findIndex((line) => /1 \+ after/u.test(line)),
 		);
-		// Exactly one summary line — the cell owns the block; no extra component doubles it.
-		expect(withDiffLines.filter((line) => line.includes("╰─ README.md +1 -1")).length).toBe(1);
+		// The file is said once, on the cell's line (§6) — no summary row or extra component doubles it.
+		expect(withDiffLines.filter((line) => line.includes("README.md +1 −1")).length).toBe(1);
 		expect(withDiffs).toMatch(/1 - before/);
 		expect(withDiffs).toMatch(/1 \+ after/);
 	});

@@ -67,11 +67,6 @@ export function keyHint(keybinding: Keybinding, description: string, options: Ke
 	return theme.fg("dim", keyText(keybinding, options)) + theme.fg("muted", ` ${description}`);
 }
 
-/** Canonical bracketed expand/collapse hint, e.g. `(Ctrl+O to expand)`, fully dim. */
-export function expandCollapseHint(keybinding: Keybinding, expanded: boolean): string {
-	return theme.fg("dim", `(${keyText(keybinding)} ${expanded ? "to collapse" : "to expand"})`);
-}
-
 /**
  * The chat's one wording for a key that opens or closes details (TUI craft spec §6, 25 Nov 2026): "Option+U shows
  * details" / "Option+U hides details", with the key the person's keybindings actually use. Fully dim; no brackets.
@@ -97,6 +92,29 @@ export function detailsKey(keybinding: Keybinding): string {
 /** `detailsHint`'s words for an already formatted key. */
 export function detailsHintText(key: string, expanded: boolean): string {
 	return `${key} ${expanded ? "hides" : "shows"} details`;
+}
+
+/**
+ * The row that says each key's details hint (TUI craft spec §6: "The expand key is said once per session, not on every
+ * row"). Rows outside the tool rows, whose latest row says it (`selectLatestToolExpandHint`), ask here: the first row
+ * to ask keeps the hint for as long as it lives, so it never moves while the person reads; once that row is gone from
+ * memory (a cleared or rebuilt chat), the next row to ask takes it.
+ */
+const hintOwners = new Map<string, WeakRef<object>>();
+
+/** Whether `owner` is the one row that says the hint for `keybinding` (see `hintOwners`). */
+export function saysDetailsHint(keybinding: Keybinding | string, owner: object): boolean {
+	const current = hintOwners.get(keybinding)?.deref();
+	if (current === undefined) {
+		hintOwners.set(keybinding, new WeakRef(owner));
+		return true;
+	}
+	return current === owner;
+}
+
+/** Forgets which rows said the hints, so the next row to ask says each one again (a new session; tests). */
+export function resetDetailsHints(): void {
+	hintOwners.clear();
 }
 
 export function rawKeyHint(key: string, description: string): string {

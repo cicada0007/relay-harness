@@ -20,7 +20,7 @@ import {
 	shouldCollapseErrorDetails,
 	summarizeErrorDetails,
 } from "./collapsible-error.js";
-import { expandCollapseHint, keyText } from "./keybinding-hints.js";
+import { detailsHint, detailsHintText, detailsKey, saysDetailsHint } from "./keybinding-hints.js";
 import type { MermaidMarkdownTransform } from "./mermaid.js";
 
 const OSC133_ZONE_START = "\x1b]133;A\x07";
@@ -63,10 +63,11 @@ class CollapsedThinkingRow implements Component {
 
 	render(width: number): string[] {
 		const safeWidth = Math.max(1, width);
-		const fixedWidth = visibleWidth(` ${this.label} —  ${this.hint}`);
+		const hint = this.hint ? ` · ${this.hint}` : "";
+		const fixedWidth = visibleWidth(` ${this.label} — ${hint}`);
 		const summaryWidth = Math.max(8, safeWidth - fixedWidth);
 		const summary = truncateToWidth(this.summary, summaryWidth);
-		return [truncateToWidth(theme.fg("dim", ` ${this.label} — ${summary} ${this.hint}`), safeWidth, "")];
+		return [truncateToWidth(theme.fg("dim", ` ${this.label} — ${summary}${hint}`), safeWidth, "")];
 	}
 
 	invalidate(): void {}
@@ -361,7 +362,14 @@ export class AssistantMessageComponent extends Container {
 					const label = this.collapsedThinkingLabel;
 					const summary = thinkingCollapsedSummary(content.thinking, label, this.isStreaming);
 					this.contentContainer.addChild(
-						new CollapsedThinkingRow(label, summary, `(${keyText("app.thinking.toggle")})`),
+						new CollapsedThinkingRow(
+							label,
+							summary,
+							// §6: the key is said once per session, as "<Key> shows details".
+							saysDetailsHint("app.thinking.toggle", this)
+								? detailsHintText(detailsKey("app.thinking.toggle"), false)
+								: "",
+						),
 					);
 					if (hasVisibleContentAfter) {
 						this.contentContainer.addChild(new Spacer(1));
@@ -371,7 +379,11 @@ export class AssistantMessageComponent extends Container {
 					// Thinking traces keep Markdown structure but stay visually quiet.
 					const thinkingLabel = theme.bold(theme.fg("thinkingText", this.hiddenThinkingLabel));
 					this.contentContainer.addChild(
-						new Text(`${thinkingLabel} ${expandCollapseHint("app.thinking.toggle", true)}`, 1, 0),
+						new Text(
+							`${thinkingLabel}${saysDetailsHint("app.thinking.toggle", this) ? `${theme.fg("dim", " · ")}${detailsHint("app.thinking.toggle", true)}` : ""}`,
+							1,
+							0,
+						),
 					);
 					const markdown = new Markdown(
 						content.thinking.trim(),

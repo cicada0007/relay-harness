@@ -10,7 +10,7 @@ import {
 } from "@relay/tui";
 import { type AgentSessionMessage, formatAgentMessageParticipant } from "../../../core/agent-messages.js";
 import { getMarkdownTheme, theme } from "../theme/theme.js";
-import { expandCollapseHint } from "./keybinding-hints.js";
+import { detailsHint, saysDetailsHint } from "./keybinding-hints.js";
 
 function collapseText(text: string): string {
 	return text.replace(/\s+/g, " ").trim();
@@ -99,13 +99,17 @@ export class AgentMessageComponent extends Container {
 			this.message.details.fromRelationship,
 			this.message.details.from,
 		);
-		const hint = expandCollapseHint("app.messages.expand", this.expanded);
+		// §6: the key is said once per session, as "<Key> shows details".
+		const hint = saysDetailsHint("app.messages.expand", this)
+			? `${theme.fg("dim", " · ")}${detailsHint("app.messages.expand", this.expanded)}`
+			: "";
 		if (this.expanded) {
-			return `${agentMessageSummaryLine(label, participant)} ${hint}`;
+			return `${agentMessageSummaryLine(label, participant)}${hint}`;
 		}
 
-		const prefixWidth = visibleWidth(`◆ ${label} · ${participant} · `);
+		// The preview gives way to the hint, so the row stays one line.
+		const prefixWidth = visibleWidth(`◆ ${label} · ${participant} · `) + visibleWidth(hint);
 		const preview = agentMessagePreview(prefixWidth, this.message.details.message);
-		return `${agentMessageSummaryLine(label, participant, preview)} ${hint}`;
+		return `${agentMessageSummaryLine(label, participant, preview)}${hint}`;
 	}
 }

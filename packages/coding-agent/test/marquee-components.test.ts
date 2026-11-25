@@ -361,7 +361,7 @@ describe("marquee TUI components", () => {
 		const collapsed = stripAnsi(component.render(100).join("\n"));
 		// A provider's traceback reads as one plain sentence; the traceback is one key away.
 		expect(collapsed).toContain("had a problem answering. Send your message again in a moment.");
-		expect(collapsed).toContain("Ctrl+O to expand");
+		expect(collapsed).toContain("Ctrl+O shows details");
 		expect(collapsed).not.toContain("error details collapsed");
 		expect(collapsed).not.toContain("/tmp/internal.py");
 

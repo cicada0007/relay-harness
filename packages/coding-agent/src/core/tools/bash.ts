@@ -4,7 +4,7 @@ import { Container, Text, truncateToWidth } from "@relay/tui";
 import { spawn } from "child_process";
 import { type Static, Type } from "typebox";
 import { getAgentDir } from "../../config.js";
-import { expandCollapseHint } from "../../modes/interactive/components/keybinding-hints.js";
+import { detailsHint } from "../../modes/interactive/components/keybinding-hints.js";
 import { truncateToVisualLines } from "../../modes/interactive/components/visual-truncate.js";
 import { theme } from "../../modes/interactive/theme/theme.js";
 import { waitForChildProcess } from "../../utils/child-process.js";
@@ -237,7 +237,7 @@ function rebuildBashResultRenderComponent(
 							? /* One wording. The non-latest row used to parenthesise the same
 							   sentence, so the identical fact was punctuated two ways depending
 							   on which row you were looking at. */
-								`${theme.fg("muted", `… ${state.cachedSkipped} earlier lines`)} ${expandCollapseHint("app.tools.expand", false)}`
+								`${theme.fg("muted", `… ${state.cachedSkipped} earlier lines`)}${theme.fg("dim", " · ")}${detailsHint("app.tools.expand", false)}`
 							: theme.fg("muted", `… ${state.cachedSkipped} earlier lines`);
 						return ["", truncateToWidth(hint, width, "..."), ...(state.cachedLines ?? [])];
 					}

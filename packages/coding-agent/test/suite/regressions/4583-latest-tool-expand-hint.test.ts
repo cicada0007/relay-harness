@@ -66,15 +66,15 @@ describe("ENG-4583 latest tool expand hint", () => {
 		if (!latest) {
 			throw new Error("Expected a latest tool component");
 		}
-		expect(render(tools.slice(0, -1))).not.toContain("to expand");
-		expect(render([latest])).toContain("to expand");
-		expect(render(tools).match(/to expand/g)).toHaveLength(1);
+		expect(render(tools.slice(0, -1))).not.toContain("shows details");
+		expect(render([latest])).toContain("shows details");
+		expect(render(tools).match(/shows details/g)).toHaveLength(1);
 
 		for (const tool of tools) {
 			tool.setExpanded(true);
 		}
-		expect(render(tools.slice(0, -1))).not.toContain("to collapse");
-		expect(render(tools).match(/to collapse/g)).toHaveLength(1);
+		expect(render(tools.slice(0, -1))).not.toContain("hides details");
+		expect(render(tools).match(/hides details/g)).toHaveLength(1);
 	});
 });
 

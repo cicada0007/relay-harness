@@ -58,7 +58,7 @@ describe("IPythonCellComponent diff rendering", () => {
 
 		expect(out).toContain("sample.py");
 		expect(out).not.toMatch(/edit sample\.py/);
-		expect(out).toMatch(/\+1\s+-1/);
+		expect(out).toMatch(/Edited sample\.py \+1 −1/u);
 		expect(out).toMatch(/11 - .*gamma/);
 		expect(out).toMatch(/11 \+ .*GAMMA/);
 		expect(out).toMatch(/10 .*alpha/);
@@ -114,7 +114,7 @@ describe("IPythonCellComponent diff rendering", () => {
 		expect(diffRows.some(hasBackground)).toBe(true);
 	});
 
-	it("always shows the summary line and indents diff rows to its text column", () => {
+	it("a one-file edit says its file once, with its counts on the cell's line, and its diff rows under it", () => {
 		const state = {
 			code: "await edit(...)",
 			details: { status: "ok", diffs: [{ path: "a.ts", oldStr: "x", newStr: "X", startLine: 1 }] },
@@ -124,17 +124,19 @@ describe("IPythonCellComponent diff rendering", () => {
 		};
 
 		const hidden = renderCell({ ...state, editDiffsExpanded: false }).split("\n");
-		const hiddenSummary = hidden.find((l) => l.includes("╰─ a.ts"));
-		expect(hiddenSummary).toMatch(/^ {4}╰─ a\.ts \+1 -1 · .*to expand\)$/);
+		expect(hidden).toHaveLength(1);
+		expect(hidden[0]).toMatch(/^ ✓ Edited a\.ts \+1 −1 · .*shows details$/u);
+		expect(hidden.some((l) => l.includes("╰─"))).toBe(false);
 
+		// §6: the expand key is said on the latest tool row only.
 		const notLatest = renderCell({ ...state, editDiffsExpanded: false, showExpandHint: false }).split("\n");
-		expect(notLatest.find((l) => l.includes("╰─ a.ts"))).toMatch(/to expand\)$/);
+		expect(notLatest[0]).toBe(" ✓ Edited a.ts +1 −1");
 		expect(hidden.some((l) => /1 - .*x/.test(l))).toBe(false);
 
 		const shown = renderCell({ ...state, editDiffsExpanded: true }).split("\n");
-		const summary = shown.find((l) => l.includes("╰─ a.ts"));
-		expect(summary).toMatch(/^ {4}╰─ a\.ts \+1 -1 · .*to collapse\)$/);
-		const textColumn = (summary ?? "").indexOf("a.ts");
+		expect(shown[0]).toMatch(/^ ✓ Edited a\.ts \+1 −1 · .*hides details$/u);
+		expect(shown.some((l) => l.includes("╰─"))).toBe(false);
+		const textColumn = "    ╰─ ".length;
 		const removed = shown.find((l) => /1 - .*x/.test(l));
 		const added = shown.find((l) => /1 \+ .*X/.test(l));
 		expect(removed).toBeDefined();
@@ -191,7 +193,7 @@ describe("IPythonCellComponent diff rendering", () => {
 				expanded: false,
 				editDiffsExpanded: false,
 			});
-			expect(out).toContain("╰─ same.ts +1 -1");
+			expect(out).toContain("✓ Edited same.ts +1 −1");
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
@@ -230,7 +232,7 @@ describe("IPythonCellComponent diff rendering", () => {
 		expect(lines.every((line) => visibleWidth(line) <= width)).toBe(true);
 		const summary = lines.map(stripAnsi).find((line) => line.includes("…"));
 		expect(summary).toBeDefined();
-		expect(summary).toMatch(/\+1 -1 · /);
+		expect(summary).toMatch(/Edited .*… \+1 −1 · /u);
 	});
 
 	it("advertises the collapse key once per cell when diffs are expanded", () => {
@@ -249,7 +251,7 @@ describe("IPythonCellComponent diff rendering", () => {
 			editDiffsExpanded: true,
 		}).render(120);
 		const plain = lines.map(stripAnsi);
-		const hinted = plain.filter((line) => line.includes("to collapse") && /[+]\d+ -\d+/.test(line));
+		const hinted = plain.filter((line) => line.includes("hides details") && /[+]\d+ −\d+/u.test(line));
 		expect(hinted).toHaveLength(1);
 		expect(hinted[0]).toContain("b.ts");
 	});
@@ -314,10 +316,10 @@ describe("IPythonCellComponent diff rendering", () => {
 		expect(out[0]).toContain("hides details");
 		expect(out[1].trim()).toBe("");
 		expect(out[2]).toContain("await edit(...)");
-		expect(out.findIndex((line) => line.includes("╰─ a.ts"))).toBeGreaterThan(2);
+		expect(out.findIndex((line) => /1 \+ .*X/u.test(line))).toBeGreaterThan(2);
 	});
 
-	it("keeps the summary line but hides diff rows when edit diffs are collapsed", () => {
+	it("a collapsed one-file edit is one line, its file and counts, and hides the diff rows", () => {
 		const collapsed = renderCell({
 			code: "await edit(...)",
 			details: { status: "ok", diffs: [{ path: "big.py", oldStr: "old", newStr: "NEW", startLine: 1 }] },
@@ -325,8 +327,9 @@ describe("IPythonCellComponent diff rendering", () => {
 			argsComplete: true,
 			expanded: false,
 		});
-		expect(collapsed).toContain("╰─ big.py +1 -1");
-		expect(collapsed).toContain("to expand");
+		expect(collapsed).toContain("✓ Edited big.py +1 −1");
+		expect(collapsed).not.toContain("╰─");
+		expect(collapsed).toContain("shows details");
 		expect(collapsed).not.toContain("old");
 		expect(collapsed).not.toContain("NEW");
 	});
@@ -347,7 +350,7 @@ describe("IPythonCellComponent diff rendering", () => {
 		expect(expanded).toContain("a.py");
 		const expandedLines = expanded.split("\n");
 		expect(expandedLines.findIndex((line) => line.includes("hidden_side_effect ="))).toBeLessThan(
-			expandedLines.findIndex((line) => /╰─ a\.py \+1 -1/.test(line)),
+			expandedLines.findIndex((line) => /1 \+ .*new/u.test(line)),
 		);
 	});
 
@@ -380,10 +383,9 @@ describe("IPythonCellComponent diff rendering", () => {
 			executionStarted: true,
 			argsComplete: true,
 		});
-		// One summary row for the file; the cell's own line names it once more, as what it did ("Edited app.py").
-		expect(out.split("\n").filter((l) => l.includes("╰─") && l.includes("app.py")).length).toBe(1);
-		expect(out.split("\n")[0]).toContain("✓ Edited app.py");
-		expect(out).toMatch(/app\.py\s+\+3\s+-3/);
+		// The file is said once, with its counts, on the cell's own line; no summary row repeats it.
+		expect(out.split("\n").filter((l) => l.includes("app.py")).length).toBe(1);
+		expect(out.split("\n")[0]).toContain("✓ Edited app.py +3 −3");
 		expect((out.match(/⋮/g) ?? []).length).toBe(2);
 	});
 

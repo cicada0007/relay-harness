@@ -7,10 +7,15 @@ import { getWorkingPulseFrame, WORKING_ICON_FRAMES, workingIconFrame } from "../
 import { agentMessageBodyLines } from "./agent-message.js";
 import { normalizeErrorDetails, summarizeErrorDetails } from "./collapsible-error.js";
 import { renderDiffSeparator, renderRichDiff } from "./diff.js";
-import { countChangedLines, FILE_CHANGE_DIFF_INDENT, formatFileChangeSummaryLine } from "./edit-summary.js";
+import {
+	countChangedLines,
+	FILE_CHANGE_DIFF_INDENT,
+	formatFileChangePath,
+	formatFileChangeSummaryLine,
+} from "./edit-summary.js";
 import { formatToolDuration } from "./format-duration.js";
 import { detailsHint } from "./keybinding-hints.js";
-import { describePython, displayPath, summarizeActions } from "./tool-action.js";
+import { describePython, summarizeActions } from "./tool-action.js";
 import { renderToolRow, type ToolRow, toolRowOf } from "./tool-row.js";
 
 export interface IPythonCellContentBlock {
@@ -379,7 +384,7 @@ export class IPythonCellComponent implements Component {
 		// counts, duration, and expand hint — so toggling never shifts the layout
 		// or indentation; expanding only attaches code and output below it.
 		// Cached by state version so unrelated repaints don't re-render (flicker).
-		const lines = [truncateToWidth(` ${this.collapsedLine(details)}`, safeWidth, "")];
+		const lines = [truncateToWidth(` ${this.collapsedLine(details, safeWidth - 1)}`, safeWidth, "")];
 		if (details.kernelNotice) {
 			this.addWrapped(lines, OUTPUT_INDENT, theme.fg("warning", details.kernelNotice), safeWidth);
 		}
@@ -421,7 +426,7 @@ export class IPythonCellComponent implements Component {
 	 * and the expand key where the chat says it. Never the tool's or the language's name; no line counts (the expanded
 	 * cell shows the code and the output themselves). While it runs, the code's own first line says what is going on.
 	 */
-	private collapsedLine(details: IpythonDetails): string {
+	private collapsedLine(details: IpythonDetails, width = Number.POSITIVE_INFINITY, pathRoom?: number): string {
 		const code = this.state.code.trimEnd();
 		const status = this.statusKind(details);
 		const parts: string[] = [];
@@ -434,7 +439,7 @@ export class IPythonCellComponent implements Component {
 				: theme.fg("muted", "Running…");
 			parts.push(`${this.marker(details)} ${live}`);
 		} else {
-			parts.push(`${this.marker(details)} ${theme.fg("text", this.actionWords(details))}`);
+			parts.push(`${this.marker(details)} ${theme.fg("text", this.actionWords(details, pathRoom))}`);
 		}
 
 		if (details.durationMs !== undefined && details.durationMs >= SHOW_DURATION_FROM_MS) {
@@ -448,20 +453,54 @@ export class IPythonCellComponent implements Component {
 		}
 
 		if (this.state.showExpandHint !== false) {
-			parts.push(detailsHint("app.tools.expand", this.state.expanded === true));
+			// A cell that edited one file has no summary row: its line says the edits key, which shows the diff.
+			const oneFile = diffsByFile(details.diffs ?? []).size === 1;
+			parts.push(
+				oneFile
+					? detailsHint("app.edits.expand", this.state.editDiffsExpanded === true)
+					: detailsHint("app.tools.expand", this.state.expanded === true),
+			);
 		}
-		return parts.join(theme.fg("dim", " · "));
+		const line = parts.join(theme.fg("dim", " · "));
+		// A one-file edit's line keeps its counts and hint: a long path gives up its middle columns, never the counts.
+		const over = visibleWidth(line) - width;
+		if (over > 0 && pathRoom === undefined && diffsByFile(details.diffs ?? []).size === 1) {
+			const path = this.editedPath(details);
+			return this.collapsedLine(details, width, Math.max(1, visibleWidth(path) - over));
+		}
+		return line;
+	}
+
+	/** The one file a cell edited, as its line says it: relative to the session's folder, symlinks resolved. */
+	private editedPath(details: IpythonDetails): string {
+		const [path] = [...diffsByFile(details.diffs ?? []).keys()];
+		if (!path) return "";
+		return this.state.cwd ? formatFileChangePath(path, this.state.cwd) : path;
 	}
 
 	/**
-	 * What the finished cell did, worded from its code and the files it edited. An edit's line counts are on the
-	 * "╰─ <file> +N -M" row under it, so this line names the file only.
+	 * What the finished cell did, worded from its code and the files it edited: one file with its counts ("Edited
+	 * app.py +3 −3"), several as how many ("Edited 2 files"), each then on its own "╰─ <file> +N −M" row.
 	 */
-	private actionWords(details: IpythonDetails): string {
+	private actionWords(details: IpythonDetails, pathRoom?: number): string {
 		const options = this.state.cwd ? { cwd: this.state.cwd } : {};
-		const edited = [...new Set((details.diffs ?? []).map((diff) => displayPath(diff.path, options)))];
+		const byFile = diffsByFile(details.diffs ?? []);
 		const actions = describePython(this.state.code, options);
-		return summarizeActions(edited.length > 0 ? [{ kind: "edit", targets: edited }, ...actions] : actions);
+		if (byFile.size === 0) return summarizeActions(actions);
+		const others = actions.filter((action) => action.kind !== "edit");
+		if (byFile.size > 1) return summarizeActions([{ kind: "edit", targets: [`${byFile.size} files`] }, ...others]);
+		const [, edits] = [...byFile][0] ?? ["", []];
+		const counts = edits.reduce(
+			(sum, edit) => {
+				const { diff } = generateDiffString(edit.oldStr, edit.newStr, 4, edit.startLine ?? 1);
+				const each = countChangedLines(diff);
+				return { added: sum.added + each.added, removed: sum.removed + each.removed };
+			},
+			{ added: 0, removed: 0 },
+		);
+		const full = this.editedPath(details);
+		const shown = pathRoom === undefined ? full : truncateToWidth(full, pathRoom, "…");
+		return summarizeActions([{ kind: "edit", targets: [shown] }, ...others], [{ path: shown, ...counts }]);
 	}
 
 	/** Status marker — color carries running/done/error; ✓/✗ once finished. */
@@ -691,22 +730,24 @@ export class IPythonCellComponent implements Component {
 		}
 	}
 
-	// The `╰─ <path> +N -M` summary line renders in both states; ctrl+j only
-	// attaches or removes the indented diff rows underneath it.
+	/**
+	 * A cell that edited one file names it once, with its counts, on the cell's own line ("✓ Edited app.py +3 −3"), so
+	 * no `╰─ app.py +3 −3` row repeats it; the edits key only attaches or removes the diff rows under that line. A cell
+	 * that edited several files says how many on its line, and each file's `╰─ <path> +N −M` row says which.
+	 */
 	private renderDiffs(lines: string[], width: number, diffs: readonly DiffDisplay[], hasCode: boolean): void {
-		const diffsByPath = new Map<string, DiffDisplay[]>();
-		for (const diff of diffs) {
-			const existing = diffsByPath.get(diff.path);
-			if (existing) existing.push(diff);
-			else diffsByPath.set(diff.path, [diff]);
-		}
+		const diffsByPath = diffsByFile(diffs);
+		const several = diffsByPath.size > 1;
+		if (!several && !this.state.editDiffsExpanded) return;
 		if (hasCode) {
 			this.addPlain(lines, "");
 		}
 		let index = 0;
 		for (const [path, edits] of diffsByPath) {
 			index += 1;
-			this.renderFileDiff(lines, width, path, edits, index === diffsByPath.size);
+			// §6: the expand key is said once, on the latest tool row's last summary line.
+			const last = index === diffsByPath.size && this.state.showExpandHint !== false;
+			this.renderFileDiff(lines, width, path, edits, last, several);
 		}
 	}
 
@@ -716,6 +757,7 @@ export class IPythonCellComponent implements Component {
 		path: string,
 		edits: readonly DiffDisplay[],
 		showHint: boolean,
+		summary: boolean,
 	): void {
 		const language = getLanguageFromPath(path);
 		// Diff rows align with the summary line's text column (after the `╰─ ` gutter).
@@ -741,11 +783,11 @@ export class IPythonCellComponent implements Component {
 			}
 		});
 
-		// Unlike the ctrl+o hint (latest tool row only), the ctrl+j hint renders on
-		// every tool row, matching the thinking and agent-message hints. Within a
-		// row it renders once, on the last file's summary line (showHint).
-		const hint = showHint ? this.state.editDiffsExpanded === true : undefined;
-		lines.push(formatFileChangeSummaryLine(path, this.state.cwd, { added, removed }, hint, width));
+		// Within a row the edits key renders once, on the last file's summary line (showHint).
+		if (summary) {
+			const hint = showHint ? this.state.editDiffsExpanded === true : undefined;
+			lines.push(formatFileChangeSummaryLine(path, this.state.cwd, { added, removed }, hint, width));
+		}
 
 		for (const row of rows) {
 			lines.push(row);
@@ -820,4 +862,15 @@ export class IPythonCellComponent implements Component {
 	private addPlain(lines: string[], text: string): void {
 		lines.push(` ${text}`);
 	}
+}
+
+/** A cell's edits grouped by the file they changed, in the order the cell changed them. */
+function diffsByFile(diffs: readonly DiffDisplay[]): Map<string, DiffDisplay[]> {
+	const byPath = new Map<string, DiffDisplay[]>();
+	for (const diff of diffs) {
+		const existing = byPath.get(diff.path);
+		if (existing) existing.push(diff);
+		else byPath.set(diff.path, [diff]);
+	}
+	return byPath;
 }

@@ -8,7 +8,7 @@ import type { IpythonToolDetails } from "../../../core/tools/ipython.js";
 import { resolveToCwd } from "../../../core/tools/path-utils.js";
 import { canonicalizePath, formatPathRelativeToCwdOrAbsolute } from "../../../utils/paths.js";
 import { theme } from "../theme/theme.js";
-import { expandCollapseHint } from "./keybinding-hints.js";
+import { detailsHint } from "./keybinding-hints.js";
 
 export interface FileChangeSummary {
 	path: string;
@@ -85,11 +85,13 @@ const FILE_CHANGE_SUMMARY_PREFIX = "    ╰─ ";
 /** Indent that aligns diff rows with the summary line's text column. */
 export const FILE_CHANGE_DIFF_INDENT = " ".repeat(visibleWidth(FILE_CHANGE_SUMMARY_PREFIX));
 
+/** "+3 −3": the real minus sign, as every diff count in the chat says it (TUI craft spec §6). */
 function formatChangeCounts(change: Pick<FileChangeSummary, "added" | "removed">): string {
-	return `${theme.fg("toolDiffAdded", `+${change.added}`)} ${theme.fg("toolDiffRemoved", `-${change.removed}`)}`;
+	return `${theme.fg("toolDiffAdded", `+${change.added}`)} ${theme.fg("toolDiffRemoved", `−${change.removed}`)}`;
 }
 
-function formatFileChangePath(path: string, cwd: string): string {
+/** A changed file's path as the chat says it: relative to `cwd` where it can be, symlinks resolved. */
+export function formatFileChangePath(path: string, cwd: string): string {
 	const resolvedPath = resolveToCwd(path, cwd);
 	const lexicalPath = formatPathRelativeToCwdOrAbsolute(resolvedPath, cwd);
 	if (!isAbsolute(lexicalPath)) return lexicalPath;
@@ -97,8 +99,8 @@ function formatFileChangePath(path: string, cwd: string): string {
 }
 
 /**
- * One `    ╰─ <path> +N -M` row, truncated to width; the path renders relative
- * to cwd where possible and the hint renders only when diffsExpanded is defined.
+ * One `    ╰─ <path> +N −M` row, truncated to width; the path renders relative
+ * to cwd where possible and the hint ("Alt+E shows details") renders only when diffsExpanded is defined.
  */
 export function formatFileChangeSummaryLine(
 	rawPath: string,
@@ -109,13 +111,11 @@ export function formatFileChangeSummaryLine(
 ): string {
 	const prefix = theme.fg("dim", FILE_CHANGE_SUMMARY_PREFIX);
 	const hint =
-		diffsExpanded === undefined
-			? ""
-			: `${theme.fg("dim", " · ")}${expandCollapseHint("app.edits.expand", diffsExpanded)}`;
-	// Size the path against the wider hint variant ("to collapse") so toggling
+		diffsExpanded === undefined ? "" : `${theme.fg("dim", " · ")}${detailsHint("app.edits.expand", diffsExpanded)}`;
+	// Size the path against the hint ("shows" and "hides" are as wide) so toggling
 	// ctrl+j never re-truncates it — the summary line is a stable anchor.
 	const widestHint =
-		diffsExpanded === undefined ? "" : `${theme.fg("dim", " · ")}${expandCollapseHint("app.edits.expand", true)}`;
+		diffsExpanded === undefined ? "" : `${theme.fg("dim", " · ")}${detailsHint("app.edits.expand", true)}`;
 	const counts = `${theme.fg("dim", " ")}${formatChangeCounts(change)}`;
 	const suffix = `${counts}${hint}`;
 	const safeWidth = Math.max(1, width);
@@ -131,5 +131,5 @@ export function formatTotalChangeSummary(changes: readonly FileChangeSummary[]):
 		{ added: 0, removed: 0 },
 	);
 	const files = `${changes.length} file${changes.length === 1 ? "" : "s"} changed`;
-	return `${theme.fg("muted", files)}${theme.fg("dim", " | ")}${formatChangeCounts(totals)}`;
+	return `${theme.fg("muted", files)}${theme.fg("dim", " · ")}${formatChangeCounts(totals)}`;
 }
