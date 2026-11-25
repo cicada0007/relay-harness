@@ -2182,14 +2182,16 @@ describe("InteractiveMode transcript rebuild", () => {
 describe("InteractiveMode startup onboarding warnings", () => {
 	type StartupWarningHarness = {
 		getCurrentModel(): AgentConnectionModel | undefined;
+		hasUsableModel(): boolean;
 		getModelFallbackWarningAction(modelFallbackMessage: string | undefined): "show" | "suppress";
 	};
 
-	const getModelFallbackWarningAction = (InteractiveMode.prototype as unknown as StartupWarningHarness)
-		.getModelFallbackWarningAction;
+	const prototype = InteractiveMode.prototype as unknown as StartupWarningHarness;
+	const getModelFallbackWarningAction = prototype.getModelFallbackWarningAction;
 
 	const createHarness = (options: { currentModel?: AgentConnectionModel }): StartupWarningHarness => ({
 		getCurrentModel: vi.fn(() => options.currentModel),
+		hasUsableModel: prototype.hasUsableModel,
 		getModelFallbackWarningAction,
 	});
 
@@ -2203,6 +2205,12 @@ describe("InteractiveMode startup onboarding warnings", () => {
 
 	test("shows the no-model warning when the live session has no model", () => {
 		const fakeThis = createHarness({});
+
+		expect(getModelFallbackWarningAction.call(fakeThis, formatNoModelsAvailableMessage())).toBe("show");
+	});
+
+	test("shows it too when the live session only has the placeholder a session gets with no model", () => {
+		const fakeThis = createHarness({ currentModel: { id: "none", provider: "unknown" } as AgentConnectionModel });
 
 		expect(getModelFallbackWarningAction.call(fakeThis, formatNoModelsAvailableMessage())).toBe("show");
 	});

@@ -40,7 +40,12 @@ export const RELAY_MODELS_ENV = "RELAY_MODELS";
 
 export const ROSTER_TTL_MS = 60 * 60 * 1000;
 export const ROSTER_GRACE_MS = 72 * 60 * 60 * 1000;
-const REQUEST_TIMEOUT_MS = 5_000;
+/**
+ * How long one ask of Relay's model service may take. 5 s was too short (25 Nov 2026): the service took 2 to 14 s to
+ * answer from this Mac, so first run gave up on it, decided Relay's models were off and said "No AI connected yet"
+ * to a person signed in with credits.
+ */
+const REQUEST_TIMEOUT_MS = 20_000;
 
 /** One model of the account's roster, as Relay uses it: the roster entry and whether this account may use it. */
 export interface RelayModelOffer extends RelayRosterEntry {
@@ -285,7 +290,12 @@ export type RelayModelsState =
 			source: "live" | "built-in";
 			balance?: number;
 	  }
-	| { on: false; why: string };
+	| {
+			on: false;
+			why: string;
+			/** Signed in and not turned off: Relay's model service has just not answered this machine yet. */
+			pending?: true;
+	  };
 
 /** Reads files only: the account, the plan and the roster as last kept. */
 export function relayModelsState(
@@ -314,19 +324,21 @@ export function relayModelsState(
 	if (flag === "1") {
 		return { on: true, models: mergeRoster(undefined), plan, source: "built-in" };
 	}
-	return { on: false, why: "Relay's model service has not answered this machine yet" };
+	return { on: false, why: "Relay's model service has not answered this machine yet", pending: true };
 }
 
 /**
  * Whether a person can run Relay's models now (20 Nov 2026): "ready"; "needs-credits" when they are on for the account
  * but the balance is known to be $0 (the roster's, else this machine's last credits answer), so first run and the chat
- * say "add credits: relay topup" rather than either hiding them or calling them ready; or "off". `creditsBalance` (the
- * credits answer, asked more often than the roster) wins over the roster's balance when it is known.
+ * say "add credits: relay topup" rather than either hiding them or calling them ready; "no-answer" when the person is
+ * signed in but Relay's model service has not answered this machine yet, so nothing may say there is no AI; or "off".
+ * `creditsBalance` (the credits answer, asked more often than the roster) wins over the roster's balance when it is
+ * known.
  */
-export type RelayModelsReadiness = "off" | "ready" | "needs-credits";
+export type RelayModelsReadiness = "off" | "ready" | "needs-credits" | "no-answer";
 
 export function relayModelsReadiness(state: RelayModelsState, creditsBalance?: number): RelayModelsReadiness {
-	if (!state.on) return "off";
+	if (!state.on) return state.pending ? "no-answer" : "off";
 	const balance = creditsBalance ?? state.balance;
 	return balance !== undefined && balance <= 0 ? "needs-credits" : "ready";
 }

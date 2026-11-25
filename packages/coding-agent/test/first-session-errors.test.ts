@@ -40,6 +40,7 @@ const PROVIDERS = ["unknown", "anthropic", "openai", "google", "claude-plan", "o
 function firstSessionErrors(): Array<[string, string]> {
 	const errors: Array<[string, string]> = [
 		["no AI connected", formatNoModelsAvailableMessage()],
+		["Relay models not answered yet", formatNoModelsAvailableMessage({ relayModels: "no-answer" })],
 		["no AI chosen", formatNoModelSelectedMessage()],
 		["login help", getProviderLoginHelp()],
 		["sign in again", LOGIN_RECOVERY_MESSAGE],

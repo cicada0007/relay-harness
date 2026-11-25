@@ -6,3 +6,4 @@
 - With no browser on this machine, the sign-in code says any browser on this computer or your phone works, and that the terminal goes on by itself once you approve.
 - The credits balance on the status line no longer goes back up when a slower answer with an older balance comes back last.
 - The task log words a skipped request check plainly instead of "The answer holds no JSON object", and no longer tells you to swap model tiers you never set.
+- Fixed "No AI connected yet" right after signing in with credits: Relay's model service can take over 10 seconds to answer, and Relay gave up after 5, decided its own models were off and asked you to connect Claude or ChatGPT. It now waits up to 20 seconds; if they still have not answered it says so, keeps asking for a few minutes, and switches the chat to them when they do, also when you send a message first.

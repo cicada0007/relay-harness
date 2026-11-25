@@ -701,7 +701,8 @@ export function defaultAgentsPorts(options: DefaultAgentsPortsOptions): Onboardi
 			// D-119: the account was signed in a moment ago: ask Relay's model service now, then read what it said.
 			await refreshRelayRoster({ agentDir: options.agentDir, env, refresh: true }).catch(() => undefined);
 			const state = relayModelsState({ agentDir: options.agentDir, env });
-			if (!state.on) return "off";
+			// "no-answer" when the service did not answer: never the same as Relay's models being off (25 Nov 2026).
+			if (!state.on) return relayModelsReadiness(state);
 			// The roster carries the balance (20 Nov 2026: `balance_cents`); a site that leaves it out is read from the
 			// credits this machine last kept, with no second request.
 			if (state.balance !== undefined) return relayModelsReadiness(state);

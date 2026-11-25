@@ -80,6 +80,7 @@ import {
 	formatAuthenticationFailedMessage,
 	formatNoApiKeyFoundMessage,
 	formatNoModelSelectedMessage,
+	formatNoModelsAvailableMessage,
 	isLikelyAuthenticationError,
 } from "./auth-guidance.js";
 import type { AuthSourceToken } from "./auth-storage.js";
@@ -261,6 +262,7 @@ import {
 	spendGateWarning,
 	spendRunVerdict,
 } from "./relay-account/spend.js";
+import { type RelayModelsReadiness, relayModelsReadiness, relayModelsState } from "./relay-models/roster.js";
 import { resolveConfigValue } from "./resolve-config-value.js";
 import type { ResourceExtensionPaths, ResourceLoader } from "./resource-loader.js";
 import { retriesUnattended, retryDelayMs, unattendedRetryLimit } from "./retry-schedule.js";
@@ -1619,6 +1621,16 @@ export class AgentSession {
 		if (reason) return describeUnavailableModel(model, reason);
 		if (model.provider === "unknown" && this._modelRegistry.needsRemovedAnthropicSignIn()) {
 			return anthropicSignInRemovedMessage();
+		}
+		// No AI at all: says whether Relay's own models are there, need credits, or have not answered yet (25 Nov 2026).
+		if (model.provider === "unknown") {
+			let relayModels: RelayModelsReadiness = "off";
+			try {
+				relayModels = relayModelsReadiness(relayModelsState());
+			} catch {
+				// The plain message is right whenever the roster cannot be read.
+			}
+			return formatNoModelsAvailableMessage({ relayModels });
 		}
 		return formatNoApiKeyFoundMessage(model.provider);
 	}
