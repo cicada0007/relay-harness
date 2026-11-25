@@ -11,6 +11,7 @@ import type { TaskBoard } from "../../../src/cli/task-verbs.js";
 import type { TaskView } from "../../../src/core/tasks/view.js";
 import { WalkAwayCard } from "../../../src/modes/interactive/components/walk-away.js";
 import { doneByWords, walkAwayProjection } from "../../../src/modes/interactive/components/walk-away-projection.js";
+import { d28 } from "./decision-28.js";
 import { CLAUDE, CODEX, ID, log, RACE_START_LINES, START, view } from "./running-fixtures.js";
 import { expectGoldenRows, useRelayTheme } from "./running-golden.js";
 
@@ -86,6 +87,9 @@ describe("P2 · walk away", () => {
 					decision: 11,
 					why: "bell only until phone push exists: the ping is 'here', not 'here and on your phone'",
 				},
+				// Decision 28 (TUI craft spec §1.6, §6): no token counts unless asked; the plan's name and share in §6's form.
+				d28(21, "§1.6", "                ⠿ claude  Editing src/middleware/rateLimit.ts · Claude 4% of 5h"),
+				d28(22, "§1.6", "                ⠿ codex   Running tests · ChatGPT 3% of 5h"),
 			],
 			skipRows: [23],
 		});

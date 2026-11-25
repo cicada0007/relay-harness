@@ -931,7 +931,8 @@ export class MetaTaskRunner implements TaskRunner {
 					word: taskWord(queueTask),
 					attempts: final,
 					pick,
-					sentence: kept.sentence,
+					// The person's words for what failed (rewrite 8); the log keeps the whole sentence above.
+					sentence: kept.cause,
 					branches,
 					...(kept.armId ? { closest: kept.armId } : {}),
 					...(profile.runnable.baseline ? { baseline: profile.runnable.baseline } : {}),

@@ -662,16 +662,18 @@ describe("C07, T12 the verifying card", () => {
 	test("each candidate's checks as they run, what is done of each, and the live line", () => {
 		const { card } = shown((host) => new VerifyCard(host, uploadLimitsVerifying, undefined));
 		const text = plain(card, 140).join("\n");
+		// §6: "Checking the work…", and Relay runs your tests, never "the proof".
 		expect(text).toContain(
-			"╭─Verifying · Relay runs the proof itself, not the agent · clean copy of each final commit─",
+			"╭─Checking the work… · Relay runs your tests itself, not the agent · clean copy of each final commit─",
 		);
 		expect(text).toMatch(/✓ Reproduce\s+R1–R4 fail on main a41e1c/u);
 		expect(text).toMatch(/✓ Test integrity\s+0 existing tests changed, skipped or deleted/u);
 		expect(text).toContain("○ Cross-review by opus-5.5");
-		expect(text).toContain("Stops as soon as codex is proven.");
+		expect(text).toContain("Stops as soon as codex passes.");
 		expect(text).toMatch(
-			/Verifying upload-limits 8m 02s · codex 7 of 9 · claude 1 of 6 · codex 11% · Claude 9% of 5h/u,
+			/Checking the work… · upload-limits · 8m 02s · codex 7 of 9 · claude 1 of 6 · ChatGPT 11% · Claude 9% of 5h/u,
 		);
+		expect(text).not.toMatch(/Verifying|proof|proven|not verified/u);
 		expect(card.menu()).toBeUndefined();
 		card.dispose();
 	});
@@ -680,18 +682,21 @@ describe("C07, T12 the verifying card", () => {
 		const { card } = shown((host) => new VerifyCard(host, uploadLimitsVerifying, undefined));
 		const text = plain(card, 137).join("\n");
 		expect(text).toMatch(/reproduce {4}checks {4}R1 {3}R2 {3}R3 {3}R4 {4}review {4}repair/u);
-		expect(text).toContain("will show   L1 when Relay's tests pass · L2 after your CI · L3 is your approval");
-		expect(text).toContain("The first proven candidate stops the other agent.");
+		// §6: what was checked, never a level; the person's review is the next step, never a gap.
+		expect(text).toContain("will show   whether your tests pass · then your CI · then it is ready for your review");
+		expect(text).toContain("The first to pass stops the other agent.");
+		expect(text).not.toMatch(/\bL[123]\b|proven/u);
 		card.dispose();
 	});
 
-	test("an agent not done yet says so, and said done stays not verified", () => {
+	test("an agent not done yet says so, and one that said done reads Checking the work… (§6)", () => {
 		const half: TaskView = {
 			...uploadLimitsVerifying,
 			arms: [uploadLimitsVerifying.arms[0]!, { ...uploadLimitsVerifying.arms[1]!, checks: [], phase: "said-done" }],
 		};
 		const { card } = shown((host) => new VerifyCard(host, half, undefined));
-		expect(plain(card, 140).join("\n")).toContain("◇ said done · not verified yet");
+		expect(plain(card, 140).join("\n")).toContain("● Checking the work… · Relay's checks start on its final commit");
+		expect(plain(card, 140).join("\n")).not.toContain("not verified");
 		expect(card.update(uploadLimitsProven, undefined)).toBe(false);
 		card.dispose();
 	});

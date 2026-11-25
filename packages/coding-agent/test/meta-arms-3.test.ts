@@ -847,7 +847,7 @@ describe("nothing proven after the repair try: an honest stop, work kept (round 
 		expect(summary.verified).toBe(0);
 		const [task] = (await store.read()).tasks;
 		const patch = join(stateDir, "meta", "best", "t0001.patch");
-		const sentence = `Relay made 2 attempts at once (Relay), but none was handed over: the closest, a2's, still fails \`test "$(cat answer.txt)" = 42\`, and its work is kept on the local branch relay/t0001/best-attempt (never pushed) and in ${patch}.`;
+		const sentence = `Relay made 2 tries at once (Relay), but none was handed over: the closest, a2's, still fails \`test "$(cat answer.txt)" = 42\`, and its work is kept on the local branch relay/t0001/best-attempt (never pushed) and in ${patch}.`;
 		expect(task?.history[0]?.detail).toContain("no attempt was good enough to hand over: ");
 		expect(task?.history[0]?.detail).toContain(sentence);
 		expect(lines).toContain(`t0001 ${sentence}`);
@@ -897,7 +897,9 @@ describe("nothing proven after the repair try: an honest stop, work kept (round 
 		});
 		expect(kept).toEqual({
 			sentence:
-				"Relay made one attempt with Codex, but none was handed over, as none changed anything that could be checked, so there is no work to keep.",
+				"Relay made one try with Codex, but none was handed over, as none changed anything that could be checked, so there is no work to keep.",
+			// Rewrite 8: what failed, in the person's words, for the stopped card; "tries" only when there was more than one.
+			cause: "nothing was changed that could be checked",
 		});
 		expect(git(repo, "branch", "--list", "relay/t0002/best-attempt")).toBe("");
 	});

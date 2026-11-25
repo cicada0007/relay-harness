@@ -673,7 +673,9 @@ describe("a queue run that stops honestly (E6)", () => {
 				{ arm: "relay", branch: "relay/t0001-relay-a2" },
 			],
 		});
-		expect(task.stop?.cause).toContain("but none was handed over");
+		// Rewrite 8: the cause says what failed, in plain words; where the work is kept is the card's own sentence.
+		expect(task.stop?.cause).toBe('`test "$(cat answer.txt)" = 42` still fails after the changes');
+		expect(task.stop?.cause).not.toMatch(/attempt|handed over/u);
 		expect(git(repo, "show", "relay/t0001-relay-a1:answer.txt")).toBe("40");
 		expect(git(repo, "show", "relay/t0001-relay-a2:answer.txt")).toBe("41");
 		// The closest one's best-attempt branch stays, as before.

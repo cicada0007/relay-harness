@@ -60,7 +60,23 @@ describe("C04 · agents racing, chat still open", () => {
 			machine: () => "laptop",
 			snapshot: () => SNAPSHOT,
 		});
-		expectGoldenRows("C04", block.render(140), { at: 11 });
+		// Decision 28 (TUI craft spec §6, 25 Nov 2026): the plan's rule in its one wording, and the expand key as
+		// "<Key> shows details" (never "(ctrl+t to expand)").
+		expectGoldenRows("C04", block.render(140), {
+			at: 11,
+			exceptions: [
+				d28(
+					12,
+					"§6",
+					"● Task upload-limits · feature · hard · R1–R4 · a task pauses at 25% of a 5-hour window · Ctrl+T shows details",
+				),
+				d28(
+					22,
+					"§2.3: never 'proof'",
+					"│ ⠿ Bash pnpm test tests/api  Running tests · 38s · the agent's own run; Relay runs your tests itself at the end",
+				),
+			],
+		});
 	});
 
 	test("the live line above the prompt is the design's row 38", () => {
@@ -101,7 +117,7 @@ describe("C04 · agents racing, chat still open", () => {
 		expect(rows().slice(2, 5)).toEqual([
 			"● Understood    feature · hard · R1–R4                          /why to expand",
 			"● Snapshot      snap_9f2c · cached",
-			"● Route         codex + claude · up to 25% of a 5-hour window each, then it pauses",
+			"● Route         codex + claude · a task pauses at 25% of a 5-hour window",
 		]);
 		blocks.handleKey("\x14", keys);
 		expect(rows()[2]).toMatch(/^● Started/u);

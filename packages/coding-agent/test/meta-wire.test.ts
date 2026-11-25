@@ -955,9 +955,9 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 		expect(body).toMatch(
 			/\| a2 \(picked\) \| Claude Code \| Sonnet 5\.5 \| straight to the change \| this machine \| finished \|/u,
 		);
-		expect(body).not.toContain("### Attempts at once");
+		expect(body).not.toContain("### Tries");
 		const committed = git(repo, "show", `${result.task?.branch}:${result.task?.reportPath}`);
-		expect(committed).toContain("### Attempts at once");
+		expect(committed).toContain("### Tries");
 		expect(committed).toMatch(/\| a1 \| Relay \| .+ \| test first \| this machine \|/u);
 		// The verifier checked each attempt on the queue's check machine, with the person's environment for checks.
 		const verifierChecks = result.machine.requests.filter((request) => request.task.id !== "t0001");

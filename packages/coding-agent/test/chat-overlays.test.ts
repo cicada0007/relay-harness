@@ -404,10 +404,13 @@ describe("T09 watch", () => {
 		expect(
 			watchLineOf({ ...base, actor: "relay", kind: "run", command: "pnpm test", exitCode: 0, clean: true }),
 		).toEqual({ at: NOW, taskId: "t", text: "Check  pnpm test · on a clean copy", exit: 0 });
-		expect(watchLineOf({ ...base, actor: "codex", kind: "said", claim: "done" }).text).toContain("not verified yet");
+		expect(watchLineOf({ ...base, actor: "codex", kind: "said", claim: "done" }).text).toContain(
+			"Checking the work…",
+		);
+		// §6: a result says what was checked, never a level.
 		expect(
 			watchLineOf({ ...base, actor: "relay", about: "codex", kind: "verdict", verdict: "proven", level: "L1" }).text,
-		).toBe("codex · proven ✓ L1");
+		).toBe("codex · ✓ tests pass");
 		// E7's closed line (a question that closed unanswered) has its line too.
 		expect(watchLineOf({ ...base, actor: "relay", kind: "closed", reason: "codex was proven first" }).text).toBe(
 			"question closed · codex was proven first",
@@ -691,7 +694,7 @@ describe("follow-ups go through the existing verbs", () => {
 			line: 16,
 		});
 		expect(sent.route).toBe("follow-up");
-		expect(sent.said).toContain("re-runs the proof before PR #231 updates");
+		expect(sent.said).toContain("Relay runs your tests itself before PR #231 updates");
 		const added = (await store.read()).tasks.at(-1)!;
 		expect(added.followsUp).toEqual({
 			pullRequest: { number: 231, url: pr231.pullRequest!.url },

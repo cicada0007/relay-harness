@@ -151,9 +151,9 @@ function notPassed(checks: readonly VerifierCheck[]): VerifierCheck[] {
 }
 
 /**
- * The structured stop for an attempt nothing was handed over from, after the one repair try. `sentence` is the plain
- * one `keepBestAttempt` wrote (what was tried, why none was handed over and where the work is); `closest` the closest
- * attempt's arm id, when one had work.
+ * The structured stop for an attempt nothing was handed over from, after the one repair try. `sentence` is what failed
+ * in the person's words, `KeptWork.cause` from `keepBestAttempt` (rewrite 8: "2 tests still fail after the changes …";
+ * the card says where the work is kept); `closest` the closest attempt's arm id, when one had work.
  */
 export function stopOfPick(input: {
 	word: string;

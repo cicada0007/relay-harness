@@ -543,8 +543,16 @@ function tasksLines(data: ReportData, collapse: Collapse): string[] {
 	return lines;
 }
 
-/** Where a task's table of attempts at once starts (D-98): `withoutAttemptsTable` finds it by this. */
-export const ATTEMPTS_HEADING = "### Attempts at once";
+/** Where a task's table of tries starts (D-98): `withoutAttemptsTable` finds it by this. */
+export const ATTEMPTS_HEADING = "### Tries";
+
+/** The heading reports wrote before 25 Nov 2026 (TUI craft spec §6: "try", never "attempt"), still found. */
+const OLD_ATTEMPTS_HEADING = "### Attempts at once";
+
+/** Whether a line starts a table of tries, under its heading of today or of before. */
+function isAttemptsHeading(line: string): boolean {
+	return line === ATTEMPTS_HEADING || line.startsWith(`${ATTEMPTS_HEADING}:`) || line.startsWith(OLD_ATTEMPTS_HEADING);
+}
 
 /**
  * D-98, amended 25 Oct 2026: each task the meta-harness worked, its attempts at once on its latest try, one row each:
@@ -560,10 +568,10 @@ export function armsLines(data: ReportData): string[] {
 		const opening = arms.attempt > 1 ? `On its ${tryWord(arms.attempt)}, ${task.id}` : task.id;
 		const how =
 			arms.rows.length === 1
-				? `${opening} was worked by one attempt, in a copy of the repository of its own`
+				? `${opening} was worked once, in a copy of the repository of its own`
 				: arms.inTurn
-					? `${opening} was worked by ${arms.rows.length} attempts, one after another, each in its own copy of the repository: a later one started only because the one before it failed Relay's own checks`
-					: `${opening} was worked by ${arms.rows.length} attempts at once, each in its own copy of the repository`;
+					? `${opening} had ${arms.rows.length} tries, one after another, each in its own copy of the repository: a later one started only because the one before it failed Relay's own checks`
+					: `${opening} had ${arms.rows.length} tries at once, each in its own copy of the repository`;
 		return [
 			"",
 			single ? ATTEMPTS_HEADING : `${ATTEMPTS_HEADING}: ${task.id} ${task.title}`,
@@ -573,7 +581,7 @@ export function armsLines(data: ReportData): string[] {
 			// D-98, round 3: what was tried, why none was handed over and where the closest attempt's work is kept.
 			...(!kept && arms.kept ? [arms.kept, ""] : []),
 			...table(
-				["Attempt", "Harness", "Model", "How it worked", "Where", "Ended", "Cost", "Time"],
+				["Try", "Agent", "Model", "How it worked", "Where", "Ended", "Cost", "Time"],
 				arms.rows.map((row) => [
 					`${row.arm}${row.picked ? " (kept)" : ""}`,
 					row.words.harness,
@@ -589,9 +597,9 @@ export function armsLines(data: ReportData): string[] {
 	});
 }
 
-/** Whether a report has a table of attempts at once (D-98). */
+/** Whether a report has a table of tries (D-98). */
 export function hasAttemptsTable(report: string): boolean {
-	return report.split("\n").some((line) => line.startsWith(ATTEMPTS_HEADING));
+	return report.split("\n").some(isAttemptsHeading);
 }
 
 /**
@@ -603,7 +611,7 @@ export function withoutAttemptsTable(report: string): string {
 	const kept: string[] = [];
 	let skipping = false;
 	for (const line of lines) {
-		if (line.startsWith(ATTEMPTS_HEADING)) {
+		if (isAttemptsHeading(line)) {
 			skipping = true;
 			// The blank line before the heading goes with it.
 			if (kept.at(-1) === "") kept.pop();

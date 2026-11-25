@@ -165,7 +165,7 @@ export async function collectReport(options: CollectOptions): Promise<ReportData
 	if (taskId && pending) {
 		timeline.push({
 			at: pending.record.finishedAt,
-			text: `${taskId} attempt ${pending.record.attempt} ended: ${OUTCOME_LABELS[pending.record.outcome]}`,
+			text: `${taskId} try ${pending.record.attempt} ended: ${endedWord(pending.record.outcome)}`,
 		});
 	}
 	timeline.sort((left, right) => left.at - right.at);
@@ -459,7 +459,7 @@ async function collectTask(task: Task, events: readonly LoggedEvent[], options: 
 	if (pending && (pending.record.outcome === "blocked" || pending.record.outcome === "stuck")) {
 		steering.push({
 			at: pending.record.finishedAt,
-			text: `${pending.record.outcome === "blocked" ? "the agent wrote BLOCKED.md" : "the session was stuck"}, and the task was parked: ${pending.parkedReason ?? "no reason recorded"}`,
+			text: `${pending.record.outcome === "blocked" ? "the agent wrote BLOCKED.md, and the task needs you" : "the session was stuck, and the task stopped"}: ${pending.parkedReason ?? "no reason recorded"}`,
 		});
 	}
 	const learning = (await options.readLearning?.(task).catch(() => [])) ?? [];
@@ -619,6 +619,16 @@ function attemptFromRecord(record: AttemptRecord): ReportAttempt {
 	};
 }
 
+/**
+ * How a try ended, in the words the TUI uses (TUI craft spec §6): "done" for one whose checks passed, "needs you" for one
+ * whose agent asked for something only a person can give; the other endings as the report names them.
+ */
+function endedWord(outcome: AttemptOutcome): string {
+	if (outcome === "verified") return "done";
+	if (outcome === "blocked") return "needs you";
+	return OUTCOME_LABELS[outcome];
+}
+
 function steeringOf(event: LoggedEvent): DatedLine[] {
 	const at = timeOf(event);
 	switch (event.type) {
@@ -667,7 +677,7 @@ function steeringOf(event: LoggedEvent): DatedLine[] {
 			return [
 				{
 					at,
-					text: `built on ${upstreamWords(event.dependsOn) ?? "the base branch"} instead of ${text(event.passedOver) ?? "its upstream"}, which was parked`,
+					text: `built on ${upstreamWords(event.dependsOn) ?? "the base branch"} instead of ${text(event.passedOver) ?? "its upstream"}, which stopped`,
 				},
 			];
 		case "task.retry":
@@ -675,16 +685,16 @@ function steeringOf(event: LoggedEvent): DatedLine[] {
 				? [
 						{
 							at,
-							text: "the agent wrote BLOCKED.md; its note went to a second attempt, told what BLOCKED.md is for",
+							text: "the agent wrote BLOCKED.md; its note went to a second try, told what BLOCKED.md is for",
 						},
 					]
 				: [];
 		case "task.parked": {
 			const outcome = text(event.outcome);
 			if (outcome === "blocked") {
-				return [{ at, text: `the agent wrote BLOCKED.md, and the task was parked: ${text(event.reason) ?? ""}` }];
+				return [{ at, text: `the agent wrote BLOCKED.md, and the task needs you: ${text(event.reason) ?? ""}` }];
 			}
-			return outcome === "stuck" ? [{ at, text: `the task was parked as stuck: ${text(event.reason) ?? ""}` }] : [];
+			return outcome === "stuck" ? [{ at, text: `the task stopped as stuck: ${text(event.reason) ?? ""}` }] : [];
 		}
 		default:
 			return [];
@@ -752,7 +762,7 @@ function consultsOf(events: readonly LoggedEvent[], pending: AttemptRecord | und
 			nextRequest >= 0
 				? "then the Decider was consulted again"
 				: outcome
-					? `then the attempt ended ${outcome in OUTCOME_LABELS ? OUTCOME_LABELS[outcome as AttemptOutcome] : outcome}`
+					? `then the try ended ${outcome in OUTCOME_LABELS ? endedWord(outcome as AttemptOutcome) : outcome}`
 					: undefined;
 		const detail = text(event.detail);
 		const direction = text(answer?.direction);
@@ -776,7 +786,7 @@ function consultsOf(events: readonly LoggedEvent[], pending: AttemptRecord | und
 	return consults;
 }
 
-/** "The worker claimed done. Decider ($0.01): carry on. Then the attempt ended verified." */
+/** "The worker claimed done. Decider ($0.01): carry on. Then the try ended done." */
 function describeConsult(consult: ReportConsult): string {
 	const parts = [consultCause(consult), consultAnswer(consult)];
 	if (consult.after) {
@@ -968,7 +978,7 @@ function describeEvent(event: LoggedEvent): string {
 			const paused = number(event.paused) ?? 0;
 			// D-115: tasks with a requirement marked not met are counted apart.
 			const partly = number(event.partlyProven) ?? 0;
-			return `run finished: ${(number(event.verified) ?? 0) - partly} verified, ${partly > 0 ? `${partly} partly proven, ` : ""}${number(event.parked) ?? 0} parked, ${number(event.retried) ?? 0} retried${cancelled > 0 ? `, ${cancelled} cancelled` : ""}${paused > 0 ? `, ${paused} paused` : ""}, ${formatUsd(number(event.costUsd) ?? 0)} spent`;
+			return `run finished: ${(number(event.verified) ?? 0) - partly} done, ${partly > 0 ? `${partly} partly done, ` : ""}${number(event.parked) ?? 0} stopped or needing you, ${number(event.retried) ?? 0} tried again${cancelled > 0 ? `, ${cancelled} cancelled` : ""}${paused > 0 ? `, ${paused} paused` : ""}, ${formatUsd(number(event.costUsd) ?? 0)} spent`;
 		}
 		case "consult.request":
 			return `${task} consulted the Decider: ${text(event.reason) ?? "no reason"}${text(event.skipped) ? ", not asked" : ""}`;
@@ -979,19 +989,19 @@ function describeEvent(event: LoggedEvent): string {
 		case "route.assigned":
 			return `${task} routed to the ${text(event.tier) ?? "?"} tier, ${text(event.model) ?? "an unnamed model"}`;
 		case "attempt.started":
-			return `${task} attempt ${number(event.attempt) ?? "?"} started on ${text(event.branch) ?? "its branch"}`;
+			return `${task} try ${number(event.attempt) ?? "?"} started on ${text(event.branch) ?? "its branch"}`;
 		case "attempt.finished": {
 			const outcome = text(event.outcome);
 			const turns = number(event.turns);
 			const cost = number(event.costUsd);
-			return `${task} attempt ${number(event.attempt) ?? "?"} ended: ${outcome && outcome in OUTCOME_LABELS ? OUTCOME_LABELS[outcome as AttemptOutcome] : "unknown"}${turns === undefined ? "" : `, ${plural(turns, "turn")}`}${cost === undefined ? "" : `, ${formatUsd(cost)}`}`;
+			return `${task} try ${number(event.attempt) ?? "?"} ended: ${outcome && outcome in OUTCOME_LABELS ? endedWord(outcome as AttemptOutcome) : "unknown"}${turns === undefined ? "" : `, ${plural(turns, "turn")}`}${cost === undefined ? "" : `, ${formatUsd(cost)}`}`;
 		}
 		case "check.sandbox": {
 			const usd = number(event.usd);
 			return `${task} checks ran in sandbox ${text(event.sandboxId) ?? "?"} for ${number(event.minutes) ?? 0} min${usd === undefined ? "" : `, about ${formatUsd(usd)} at E2B's prices`}`;
 		}
 		case "attempt.sandbox":
-			return `${task} attempt ${number(event.attempt) ?? "?"} worked in E2B sandbox ${text(event.sandboxId) ?? "?"} for ${Math.max(1, Math.round((number(event.seconds) ?? 0) / 60))} min, about ${formatUsd(number(event.usd) ?? 0)} at E2B's prices`;
+			return `${task} try ${number(event.attempt) ?? "?"} worked in E2B sandbox ${text(event.sandboxId) ?? "?"} for ${Math.max(1, Math.round((number(event.seconds) ?? 0) / 60))} min, about ${formatUsd(number(event.usd) ?? 0)} at E2B's prices`;
 		case "check.fallback":
 			return `${task} checks ran local, not sandboxed: ${text(event.reason) ?? "no reason recorded"}`;
 		case "check.runner": {
@@ -1023,8 +1033,8 @@ function describeEvent(event: LoggedEvent): string {
 					: `${task} ${command} still fails on ${branch}`;
 		}
 		case "task.verified":
-			// D-115: a requirement Relay's own checks marked not met makes the task partly proven.
-			return `${task} ${event.partlyProven === true ? "partly proven" : "verified"}${text(event.pullRequest) ? `: ${text(event.pullRequest)}` : ""}`;
+			// D-115: a requirement Relay's own checks marked not met makes the task partly done.
+			return `${task} ${event.partlyProven === true ? "partly done" : "done"}${text(event.pullRequest) ? `: ${text(event.pullRequest)}` : ""}`;
 		case "check.final": {
 			const unmet = Array.isArray(event.unmet) ? event.unmet.length : 0;
 			return text(event.note)
@@ -1032,11 +1042,11 @@ function describeEvent(event: LoggedEvent): string {
 				: `final check of the request: ${number(event.met) ?? 0} of ${number(event.total) ?? 0} stated details met${unmet > 0 ? `, ${unmet} not met` : ""}`;
 		}
 		case "task.parked":
-			return `${task} parked: ${text(event.reason) ?? "no reason recorded"}`;
+			return `${task} ${text(event.outcome) === "blocked" ? "needs you" : "stopped"}: ${text(event.reason) ?? "no reason recorded"}`;
 		case "task.retry":
-			return `${task} gets another attempt`;
+			return `${task} gets another try`;
 		case "task.rebased":
-			return `${task} builds on ${upstreamWords(event.dependsOn) ?? "the base branch"} instead: ${text(event.passedOver) ?? "its upstream"} was parked`;
+			return `${task} builds on ${upstreamWords(event.dependsOn) ?? "the base branch"} instead: ${text(event.passedOver) ?? "its upstream"} stopped`;
 		case "request.check": {
 			const unmet = unmetOf(event);
 			return text(event.note)

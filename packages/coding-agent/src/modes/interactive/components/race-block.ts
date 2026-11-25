@@ -10,7 +10,7 @@
  *     │ ● Read src/api/upload.ts, src/lib/redis.ts, src/middleware/index.ts
  *     │ ● Write src/lib/ratelimit.ts  +36
  *     │   └  sliding window with INCR + EXPIRE on the shared client
- *     │ ⠙ Bash pnpm test tests/api  Running tests · 38s · the agent's own run; Relay re-runs the proof itself at the end
+ *     │ ⠙ Bash pnpm test tests/api  Running tests · 38s · the agent's own run; Relay runs your tests itself at the end
  *
  * - Each agent's bar and chip are its own colour (codex blue, claude amber). Its header is its model, whose plan, its
  *   sandbox and its share of the 5-hour window; then its plan step, its last `RACE_TOOL_ITEMS` reads, edits and
@@ -24,9 +24,11 @@
 
 import { execFileSync } from "node:child_process";
 import { type Component, formatElapsed, runningGlyph, truncateToWidth, visibleWidth } from "@relay/tui";
+import { planTaskRuleWords, windowShareShortWords } from "../../../core/plan-usage/words.js";
 import { shortModelName } from "../onboarding-agents.js";
 import { theme } from "../theme/theme.js";
 import { type ArmActivity, racing, TASK_WINDOW_PCT, type WorkedTask } from "./arm-blocks.js";
+import { detailsHintText, formatKeyText } from "./keybinding-hints.js";
 import {
 	type AgentItem,
 	agentChip,
@@ -86,10 +88,10 @@ export function startedLine(task: WorkedTask, base: string | undefined, machine:
 	return `${theme.fg("success", "●")} ${theme.fg("text", words)}${theme.fg("text", base ?? "main")}${theme.fg("muted", ` · ${tail}`)}`;
 }
 
-/** A task's share of the 5-hour window, on a plan only: "up to 25% of a 5-hour window". */
+/** The plan's rule, on a plan only (§6): "a task pauses at 25% of a 5-hour window". */
 function windowWords(task: WorkedTask): string | undefined {
 	if (!task.arms.some((activity) => activity.arm.plan)) return undefined;
-	return `up to ${TASK_WINDOW_PCT}% of a 5-hour window`;
+	return planTaskRuleWords(TASK_WINDOW_PCT);
 }
 
 /** "R1–R4", "R1", or nothing before the requirements are known. */
@@ -113,15 +115,15 @@ function andList(words: readonly string[]): string {
 }
 
 /**
- * C04's folded task line, above the agents: "● Task upload-limits · feature · hard · R1–R4 · each up to 25% of a
- * 5-hour window  (ctrl+t to expand)".
+ * C04's folded task line, above the agents: "● Task upload-limits · feature · hard · R1–R4 · a task pauses at 25% of
+ * a 5-hour window · Ctrl+T shows details".
  */
 export function foldedTaskLine(task: WorkedTask): string {
 	const window = windowWords(task);
-	const tail = [understoodWords(task), window && task.arms.length > 1 ? `each ${window}` : (window ?? "")]
+	const tail = [understoodWords(task), window ?? "", detailsHintText(formatKeyText("ctrl+t"), false)]
 		.filter(Boolean)
 		.join(" · ");
-	return `${theme.fg("success", "●")} ${theme.bold("Task")} ${theme.fg("text", task.view.name)}${theme.fg("muted", `${tail ? ` · ${tail}` : ""}  (ctrl+t to expand)`)}`;
+	return `${theme.fg("success", "●")} ${theme.bold("Task")} ${theme.fg("text", task.view.name)}${theme.fg("muted", ` · ${tail}`)}`;
 }
 
 /** The steps' text column (T08: "● Understood    feature · …") and the column their quiet tail starts at. */
@@ -162,8 +164,8 @@ export function stepRows(
 	if (task.arms.length > 0) {
 		const window = windowWords(task);
 		const names = task.arms.map((activity) => activity.arm.name).join(" + ");
-		const each = task.arms.length > 1 ? " each" : "";
-		rows.push(row("Route", window ? `${names} · ${window}${each}, then it pauses` : names));
+		// §6's rule, as every place says it: one share for the task, all its agents together.
+		rows.push(row("Route", window ? `${names} · ${window}` : names));
 	}
 	if (options.started !== false && task.arms.length > 0) {
 		const count = task.arms.length;
@@ -227,7 +229,7 @@ export function armBlockRows(activity: ArmActivity, now: number, tick: number, o
 		arm.model && arm.model !== "default" ? shortModelName(arm.model) : "",
 		planPhrase(arm) ?? "",
 		`sandbox ${arm.sandbox}`,
-		arm.usage5hPct === undefined ? "" : `${Math.round(arm.usage5hPct)}% of 5h`,
+		arm.usage5hPct === undefined ? "" : windowShareShortWords(arm.usage5hPct),
 	]
 		.filter(Boolean)
 		.join(" · ");
@@ -250,7 +252,7 @@ export function armBlockRows(activity: ArmActivity, now: number, tick: number, o
 			const word = liveWord(live);
 			const claim =
 				live.verb === "Bash" && isTestCommand(live.target)
-					? " · the agent's own run; Relay re-runs the proof itself at the end"
+					? " · the agent's own run; Relay runs your tests itself at the end"
 					: "";
 			rows.push(
 				`${bar} ${glyph} ${theme.bold(theme.fg("text", live.verb))} ${theme.fg("text", live.target)}  ${theme.fg("muted", `${word} · ${formatElapsed(now - live.at)}${claim}`)}`,
@@ -299,7 +301,7 @@ function toolRows(item: AgentItem, bar: string): string[] {
 			const said = item.timedOut
 				? "timed out"
 				: item.summary
-					? `${item.summary} · its own run, not proof`
+					? `${item.summary} · its own run, not Relay's check`
 					: item.exitCode !== null && item.exitCode !== 0
 						? `exit ${item.exitCode}`
 						: "";

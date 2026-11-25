@@ -208,7 +208,9 @@ describe("collectReport (D-44)", () => {
 		expect(collected?.learning).toHaveLength(1);
 		expect(data.timeline.some((line) => line.text.includes("progress"))).toBe(false);
 		expect(data.timeline[0]?.text).toBe("run started with openai-codex/gpt-5.6-sol on main");
-		expect(data.timeline.at(-1)?.text).toBe("run finished: 1 verified, 0 parked, 0 retried, $0.40 spent");
+		expect(data.timeline.at(-1)?.text).toBe(
+			"run finished: 1 done, 0 stopped or needing you, 0 tried again, $0.40 spent",
+		);
 	});
 
 	it("reports one task with the attempt that just ended, before its record reaches the log", async () => {
@@ -249,9 +251,9 @@ describe("collectReport (D-44)", () => {
 			commits: [],
 		});
 		expect(data.tasks[0]?.steering.map((line) => line.text)).toEqual([
-			"the agent wrote BLOCKED.md, and the task was parked: The agent reported it is blocked: no network. (attempt 1 of 2)",
+			"the agent wrote BLOCKED.md, and the task needs you: The agent reported it is blocked: no network. (attempt 1 of 2)",
 		]);
-		expect(data.timeline.map((line) => line.text)).toEqual(["t0001 attempt 1 ended: blocked"]);
+		expect(data.timeline.map((line) => line.text)).toEqual(["t0001 try 1 ended: needs you"]);
 	});
 
 	it("says which blueprint commands this machine did not use, first, in the run's report and each task's (REPO-03)", async () => {
@@ -585,12 +587,12 @@ describe("collectReport (D-44)", () => {
 			"a person set the attempt's budget to 40 turns and $1.50 of spend",
 		]);
 		expect(data.timeline.map((line) => line.text)).toEqual([
-			"t0001 attempt 1 started on relay/add-a-helper",
+			"t0001 try 1 started on relay/add-a-helper",
 			't0001 a person told the session: "use the v2 API"',
 			"t0001 a person set the attempt's budget to 40 turns and $1.50 of spend",
-			"t0001 attempt 1 ended: interrupted",
+			"t0001 try 1 ended: interrupted",
 			"t0001 cancelled by a person: wrong approach",
-			"run finished: 0 verified, 0 parked, 0 retried, 1 cancelled, $0.00 spent",
+			"run finished: 0 done, 0 stopped or needing you, 0 tried again, 1 cancelled, $0.00 spent",
 		]);
 	});
 
@@ -646,16 +648,16 @@ describe("collectReport (D-44)", () => {
 		});
 
 		expect(data.tasks[0]?.steering.map((line) => line.text)).toEqual([
-			"built on the base branch instead of t0000, which was parked",
-			"the agent wrote BLOCKED.md; its note went to a second attempt, told what BLOCKED.md is for",
+			"built on the base branch instead of t0000, which stopped",
+			"the agent wrote BLOCKED.md; its note went to a second try, told what BLOCKED.md is for",
 			'checked against the request at turn 9, and sent back for 1 detail it may not meet: "prints `N not run`"',
 		]);
 		expect(data.timeline.map((line) => line.text)).toEqual([
-			"t0001 builds on the base branch instead: t0000 was parked",
-			"t0001 attempt 1 started on relay/add-a-helper",
-			"t0001 attempt 1 ended: blocked",
-			"t0001 gets another attempt",
-			"t0001 attempt 2 started on relay/add-a-helper",
+			"t0001 builds on the base branch instead: t0000 stopped",
+			"t0001 try 1 started on relay/add-a-helper",
+			"t0001 try 1 ended: needs you",
+			"t0001 gets another try",
+			"t0001 try 2 started on relay/add-a-helper",
 			"t0001 request check sent the work back: 1 detail may not be met",
 			"t0001 request check found every stated detail met",
 		]);
@@ -745,13 +747,13 @@ describe("collectReport (D-44)", () => {
 			"a person paused the attempt, which stopped at the end of turn 7: lunch",
 		]);
 		expect(data.timeline.map((line) => line.text)).toEqual([
-			"t0001 attempt 1 started on relay/add-a-helper",
+			"t0001 try 1 started on relay/add-a-helper",
 			"t0001 a person resumed the queue before the attempt reached the end of its turn, so it went on",
 			"t0001 a person resumed the queue",
 			"t0001 a person paused the attempt, which stopped at the end of turn 7: lunch",
-			"t0001 attempt 1 ended: interrupted, 7 turns",
+			"t0001 try 1 ended: interrupted, 7 turns",
 			"t0001 paused, back in the queue; the next run resumes its session",
-			"run finished: 0 verified, 0 parked, 0 retried, 1 paused, $0.00 spent",
+			"run finished: 0 done, 0 stopped or needing you, 0 tried again, 1 paused, $0.00 spent",
 		]);
 	});
 
@@ -1048,12 +1050,12 @@ describe("collectReport with consults and reviews (D-48, D-49)", () => {
 				reason: "claimed_done",
 				costUsd: 0,
 				skipped: "budget",
-				after: "then the attempt ended verified",
+				after: "then the try ended done",
 			},
 		]);
 		expect(first?.steering.map((line) => line.text)).toEqual([
 			'The worker had a design question: "Middleware or gateway?" Decider ($0.01): carry on. Use middleware. Then the Decider was consulted again.',
-			"The worker claimed done. The Decider was not asked, because its budget was used up. Then the attempt ended verified.",
+			"The worker claimed done. The Decider was not asked, because its budget was used up. Then the try ended done.",
 		]);
 		expect(data.timeline.map((line) => line.text)).toEqual(
 			expect.arrayContaining([
@@ -1257,7 +1259,7 @@ describe("a task's attempts at once (D-98, amended 25 Oct 2026)", () => {
 		expect(data.tasks[0]?.e2b?.inSpendUsd).toBeCloseTo(0.0182, 6);
 		const { text } = renderReport(data, "r1");
 		expect(text).toContain(
-			`${ATTEMPTS_HEADING}\n\nt0001 was worked by 2 attempts at once, each in its own copy of the repository, and a2's change was kept.\n\n| Attempt | Harness | Model | How it worked | Where | Ended | Cost | Time |`,
+			`${ATTEMPTS_HEADING}\n\nt0001 had 2 tries at once, each in its own copy of the repository, and a2's change was kept.\n\n| Try | Agent | Model | How it worked | Where | Ended | Cost | Time |`,
 		);
 		expect(text).toContain(
 			"| a1 | Codex | its own default | straight to the change | this machine | failed: Codex is not installed on this machine | $0.30 | 4 min |",
@@ -1277,8 +1279,12 @@ describe("a task's attempts at once (D-98, amended 25 Oct 2026)", () => {
 		expect(hasAttemptsTable(without)).toBe(false);
 		expect(without).not.toContain("| a2 (kept) |");
 		expect(without).toContain("\n\n## Tests\n");
+		// A report written before 25 Nov 2026 says "### Attempts at once"; its table is still found and left out.
+		const older = text.replace(ATTEMPTS_HEADING, "### Attempts at once");
+		expect(hasAttemptsTable(older)).toBe(true);
+		expect(withoutAttemptsTable(older)).toBe(without);
 		expect(without.replace(/\n+/gu, "\n")).toBe(
-			text.replace(/### Attempts at once[\s\S]*?(?=\n## Tests)/u, "").replace(/\n+/gu, "\n"),
+			text.replace(/### Tries[\s\S]*?(?=\n## Tests)/u, "").replace(/\n+/gu, "\n"),
 		);
 
 		// Without the meta-harness there is no table.
@@ -1330,7 +1336,7 @@ describe("a task's attempts at once (D-98, amended 25 Oct 2026)", () => {
 		expect(data.tasks[0]?.arms?.kept).toBe(kept);
 		const { text } = renderReport(data, "r1");
 		expect(text).toContain(
-			`t0001 was worked by 2 attempts at once, each in its own copy of the repository, and none was kept.\n\n${kept}\n\n| Attempt |`,
+			`t0001 had 2 tries at once, each in its own copy of the repository, and none was kept.\n\n${kept}\n\n| Try |`,
 		);
 	});
 });
