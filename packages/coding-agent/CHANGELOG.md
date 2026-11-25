@@ -72,6 +72,7 @@
 - When Relay's model service fails outright (an error page instead of an answer), a chat or task now says "Relay's model service had an error (HTTP 500). Relay tries again in a moment." and retries, instead of failing every call with "JSON Parse error: Unexpected identifier". A queued task shows it as waiting.
 - A task stopped by the run's own spend cap (`relay queue run --spend-cap`) now says so ("It used the $0.47 this run of the queue could spend on it…"), instead of claiming it reached the task's $5.00 limit.
 - `relay log` says a task is done, needs you, working or stopped, and that a try ended "done", instead of the record's own words ("proven", "needs-answer", "verified").
+- Relay's Python setup uses a uv cache or Python folder you already name (`UV_CACHE_DIR`, `UV_PYTHON_INSTALL_DIR`) instead of downloading again into its own folder; with neither set, everything stays in `~/.relay/agent/uv`.
 
 ## [0.6.137] - 2026-11-24
 

@@ -233,7 +233,7 @@ describe("kernel bootstrap", () => {
 		expect(stderrWrite).not.toHaveBeenCalledWith(expect.stringContaining("ready"));
 	});
 
-	it("keeps uv's Python, its links and its cache in Relay's uv folder on every uv call", async () => {
+	it("keeps uv's Python, its links and its cache in Relay's uv folder on every uv call, but a cache the environment names", async () => {
 		const logPath = installFakeUv();
 		const binDir = join(tempDir, "bin");
 		// The fake uv also says which folders each call was given.
@@ -246,9 +246,14 @@ describe("kernel bootstrap", () => {
 		writeFileSync(join(binDir, "uv"), readFileSync(join(tempDir, "uv-env-wrapper")));
 		const venv = join(tempDir, "kernel-venv");
 		process.env.RELAY_KERNEL_VENV = venv;
+		// A cache the person (or a CI, or the release check) names is theirs to choose, and kept (25 Nov 2026); a Python
+		// install folder nobody named goes to Relay's folder, whatever the shell this test runs in says.
 		process.env.UV_CACHE_DIR = join(tempDir, "person-cache");
+		const outerPythonDir = process.env.UV_PYTHON_INSTALL_DIR;
+		delete process.env.UV_PYTHON_INSTALL_DIR;
 
 		await expect(ensureKernelPython()).resolves.toBe(join(venv, "bin", "python"));
+		if (outerPythonDir !== undefined) process.env.UV_PYTHON_INSTALL_DIR = outerPythonDir;
 
 		const uvDir = join(tempDir, ".relay", "agent", "uv");
 		expect(getKernelUvDir(venv)).toBe(uvDir);
@@ -258,7 +263,7 @@ describe("kernel bootstrap", () => {
 		expect(envLines.length).toBeGreaterThanOrEqual(4);
 		for (const line of envLines) {
 			expect(line).toBe(
-				`env ${join(uvDir, "python")} ${join(uvDir, "python-bin")} 0 ${join(uvDir, "cache")} only-managed`,
+				`env ${join(uvDir, "python")} ${join(uvDir, "python-bin")} 0 ${join(tempDir, "person-cache")} only-managed`,
 			);
 		}
 	});
