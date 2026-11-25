@@ -17,8 +17,9 @@
  *   against the worktree as it stood when the reply began; files a run leaves behind (`__pycache__`) are not counted.
  * - **checked by Relay** (24 Nov 2026): asked to "run the tests and fix whatever fails", a reply ran one of two test files
  *   and said "All 1 test passed ✓" over two failing tests. After a reply that changed files, Relay runs the repository's
- *   own test command (its blueprint's, the one setup proved runs) and says what it saw on the next line: "Relay ran
- *   `python3 -m pytest`: 2 failed, 2 passed · test_text.py::test_punctuation". The reply's own claim is never the proof.
+ *   own test command (its blueprint's; before setup writes one, the first proof command first run saved in
+ *   `.relay/config.toml`) and says what it saw on the next line: "Relay ran `python3 -m pytest`: 2 failed, 2 passed ·
+ *   test_text.py::test_punctuation". The reply's own claim is never the proof.
  * - **out of credits** (20 Nov 2026): a reply Relay's gateway refused for want of credits answered nothing, so the line
  *   is "not sent · out of credits" under the credits line, not "answered by relay · nothing was changed".
  */
@@ -37,6 +38,7 @@ import { getAgentDir } from "../../../config.js";
 import { isOutOfRelayCredits } from "../../../core/friendly-errors.js";
 import { PlanUsageStore } from "../../../core/plan-usage/store.js";
 import type { PlanProvider } from "../../../core/tasks/view.js";
+import { readRelayConfigProof } from "../onboarding-prefs.js";
 import { theme } from "../theme/theme.js";
 import type { ChatAgentEvent, ChatSurface, ChatSurfaceHost, ChatSurfacePart } from "./chat-surface.js";
 import { type FileChangeSummary, mergeTurnFileChanges } from "./edit-summary.js";
@@ -124,9 +126,11 @@ export interface GitChanges {
 const CHECK_TIMEOUT_MS = 5 * 60_000;
 
 /** The blueprint's first test command, which setup proved runs. */
+/** The blueprint's first test command; before setup has written one, the first proof command first run saved. */
 async function blueprintTestCommand(root: string): Promise<string | undefined> {
 	const blueprint = await loadBlueprint(root).catch(() => undefined);
-	return blueprint?.test.map((command) => command.trim()).find(Boolean);
+	const commands = blueprint ? blueprint.test : await readRelayConfigProof(root);
+	return commands.map((command) => command.trim()).find(Boolean);
 }
 
 function runTests(command: string, root: string, signal: AbortSignal): Promise<GateRun> {

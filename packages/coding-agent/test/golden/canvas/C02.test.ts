@@ -7,6 +7,9 @@
  * code block carries no line numbers, so Relay draws the code four columns in without them.
  */
 
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { isGeneratedPath } from "@relay/supervisor";
 import { beforeAll, describe, expect, test } from "vitest";
 import {
@@ -186,6 +189,44 @@ describe("C02 · Asking about the code", () => {
 			}).text,
 		).toBe("Relay ran `python3 -m unittest`: it ran no tests");
 		expect(checkWords("npm test", undefined, true).text).toBe("Relay stopped `npm test`: a new message came first");
+	});
+
+	test("before setup writes a blueprint, the check runs the proof command first run saved in .relay/config.toml", async () => {
+		const root = mkdtempSync(join(tmpdir(), "relay-c02-config-"));
+		try {
+			mkdirSync(join(root, ".relay"));
+			writeFileSync(
+				join(root, ".relay", "config.toml"),
+				'[proof]\n# Relay runs these itself, never an agent.\ncommands = ["python3 -m pytest"]\n',
+			);
+			const chat: unknown[] = [];
+			const host = {
+				appendToChat: (component: unknown) => chat.push(component),
+				cwd: () => root,
+				requestRender: () => {},
+			} as unknown as ChatSurfaceHost;
+			const ran: string[] = [];
+			const surface = new ChatSurface();
+			surface.attach(host, [
+				answerLinePart({
+					planPct: () => undefined,
+					gitChanges: () => ({ root, since: () => ["textutil.py"] }),
+					runCheck: async (command) => {
+						ran.push(command);
+						return { command, exitCode: 0, timedOut: false, durationMs: 5, output: "4 passed in 0.01s\n" };
+					},
+				}),
+			]);
+			surface.publishAgentEvent({ type: "agent_start" });
+			surface.publishAgentEvent({ type: "tool_execution_end", toolName: "ipython" });
+			surface.publishAgentEvent({ type: "agent_end", messages: [{ role: "assistant", provider: "relay" }] });
+			for (let i = 0; i < 50 && ran.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(ran).toEqual(["python3 -m pytest"]);
+			expect(plainRows((chat[1] as CheckLine).render(160))[0]).toBe("  ✓ Relay ran `python3 -m pytest`: 4 passed");
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 
 	test("a reply that changed nothing, or a repository with no test command, runs no check", async () => {
