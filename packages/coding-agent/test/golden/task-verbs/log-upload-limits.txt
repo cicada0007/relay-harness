@@ -1,4 +1,4 @@
-upload-limits  Per-user rate limit on POST /api/upload · proven · 25 lines
+upload-limits  Per-user rate limit on POST /api/upload · done · 25 lines
 
 09:14:00  relay   working
 09:14:00  codex   started · gpt-6.1-sol · sandbox a

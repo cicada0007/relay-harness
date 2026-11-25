@@ -107,7 +107,7 @@ describe("the task verbs on a real queue", () => {
 		expect(printed[0]).toBe("shop · 0 running · 2 need you");
 		const row = (title: string) => printed.find((line) => line.includes(` ${title} `)) ?? "";
 		expect(row(stopped.title)).toMatch(/^ {2}✗ .*stopped · npm test failed on both tries {3}relay retry /u);
-		expect(row(proven.title)).toMatch(/^ {2}✓ .*proven L1 · PR #12 {3}relay merge /u);
+		expect(row(proven.title)).toMatch(/^ {2}✓ .*done · tests pass {3}relay merge /u);
 		expect(row(queued.title)).toMatch(/^ {2}○ .*queued$/u);
 		expect(printed.indexOf("Needs you")).toBeLessThan(printed.indexOf("Queued"));
 	});
@@ -126,7 +126,7 @@ describe("the task verbs on a real queue", () => {
 		});
 		const { printed, ports: here } = ports(repo);
 		expect(await runTaskVerb("status", [], here)).toBe(0);
-		expect(printed.find((line) => line.includes(proven.title))).toMatch(/proven L2 · PR #12/u);
+		expect(printed.find((line) => line.includes(proven.title))).toMatch(/done · tests pass · your CI passed/u);
 		const view = (await here.board())?.views.find((each) => each.id === proven.id);
 		expect(view?.proof?.level).toBe("L2");
 		expect(view?.proof?.ci).toEqual({ state: "passed", since: Date.parse("2026-10-25T09:23:00Z") });
@@ -136,14 +136,14 @@ describe("the task verbs on a real queue", () => {
 		const { repo, proven } = await repositoryWithQueue();
 		const { printed, ports: here } = ports(repo);
 		expect(await runTaskVerb("log", [proven.slug], here)).toBe(0);
-		expect(printed[0]).toBe(`${proven.slug}  Add a health endpoint · proven · 5 lines`);
+		expect(printed[0]).toBe(`${proven.slug}  Add a health endpoint · done · 5 lines`);
 		const lines = printed.slice(2).map((line) => line.replace(/^\d\d:\d\d:\d\d {2}/u, ""));
 		expect(lines).toEqual([
 			`relay   first try started on ${proven.branch} from main`,
-			"relay   first try ended: verified",
+			"relay   first try ended: done",
 			"relay   $ npm test  exit 0 · 1.2s",
 			"relay   $ npm run lint  exit 0 · 0.8s",
-			`relay   proven ✓ · ${proven.branch}`,
+			`relay   ✓ done · ${proven.branch}`,
 		]);
 		const json = ports(repo);
 		await runTaskVerb("log", [proven.id, "--json"], json.ports);

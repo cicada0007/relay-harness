@@ -290,10 +290,20 @@ export function formatLogLine(line: TaskLogLine, clock: Clock, taskName?: string
 	return `${clock(line.at, true)}  ${taskName ? `${cut(taskName, NAME_COLUMN).padEnd(NAME_COLUMN)}  ` : ""}${who} ${line.text}`;
 }
 
+/** A task's state as the person reads it (tui-craft-spec §6), never the record's own word ("proven", "needs-answer"). */
+const LOG_STATE_WORDS: Record<string, string> = {
+	queued: "queued",
+	running: "working",
+	waiting: "waiting",
+	"needs-answer": "needs you",
+	stopped: "stopped",
+	proven: "done",
+};
+
 /** `relay log <task>`: the task, then every line, oldest first. */
 export function formatLog(view: TaskView, lines: readonly TaskLogLine[], clock: Clock): string[] {
 	const count = lines.length === 1 ? "1 line" : `${lines.length} lines`;
-	const head = `${view.name}  ${view.title} · ${view.state} · ${count}`;
+	const head = `${view.name}  ${view.title} · ${LOG_STATE_WORDS[view.state] ?? view.state} · ${count}`;
 	if (lines.length === 0) return [head, "", "Nothing has happened on this task yet."];
 	return [head, "", ...lines.map((line) => formatLogLine(line, clock))];
 }
