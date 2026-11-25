@@ -5,7 +5,7 @@
  *
  *     3 · The bonus lands      bonusLines        "✓ $10.00 of credits added · good for 30 days"
  *     4 · The first task       taskRunRows       "Model   Relay small   about $0.56" / "Limit   stops at $0.50 …"
- *     status line              creditsStatus     "credits $27.40 · cloud 5h"
+ *     status line              creditsStatus     "$27.40 credits"
  *     5 · Running low          runningLowLine    one line, said once
  *     6 · At zero              atZeroLines       the task is saved; run on my plan · top up and run it · leave it
  *     7 · Topping up           topUpLines        `relay topup`: the page, the wait, "$25.00 added."
@@ -17,6 +17,7 @@
  */
 
 import { APP_NAME } from "../../config.js";
+import { cloudTimeWords, creditsWords, usdWords } from "../../core/plan-usage/words.js";
 import { PLAN_LABELS, type PlanState, type RelayPlan, type RelayPlanName } from "../../core/relay-account/plan.js";
 import {
 	dollars,
@@ -80,7 +81,7 @@ export function daysUntil(value: string, now: number): number | undefined {
  * After sign-in, when the site says this account got the welcome bonus:
  *
  *     ✓ $10.00 of credits added · good for 30 days
- *     ✓ 2 cloud hours this month · every month on Free
+ *     ✓ 2h of cloud time this month · every month on Free
  */
 export function bonusLines(input: {
 	bonus: WelcomeBonus;
@@ -99,10 +100,9 @@ export function bonusLines(input: {
 		],
 	];
 	if (input.cloudMinutes && input.cloudMinutes > 0) {
-		const hours = input.cloudMinutes % 60 === 0 ? `${input.cloudMinutes / 60}` : (input.cloudMinutes / 60).toFixed(1);
 		lines.push([
 			run("green", "✓"),
-			run("text", ` ${hours} cloud ${hours === "1" ? "hour" : "hours"} this month`),
+			run("text", ` ${cloudTimeWords(input.cloudMinutes)} this month`),
 			run("dim", ` · every month on ${PLAN_LABELS[input.plan]}`),
 		]);
 	}
@@ -112,14 +112,15 @@ export function bonusLines(input: {
 /* ── the status line ──────────────────────────────────────────────────────── */
 
 /**
- * "credits $27.40 · cloud 5h": the balance and the month's cloud time left. The amount is green, amber when running low
- * or at zero. Cloud is left out on a plan with no cloud minutes.
+ * "$27.40 credits" (tui-craft-spec §6): the balance on Relay's models, as the status line says it beside a task's spend
+ * ("$1.80 of $5 this task · $27.40 credits"). The amount is green, amber when running low or at zero. The cloud time is
+ * its own segment ("4h 55m of cloud time left"), shown only when it matters.
  */
-export function creditsStatus(credits: RelayCredits, cloudMinutes: number | undefined, low: boolean): Line {
-	const amount: Run = run(low || credits.balance <= 0 ? "amber" : "green", usd(credits.balance));
-	const line: Run[] = [run("dim", "credits "), amount];
-	if (cloudMinutes !== undefined) line.push(run("dim", ` · cloud ${minutesWords(cloudMinutes)}`));
-	return line;
+export function creditsStatus(credits: RelayCredits, low: boolean): Line {
+	// creditsWords' two halves, so the amount takes its own colour: "$27.40" + " credits".
+	const words = creditsWords(credits.balance);
+	const amount = usdWords(credits.balance);
+	return [run(low || credits.balance <= 0 ? "amber" : "green", amount), run("dim", words.slice(amount.length))];
 }
 
 /* ── 5 · running low ──────────────────────────────────────────────────────── */

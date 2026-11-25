@@ -9,6 +9,8 @@
  * size and share from the task's draft, "1 task already running" from the board.
  *
  * Known exception, decision 14 (design spec K17): T20's status line says "0 need you"; the count is hidden at 0.
+ * Known exception, decision 28 (tui-craft-spec §6, 25 Nov 2026): the plan meter says each plan's share of its 5-hour
+ * window in the short form, "Claude 38% of 5h", and the right side's items join with " · ".
  */
 
 import type { Component } from "@relay/tui";
@@ -75,7 +77,7 @@ describe("T20 · /chat, and turning it into a task", () => {
 		const { chat } = await screen();
 		const line = textRows(statusLine([streamExports], readings([38, 53], [21, 31]), chat.surface).render(width))[0]!;
 		expect(line.startsWith("scriptonia · main · chat · 1 running")).toBe(true);
-		expect(line).toMatch(/claude 53% · codex 31% {2}esc leave chat$/u);
+		expect(line).toMatch(/Claude 38% of 5h · ChatGPT 21% of 5h · esc leave chat$/u);
 		// Decision 14 (K17): no "0 need you".
 		expect(line).not.toContain("need you");
 	});

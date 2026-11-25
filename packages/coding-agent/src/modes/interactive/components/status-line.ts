@@ -1,15 +1,18 @@
 /**
- * THE STATUS LINE (simplified 9 Nov 2026 at the founder's request). The one row under the prompt's lower rule, the same
- * shape at every width:
+ * THE STATUS LINE (simplified 9 Nov 2026 at the founder's request; tui-craft-spec §1.7 and §6, 25 Nov 2026). The one
+ * row under the prompt's lower rule, the same shape at every width:
  *
- *     linkly · main · 1 running ·  14  need you                                      claude 6% · codex 0%
+ *     shop · main ·  1  needs you · 1 ready for review               $1.80 of $5 this task · $9.55 credits
  *
- * - **Left, never cut:** the repository (bright), the branch, how many tasks run (only when some do), and the needs-you
- *   count, its number drawn inverse (T00: inverse means "waiting for you" and nothing else). Nothing is said when
- *   nothing is going on. A card's or menu's keys sit here too, in place of the counts; their items go, last first,
- *   before the meter would drop.
- * - **Right:** the plan meter (`core/plan-usage/status.ts`) and the right segments parts register (dollars only when
- *   the chat runs on an API key, decision 4). What does not fit goes, the last segment first, then the meter narrows.
+ * - **Left, never cut:** where you are, the repository (bright) and the branch, then what waits for the person: the
+ *   tasks with a question or a stop, "1 needs you" (its number drawn inverse; T00: inverse means "waiting for you" and
+ *   nothing else), and the done ones waiting for their review, "1 ready for review". Nothing is said when nothing
+ *   waits; what runs is the task card's and the money's to say. A card's or menu's keys sit here too, in place of the
+ *   counts; their items go, last first, before the right side would drop.
+ * - **Right:** money in one fixed phrase (the money segment interactive-mode registers: "$9.55 credits", "$1.80 of $5
+ *   this task · $9.55 credits", "$0.42 at list price"; on a plan the meter, "Claude 12% of 5h"), then any other right
+ *   segment ("4h 55m of cloud time left" while it matters), joined by " · ". What does not fit goes, the last segment
+ *   first, then the meter narrows.
  * - Nothing wraps: on a line too narrow even for the left side, the left side is cut as a last resort.
  *
  * Every value is read when it is drawn, from the latest board the chat read (`ChatSurfaceHost.board`); nothing here
@@ -38,6 +41,9 @@ const SEP = " · ";
  * over ✗ and ✓; T13 "1 needs you" over a proven task; T15 over a stopped one). M03's Data table ("counts of needs
  * your answer"), M01, M02 and P3 count only the open question; they are the exceptions. The recap's "? 1 needs you · ✗ 1
  * stopped · ✓ 1 proven" is a breakdown by state, not this count.
+ *
+ * **Amendment, 25 Nov 2026 (tui-craft-spec §6).** Where the count is said in words (`needYouWords`: the status line,
+ * the watch and review overlays), the proven rows are said apart, "1 ready for review", never as "needs you".
  */
 export const NEEDS_YOU_STATES: readonly TaskState[] = ["needs-answer", "stopped", "proven"];
 
@@ -107,11 +113,11 @@ export class StatusLineComponent {
 			.map((segment) => safeRender(() => segment.render(context)))
 			.filter((text): text is string => !!text);
 		const roomFor = (segments: readonly string[]) =>
-			width - visibleWidth(left) - GAP - segments.reduce((sum, text) => sum + visibleWidth(text) + GAP, 0);
+			width - visibleWidth(left) - GAP - segments.reduce((sum, text) => sum + visibleWidth(text) + SEP.length, 0);
 		while (kept.length > 0 && (roomFor(kept) <= 0 || (meterShown && meterAt(roomFor(kept)) === ""))) {
 			kept = kept.slice(0, -1);
 		}
-		const right = [meterAt(roomFor(kept)), ...kept].filter((text) => text !== "").join(" ".repeat(GAP));
+		const right = [meterAt(roomFor(kept)), ...kept].filter((text) => text !== "").join(theme.fg("muted", SEP));
 		const pad = width - visibleWidth(left) - visibleWidth(right);
 		return [right && pad >= GAP ? `${left}${" ".repeat(pad)}${right}` : left];
 	}
@@ -192,8 +198,9 @@ export class StatusLineComponent {
 			const needs = needYouWords(board);
 			if (needs) parts.push(needs);
 		} else {
-			const words = countWords(board);
-			if (words) parts.push(words);
+			// §1.7: the left side is where you are and what waits for you; "1 running" is not said here.
+			const needs = needYouWords(board);
+			if (needs) parts.push(needs);
 		}
 		parts.push(...others);
 		return [this.where(context), ...parts].join(theme.fg("muted", SEP));
@@ -221,21 +228,29 @@ export function countWords(board: TaskBoard | undefined): string {
 }
 
 /**
- * The needs-you count: its number inverse (T00: inverse means "waiting for you"), "1 needs you", "3 need you"; "" when
- * nothing needs the person.
+ * What waits for the person: the tasks with a question or a stop, their count inverse (T00: inverse means "waiting for
+ * you"), "1 needs you", "3 need you"; then the done ones waiting for their review, "1 ready for review". "" when nothing
+ * waits.
  *
- * **Amendment, 1 Nov 2026 (design spec K17, decision 14).** The count is hidden at 0, on every screen: "0 need you" is
- * never drawn, though T09–T12, T16, T19–T21 and C07–C10 draw it. `zero` is kept for the callers that still pass it
- * and no longer changes anything.
+ * **Amendment, 25 Nov 2026 (tui-craft-spec §6).** A done task is no longer counted as one that needs you: it is said
+ * truthfully, "ready for review", beside the count (decision 28 over the canvas's T04 "3 need you" across ?, ✗ and ✓).
+ * **Amendment, 1 Nov 2026 (design spec K17, decision 14).** A count of 0 is never drawn. `zero` is kept for the callers
+ * that still pass it and no longer changes anything.
  */
 export function needYouWords(board: TaskBoard | undefined, _zero = false): string {
-	const needing = board ? board.views.filter((view) => NEEDS_YOU_STATES.includes(view.state)) : [];
+	const views = board?.views ?? [];
+	const needing = views.filter((view) => view.state === "needs-answer" || view.state === "stopped");
+	const review = views.filter((view) => view.state === "proven").length;
+	const parts: string[] = [];
 	const count = needing.length;
-	if (count === 0) return "";
-	// T22: one task, stopped on main's red tests, waiting for the answer to "allow these and continue?".
-	const asks = count === 1 && needing[0]!.stop?.kind === "red-main";
-	const words = asks ? "needs your answer" : count === 1 ? "needs you" : "need you";
-	return `${theme.inverse(` ${count} `)}${theme.fg("muted", ` ${words}`)}`;
+	if (count > 0) {
+		// T22: one task, stopped on main's red tests, waiting for the answer to "allow these and continue?".
+		const asks = count === 1 && needing[0]!.stop?.kind === "red-main";
+		const words = asks ? "needs your answer" : count === 1 ? "needs you" : "need you";
+		parts.push(`${theme.inverse(` ${count} `)}${theme.fg("muted", ` ${words}`)}`);
+	}
+	if (review > 0) parts.push(theme.fg("muted", `${review} ready for review`));
+	return parts.join(theme.fg("muted", SEP));
 }
 
 function safeRender(render: () => string | undefined): string | undefined {

@@ -2,7 +2,6 @@ import type { Api, KnownProvider, Model } from "@relay/ai";
 import { formatNoModelsAvailableMessage } from "../../core/auth-guidance.js";
 import { catalogUnavailableReason } from "../../core/model-registry.js";
 import { defaultModelPerProvider } from "../../core/model-resolver.js";
-import { PLAN_TASK_SHARE_PCT, PLAN_WEEK_RESERVE_PCT } from "../../core/plan-usage/budget.js";
 import type { OrgPolicy } from "../../core/queue/policy.js";
 import { isRelayModelProvider } from "../../core/relay-credits/gateway.js";
 import type { AuthSelectorProvider } from "./components/oauth-selector.js";
@@ -240,8 +239,9 @@ export function getRecommendedModels(
    PLAN F1 asked one question with a default that Enter accepted: "Spend cap: $25 per task, $100 per day on your
    provider account." Since 24 Oct 2026 (D-81's amendment) first run asks nothing: it writes those defaults to the
    per-task and daily limits in policies.json, through core/queue/policy.ts like `relay policy --usd --day-usd`, unless
-   one is set already, and the status line says "cap $25 a task"; /settings changes it. D-08 stands: a task's 80 turns
-   are the budget that binds first, and these dollar figures are the outer limits around them. */
+   one is set already; /settings shows and changes it (since 25 Nov 2026 the status line names no cap, tui-craft-spec
+   §6). D-08 stands: a task's 80 turns are the budget that binds first, and these dollar figures are the outer limits
+   around them. */
 
 export interface SpendCap {
 	perTaskUsd: number;
@@ -268,50 +268,36 @@ export function formatDollars(value: number): string {
 	return Number.isInteger(value) ? `$${value}` : `$${value.toFixed(2)}`;
 }
 
-/** The status line's spend cap (D-81, amended 24 Oct 2026): "cap $25 a task", or nothing when there is none. */
-export function spendCapStatusLabel(perTaskUsd: number | undefined): string | undefined {
-	return perTaskUsd === undefined ? undefined : `cap ${formatDollars(perTaskUsd)} a task`;
-}
-
 /**
- * The status line's limit for a task on Relay's own models (pricing v5, D-118; 20 Nov 2026): "limit $0.50 a task" on
- * Free, "limit $5 a task" on Pro. It is the limit the gateway stops a task at, so it is never shown as "cap $25 a task",
- * which is the person's own outer cap for a provider they pay.
+ * What the status line's money speaks of (tui-craft-spec §1.7, §6; 25 Nov 2026), decided from the chat's own AI once it
+ * is known, so the phrase never flips while it loads:
+ *
+ * - "relay": the chat runs on Relay's models, or nothing of the person's own is connected and Relay's models are on (the
+ *   chat and its tasks would run on them): "$9.55 credits", "$1.80 of $5 this task · $9.55 credits".
+ * - "plan": the chat runs on the person's Claude or ChatGPT plan: the plan meter, "Claude 12% of 5h". A task's rule
+ *   ("pauses at 25% of 5h") belongs to /usage and the task card, not here.
+ * - "key": the chat runs on the person's own key: what it cost, "$0.42 at list price".
+ * - undefined: the model is not known yet, or nothing can run: nothing is said rather than a wrong phrase.
+ *
+ * The per-task dollar figure of an API key ("cap $25 a task") is no longer on the status line: /settings shows it.
  */
-export function relayTaskLimitStatusLabel(limitUsd: number): string {
-	return `limit ${formatDollars(limitUsd)} a task`;
-}
+export type MoneyMode = "relay" | "plan" | "key";
 
-/**
- * Which dollar figure the status line shows for a task (20 Nov 2026). When the chat's AI is one of Relay's own models,
- * or nothing of the person's own is connected and Relay's models are on (the chat and its tasks would run on them), the
- * plan's task limit (`planLimitUsd`, read from `relay-credits/limits.ts`, never a number of its own here); otherwise the
- * person's cap for their own provider as before, and nothing in dollars on a Claude or ChatGPT plan (decision 4). The
- * same account says the same thing in every folder: it never depends on whether the credits were read yet.
- */
-export function taskSpendStatusLabel(input: {
+export function statusMoneyMode(input: {
+	/** The chat's model's provider; undefined while the model is not known. */
 	provider: string | undefined;
+	/** Whether the chat's AI is a Claude or ChatGPT plan sign-in. */
+	onPlan: boolean;
 	/** Whether the chat's provider is the person's own and can run: a key, a login or models.json. */
 	ownConnected: boolean;
 	/** Whether Relay's models are on for this machine (signed in, offered by the gateway). */
 	relayModelsOn: () => boolean;
-	planLimitUsd: () => number;
-	onPlan: boolean;
-	capLabel: string | undefined;
-}): string | undefined {
-	if (isRelayModelProvider(input.provider)) return relayTaskLimitStatusLabel(input.planLimitUsd());
-	if (!input.ownConnected && !input.onPlan && input.relayModelsOn()) {
-		return relayTaskLimitStatusLabel(input.planLimitUsd());
-	}
-	return input.onPlan ? undefined : input.capLabel;
-}
-
-/**
- * The status line's budget on a plan (decision 4; first-run fixes, 30 Oct 2026): a task's share of the 5-hour window
- * and the week kept for the person, in place of "cap $25 a task", which is for an API key alone.
- */
-export function planShareStatusLabel(): string {
-	return `task ${PLAN_TASK_SHARE_PCT}% of 5h · ${PLAN_WEEK_RESERVE_PCT}% wk kept`;
+}): MoneyMode | undefined {
+	if (input.provider === undefined) return undefined;
+	if (isRelayModelProvider(input.provider)) return "relay";
+	if (input.onPlan) return "plan";
+	if (input.ownConnected) return "key";
+	return input.relayModelsOn() ? "relay" : undefined;
 }
 
 /** "$25 per task, $100 per day". */

@@ -90,16 +90,8 @@ export function oneTaskLimitUsd(usd: number): number {
 	return Math.min(TASK_LIMIT_MAX_USD, Math.max(TASK_LIMIT_USD.free, Math.round(usd * 100) / 100));
 }
 
-/**
- * The status line while a task works on Relay's models (23 Nov 2026): what it spent so far against its limit, "task
- * $1.80 of $5", or "task $1.80 · no limit".
- */
-export function taskSpendWords(spentUsd: number, limitUsd: number): string {
-	const spent = `$${Math.max(0, spentUsd).toFixed(2)}`;
-	if (isNoTaskLimit(limitUsd)) return `task ${spent} · no limit`;
-	const limit = Number.isInteger(limitUsd) ? `$${limitUsd}` : `$${limitUsd.toFixed(2)}`;
-	return `task ${spent} of ${limit}`;
-}
+/* The status line's words while a task works on Relay's models ("$1.80 of $5 this task", "$1.80 this task, no limit")
+   are the shared vocabulary's: `taskSpendWords` in core/plan-usage/words.ts (tui-craft-spec §6). */
 
 /** The default for "ask first when the estimate is over": v5's $1. */
 export const ASK_OVER_USD = 1;

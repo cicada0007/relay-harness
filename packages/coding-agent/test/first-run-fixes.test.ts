@@ -17,6 +17,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { claudePlanConfirmLines, signInToClaudePlan } from "../src/core/claude-plan/auth.js";
 import { KeybindingsManager } from "../src/core/keybindings.js";
+import { planTaskRuleShortWords, weeklyReserveWords } from "../src/core/plan-usage/words.js";
 import { startUnattendedRun } from "../src/core/queue/control.js";
 import { buildAttemptPrompt, personRulesText } from "../src/core/queue/task-runner.js";
 import { howATaskRuns } from "../src/modes/interactive/components/onboarding-agents-panel.js";
@@ -35,7 +36,6 @@ import {
 import { dontShare, TELEMETRY_CHOICES } from "../src/modes/interactive/onboarding-prefs.js";
 import { formatGreenLine } from "../src/modes/interactive/onboarding-repo.js";
 import { shortWelcomeLine, welcomeLines } from "../src/modes/interactive/onboarding-stepper.js";
-import { planShareStatusLabel } from "../src/modes/interactive/onboarding-steps.js";
 import { PythonWarmup } from "../src/modes/interactive/python-ready.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
 import { formatMissingRipgrepMessage } from "../src/utils/tools-manager.js";
@@ -312,7 +312,9 @@ describe("5 · a plan's budget is a share of it; dollars only with an API key", 
 			"Proof     your own checks must pass: npm run test (green on main just now)",
 			"At most   25% of your 5-hour window, keeping 20% of the week · it works while this terminal is open",
 		]);
-		expect(planShareStatusLabel()).toBe("task 25% of 5h · 20% wk kept");
+		// Tui-craft-spec §6: the rule and the reserve in the shared words, never "wk kept"; the status line no longer says them.
+		expect(planTaskRuleShortWords()).toBe("pauses at 25% of 5h");
+		expect(weeklyReserveWords()).toBe("keeps 20% of each week for you");
 	});
 });
 

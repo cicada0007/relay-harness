@@ -1,7 +1,6 @@
 import type { Api, Model } from "@relay/ai";
 import { describe, expect, it } from "vitest";
 import { defaultModelPerProvider } from "../src/core/model-resolver.js";
-import { taskLimitUsd } from "../src/core/relay-credits/limits.js";
 import type { AuthSelectorProvider } from "../src/modes/interactive/components/oauth-selector.js";
 import { onboardingConnectActions } from "../src/modes/interactive/components/onboarding-menu.js";
 import {
@@ -14,10 +13,8 @@ import {
 	PICKER_API_KEY_ROW,
 	proposedSpendCap,
 	RECOMMENDED_CONNECT_PROVIDERS,
-	relayTaskLimitStatusLabel,
 	resumeOnboardingStep,
-	spendCapStatusLabel,
-	taskSpendStatusLabel,
+	statusMoneyMode,
 } from "../src/modes/interactive/onboarding-steps.js";
 
 function model(provider: string, id: string, overrides: Partial<Model<Api>> = {}): Model<Api> {
@@ -226,49 +223,32 @@ describe("the spend cap, set without asking", () => {
 		expect(describeSpendCap({ perTaskUsd: 2.5, perDayUsd: 20 })).toBe("$2.50 per task, $20 per day");
 	});
 
-	it("is said in the status line as the founder wrote it", () => {
-		expect(spendCapStatusLabel(25)).toBe("cap $25 a task");
-		expect(spendCapStatusLabel(12.5)).toBe("cap $12.50 a task");
-		expect(spendCapStatusLabel(undefined)).toBeUndefined();
-	});
-
-	it("on Relay's own models, or nothing connected with them on, says the plan's task limit, never the $25 cap", () => {
-		const cap = spendCapStatusLabel(FIRST_RUN_SPEND_CAP.perTaskUsd);
-		const label = (input: {
+	it("is never said on the status line: the money there is one phrase, chosen by what the chat runs on", () => {
+		const mode = (input: {
 			provider: string | undefined;
 			ownConnected?: boolean;
 			relayOn?: boolean;
-			plan?: "free" | "pro" | "team";
+			onPlan?: boolean;
 		}) =>
-			taskSpendStatusLabel({
+			statusMoneyMode({
 				provider: input.provider,
+				onPlan: input.onPlan ?? false,
 				ownConnected: input.ownConnected ?? false,
 				relayModelsOn: () => input.relayOn ?? true,
-				planLimitUsd: () => taskLimitUsd(input.plan ?? "free"),
-				onPlan: false,
-				capLabel: cap,
 			});
-		expect(label({ provider: "relay" })).toBe("limit $0.50 a task");
-		expect(label({ provider: "relay", plan: "pro" })).toBe("limit $5 a task");
-		expect(label({ provider: "relay", plan: "team" })).toBe("limit $10 a task");
-		expect(relayTaskLimitStatusLabel(7.5)).toBe("limit $7.50 a task");
-		// 20 Nov 2026: the same account says the same thing in every folder, read credits or not, model chosen or not.
-		expect(label({ provider: undefined, plan: "pro" })).toBe("limit $5 a task");
-		expect(label({ provider: "anthropic", ownConnected: false, plan: "pro" })).toBe("limit $5 a task");
-		// The person's own provider, connected, or Relay's models off: the person's own cap, as before.
-		expect(label({ provider: "anthropic", ownConnected: true })).toBe("cap $25 a task");
-		expect(label({ provider: undefined, relayOn: false })).toBe("cap $25 a task");
-		// On a Claude or ChatGPT plan nothing in dollars (decision 4), unless the chat runs on Relay's models.
-		const onPlan = (provider: string) =>
-			taskSpendStatusLabel({
-				provider,
-				ownConnected: true,
-				relayModelsOn: () => true,
-				planLimitUsd: () => 0.5,
-				onPlan: true,
-				capLabel: cap,
-			});
-		expect(onPlan("anthropic")).toBeUndefined();
-		expect(onPlan("relay")).toBe("limit $0.50 a task");
+		// Relay's own models, or nothing of the person's own connected with Relay's models on: credits and the task limit.
+		expect(mode({ provider: "relay" })).toBe("relay");
+		expect(mode({ provider: "relay", onPlan: true })).toBe("relay");
+		expect(mode({ provider: "anthropic", ownConnected: false })).toBe("relay");
+		// The person's own provider, connected: the chat's cost; Relay's models off and nothing connected: nothing.
+		expect(mode({ provider: "anthropic", ownConnected: true })).toBe("key");
+		expect(mode({ provider: "anthropic", relayOn: false })).toBeUndefined();
+		// A Claude or ChatGPT plan: the plan meter.
+		expect(mode({ provider: "claude-plan", ownConnected: true, onPlan: true })).toBe("plan");
+		// 25 Nov 2026: before the model is known, nothing, whatever else is known ("cap $25 a task" flipped to "limit $5 a
+		// task" while the model loaded).
+		expect(mode({ provider: undefined })).toBeUndefined();
+		expect(mode({ provider: undefined, relayOn: false })).toBeUndefined();
+		expect(mode({ provider: undefined, ownConnected: true })).toBeUndefined();
 	});
 });

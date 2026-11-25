@@ -2,9 +2,9 @@
  * CREDITS IN THE CHAT (pricing v5's screens, the canvas "Relay pricing: the customer journey", 17 Nov 2026; D-118).
  * Everything happens on the chat, never a screen of its own (the founder's rule since 23 Oct 2026):
  *
- * - **The status line** (right, before the name): "credits $27.40", beside the plan meter's "cloud 5h", the amount
- *   amber when running low or at zero. It is one more right segment, so the line keeps its one shape and drops it,
- *   before the name, when short.
+ * - **The status line** is not this part's since 25 Nov 2026 (tui-craft-spec §6): the chat's one money segment says
+ *   "$27.40 credits", or "$1.80 of $5 this task · $27.40 credits", from the same cached credits (`creditsStatus`,
+ *   interactive-mode's "money" segment), and never while the chat runs on a plan or a key.
  * - **The bonus lands**: after sign-in, once, when the site says this account got the welcome bonus: "✓ $10.00 of
  *   credits added · good for 30 days" and the month's cloud hours under it.
  * - **Running low**: one line, said once, after the task that took the balance under $1 or 10% (or when the chat opens
@@ -17,15 +17,13 @@
 
 import type { Component } from "@relay/tui";
 import { truncateToWidth } from "@relay/tui";
-import { bonusLines, creditsStatus, runningLowLine } from "../../../cli/plan-screens/credits-sheet.js";
+import { bonusLines, runningLowLine } from "../../../cli/plan-screens/credits-sheet.js";
 import { type Line, paintLine, themePaint } from "../../../cli/plan-screens/paint.js";
 import type { TaskBoard } from "../../../cli/task-verbs.js";
 import { getAgentDir } from "../../../config.js";
 import { cachedPlan } from "../../../core/relay-account/plan.js";
 import {
 	type CreditsState,
-	cachedCredits,
-	isRunningLow,
 	noteOutOfCredits,
 	refreshCreditsIfStale,
 	takeRunningLow,
@@ -58,7 +56,7 @@ export function noteRelaySignIn(): void {
 
 export interface CreditsPartOptions {
 	agentDir?: string;
-	/** The credits as the machine has them; `cachedCredits` unless a test gives its own. */
+	/** A test's own credits: when given, the roster of Relay's models is not asked for after the first answer. */
 	credits?: () => CreditsState | undefined;
 	/** Asks the site in the background; `refreshCreditsIfStale` unless given. */
 	refresh?: (force: boolean, onAnswer: (state: CreditsState | undefined) => void) => void;
@@ -70,13 +68,12 @@ export interface CreditsPartOptions {
 	outOfCredits?: (balance: number) => void;
 }
 
-/** The part: the status line's credits, the bonus once, and running low once. */
+/** The part: the credits read in the background, the bonus once, and running low once. */
 export function creditsPart(options: CreditsPartOptions = {}): ChatSurfacePart {
 	return {
 		id: "credits",
 		install(surface, host) {
 			const agentDir = options.agentDir ?? getAgentDir();
-			const read = options.credits ?? (() => cachedCredits(agentDir));
 			const cloud =
 				options.cloud ??
 				(() => {
@@ -88,21 +85,6 @@ export function creditsPart(options: CreditsPartOptions = {}): ChatSurfacePart {
 				((force: boolean, onAnswer: (state: CreditsState | undefined) => void) => {
 					refreshCreditsIfStale({ agentDir, force, onAnswer });
 				});
-			// The peak the status line colours against: amber once running low, as the line under the task says.
-			let peak = 0;
-			const stopSegment = surface.addStatusSegment({
-				id: "credits",
-				side: "right",
-				order: 80,
-				render: () => {
-					const state = read();
-					if (!state) return undefined;
-					peak = Math.max(peak, state.credits.balance);
-					const low = isRunningLow(state.credits.balance, peak);
-					// The cloud time left is the plan meter's, already on the line: the segment is the credits alone.
-					return paintLine(creditsStatus(state.credits, undefined, low), themePaint(theme));
-				},
-			});
 			const sayWhatIsNew = (state: CreditsState | undefined) => {
 				if (!state) return;
 				const bonus = takeWelcomeBonus(state.credits, agentDir);
@@ -162,7 +144,6 @@ export function creditsPart(options: CreditsPartOptions = {}): ChatSurfacePart {
 			const timer = setInterval(() => refresh(false, sayWhatIsNew), options.pollMs ?? 60_000);
 			timer.unref?.();
 			return () => {
-				stopSegment();
 				stopBoard();
 				stopAgent();
 				signInListeners.delete(onSignIn);

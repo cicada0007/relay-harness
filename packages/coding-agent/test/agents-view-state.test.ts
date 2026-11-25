@@ -1573,8 +1573,10 @@ describe("agents view state", () => {
 		test("never infers a chat depth when the persisted field is absent", () => {
 			expect(formatAgentDepthLabel(undefined, true)).toBeUndefined();
 			expect(formatAgentDepthLabel(0, false)).toBeUndefined();
-			expect(formatAgentDepthLabel(0, true)).toBe("depth 0");
-			expect(formatAgentDepthLabel(3, false)).toBe("depth 3");
+			// 25 Nov 2026: in plain words; the top chat says nothing, its helpers are the tray's rows.
+			expect(formatAgentDepthLabel(0, true)).toBeUndefined();
+			expect(formatAgentDepthLabel(1, false)).toBe("a helper agent");
+			expect(formatAgentDepthLabel(3, false)).toBe("a helper, 3 levels down");
 		});
 	});
 });
