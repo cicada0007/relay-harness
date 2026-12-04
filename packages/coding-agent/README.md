@@ -685,7 +685,7 @@ See [docs/development.md](docs/development.md) for setup and debugging.
 
 ## License
 
-Relay is closed source. Copyright 2026 Relay. All rights reserved. Use is subject to the [Relay Terms](https://relayevals.com/terms); see [LICENSE](LICENSE). The notices for third-party code it includes are in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
+Relay is open source under the [MIT licence](LICENSE). Copyright (c) 2026 Relay. The notices for third-party code it includes are in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
 
 ## See Also
 
