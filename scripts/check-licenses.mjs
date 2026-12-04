@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Relay is closed source (24 Oct 2026, D-76 amended). Every released package carries two files, byte for byte the
+ * Relay is open source under MIT (4 Dec 2026; closed source from 24 Oct, D-76 amended). Every released package carries two files, byte for byte the
  * repository's own:
  *
- *   - LICENSE, Relay's proprietary terms;
+ *   - LICENSE, the MIT licence of Relay's own code (open source since 4 Dec 2026; closed source before);
  *   - THIRD_PARTY_NOTICES, the copyright and permission notices the MIT licence of the code Relay includes requires
  *     in every copy. Removing one of them would break that licence, so they are checked here.
  *
@@ -19,10 +19,12 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PACKAGES = ["ai", "agent", "supervisor", "tui", "coding-agent"];
 const FILES = ["LICENSE", "THIRD_PARTY_NOTICES"];
-const LICENSE_FIELD = "SEE LICENSE IN LICENSE";
-const PROPRIETARY_LINES = [
-	"Copyright 2026 Relay. All rights reserved.",
-	"Use is subject to the Relay Terms at https://relayevals.com/terms.",
+const LICENSE_FIELD = "MIT";
+const LICENSE_LINES = [
+	"MIT License",
+	"Copyright (c) 2026 Relay",
+	"Permission is hereby granted, free of charge, to any person obtaining a copy",
+	"Those terms and the notices they require are in THIRD_PARTY_NOTICES.",
 ];
 /** The notices the MIT licence of included code requires; none may be dropped. */
 const REQUIRED_NOTICES = [
@@ -38,11 +40,11 @@ const read = (rel) => readFileSync(path.join(root, rel), "utf8");
 
 const license = read("LICENSE");
 const notices = read("THIRD_PARTY_NOTICES");
-for (const line of PROPRIETARY_LINES) {
+for (const line of LICENSE_LINES) {
 	if (!license.includes(line)) problems.push(`LICENSE does not say: ${line}`);
 }
-if (/MIT License|Permission is hereby granted/u.test(license)) {
-	problems.push("LICENSE still grants the MIT licence; Relay's own code is closed source");
+if (/All rights reserved/u.test(license)) {
+	problems.push("LICENSE still reserves all rights; Relay is open source under MIT (4 Dec 2026)");
 }
 for (const notice of REQUIRED_NOTICES) {
 	if (!notices.includes(notice)) problems.push(`THIRD_PARTY_NOTICES lost a required notice: ${notice.split("\n")[0]}`);

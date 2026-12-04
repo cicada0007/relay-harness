@@ -21,7 +21,7 @@
 		"yaml": "^2.9.0"
 	},
 	"author": "Relay",
-	"license": "SEE LICENSE IN LICENSE",
+	"license": "MIT",
 	"engines": {
 		"node": ">=22.8.0"
 	},

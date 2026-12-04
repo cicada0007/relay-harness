@@ -1,0 +1,1 @@
+- Relay is now open source under the MIT licence. Its source is at https://github.com/cicada0007/relay-harness.

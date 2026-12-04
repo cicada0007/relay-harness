@@ -97,7 +97,7 @@
 		"api"
 	],
 	"author": "Relay",
-	"license": "SEE LICENSE IN LICENSE",
+	"license": "MIT",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/cicada0007/relay-harness.git",

@@ -1733,6 +1733,8 @@ Decided 18 Oct 2026 by the founders: everywhere Relay is described (the site, th
 
 **Amendment, 24 Oct 2026: Relay is closed source.** The founders decided Relay is completely closed source (the customer-journey plan). Each package's LICENSE is now Relay's own short proprietary licence: "Copyright 2026 Relay. All rights reserved. Use is subject to the Relay Terms at https://relayevals.com/terms." The copyright and permission notices that the MIT licence of the included code requires (Mario Zechner, Prime Intellect, opentui, marked) move, word for word, to THIRD_PARTY_NOTICES, which every package ships (its `files`, the packer and the package guard's rule 3 all require it). That file states the licence terms only; nothing says Relay is built on or forked from those projects. Each `package.json` says `"license": "SEE LICENSE IN LICENSE"`. `npm run check:licenses` checks the proprietary lines, that no notice was dropped, that every package copy matches, and that each package ships both files. Not done here: the public repository Relay-harness/relay still carries MIT and needs the same change.
 
+**Amendment, 4 Dec 2026: Relay is open source (MIT).** The founders made `cicada0007/relay-harness` public and chose the MIT licence. Each package's LICENSE is the MIT licence, "Copyright (c) 2026 Relay"; THIRD_PARTY_NOTICES keeps every notice the included MIT code requires; each package.json says `"license": "MIT"`. `scripts/check-licenses.mjs` now requires the MIT text and refuses "All rights reserved". The site and its terms say the same (relayevals#168).
+
 ## 2026-10-23
 
 ### D-77 Relay's self record
