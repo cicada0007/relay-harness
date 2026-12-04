@@ -24,7 +24,6 @@ const LICENSE_LINES = [
 	"MIT License",
 	"Copyright (c) 2026 Relay",
 	"Permission is hereby granted, free of charge, to any person obtaining a copy",
-	"Those terms and the notices they require are in THIRD_PARTY_NOTICES.",
 ];
 /** The notices the MIT licence of included code requires; none may be dropped. */
 const REQUIRED_NOTICES = [
@@ -43,8 +42,9 @@ const notices = read("THIRD_PARTY_NOTICES");
 for (const line of LICENSE_LINES) {
 	if (!license.includes(line)) problems.push(`LICENSE does not say: ${line}`);
 }
-if (/All rights reserved/u.test(license)) {
-	problems.push("LICENSE still reserves all rights; Relay is open source under MIT (4 Dec 2026)");
+/* Only the MIT text, so GitHub recognises it as MIT; README points at THIRD_PARTY_NOTICES. */
+if (/All rights reserved/u.test(license) || !license.trimEnd().endsWith("OTHER DEALINGS IN THE\nSOFTWARE.")) {
+	problems.push("LICENSE must be the MIT licence text alone (no reserved rights, nothing after it)");
 }
 for (const notice of REQUIRED_NOTICES) {
 	if (!notices.includes(notice)) problems.push(`THIRD_PARTY_NOTICES lost a required notice: ${notice.split("\n")[0]}`);
